@@ -1,5 +1,9 @@
 # Scripts
 
+> **Legacy (transition period).** Agent orchestration moved to T3 Code threads via the shared skills
+> `worktree-flow` and `t3-worktree` (`.agents/skills/`); see `spec/meta/development-process.md`.
+> The herdr scripts below are kept only until the T3 flow is proven, then removed. `build-binary.sh` stays.
+
 Scripts for parallel agent orchestration and automation. Agents run in [herdr](https://herdr.dev) panes, one workspace per worktree. Worktrees live under `~/.herdr/worktrees/reference-manager/`.
 
 ## Agent Lifecycle Scripts
