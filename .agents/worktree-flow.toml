@@ -1,0 +1,8 @@
+# worktree-flow settings for reference-manager (see .agents/skills/worktree-flow/SKILL.md)
+spec_entry   = "spec/_index.md"
+tasks_dir    = "spec/tasks"
+roadmap      = "spec/tasks/ROADMAP.md"
+roles_dir    = "spec/roles"
+check        = "npm run test:all && npm run lint && npm run typecheck"
+merge_method = "squash"
+max_workers  = 4

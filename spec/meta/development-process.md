@@ -61,32 +61,24 @@ After spec and technical decisions are clear:
 
 ## Git Worktree for Task Implementation
 
-When implementing tasks from `spec/tasks/`, use a dedicated git worktree to isolate work.
+Tasks from `spec/tasks/` are implemented in dedicated git worktrees, one per branch, so that several
+agents can work in parallel and the main checkout stays clean.
 
-### Why Use Worktree
-
-- Isolate task implementation from the main branch
-- Allow parallel work on multiple tasks
-- Keep main workspace clean for code review
-
-### Create Worktree
-
-```bash
-# Create worktree in the dedicated directory (slashes in branch names become dashes)
-git worktree add "$HOME/.herdr/worktrees/reference-manager/<branch-dir>" -b <branch-name>
-
-# Example for task 20260108-01-new-feature.md
-git worktree add "$HOME/.herdr/worktrees/reference-manager/feature-new-feature" -b feature/new-feature
-
-# Run initial setup in the new worktree
-cd "$HOME/.herdr/worktrees/reference-manager/<branch-dir>" && npm install
-```
+Worktrees are created by **T3 Code**, not by hand: the shared skills `t3-worktree` and `worktree-flow`
+(installed in `.agents/skills/` from `ncukondo/agent-skills`) start one T3 thread per branch with
+`t3 thread start --worktree`. See `.claude/skills/t3-worktree/SKILL.md` and
+`.claude/skills/worktree-flow/SKILL.md`.
 
 ### Worktree Location
 
-- **All worktrees must be created under `~/.herdr/worktrees/reference-manager/`** (herdr's worktree base)
-- This is enforced by the `validate-worktree-path.sh` hook in `.claude/hooks/`
-- Use branch name with slashes converted to dashes as subdirectory name (herdr convention)
+- T3 places worktrees at `~/.t3/worktrees/reference-manager/<branch-with-dashes>-<16 hex>`.
+  Because of the random suffix, **never derive a branch from a folder name or a path from a branch**;
+  use `git branch --show-current`, `git worktree list --porcelain`, or the thread's `worktreePath`.
+- Manual worktree creation is only allowed under that base (and, during the herdr transition,
+  `~/.herdr/worktrees/reference-manager/`), enforced by the t3-worktree `validate-worktree-path.sh` hook.
+- Worktree setup (`npm ci`, enabling serena) is configured in `.agents/t3-worktree.toml` (`setup`). The spawn
+  script runs it before sending the task; the `ensure-setup.sh` SessionStart hook is the safety net for threads
+  started from the T3 UI. (T3's project setup script does not run for agent-created worktrees.)
 
 ### Parallel Work Rules
 
@@ -97,107 +89,59 @@ To avoid conflicts when multiple worktrees are active:
 
 This separation ensures that shared files (`ROADMAP.md`, `spec/tasks/`) are only modified on main, preventing merge conflicts between parallel branches.
 
-### After Completion
+## Parallel Agent Orchestration (T3 Code)
 
-```bash
-# After merging, remove worktree and branch (merge-pr.sh does this automatically)
-git worktree remove "$HOME/.herdr/worktrees/reference-manager/<branch-dir>"
-git branch -d <branch-name>
-```
-
-## Parallel Agent Orchestration
-
-Agents run in [herdr](https://herdr.dev) panes, one workspace per worktree. herdr detects each agent's state (idle/working/blocked) automatically and exposes a socket API used by the scripts below.
+Workers and reviewers are top-level T3 Code threads (visible in the T3 sidebar; the user can talk to them
+directly). A small orchestrator thread on main starts them, waits for completions, reports to the user and
+merges after approval. Details: `.claude/skills/worktree-flow/references/implement.md`.
 
 ### Prerequisites
 
-- `herdr` installed, server running (`herdr status`)
-- Claude integration installed (`herdr integration install claude`) — enables agent state detection
+- T3 Code server running, the repository registered as a T3 project
+- `t3ctl` from `~/src/github.com/ncukondo/agent-manager/bin/` (model inheritance, interrupt, wait)
+- `gh`, `jq`
 
-### Agent Scripts
-
-Scripts in `scripts/` automate agent lifecycle. All share a common base (`launch-agent.sh`).
-
-| Script | Usage | Purpose |
-|--------|-------|---------|
-| `launch-agent.sh` | `<worktree-dir> [prompt]` | Base: settings, herdr workspace, Claude launch (`--permission-mode auto`) |
-| `spawn-worker.sh` | `<branch> <task-keyword> [step-scope]` | Creates worktree + sets implement role, then delegates |
-| `spawn-reviewer.sh` | `--pr <pr-number>` | Creates worktree + sets review role, then delegates |
+### Commands
 
 ```bash
-# Implementation worker
-./scripts/spawn-worker.sh feature/<name> <task-keyword>
+F=.claude/skills/worktree-flow/scripts
+S=.claude/skills/t3-worktree/scripts
 
-# Implementation worker with step scope (restricts which steps the worker handles)
-./scripts/spawn-worker.sh feature/<name> <task-keyword> "Steps 1 and 2 only"
-
-# PR review
-./scripts/spawn-reviewer.sh --pr <pr-number>
-
-# Ad-hoc agent (existing worktree, custom prompt)
-./scripts/launch-agent.sh /path/to/worktree "your prompt here"
+bash "$F/spawn-worker.sh" feat/<name> <task-keyword> [--scope "Steps 1 and 2 only"]   # implement worker
+bash "$F/spawn-reviewer.sh" <pr-number>             # reviewer in a new worktree (PR has no worktree yet)
+bash "$S/monitor-agents.sh"                         # threads, branches, worktrees (no-thread = leftovers)
+bash "$S/wait-agents.sh" <thread>... --timeout 7200 # run in background; or MCP t3_thread_wait
+bash "$S/send-to-agent.sh" <thread> "<instruction>"
+bash "$S/kill-agent.sh" <thread>                    # interrupt + archive
+bash "$F/check-task-completion.sh" <branch> pr-creation | <branch> review <pr>
+bash "$F/merge-pr.sh" <pr-number>                   # after user approval: merge + cleanup
+bash "$S/remove-worktree.sh" <branch> --delete-branch   # cleanup without merge
 ```
 
-If auto-launch fails, the scripts print manual commands to run.
+Settings: `.agents/worktree-flow.toml` (spec entry, check command, merge method, `max_workers = 4`).
 
-### Monitoring Scripts
+### Roles and Completion
 
-| Script | Usage | Purpose |
-|--------|-------|---------|
-| `monitor-agents.sh` | `[--watch] [--json] [--all]` | List this repo's agent states |
-| `check-agent-state.sh` | `<pane\|name>` | Check single agent's state |
-| `check-task-completion.sh` | `<branch> <task-type> [pr]` | Check PR/CI/review status via GitHub API |
-| `send-to-agent.sh` | `<pane\|name> <prompt>` | Send prompt to idle agent |
+- The spawn scripts write the role name to `.agent-role` in the worktree (excluded via `.git/info/exclude`);
+  agents follow `spec/roles/<role>.md` (see CLAUDE.md "Agent Role").
+- A worker ends its turn with one line `PR <URL>, head <SHA>, checks <state>` and stops (no `/exit`);
+  a reviewer posts the review and reports all findings. Completion is the thread's run ending, verified on
+  GitHub with `check-task-completion.sh`.
 
 ### Parallel Task Analysis
 
 When splitting a task into parallel workers:
 
 1. **Check file conflicts**: If two steps modify the same source/test files, assign them to the same worker
-2. **Use step scope**: Pass the third argument to `spawn-worker.sh` to restrict each worker's scope
-3. **Review after implementation**: Use `spawn-reviewer.sh` to spawn review agents
+2. **Use step scope**: `spawn-worker.sh ... --scope "<steps>"`
+3. **Review after implementation**: start a reviewer (see `references/review.md`)
 
-### State Tracking
+### Legacy herdr scripts (transition period)
 
-Agent states come from herdr's agent detection (`herdr agent get <target>`):
-- `starting` - Agent detected but state not yet known (herdr: `unknown`)
-- `working` - Agent is executing a task
-- `idle` - Agent is waiting for input
-- `permission` - Agent is blocked on a prompt/dialog (herdr: `blocked`)
-
-Caveat: startup dialogs (MCP confirmation etc.) may be reported as `idle`. Never treat `idle` alone as task completion; verify with `herdr agent read <pane>` or `check-task-completion.sh` (GitHub state).
-
-### Monitoring
-
-```bash
-# Monitor all agents continuously
-./scripts/monitor-agents.sh --watch
-
-# List all agents
-herdr agent list
-
-# Inspect specific pane
-herdr agent read <pane-id> --lines 20
-
-# Block until an agent finishes its task (herdr reports "done" on completion)
-herdr wait agent-status <pane-id> --status done --timeout 600000
-
-# Send prompt to idle agent
-./scripts/send-to-agent.sh <pane-id> "your instruction"
-```
-
-### Cleanup
-
-Agent scripts modify `CLAUDE.md` in the worktree (not committed). Restore it before removing the worktree to avoid `--force`:
-
-```bash
-# Restore CLAUDE.md modified by agent scripts
-cd "$HOME/.herdr/worktrees/reference-manager/<branch-dir>" && git checkout -- CLAUDE.md
-
-# Remove worktree and branch
-git worktree remove "$HOME/.herdr/worktrees/reference-manager/<branch-dir>"
-git branch -d <branch-name>
-```
+The herdr-based scripts in `scripts/` (`launch-agent`, `spawn-*`, `send-to-agent`, `check-agent-state`,
+`kill-agent`, `monitor-agents`, `orchestrate`, `merge-pr`, `herdr-lib`) are the former implementation.
+They are kept only until the T3 flow has run successfully in reference-manager and search-hub, then removed.
+Do not use them for new work.
 
 ## 4. TDD Implementation Phase
 
