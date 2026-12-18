@@ -14,4 +14,4 @@ Role files: `spec/roles/<role>.md` (they override worktree-flow's bundled roles)
 
 Arguments: `$ARGUMENTS`
 
-Run: `.claude/skills/worktree-flow/scripts/merge-pr.sh $ARGUMENTS` (options: --squash|--merge|--rebase, --no-task, --dry-run). Merge only after the user approved.
+Run: `bash .claude/skills/worktree-flow/scripts/merge-pr.sh $ARGUMENTS` (options: --squash|--merge|--rebase, --no-task, --dry-run). Merge only after the user approved.

@@ -14,4 +14,4 @@ Role files: `spec/roles/<role>.md` (they override worktree-flow's bundled roles)
 
 Arguments: `$ARGUMENTS`
 
-The orchestrator does not code, test, review or investigate. It reacts to thread completions (`wait-agents.sh` / `t3_thread_wait` / `watch_pull_request`), checks GitHub with `.claude/skills/worktree-flow/scripts/check-task-completion.sh`, and merges only after user approval.
+The orchestrator does not code, test, review or investigate. It reacts to thread completions (`wait-agents.sh` / `t3_thread_wait` / `watch_pull_request`), checks GitHub with `bash .claude/skills/worktree-flow/scripts/check-task-completion.sh`, and merges only after user approval.

@@ -6,7 +6,7 @@ metadata:
     github-path: skills/worktree-flow
     github-ref: refs/heads/main
     github-repo: https://github.com/ncukondo/agent-skills
-    github-tree-sha: 19500a2f12209499832b7c78b40a6aed4150d52f
+    github-tree-sha: 0e9b75c42ce561307b6b7b728730fdbbdec01f11
 name: worktree-flow
 ---
 # worktree-flow: タスク → PR → レビュー → マージ
@@ -17,6 +17,7 @@ name: worktree-flow
 - 並列のときは**小さな指揮役**を置く（依存順・上限の順番待ち・main での後片付け・まとめた報告だけを持つ）。1 件だけなら指揮役なしで回せる
 - 監視はポーリングせず、T3 の待ち合わせ（`wait-agents.sh` のバックグラウンド実行、MCP の `t3_thread_wait`・`watch_pull_request`）で起こしてもらう
 - マージは**ユーザーの承認の後**、指揮役が 1 件ずつ行う
+- ユーザーが判断を返すのは**指揮役（起動元）のスレッドだけ**。報告を読み終えた worker・reviewer のスレッドは settle して画面から下げる（[references/implement.md](references/implement.md)）
 
 マージをユーザーだけが行うリポジトリ（bluewind など）は、この skill を使わず t3-worktree だけを使う。
 
@@ -50,7 +51,7 @@ name: worktree-flow
 
 ## スクリプト
 
-`scripts/` にある。`F` をこの skill の `scripts/` とする。t3-worktree のスクリプト（`spawn-agent.sh`・`monitor-agents.sh`・`wait-agents.sh`・`send-to-agent.sh`・`kill-agent.sh`・`remove-worktree.sh`）の場所は `"$F/flow-config.sh" --t3-worktree` で出る。
+`scripts/` にある。`F` をこの skill の `scripts/` とする。t3-worktree のスクリプト（`spawn-agent.sh`・`monitor-agents.sh`・`wait-agents.sh`・`send-to-agent.sh`・`kill-agent.sh`・`remove-worktree.sh`）の場所は `bash "$F/flow-config.sh" --t3-worktree` で出る。
 
 | スクリプト | 用途 |
 |---|---|

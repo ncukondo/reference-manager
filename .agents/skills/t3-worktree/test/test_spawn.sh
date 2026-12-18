@@ -3,7 +3,7 @@
 
 CLAUDE_SEL='{"instanceId":"claudeAgent","model":"claude-x","options":[{"id":"effort","value":"high"}]}'
 
-spawn() { "$T3WT_SCRIPTS/spawn-agent.sh" "$@" 2>&1; }
+spawn() { bash "$T3WT_SCRIPTS/spawn-agent.sh" "$@" 2>&1; }
 
 test_prompt_setup_auto_npm() {
   new_env prompt_setup_auto_npm
@@ -241,7 +241,7 @@ test_branch_never_from_folder_name() {
   assert_eq "$got" "" "folder name is not a branch"
   out=$(T3_WORKTREE_PROVIDER=p T3_WORKTREE_MODEL=m spawn feat/zzz --create); rc=$?
   assert_rc "$rc" 0 "feat/zzz is free even though a folder is called feat-zzz-..."
-  mon=$("$T3WT_SCRIPTS/monitor-agents.sh" --json)
+  mon=$(bash "$T3WT_SCRIPTS/monitor-agents.sh" --json)
   assert_eq "$(jq -r --arg w "$root/feat-zzz-0123456789abcdef" '.[] | select(.worktree == $w) | .branch' <<<"$mon")" "feat/real" "monitor reads the branch from git"
   # works from inside a worktree too (main checkout via --git-common-dir)
   got=$(cd "$root/feat-zzz-0123456789abcdef" && source "$T3WT_SCRIPTS/t3wt-lib.sh" && echo "$MAIN_ROOT|$REPO_NAME")

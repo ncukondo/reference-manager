@@ -14,4 +14,4 @@ Role files: `spec/roles/<role>.md` (they override worktree-flow's bundled roles)
 
 Arguments: `$ARGUMENTS`
 
-Scripts: `.claude/skills/worktree-flow/scripts/spawn-worker.sh <branch> <task-keyword> [--scope "<steps>"]`; wait with `.claude/skills/t3-worktree/scripts/wait-agents.sh` in the background or MCP `t3_thread_wait`. No polling daemon (the former `scripts/orchestrate.sh` is not used).
+Scripts: `bash .claude/skills/worktree-flow/scripts/spawn-worker.sh <branch> <task-keyword> [--scope "<steps>"]`; wait with `bash .claude/skills/t3-worktree/scripts/wait-agents.sh` in the background or MCP `t3_thread_wait`. No polling daemon (the former `scripts/orchestrate.sh` is not used).

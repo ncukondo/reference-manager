@@ -184,6 +184,7 @@ Consequences for the plan: the folder-trust risk is not a blocker. `validate-wor
   wrappers over worktree-flow / t3-worktree; `code-with-task` and `pr-comments` no longer reference herdr.
 - CLAUDE.md, `spec/meta/development-process.md`, `scripts/README.md` updated; herdr scripts left in place as legacy.
 - devcontainer: tmux removed (ADR-007 decision 4).
+- Reinstalled both skills after agent-skills PR #24/#25 (`gh skill update --all --dir .agents/skills`, only these two have metadata): scripts/hooks are now invoked with `bash "…"` in settings.json, CLAUDE.md, development-process.md and the wrapper skills; files keep the installed 0644 mode. Bundled tests still need exec on `test/fakes/*` (pass 182/71 in a copy with `chmod +x test/fakes/*`) — upstream follow-up.
 - Verified: hook behaviour (worktree path allow/deny, force-push block, no-op in main checkout) and
   `spawn-worker.sh --dry-run`. Not yet verified: a real T3 worker run from this branch.
 - Note: the `validate-worktree-path` hook blocks any Bash command whose text contains the words for adding a

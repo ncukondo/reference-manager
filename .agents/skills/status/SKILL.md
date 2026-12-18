@@ -15,6 +15,6 @@ Role files: `spec/roles/<role>.md` (they override worktree-flow's bundled roles)
 Arguments: `$ARGUMENTS`
 
 ## Current state
-!`.claude/skills/t3-worktree/scripts/monitor-agents.sh 2>/dev/null`
+!`bash .claude/skills/t3-worktree/scripts/monitor-agents.sh 2>/dev/null`
 !`git worktree list`
 !`grep -E 'Planned|Pending|In Progress' spec/tasks/ROADMAP.md`

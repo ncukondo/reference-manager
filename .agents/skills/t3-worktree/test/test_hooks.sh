@@ -4,7 +4,7 @@
 hook_input() { jq -nc --arg c "$1" --arg d "$2" '{tool_input: {command: $c}, cwd: $d}'; }
 
 validate() { # <command> <cwd> [project-dir]
-  hook_input "$1" "$2" | CLAUDE_PROJECT_DIR="${3:-$2}" "$T3WT_HOOKS/validate-worktree-path.sh" 2>&1
+  hook_input "$1" "$2" | CLAUDE_PROJECT_DIR="${3:-$2}" bash "$T3WT_HOOKS/validate-worktree-path.sh" 2>&1
 }
 
 test_validate_worktree_path_from_inside_worktree() {
@@ -41,17 +41,17 @@ test_check_worker_launch() {
   mkdir -p "$root"
   git worktree add -q -b feat/x "$root/feat-x-1263aac45c441b46" origin/main
   wt="$root/feat-x-1263aac45c441b46"
-  out=$(CLAUDE_PROJECT_DIR="$wt" "$T3WT_HOOKS/check-worker-launch.sh")
+  out=$(CLAUDE_PROJECT_DIR="$wt" bash "$T3WT_HOOKS/check-worker-launch.sh")
   assert_eq "$(jq -r .continue <<<"$out" 2>/dev/null)" "false" "manual launch in a T3 worktree is stopped"
   assert_contains "$out" "spawn-agent.sh" "guidance"
-  out=$(CLAUDE_PROJECT_DIR="$wt" T3CODE_THREAD_ID=t1 "$T3WT_HOOKS/check-worker-launch.sh")
+  out=$(CLAUDE_PROJECT_DIR="$wt" T3CODE_THREAD_ID=t1 bash "$T3WT_HOOKS/check-worker-launch.sh")
   assert_eq "$out" "" "T3 thread passes"
-  out=$(CLAUDE_PROJECT_DIR="$wt" CLAUDE_WORKER_ID=w "$T3WT_HOOKS/check-worker-launch.sh")
+  out=$(CLAUDE_PROJECT_DIR="$wt" CLAUDE_WORKER_ID=w bash "$T3WT_HOOKS/check-worker-launch.sh")
   assert_eq "$out" "" "herdr worker passes"
-  out=$(CLAUDE_PROJECT_DIR="$REPO" "$T3WT_HOOKS/check-worker-launch.sh")
+  out=$(CLAUDE_PROJECT_DIR="$REPO" bash "$T3WT_HOOKS/check-worker-launch.sh")
   assert_eq "$out" "" "main checkout passes"
   git worktree add -q -b feat/o "$T/other-place" origin/main
-  out=$(CLAUDE_PROJECT_DIR="$T/other-place" "$T3WT_HOOKS/check-worker-launch.sh")
+  out=$(CLAUDE_PROJECT_DIR="$T/other-place" bash "$T3WT_HOOKS/check-worker-launch.sh")
   assert_eq "$out" "" "worktree outside the T3 roots passes"
   end_env
 }
@@ -60,11 +60,11 @@ test_block_force_push() {
   new_env block_force_push
   for c in "git push --force" "git push -f origin x" "git push --force-with-lease" "git push --force-with-lease=main:abc origin main" \
            "git push --force-if-includes origin x" "git push origin +feat/x" "git -C /r push --force"; do
-    hook_input "$c" "$REPO" | "$T3WT_HOOKS/block-force-push.sh" 2>/dev/null; rc=$?
+    hook_input "$c" "$REPO" | bash "$T3WT_HOOKS/block-force-push.sh" 2>/dev/null; rc=$?
     assert_rc "$rc" 2 "blocked: $c"
   done
   for c in "git push" "git push -u origin feat/x" "git status" "git push origin feat/x-f"; do
-    hook_input "$c" "$REPO" | "$T3WT_HOOKS/block-force-push.sh" 2>/dev/null; rc=$?
+    hook_input "$c" "$REPO" | bash "$T3WT_HOOKS/block-force-push.sh" 2>/dev/null; rc=$?
     assert_rc "$rc" 0 "allowed: $c"
   done
   end_env

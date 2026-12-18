@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # flow-config.sh: defaults, config values, role files, task-file matching.
 
-cfg() { "$FLOW_SCRIPTS/flow-config.sh" "$@" 2>&1; }
+cfg() { bash "$FLOW_SCRIPTS/flow-config.sh" "$@" 2>&1; }
 
 test_config_defaults() {
   new_env config_defaults

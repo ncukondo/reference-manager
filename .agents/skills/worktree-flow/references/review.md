@@ -6,7 +6,7 @@
 
 実装の worker が止まった（completed）worktree に、**別のスレッド**として reviewer を付ける。worker と文脈を分けるため。CLI ではできないので、T3 のスレッドの中から MCP で起動する。
 
-1. `"$S/monitor-agents.sh"` で、その worktree で動いているスレッドが無いことを確かめる（1 つの worktree で同時に動くのは 1 本まで）
+1. `bash "$S/monitor-agents.sh"` で、その worktree で動いているスレッドが無いことを確かめる（1 つの worktree で同時に動くのは 1 本まで）
 2. 起動する
 
    ```
@@ -26,7 +26,7 @@
 
    モデルは省くと起動元と同じになる。大きな PR なら `stronger`（[model-policy.md](model-policy.md)）
 
-3. 待つ: MCP の `t3_thread_wait`、または `"$S/wait-agents.sh" <thread>` をバックグラウンドで
+3. 待つ: MCP の `t3_thread_wait`、または `bash "$S/wait-agents.sh" <thread>` をバックグラウンドで
 
 別のやり方: worker のスレッド自身に MCP の `t3_thread_send` で `"freshContext": true` を付けて review の指示を送る（文脈が消えるので、実装の先入観なしにレビューできる）。ただし実装の会話は失われる。
 
@@ -34,7 +34,7 @@
 
 ```bash
 gh pr list --state open --json number,headRefName,title
-"$F/spawn-reviewer.sh" <PR 番号>     # origin/<branch> から新しい worktree を作って reviewer を起動
+bash "$F/spawn-reviewer.sh" <PR 番号>     # origin/<branch> から新しい worktree を作って reviewer を起動
 ```
 
 - そのブランチの worktree が残っていれば `spawn-reviewer.sh` は断る（A を使う）
@@ -46,7 +46,7 @@ gh pr list --state open --json number,headRefName,title
 重要な PR や大きな PR では、別の提供元（今は Claude ⇔ Codex）に**コメントだけ**の 2 本目を頼む（`other-provider`）。
 
 ```bash
-"$S/spawn-agent.sh" --pr <n> --role review --ending report --provider <別の提供元> --model <モデル> -- \
+bash "$S/spawn-agent.sh" --pr <n> --role review --ending report --provider <別の提供元> --model <モデル> -- \
   "PR #<n> を見て、気づいた問題を gh pr review <n> --comment で投稿する。commit・push・--approve・--request-changes はしない。<review.md の要点>"
 ```
 
@@ -57,8 +57,8 @@ gh pr list --state open --json number,headRefName,title
 ## レビューが終わったら
 
 ```bash
-"$F/check-task-completion.sh" <branch> review <PR>   # pending / approved / changes_requested / commented
+bash "$F/check-task-completion.sh" <branch> review <PR>   # pending / approved / changes_requested / commented
 gh pr view <PR> --json reviews
 ```
 
-**見つけたことを省かずにユーザーへ報告する**（Critical/Major、Minor/Suggestions、テストと CI の状態）。そのうえで「マージするか、直すか」を尋ねる。reviewer のスレッドは止まっている。不要なら `"$S/kill-agent.sh" <thread>` でアーカイブする（worktree は worker と共用なので消さない）。
+**見つけたことを省かずにユーザーへ報告する**（Critical/Major、Minor/Suggestions、テストと CI の状態）。そのうえで「マージするか、直すか」を尋ねる。reviewer のスレッドは止まっている。報告を読んだら settle する（MCP の `t3_thread_organize`、`action: settle`。[implement.md](implement.md) の「報告を読んだスレッドは settle する」）。もう使わないなら `bash "$S/kill-agent.sh" <thread>` でアーカイブしてもよい（worktree は worker と共用なので消さない）。

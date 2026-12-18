@@ -21,5 +21,5 @@ shift
 
 role_file=$(flow_role_file review)
 prompt="PR #$PR をレビューする。役割の指示（\`$role_file\`）のチェックリストに従い、結果を GitHub に投稿する（\`gh pr review\`）。コードは直さない。"
-exec "$T3WT_SCRIPTS/spawn-agent.sh" --pr "$PR" --role review --role-file "$role_file" \
+exec bash "$T3WT_SCRIPTS/spawn-agent.sh" --pr "$PR" --role review --role-file "$role_file" \
   --ending report --title "$REPO_NAME-review-$PR" "$@" -- "$prompt"

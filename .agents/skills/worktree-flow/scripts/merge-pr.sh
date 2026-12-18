@@ -122,7 +122,7 @@ if [[ "$DRY_RUN" == true ]]; then
   echo "[dry-run] $T3WT_SCRIPTS/remove-worktree.sh ${rm_args[*]}"
 else
   rm_status=0
-  "$T3WT_SCRIPTS/remove-worktree.sh" "${rm_args[@]}" || rm_status=1
+  bash "$T3WT_SCRIPTS/remove-worktree.sh" "${rm_args[@]}" || rm_status=1
   # After a squash merge with the remote branch already gone, the local tip is on
   # no remote ref. It is still safe to drop it when it is exactly the merged head.
   if git show-ref --verify --quiet "refs/heads/$BRANCH" && [[ -z "$(t3wt_worktree_for_branch "$BRANCH")" ]] &&

@@ -78,7 +78,7 @@ gh pr edit $ARGUMENTS --add-reviewer <reviewer>
 
 From main agent:
 ```bash
-.claude/skills/t3-worktree/scripts/spawn-agent.sh --pr $ARGUMENTS --role implement --role-file spec/roles/implement.md -- "/pr-comments $ARGUMENTS"
+bash .claude/skills/t3-worktree/scripts/spawn-agent.sh --pr $ARGUMENTS --role implement --role-file spec/roles/implement.md -- "/pr-comments $ARGUMENTS"
 ```
 
 See also `.claude/skills/worktree-flow/references/pr-comments.md`.

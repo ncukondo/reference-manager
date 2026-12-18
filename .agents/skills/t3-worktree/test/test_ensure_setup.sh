@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # hooks/ensure-setup.sh: the SessionStart safety net.
 
-ensure() { CLAUDE_PROJECT_DIR="$1" "$T3WT_HOOKS/ensure-setup.sh" 2>&1; }
+ensure() { CLAUDE_PROJECT_DIR="$1" bash "$T3WT_HOOKS/ensure-setup.sh" 2>&1; }
 
 make_wt() { # <branch> -> path of a linked worktree under the T3 root
   local root="$HOME/.t3/worktrees/myrepo"
@@ -39,7 +39,7 @@ test_ensure_setup_skips_main_checkout() {
 test_ensure_setup_skips_after_spawn() {
   new_env ensure_setup_skips_after_spawn
   mkdir -p .agents; printf 'setup = "echo run >> count.txt"\n' >.agents/t3-worktree.toml
-  out=$(FAKE_T3_START_STATUS=completed T3_WORKTREE_PROVIDER=p T3_WORKTREE_MODEL=m "$T3WT_SCRIPTS/spawn-agent.sh" feat/a --create 2>&1)
+  out=$(FAKE_T3_START_STATUS=completed T3_WORKTREE_PROVIDER=p T3_WORKTREE_MODEL=m bash "$T3WT_SCRIPTS/spawn-agent.sh" feat/a --create 2>&1)
   wt=$(field "$out" WORKTREE)
   ensure "$wt" >/dev/null
   assert_eq "$(wc -l <"$wt/count.txt" | tr -d ' ')" "1" "setup ran exactly once (spawn), hook skipped"

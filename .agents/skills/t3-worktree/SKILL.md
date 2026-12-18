@@ -6,7 +6,7 @@ metadata:
     github-path: skills/t3-worktree
     github-ref: refs/heads/main
     github-repo: https://github.com/ncukondo/agent-skills
-    github-tree-sha: 37a35f224d919ce8e6e379821ce3d179d1c7636d
+    github-tree-sha: 38d6307517637b9817e2f0b54eaf896941a8639a
 name: t3-worktree
 ---
 # t3-worktree: T3 のスレッドで worktree の並列エージェントを管理する
@@ -89,21 +89,21 @@ T3 のプロジェクトの setup script（`runOnWorktreeCreate`）は、`t3 thr
 S=<このスキルの scripts/ への絶対パス>   # 例: .claude/skills/t3-worktree/scripts
 
 # 1. 起動（新しいブランチ + worktree + 準備 + スレッド）
-"$S/spawn-agent.sh" feat/my-feature --create --role implement -- "docs/plan.md に従って実装する"
+bash "$S/spawn-agent.sh" feat/my-feature --create --role implement -- "docs/plan.md に従って実装する"
 #   THREAD: <id> / WORKTREE: <パス> / BRANCH: feat/my-feature / MODEL: ... / SETUP: done ... を控える
 
 # 2. 完了待ち（バックグラウンドで走らせ、終わったら起こしてもらう）
-"$S/wait-agents.sh" <id1> <id2> --timeout 7200
+bash "$S/wait-agents.sh" <id1> <id2> --timeout 7200
 
 # 3. 状態と出力の確認
-"$S/monitor-agents.sh"
+bash "$S/monitor-agents.sh"
 t3ctl read <id> --messages 3        # または t3 thread show <id> --messages 3
 
 # 4. 追加の指示
-"$S/send-to-agent.sh" <id> "CI が落ちているので直して"
+bash "$S/send-to-agent.sh" <id> "CI が落ちているので直して"
 
 # 5. 後片付け（マージの後、または作業をやめたとき）
-"$S/remove-worktree.sh" feat/my-feature --delete-branch
+bash "$S/remove-worktree.sh" feat/my-feature --delete-branch
 ```
 
 - 並列に起動するときも spawn は 1 つずつ順に実行する（`git fetch` と worktree の作成がぶつからないように）。同時に動かすのは 4 本程度までを目安にする
@@ -212,22 +212,24 @@ worktree の中からは実行できない（本体の checkout から実行す�
 
 `hooks/` のスクリプトは、各リポジトリが自分の `.claude/settings.json` に登録する（skill を入れただけでは効かない）。パスは skill を入れた場所に合わせる。必要なものだけ登録すればよい。
 
+**スクリプトと hook は必ず `bash "<パス>"` で呼ぶ。** `gh skill install` で入れると、ファイルの実行権限が落ちる（0644 になる。2026-12-18、search-hub で確認）。そのため、パスを直接実行すると `Permission denied` になる。この skill の中でもスクリプトどうしは `bash` で呼んでいる。
+
 ```json
 {
   "hooks": {
     "SessionStart": [
       { "hooks": [
           { "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/.claude/skills/t3-worktree/hooks/check-worker-launch.sh\"" },
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/skills/t3-worktree/hooks/check-worker-launch.sh\"" },
           { "type": "command", "timeout": 600,
-            "command": "\"$CLAUDE_PROJECT_DIR/.claude/skills/t3-worktree/hooks/ensure-setup.sh\"" }
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/skills/t3-worktree/hooks/ensure-setup.sh\"" }
       ] }
     ],
     "PreToolUse": [
       { "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR/.claude/skills/t3-worktree/hooks/validate-worktree-path.sh\"" },
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR/.claude/skills/t3-worktree/hooks/block-force-push.sh\"" }
+          { "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/skills/t3-worktree/hooks/validate-worktree-path.sh\"" },
+          { "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/skills/t3-worktree/hooks/block-force-push.sh\"" }
         ] }
     ]
   }

@@ -107,15 +107,15 @@ merges after approval. Details: `.claude/skills/worktree-flow/references/impleme
 F=.claude/skills/worktree-flow/scripts
 S=.claude/skills/t3-worktree/scripts
 
-"$F/spawn-worker.sh" feat/<name> <task-keyword> [--scope "Steps 1 and 2 only"]   # implement worker
-"$F/spawn-reviewer.sh" <pr-number>             # reviewer in a new worktree (PR has no worktree yet)
-"$S/monitor-agents.sh"                         # threads, branches, worktrees (no-thread = leftovers)
-"$S/wait-agents.sh" <thread>... --timeout 7200 # run in background; or MCP t3_thread_wait
-"$S/send-to-agent.sh" <thread> "<instruction>"
-"$S/kill-agent.sh" <thread>                    # interrupt + archive
-"$F/check-task-completion.sh" <branch> pr-creation | <branch> review <pr>
-"$F/merge-pr.sh" <pr-number>                   # after user approval: merge + cleanup
-"$S/remove-worktree.sh" <branch> --delete-branch   # cleanup without merge
+bash "$F/spawn-worker.sh" feat/<name> <task-keyword> [--scope "Steps 1 and 2 only"]   # implement worker
+bash "$F/spawn-reviewer.sh" <pr-number>             # reviewer in a new worktree (PR has no worktree yet)
+bash "$S/monitor-agents.sh"                         # threads, branches, worktrees (no-thread = leftovers)
+bash "$S/wait-agents.sh" <thread>... --timeout 7200 # run in background; or MCP t3_thread_wait
+bash "$S/send-to-agent.sh" <thread> "<instruction>"
+bash "$S/kill-agent.sh" <thread>                    # interrupt + archive
+bash "$F/check-task-completion.sh" <branch> pr-creation | <branch> review <pr>
+bash "$F/merge-pr.sh" <pr-number>                   # after user approval: merge + cleanup
+bash "$S/remove-worktree.sh" <branch> --delete-branch   # cleanup without merge
 ```
 
 Settings: `.agents/worktree-flow.toml` (spec entry, check command, merge method, `max_workers = 4`).

@@ -16,7 +16,7 @@ CLAUDE.md, spec/_index.mdを起点として必要事項を確認後、spec/tasks
 ## Worktree Setup
 
 Normally you are already running inside a T3 worktree started by
-`.claude/skills/worktree-flow/scripts/spawn-worker.sh` (setup such as `npm ci` has been done).
+`bash .claude/skills/worktree-flow/scripts/spawn-worker.sh` (setup such as `npm ci` has been done).
 Check with `git rev-parse --git-common-dir` / `git branch --show-current`.
 If you are in the main checkout, do not create a worktree by hand: ask the orchestrator/user to start a worker with
 `spawn-worker.sh <branch> <task-keyword>`, or use the `code-with-task-local` skill on an existing branch.

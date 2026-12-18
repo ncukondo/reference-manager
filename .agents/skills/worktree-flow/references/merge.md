@@ -3,7 +3,7 @@
 **ユーザーが承認した PR だけ**をマージする。マージは指揮役（か、指揮役なしならメインのスレッド）が、本体の checkout で **1 件ずつ順に**行う。worker・reviewer にはマージさせない。
 
 ```bash
-"$F/merge-pr.sh" <PR 番号> [--squash|--merge|--rebase] [--no-task] [--force-worktree] [--dry-run]
+bash "$F/merge-pr.sh" <PR 番号> [--squash|--merge|--rebase] [--no-task] [--force-worktree] [--dry-run]
 ```
 
 `F` は worktree-flow の `scripts/`。

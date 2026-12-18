@@ -32,16 +32,17 @@ Worker/reviewer agents run as T3 Code threads, one per branch, in worktrees crea
 
 ```bash
 F=.claude/skills/worktree-flow/scripts; S=.claude/skills/t3-worktree/scripts
-"$F/spawn-worker.sh" <branch> <task-keyword>   # worktree + setup + implement thread
-"$F/spawn-reviewer.sh" <pr>                    # reviewer thread (new worktree)
-"$S/monitor-agents.sh"                         # this repo's threads and worktrees
-"$S/wait-agents.sh" <thread>...                # wait (run in background) — or MCP t3_thread_wait
-"$S/send-to-agent.sh" <thread> "<prompt>"      # message a thread
-"$S/kill-agent.sh" <thread>                    # interrupt + archive
-"$F/merge-pr.sh" <pr>                          # merge (after user approval) + cleanup
+bash "$F/spawn-worker.sh" <branch> <task-keyword>   # worktree + setup + implement thread
+bash "$F/spawn-reviewer.sh" <pr>                    # reviewer thread (new worktree)
+bash "$S/monitor-agents.sh"                         # this repo's threads and worktrees
+bash "$S/wait-agents.sh" <thread>...                # wait (run in background) — or MCP t3_thread_wait
+bash "$S/send-to-agent.sh" <thread> "<prompt>"      # message a thread
+bash "$S/kill-agent.sh" <thread>                    # interrupt + archive
+bash "$F/merge-pr.sh" <pr>                          # merge (after user approval) + cleanup
 ```
 
 Notes:
+- Always run the skill scripts and hooks with `bash "<path>"`: `gh skill install` drops their exec bit.
 - Never derive a branch name from a worktree folder name (T3 appends a random suffix).
 - Workers finish with one line `PR <URL>, head <SHA>, checks <state>` and stop; verify on GitHub
   (`check-task-completion.sh`), not from thread state alone.

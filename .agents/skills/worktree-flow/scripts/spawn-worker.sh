@@ -38,7 +38,7 @@ done
 
 max=$(flow_config max_workers)
 if [[ "$DRY" != true && "$max" =~ ^[0-9]+$ && "$max" -gt 0 ]]; then
-  busy=$("$T3WT_SCRIPTS/monitor-agents.sh" --json 2>/dev/null |
+  busy=$(bash "$T3WT_SCRIPTS/monitor-agents.sh" --json 2>/dev/null |
     jq '[.[] | select(.threadId != null and (.state | IN("running","pending","waiting","waiting-approval")))] | length' || echo 0)
   if [[ "$busy" -ge "$max" ]]; then
     echo "[worktree-flow] 動いている worker が上限（max_workers = $max）に達しています（$busy 本）。終わるのを待ってから起動してください。" >&2
@@ -56,5 +56,5 @@ if [[ -n "$SCOPE" ]]; then
   prompt+=$'\n\n'"担当範囲: $SCOPE。これ以外のステップは実装しない（ほかの worker が担当する）。"
 fi
 
-exec "$T3WT_SCRIPTS/spawn-agent.sh" "$BRANCH" "${MODE[@]}" --role implement --role-file "$role_file" \
+exec bash "$T3WT_SCRIPTS/spawn-agent.sh" "$BRANCH" "${MODE[@]}" --role implement --role-file "$role_file" \
   --ending pr "${PASS[@]}" -- "$prompt"

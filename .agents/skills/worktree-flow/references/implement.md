@@ -5,8 +5,8 @@ ROADMAP のタスクを worker に実装させ、PR → レビュー → マー�
 ## 1 件だけのとき（指揮役なし）
 
 ```bash
-"$F/spawn-worker.sh" <branch> <task-keyword>       # THREAD: を控える
-"$S/wait-agents.sh" <thread> --timeout 7200        # バックグラウンドで
+bash "$F/spawn-worker.sh" <branch> <task-keyword>       # THREAD: を控える
+bash "$S/wait-agents.sh" <thread> --timeout 7200        # バックグラウンドで
 ```
 
 worker は `PR <URL>, head <SHA>, checks <状態>` の 1 行で止まる。そのあとは [review.md](review.md) → ユーザーの判断 → [merge.md](merge.md)。
@@ -18,24 +18,24 @@ worker は `PR <URL>, head <SHA>, checks <状態>` の 1 行で止まる。そ�
 1. **依存の順番**: ROADMAP の依存を見て、着手できるタスクを決める
 2. **上限の順番待ち**: 同時に動かす worker は `max_workers`（既定 4）まで。超えるタスクは待ち行列に置き、1 本終わるたびに次を起動する（`spawn-worker.sh` は上限に達していると終了コード 4 で断る）
 3. **main での後片付けを 1 か所に集める**: マージ（`merge-pr.sh`）・ROADMAP の更新・タスクファイルの移動・その commit は、指揮役だけが **1 件ずつ順に**行う。worker や reviewer に main を触らせない（同時に main の checkout を触ると衝突する）
-4. **まとめた報告**: 各スレッドの結果を集め、ユーザーに 1 か所で報告し、判断（マージするか・直すか）を仰ぐ
+4. **まとめた報告**: 各スレッドの結果を集め、ユーザーに 1 か所で報告し、判断（マージするか・直すか）を仰ぐ。**ユーザーが答えるのは指揮役のスレッドだけ**にする（下の「報告を読んだスレッドは settle する」）
 
 指揮役は**自分でコードを書かない・テストを実行しない・レビューしない・調査しない**。それらは worker と reviewer に任せる。CI の監視とレビューの依頼の細部も、各スレッドの報告と T3 の通知に任せる。
 
 ### 手順
 
-1. **タスクの分析**: `flow-config.sh roadmap` の ROADMAP で「Planned / Pending」のタスクと依存を見る。`git worktree list` と `"$S/monitor-agents.sh"` で、すでに動いているものを確かめる
+1. **タスクの分析**: `flow-config.sh roadmap` の ROADMAP で「Planned / Pending」のタスクと依存を見る。`git worktree list` と `bash "$S/monitor-agents.sh"` で、すでに動いているものを確かめる
 2. **起動**: 着手できるタスクごとに、1 つずつ順に
 
    ```bash
-   "$F/spawn-worker.sh" <branch> <task-keyword> [--scope "Steps 1 and 2 only"] [モデルの指定]
+   bash "$F/spawn-worker.sh" <branch> <task-keyword> [--scope "Steps 1 and 2 only"] [モデルの指定]
    ```
 
    出力の `THREAD:`・`BRANCH:`・`MODEL:` を控える（モデルの決め方は [model-policy.md](model-policy.md)）。`SETUP: failed` なら、ログを読んでユーザーに報告する（指示は送られていない）
 3. **待つ（イベントで起こしてもらう）**: worker 1 本ごとに、完了待ちをバックグラウンドで走らせる
 
    ```bash
-   "$S/wait-agents.sh" <thread> --timeout 7200      # run_in_background で。終わると起こされる
+   bash "$S/wait-agents.sh" <thread> --timeout 7200      # run_in_background で。終わると起こされる
    ```
 
    T3 のスレッドの中なら、MCP の `t3_thread_wait`（最大 45 秒。時間切れなら呼び直す）や `t3_thread_launch` の `notifyOnCompletion` も使える。CI とレビューの変化は MCP の `watch_pull_request` で起こしてもらう。
@@ -44,7 +44,7 @@ worker は `PR <URL>, head <SHA>, checks <状態>` の 1 行で止まる。そ�
 
    ```bash
    t3ctl read <thread> --messages 3                 # 最後の報告（PR の 1 行）
-   "$F/check-task-completion.sh" <branch> pr-creation   # pending / ci-pending / ci-failed / completed
+   bash "$F/check-task-completion.sh" <branch> pr-creation   # pending / ci-pending / ci-failed / completed
    ```
 
    | 状態 | 次 |
@@ -54,9 +54,20 @@ worker は `PR <URL>, head <SHA>, checks <状態>` の 1 行で止まる。そ�
    | `ci-pending` | `watch_pull_request` か、少し後にもう一度 |
    | `pending`（PR なし） | スレッドの最後を読む。質問待ちならユーザーに伝える。失敗なら下の「失敗したとき」 |
 
+   報告を読んだら、そのスレッドを settle する（下の「報告を読んだスレッドは settle する」）
 5. **レビューの結果をまとめて報告**: reviewer の結果（[review.md](review.md)）を、見つけたことを省かずにユーザーへ報告し、マージか修正かを尋ねる
 6. **修正**（ユーザーが求めたら）: [fix-reviews.md](fix-reviews.md)
 7. **マージ**（ユーザーの承認後）: [merge.md](merge.md)。1 件ずつ順に。終わったら ROADMAP を更新して commit・push し、待ち行列の次のタスクを起動する
+
+### 報告を読んだスレッドは settle する
+
+T3 の画面では、同じプロジェクトのスレッドが並んで出る。worker が `PR <URL>, …` で止まったスレッドを見たユーザーは、そこで答えてよいのか（レビュー前のマージなど）分からない。そこで、ユーザーが答える場所を指揮役のスレッドに 1 本化する。
+
+- 指揮役は、worker・reviewer・fixer の**最後の報告を読んだら、そのスレッドを settle する**（MCP の `t3_thread_organize`、`{"action": "settle", "threadId": "<thread>"}`）。画面で判断が要るものとして残るのは指揮役のスレッドだけになる
+- settle は表示の整理だけ。スレッドと worktree は残り、あとで同じスレッドに指示を送れる（修正の依頼など）。送ったあとも settle のままなら `unsettle` する
+- settle **しない**: `waiting` / `waiting-approval`（ユーザーへの質問や承認で止まっている）スレッド。中身を指揮役からユーザーに伝え、答えは指揮役が送る
+- ユーザーに報告するときは、判断を指揮役のスレッドで受けることを書き添える
+- T3 のスレッドの外で指揮役を動かしているときは MCP が無いので、画面で settle するようユーザーに伝える
 
 ### 失敗したとき
 
