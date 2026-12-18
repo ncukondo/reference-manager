@@ -65,17 +65,18 @@ Even if you approve the PR, include any minor issues you noticed. The user makes
 
 ## Completion
 
-- After posting the review on GitHub, report the result and run `/exit` to terminate
+- After posting the review on GitHub, report the result (verdict + all findings) and **stop**. Do not run `/exit`
 - Do NOT wait for fixes or further input
 - Do NOT attempt to merge the PR yourself
 
 ## Context Management
 
-- If context remaining drops to **15% or below**, post whatever review progress you have as a comment and run `/exit` to terminate
+- If context remaining drops to **15% or below**, post whatever review progress you have as a comment, report, and stop
 
 ## Compact Recovery
 
 If context was compacted, re-read these before continuing:
+0. `.agent-role` and this file
 1. `gh pr view <PR>` for PR details
 2. `gh pr checks <PR>` for CI status
 3. git log --oneline -10 (recent activity)
