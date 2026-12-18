@@ -15,17 +15,11 @@ CLAUDE.md, spec/_index.mdを起点として必要事項を確認後、spec/tasks
 
 ## Worktree Setup
 
-作業はgit worktree内で行います:
-
-```bash
-# worktree作成（ブランチがなければ自動作成）
-PROJECT_NAME="$(basename "$(git rev-parse --show-toplevel)")"
-git worktree add "$HOME/.herdr/worktrees/${PROJECT_NAME}/<branch-name>" -b <branch-name>
-cd "$HOME/.herdr/worktrees/${PROJECT_NAME}/<branch-name>"
-npm install
-```
-
-**パス規則**: worktreeは必ず `~/.herdr/worktrees/reference-manager/` 内に作成（herdrのworktreeベースと共通）
+Normally you are already running inside a T3 worktree started by
+`.claude/skills/worktree-flow/scripts/spawn-worker.sh` (setup such as `npm ci` has been done).
+Check with `git rev-parse --git-common-dir` / `git branch --show-current`.
+If you are in the main checkout, do not create a worktree by hand: ask the orchestrator/user to start a worker with
+`spawn-worker.sh <branch> <task-keyword>`, or use the `code-with-task-local` skill on an existing branch.
 
 ## Implementation Flow
 
@@ -50,7 +44,7 @@ npm run typecheck
 
 ## PR Creation
 
-全テスト通過後:
+全テスト通過後（初回 push は `git push -u origin <branch>`）:
 ```bash
 gh pr create --title "feat: ..." --body "..."
 ```

@@ -1,68 +1,16 @@
 ---
 name: review
-description: Detects all open PRs and spawns reviewer agents for each. Use when starting batch review.
+description: Detects open PRs and starts reviewer threads for them (worktree-flow). Use when starting batch review.
 ---
 
-# Batch Review
+# review (worktree-flow)
 
-全てのオープンPRを検出し、レビューエージェントを一括起動します。
+This repository runs worker/reviewer agents as T3 Code threads in T3-created worktrees, using the shared skills
+[worktree-flow](../worktree-flow/SKILL.md) and [t3-worktree](../t3-worktree/SKILL.md).
 
-## Open PRs
-!`gh pr list --state open --json number,headRefName,title --jq '.[] | "PR #\(.number): \(.title) (\(.headRefName))"' 2>/dev/null`
+Read and follow **`.claude/skills/worktree-flow/references/review.md`** (and the worktree-flow SKILL.md it builds on).
+Repository settings: `.agents/worktree-flow.toml` (flow) and `.agents/t3-worktree.toml` (worktree setup).
+Role files: `spec/roles/<role>.md` (they override worktree-flow's bundled roles).
 
-## Active Reviewers
-!`./scripts/monitor-agents.sh 2>/dev/null`
+Arguments: `$ARGUMENTS`
 
-## Steps
-
-### 1. Detect Open PRs
-
-```bash
-gh pr list --state open --json number,headRefName,title
-```
-
-### 2. Spawn Reviewers
-
-**Reviewer limit: max 4 reviewers** (plus the main agent).
-Before spawning, check current agent count:
-```bash
-./scripts/monitor-agents.sh  # reviewers (non-main rows) must be < 4
-```
-If more PRs than available slots, review sequentially — wait for one to finish before spawning the next.
-
-For each PR (parallel, up to pane limit). Worktrees are auto-created:
-```bash
-./scripts/spawn-reviewer.sh --pr <pr-number> &
-# ... more PRs ...
-wait
-```
-
-Or with explicit branch names:
-```bash
-./scripts/spawn-reviewer.sh <branch-name> <pr-number> --create &
-```
-
-### 5. Start Orchestration
-
-```bash
-./scripts/orchestrate.sh --background
-```
-
-### 6. Report
-
-List spawned agents:
-- PR number
-- Branch name
-- Pane ID
-
-Monitor command:
-```bash
-./scripts/monitor-agents.sh --watch
-```
-
-## Notes
-
-- If no open PRs, report that and exit
-- Verify herdr server is running before spawning (`herdr status`)
-- Agents autonomously review and post results to GitHub
-- Orchestrator handles transitions after review completion
