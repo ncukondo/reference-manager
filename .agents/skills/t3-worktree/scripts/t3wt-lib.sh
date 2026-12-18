@@ -26,6 +26,8 @@
 #   t3wt_thread_state <detail-json> - running|pending|waiting|waiting-approval|completed|...
 #   t3wt_threads_for_worktree <p>   - "<id>\t<state>" for threads whose worktreePath is <p>
 #   t3wt_t3ctl_has <subcommand>     - exit 0 if t3ctl offers <subcommand>
+#   t3wt_state_exit_code <state>    - wait-agents --exit-status code: 0 done, 3 failed/interrupted/cancelled,
+#                                     4 waiting / waiting-approval, 1 gone or unknown
 
 T3WT_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -208,11 +210,25 @@ t3wt_threads_for_worktree() {
 
 t3wt_t3ctl_has() {
   [[ -n "$T3CTL_BIN" ]] || return 1
-  "$T3CTL_BIN" help 2>/dev/null | grep -qE "t3ctl $1( |\$)"
+  # Read the help first: `help | grep -q` fails under pipefail when grep stops early.
+  local help
+  help=$("$T3CTL_BIN" help 2>/dev/null || true)
+  grep -qE "t3ctl $1( |\$)" <<<"$help"
 }
 
 t3wt_is_running_state() {
   case "$1" in running|pending|starting) return 0 ;; *) return 1 ;; esac
+}
+
+# Exit code of a stopped thread for `wait-agents.sh --exit-status` (same codes as
+# `t3ctl wait --exit-status`).
+t3wt_state_exit_code() {
+  case "$1" in
+    completed|idle) echo 0 ;;
+    failed|interrupted|cancelled) echo 3 ;;
+    waiting|waiting-approval) echo 4 ;;
+    *) echo 1 ;;
+  esac
 }
 
 # ---- worktree setup (run by spawn-agent.sh and the ensure-setup hook) ----

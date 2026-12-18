@@ -2,6 +2,7 @@
 # Fake t3ctl for tests. Thread state is shared with the fake t3 ($FAKE_STATE/threads).
 #   FAKE_CALLER_MODEL   JSON printed by caller-model (unset: exit 1)
 #   FAKE_T3CTL_ARCHIVE  when set, `help` lists `archive` and archive works
+#   FAKE_T3CTL_EXIT_STATUS  when set, `help` lists `wait ... [--exit-status]` and wait honours it
 set -euo pipefail
 : "${FAKE_STATE:?}"
 echo "t3ctl $*" >>"$FAKE_STATE/calls.log"
@@ -14,7 +15,11 @@ case "$cmd" in
     echo "  t3ctl status [--all] [--json]"
     echo "  t3ctl send <target> <text>..."
     echo "  t3ctl interrupt <target>"
-    echo "  t3ctl wait <target> [--timeout 秒]"
+    if [[ -n "${FAKE_T3CTL_EXIT_STATUS:-}" ]]; then
+      echo "  t3ctl wait <target> [--timeout 秒] [--exit-status]"
+    else
+      echo "  t3ctl wait <target> [--timeout 秒]"
+    fi
     [[ -n "${FAKE_T3CTL_ARCHIVE:-}" ]] && echo "  t3ctl archive <target>"
     ;;
   caller-model)
@@ -34,8 +39,18 @@ case "$cmd" in
     ;;
   wait)
     [[ -f "$(f "$1")" ]] || { echo "t3ctl: thread not found: $1" >&2; exit 1; }
-    s=$(jq -r '.status' "$(f "$1")")
-    case "$s" in running|pending) echo "timeout ($s)"; exit 2 ;; *) echo "$s" ;; esac
+    s=$(jq -r 'if (.pendingRequestCount // 0) > 0 then "waiting-approval" else .status end' "$(f "$1")")
+    strict=""
+    [[ -n "${FAKE_T3CTL_EXIT_STATUS:-}" && " $* " == *" --exit-status "* ]] && strict=1
+    case "$s" in
+      running|pending) echo "timeout ($s)"; exit 2 ;;
+      *)
+        echo "$s"
+        if [[ -n "$strict" ]]; then
+          case "$s" in failed|interrupted|cancelled) exit 3 ;; waiting|waiting-approval) exit 4 ;; esac
+        fi
+        ;;
+    esac
     ;;
   send)
     t="$1"; shift

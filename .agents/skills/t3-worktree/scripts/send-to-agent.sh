@@ -36,7 +36,10 @@ TEXT="${POS[1]}"
 [[ -n "$TEXT" ]] || t3wt_die "text is empty"
 
 if [[ "$FRESH" == true ]]; then
-  if [[ -n "$T3CTL_BIN" ]] && "$T3CTL_BIN" help 2>/dev/null | grep -q -- 'send.*--fresh'; then
+  # Read the help first: `help | grep -q` fails under pipefail when grep stops early.
+  t3ctl_help=""
+  [[ -z "$T3CTL_BIN" ]] || t3ctl_help=$("$T3CTL_BIN" help 2>/dev/null || true)
+  if [[ -n "$T3CTL_BIN" ]] && grep -q -- 'send.*--fresh' <<<"$t3ctl_help"; then
     exec "$T3CTL_BIN" send "$THREAD" --fresh "$TEXT"
   fi
   msg=$(jq -nc --arg t "$THREAD" --arg m "$TEXT" '{threadId: $t, message: $m, freshContext: true}')

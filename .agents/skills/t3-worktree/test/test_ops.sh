@@ -104,6 +104,37 @@ test_wait_agents_states_and_timeout() {
   end_env
 }
 
+test_wait_agents_exit_status() {
+  new_env wait_agents_exit_status
+  a=$(field "$(spawn_ok feat/existing --existing)" THREAD)
+  b=$(field "$(spawn_ok feat/other --create)" THREAD)
+  set_status() { jq --arg s "$2" '.status = $s' "$FAKE_STATE/threads/$1.json" >"$T/x" && mv "$T/x" "$FAKE_STATE/threads/$1.json"; }
+  for mode in new-t3ctl old-t3ctl no-t3ctl; do
+    run() {
+      case "$mode" in
+        new-t3ctl) FAKE_T3CTL_EXIT_STATUS=1 bash "$T3WT_SCRIPTS/wait-agents.sh" "$@" --interval 1 ;;
+        old-t3ctl) bash "$T3WT_SCRIPTS/wait-agents.sh" "$@" --interval 1 ;;
+        no-t3ctl) T3_WORKTREE_T3CTL=none bash "$T3WT_SCRIPTS/wait-agents.sh" "$@" --interval 1 ;;
+      esac
+    }
+    set_status "$a" completed; set_status "$b" completed
+    run "$a" "$b" --exit-status >/dev/null; assert_rc $? 0 "all completed -> 0 ($mode)"
+    set_status "$b" failed
+    run "$a" "$b" --exit-status >/dev/null; assert_rc $? 3 "one failed -> 3 ($mode)"
+    run "$a" "$b" >/dev/null; assert_rc $? 0 "without --exit-status, failed is still 0 ($mode)"
+    set_status "$b" interrupted
+    run "$a" "$b" --exit-status >/dev/null; assert_rc $? 3 "interrupted -> 3 ($mode)"
+    set_status "$a" waiting
+    out=$(run "$a" "$b" --exit-status); assert_rc $? 4 "waiting beats failed -> 4 ($mode)"
+    assert_contains "$out" "$a  waiting" "state line ($mode)"
+    set_status "$a" running
+    run "$a" "$b" --exit-status --timeout 1 >/dev/null; assert_rc $? 2 "timeout still 2 ($mode)"
+  done
+  calls=$(grep -c -- 'wait .*--exit-status' "$FAKE_STATE/calls.log" || true)
+  assert_true "[[ $calls -gt 0 ]]" "passes --exit-status to a t3ctl that has it"
+  end_env
+}
+
 test_send_and_fresh() {
   new_env send_and_fresh
   th=$(field "$(spawn_ok feat/existing --existing)" THREAD)

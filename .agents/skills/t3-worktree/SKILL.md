@@ -6,7 +6,7 @@ metadata:
     github-path: skills/t3-worktree
     github-ref: refs/heads/main
     github-repo: https://github.com/ncukondo/agent-skills
-    github-tree-sha: 38d6307517637b9817e2f0b54eaf896941a8639a
+    github-tree-sha: 930cb4a890c3a0d1e38c553c9d833620a31f6110
 name: t3-worktree
 ---
 # t3-worktree: T3 のスレッドで worktree の並列エージェントを管理する
@@ -31,7 +31,7 @@ name: t3-worktree
 |---|---|
 | `spawn-agent.sh <branch> (--create\|--pr <n>\|--existing) [--base <ref>] [--role <r>] [--role-file <path>] [--title <t>] [--provider <p> --model <m>] [--effort <e>] [--setup <s>] [--ending pr\|report\|none] [--dry-run] [-- <prompt>]` | worktree とスレッドを作り、準備を実行してから指示を送る。`THREAD:`・`WORKTREE:`・`BRANCH:`・`TITLE:`・`MODEL:`・`SETUP:`・`TASK:` の行を出す |
 | `monitor-agents.sh [--json] [--all]` | このリポジトリのスレッドの状態・ブランチ・worktree。スレッドの無い worktree も `no-thread` で出す。`--all` で本体の checkout のスレッドも出す |
-| `wait-agents.sh <thread>... [--timeout <秒>]` | どれも動いていない状態になるまで待つ（既定 7200 秒）。終了コード 0: 全部止まった、2: 時間切れ、1: エラー |
+| `wait-agents.sh <thread>... [--timeout <秒>] [--exit-status]` | どれも動いていない状態になるまで待つ（既定 7200 秒）。終了コード 0: 全部止まった、2: 時間切れ、1: エラー。`--exit-status` を付けると、止まり方も分ける: 0 全部完了、3 失敗・中断・取り消しがある、4 質問・承認待ちがある（重なったら 2 > 1 > 4 > 3 > 0）。t3ctl に `wait --exit-status` があればそれを使い、無ければ状態の行から同じように決める |
 | `send-to-agent.sh <thread> "<text>" [--fresh]` | 指示を送る。動いているスレッドには次のターンとして入る |
 | `kill-agent.sh <thread> [--keep]` | run を中断し、アーカイブする（アーカイブは「T3 の挙動の注意」の 3） |
 | `remove-worktree.sh <branch> [--delete-branch] [--force]` | ブランチのスレッドを止め、worktree を消す。マージとは関係なく呼べる |
