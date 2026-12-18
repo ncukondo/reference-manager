@@ -3,6 +3,8 @@
 #   FAKE_CALLER_MODEL   JSON printed by caller-model (unset: exit 1)
 #   FAKE_T3CTL_ARCHIVE  when set, `help` lists `archive` and archive works
 #   FAKE_T3CTL_EXIT_STATUS  when set, `help` lists `wait ... [--exit-status]` and wait honours it
+#   FAKE_T3CTL_ATTACH   when set, `help` lists `spawn ... --existing-worktree]` and spawn creates a
+#                       thread on the given worktree (args in $FAKE_STATE/t3ctl-spawn-args)
 set -euo pipefail
 : "${FAKE_STATE:?}"
 echo "t3ctl $*" >>"$FAKE_STATE/calls.log"
@@ -21,6 +23,11 @@ case "$cmd" in
       echo "  t3ctl wait <target> [--timeout 秒]"
     fi
     [[ -n "${FAKE_T3CTL_ARCHIVE:-}" ]] && echo "  t3ctl archive <target>"
+    if [[ -n "${FAKE_T3CTL_ATTACH:-}" ]]; then
+      echo "  t3ctl spawn <cwd> [--label X] [--task TEXT] [--worktree <base> [--branch <name>] | --existing-worktree]"
+    else
+      echo "  t3ctl spawn <cwd> [--label X] [--task TEXT] [--worktree <base> [--branch <name>]]"
+    fi
     ;;
   caller-model)
     [[ -n "${FAKE_CALLER_MODEL:-}" ]] || exit 1
@@ -51,6 +58,19 @@ case "$cmd" in
         fi
         ;;
     esac
+    ;;
+  spawn)
+    [[ -n "${FAKE_T3CTL_ATTACH:-}" ]] || { echo "t3ctl: unknown option for spawn" >&2; exit 1; }
+    printf '%s\n' "$@" >"$FAKE_STATE/t3ctl-spawn-args"
+    wt="$1"; shift; label=""
+    while [[ $# -gt 0 ]]; do case "$1" in --label) label="$2"; shift 2 ;; *) shift ;; esac; done
+    mkdir -p "$FAKE_STATE/threads"
+    n=$(( $(find "$FAKE_STATE/threads" -name '*.json' | wc -l) + 1 ))
+    id="thread-$n"
+    jq -n --arg id "$id" --arg t "${label}_host" --arg w "$wt" --arg b "$(git -C "$wt" branch --show-current)" \
+      '{threadId: $id, title: $t, status: "running", activeRunId: "run-1", branch: $b, worktreePath: $w, pendingRequestCount: 0}' \
+      >"$FAKE_STATE/threads/$id.json"
+    printf 'PROJECT: p1\nSESSION: %s_host\nTHREAD: %s\nWORKTREE: %s\nMODEL: fake/model (from t3ctl)\ntask sent\n' "$label" "$id" "$wt"
     ;;
   send)
     t="$1"; shift

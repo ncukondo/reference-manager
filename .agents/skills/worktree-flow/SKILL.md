@@ -6,7 +6,7 @@ metadata:
     github-path: skills/worktree-flow
     github-ref: refs/heads/main
     github-repo: https://github.com/ncukondo/agent-skills
-    github-tree-sha: 0e9b75c42ce561307b6b7b728730fdbbdec01f11
+    github-tree-sha: d8aeb4eb716053d3adbf76b5499d5ad1b9e7ac26
 name: worktree-flow
 ---
 # worktree-flow: タスク → PR → レビュー → マージ
@@ -40,7 +40,7 @@ name: worktree-flow
 | 操作 | 読むもの | 中身 |
 |---|---|---|
 | 実装を回す（`/implement`） | [references/implement.md](references/implement.md) | 小さな指揮役の持ち物、起動・待ち・起こされたときの判断、失敗と作り直し。1 件だけのとき |
-| レビュー（`/review`、`/review-pr`） | [references/review.md](references/review.md) | 実装の worktree に reviewer を付ける（MCP の existing_worktree）、まとめてレビュー、別の提供元の 2 本目 |
+| レビュー（`/review`、`/review-pr`） | [references/review.md](references/review.md) | 実装の worktree に reviewer を付ける（`spawn-agent.sh --attach`）、まとめてレビュー、別の提供元の 2 本目 |
 | 指摘の修正（`/fix-reviews`） | [references/fix-reviews.md](references/fix-reviews.md) | changes requested の PR を探し、worker に直させる |
 | コメント対応（`/pr-comments`） | [references/pr-comments.md](references/pr-comments.md) | worker がコメントに返信・修正する手順 |
 | マージ（`/merge-pr`） | [references/merge.md](references/merge.md) | `merge-pr.sh` の動き、マージ後の ROADMAP、うまくいかないとき |

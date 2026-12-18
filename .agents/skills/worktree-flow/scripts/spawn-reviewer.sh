@@ -7,8 +7,8 @@ set -euo pipefail
 # Usage: spawn-reviewer.sh <pr-number> [spawn-agent options]
 #
 # When the implementer's worktree still exists, do not use this script:
-# start the reviewer on that worktree from a T3 thread with MCP
-# t3_thread_launch (workspaceStrategy existing_worktree) - see references/review.md.
+# attach the reviewer to that worktree with t3-worktree's
+# `spawn-agent.sh <branch> --attach` - see references/review.md.
 # This script refuses in that case (spawn-agent.sh refuses an existing worktree).
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

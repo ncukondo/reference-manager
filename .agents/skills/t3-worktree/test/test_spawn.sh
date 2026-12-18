@@ -228,6 +228,53 @@ test_refuses_when_worktree_exists() {
   end_env
 }
 
+test_attach_second_thread() {
+  new_env attach_second_thread
+  T3_WORKTREE_PROVIDER=p T3_WORKTREE_MODEL=m spawn feat/existing --existing --role implement >/dev/null
+  wt=$(source "$T3WT_SCRIPTS/t3wt-lib.sh"; t3wt_worktree_for_branch feat/existing)
+  # without t3ctl support: points to MCP, starts nothing
+  out=$(T3_WORKTREE_PROVIDER=p T3_WORKTREE_MODEL=m spawn feat/existing --attach); rc=$?
+  assert_rc "$rc" 1 "--attach needs t3ctl spawn --existing-worktree"
+  assert_contains "$out" "existing_worktree" "MCP fallback shown"
+  # the refusal of a second worktree now points to --attach
+  out=$(FAKE_T3CTL_ATTACH=1 T3_WORKTREE_PROVIDER=p T3_WORKTREE_MODEL=m spawn feat/existing --existing); rc=$?
+  assert_rc "$rc" 1 "second worktree still refused"
+  assert_contains "$out" "--attach" "suggests --attach"
+  # refused while the first thread runs
+  out=$(FAKE_T3CTL_ATTACH=1 T3_WORKTREE_PROVIDER=p T3_WORKTREE_MODEL=m spawn feat/existing --attach); rc=$?
+  assert_rc "$rc" 1 "refused while a thread runs there"
+  assert_contains "$out" "thread-1 (running)" "names the running thread"
+  assert_true "[[ ! -f '$FAKE_STATE/t3ctl-spawn-args' ]]" "nothing started"
+  jq '.status = "completed"' "$FAKE_STATE/threads/thread-1.json" >"$T/x" && mv "$T/x" "$FAKE_STATE/threads/thread-1.json"
+  out=$(FAKE_T3CTL_ATTACH=1 T3_WORKTREE_PROVIDER=p T3_WORKTREE_MODEL=m spawn feat/existing --attach --role review --role-file roles/review.md --ending report -- "REVIEW-IT"); rc=$?
+  assert_rc "$rc" 0 "--attach"
+  assert_eq "$(field "$out" THREAD)" "thread-2" "thread id from t3ctl"
+  assert_eq "$(field "$out" WORKTREE)" "$wt" "same worktree"
+  assert_eq "$(field "$out" BRANCH)" "feat/existing" "branch"
+  assert_eq "$(field "$out" TITLE)" "myrepo-review-feat-existing_host" "title from t3ctl"
+  assert_eq "$(field "$out" SETUP)" "reused" "no setup"
+  args=$(cat "$FAKE_STATE/t3ctl-spawn-args")
+  assert_eq "$(sed -n 1,2p <<<"$args" | paste -sd' ')" "$wt --existing-worktree" "t3ctl spawn <wt> --existing-worktree"
+  assert_contains "$args" $'--provider\np\n--model\nm' "env model passed"
+  assert_contains "$args" "REVIEW-IT" "task passed"
+  assert_contains "$args" "このスレッドの役割は \`review\`" "role in the prompt"
+  assert_contains "$args" "書き換えない" ".agent-role left alone"
+  assert_contains "$args" "結果を要約して報告" "ending"
+  assert_eq "$(cat "$wt/.agent-role")" "implement" ".agent-role of the first thread kept"
+  assert_eq "$(git worktree list | wc -l | tr -d ' ')" "2" "no new worktree"
+  # from a T3 thread: t3ctl picks the caller's model itself
+  jq '.status = "completed"' "$FAKE_STATE/threads/thread-2.json" >"$T/x" && mv "$T/x" "$FAKE_STATE/threads/thread-2.json"
+  out=$(FAKE_T3CTL_ATTACH=1 T3CODE_THREAD_ID=self FAKE_CALLER_MODEL="$CLAUDE_SEL" spawn feat/existing --attach --effort low --dry-run); rc=$?
+  assert_rc "$rc" 0 "dry-run"
+  assert_contains "$out" "--existing-worktree" "dry-run shows the t3ctl command"
+  assert_not_contains "$(head -1 <<<"$out")" "--model" "caller model left to t3ctl"
+  assert_contains "$(head -1 <<<"$out")" "--effort low" "effort passed"
+  # no worktree for the branch
+  out=$(FAKE_T3CTL_ATTACH=1 T3_WORKTREE_PROVIDER=p T3_WORKTREE_MODEL=m spawn feat/none --attach); rc=$?
+  assert_rc "$rc" 1 "--attach without a worktree"
+  end_env
+}
+
 test_branch_never_from_folder_name() {
   new_env branch_never_from_folder_name
   root="$HOME/.t3/worktrees/myrepo"

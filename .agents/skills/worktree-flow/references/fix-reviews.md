@@ -26,9 +26,9 @@ gh api repos/{owner}/{repo}/pulls/<PR>/comments --jq '.[] | "\(.path):\(.line //
 | 状況 | やり方 |
 |---|---|
 | 実装の worktree があり、worker のスレッドが止まっている | `bash "$S/send-to-agent.sh" <worker のスレッド> "<指示文>"`（実装の文脈がそのまま使える） |
-| worker のスレッドの文脈が尽きている | MCP の `t3_thread_send` に `"freshContext": true` で、指摘と「commit 済みの状態から直す」を送る |
+| worker のスレッドの文脈が尽きている | `bash "$S/send-to-agent.sh" <thread> --fresh "<指示文>"` で、指摘と「commit 済みの状態から直す」を送る |
 | worktree が無い | `bash "$S/spawn-agent.sh" --pr <PR> --role implement --role-file "$(bash "$F/flow-config.sh" --role-file implement)" -- "<指示文>"` |
-| worktree はあるがスレッドが無い（アーカイブ済み） | MCP の `t3_thread_launch`（`existing_worktree`）で起動するか、`remove-worktree.sh <branch>` してから上の `--pr` |
+| worktree はあるがスレッドが無い（アーカイブ済み） | `bash "$S/spawn-agent.sh" <branch> --attach --role implement --role-file ... -- "<指示文>"` で付けるか、`remove-worktree.sh <branch>` してから上の `--pr` |
 
 - 同時に動かすのは `max_workers` まで（reviewer と fixer も数える）
 - 1 つの worktree で同時に動かすスレッドは 1 本まで（reviewer が動いていたら待つ）

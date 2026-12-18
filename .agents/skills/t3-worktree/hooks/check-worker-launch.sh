@@ -31,7 +31,8 @@ done < <(t3wt_allowed_roots)
 
 reason="この worktree（$top）で Claude を手で起動しています。worktree の agent は T3 のスレッドとして起動してください:
   .claude/skills/t3-worktree/scripts/spawn-agent.sh <branch> --existing ... （新しい worktree）
-  同じ worktree に 2 本目を付けるときは MCP の t3_thread_launch（workspaceStrategy: existing_worktree）
+  同じ worktree に 2 本目を付けるときは spawn-agent.sh <branch> --attach ...
+  （t3ctl が古ければ MCP の t3_thread_launch（workspaceStrategy: existing_worktree））
 意図して手で使うときは T3CODE_THREAD_ID か CLAUDE_WORKER_ID を設定して起動してください。"
 jq -n --arg r "$reason" '{continue: false, stopReason: $r}'
 exit 0

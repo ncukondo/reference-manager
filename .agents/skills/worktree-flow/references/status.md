@@ -12,7 +12,7 @@ gh pr list --state open --json number,headRefName,title,reviewDecision
 bash "$F/flow-config.sh"                                    # 設定（tasks_dir・roadmap・check・max_workers）
 ```
 
-- `monitor-agents.sh` の `no-thread` の行は、**スレッドの無い worktree**（アーカイブ済み、または T3 の外で作られたもの）。マージ済みなら `remove-worktree.sh <branch> --delete-branch` で片付ける。作業中なら MCP の `existing_worktree` でスレッドを付け直す
+- `monitor-agents.sh` の `no-thread` の行は、**スレッドの無い worktree**（アーカイブ済み、または T3 の外で作られたもの）。マージ済みなら `remove-worktree.sh <branch> --delete-branch` で片付ける。作業中なら `spawn-agent.sh <branch> --attach` でスレッドを付け直す
 - `waiting`・`waiting-approval` のスレッドは、人の答えを待っている。中身を読んでユーザーに伝える
 - open な PR ごとに `bash "$F/check-task-completion.sh" <branch> pr-creation`、レビュー済みなら `... review <PR>` で段階を見る
 

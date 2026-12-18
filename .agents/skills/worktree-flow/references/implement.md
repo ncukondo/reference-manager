@@ -63,11 +63,11 @@ worker は `PR <URL>, head <SHA>, checks <状態>` の 1 行で止まる。そ�
 
 T3 の画面では、同じプロジェクトのスレッドが並んで出る。worker が `PR <URL>, …` で止まったスレッドを見たユーザーは、そこで答えてよいのか（レビュー前のマージなど）分からない。そこで、ユーザーが答える場所を指揮役のスレッドに 1 本化する。
 
-- 指揮役は、worker・reviewer・fixer の**最後の報告を読んだら、そのスレッドを settle する**（MCP の `t3_thread_organize`、`{"action": "settle", "threadId": "<thread>"}`）。画面で判断が要るものとして残るのは指揮役のスレッドだけになる
-- settle は表示の整理だけ。スレッドと worktree は残り、あとで同じスレッドに指示を送れる（修正の依頼など）。送ったあとも settle のままなら `unsettle` する
+- 指揮役は、worker・reviewer・fixer の**最後の報告を読んだら、そのスレッドを settle する**（`t3ctl settle <thread>`、または MCP の `t3_thread_organize`、`{"action": "settle", "threadId": "<thread>"}`）。画面で判断が要るものとして残るのは指揮役のスレッドだけになる
+- settle は表示の整理だけ。スレッドと worktree は残り、あとで同じスレッドに指示を送れる（修正の依頼など）。送ったあとも settle のままなら `unsettle` する（`t3ctl unsettle <thread>`）
 - settle **しない**: `waiting` / `waiting-approval`（ユーザーへの質問や承認で止まっている）スレッド。中身を指揮役からユーザーに伝え、答えは指揮役が送る
 - ユーザーに報告するときは、判断を指揮役のスレッドで受けることを書き添える
-- T3 のスレッドの外で指揮役を動かしているときは MCP が無いので、画面で settle するようユーザーに伝える
+- T3 のスレッドの外で指揮役を動かしているときは MCP が無いので、`t3ctl settle` を使う（t3ctl が無ければ、画面で settle するようユーザーに伝える）
 
 ### 失敗したとき
 

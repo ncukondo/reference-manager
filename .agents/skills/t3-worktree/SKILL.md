@@ -6,7 +6,7 @@ metadata:
     github-path: skills/t3-worktree
     github-ref: refs/heads/main
     github-repo: https://github.com/ncukondo/agent-skills
-    github-tree-sha: 930cb4a890c3a0d1e38c553c9d833620a31f6110
+    github-tree-sha: 26bc53d0d0b70936b7d17a5b8909c2067723f89a
 name: t3-worktree
 ---
 # t3-worktree: T3 のスレッドで worktree の並列エージェントを管理する
@@ -29,7 +29,7 @@ name: t3-worktree
 
 | スクリプト | 用途 |
 |---|---|
-| `spawn-agent.sh <branch> (--create\|--pr <n>\|--existing) [--base <ref>] [--role <r>] [--role-file <path>] [--title <t>] [--provider <p> --model <m>] [--effort <e>] [--setup <s>] [--ending pr\|report\|none] [--dry-run] [-- <prompt>]` | worktree とスレッドを作り、準備を実行してから指示を送る。`THREAD:`・`WORKTREE:`・`BRANCH:`・`TITLE:`・`MODEL:`・`SETUP:`・`TASK:` の行を出す |
+| `spawn-agent.sh <branch> (--create\|--pr <n>\|--existing\|--attach) [--base <ref>] [--role <r>] [--role-file <path>] [--title <t>] [--provider <p> --model <m>] [--effort <e>] [--setup <s>] [--ending pr\|report\|none] [--dry-run] [-- <prompt>]` | worktree とスレッドを作り、準備を実行してから指示を送る。`THREAD:`・`WORKTREE:`・`BRANCH:`・`TITLE:`・`MODEL:`・`SETUP:`・`TASK:` の行を出す |
 | `monitor-agents.sh [--json] [--all]` | このリポジトリのスレッドの状態・ブランチ・worktree。スレッドの無い worktree も `no-thread` で出す。`--all` で本体の checkout のスレッドも出す |
 | `wait-agents.sh <thread>... [--timeout <秒>] [--exit-status]` | どれも動いていない状態になるまで待つ（既定 7200 秒）。終了コード 0: 全部止まった、2: 時間切れ、1: エラー。`--exit-status` を付けると、止まり方も分ける: 0 全部完了、3 失敗・中断・取り消しがある、4 質問・承認待ちがある（重なったら 2 > 1 > 4 > 3 > 0）。t3ctl に `wait --exit-status` があればそれを使い、無ければ状態の行から同じように決める |
 | `send-to-agent.sh <thread> "<text>" [--fresh]` | 指示を送る。動いているスレッドには次のターンとして入る |
@@ -43,8 +43,9 @@ name: t3-worktree
 | `--create` | 新しいブランチ `<branch>` | `--base`（既定 `origin/<既定のブランチ>`、`git fetch` してから） | 付けない（最初の push は `git push -u origin <branch>`）。T3 が base を upstream にしたら外す |
 | `--pr <n>` | PR の head ブランチ（`gh pr view` で引く） | `origin/<head>` | `origin/<head>` に設定する |
 | `--existing` | 既存のリモートブランチ | `origin/<branch>` | `origin/<branch>` に設定する |
+| `--attach` | worktree のあるブランチ | 既存の worktree（新しく作らない） | 触らない（下の「2 本目のスレッド」） |
 
-- そのブランチの worktree がすでにあれば起動しない。2 本目のスレッドの付け方（下の節）を案内して止まる
+- そのブランチの worktree がすでにあれば起動しない（`--attach` を除く）。2 本目のスレッドの付け方（下の節）を案内して止まる
 - worktree の無いローカルブランチが残っていても起動しない（`remove-worktree.sh <branch> --delete-branch` で消してから）
 - タイトルの既定は `<repo>-<role か agent>-<branch の / を - に>`（例: `search-hub-implement-feat-provider-omits`）
 - `--dry-run` で、起動せずに `t3` のコマンド・準備のコマンド・指示文を確かめられる
@@ -143,20 +144,29 @@ setup = "npm ci && mkdir -p .claude && printf '{\"enableAllProjectMcpServers\":t
 
 ## 2 本目のスレッド（同じ worktree）
 
-CLI（t3 v0.1.16）には既存の worktree にスレッドを割り当てる手段が無い。実装の worktree でレビューさせるときなどは、T3 のスレッドの中から MCP で起動する。
+実装の worktree でレビューさせるときなどは、`--attach` で同じ worktree に別のスレッドを付ける（t3ctl の `spawn --existing-worktree` を使う。2026-12 から）。
 
-```
-t3_thread_launch {
-  "title": "<repo>-review-<branch>",
-  "message": "<指示文。役割と終わり方も書く>",
-  "workspaceStrategy": { "type": "existing_worktree", "worktreePath": "<WORKTREE の行のパス>" }
-}
+```bash
+bash "$S/spawn-agent.sh" <branch> --attach --role review --role-file <path> --ending report -- "<指示文>"
 ```
 
-- 起動の前に、同じ worktree で動いているスレッドが無いことを `monitor-agents.sh` で確かめる（1 つの worktree で同時に動くスレッドは 1 本まで）
-- worktree の準備は 1 本目のときに済んでいる（完了の印がある）
-- 同じスレッドの文脈を消して別の役割に切り替えるなら、MCP の `t3_thread_send` に `"freshContext": true`（/clear 相当。試行で確認済み）。`send-to-agent.sh --fresh` は、t3ctl が対応するまでは何も送らずにこの呼び方を出して終了コード 2 で止まる
-- MCP が使えない場所からは、レビュー用に別の worktree を作る: `spawn-agent.sh --pr <n>`（同じブランチの worktree が無いときだけ）
+- その worktree で動いているスレッドがあれば断る（1 つの worktree で同時に動くスレッドは 1 本まで）。`wait-agents.sh` で終わるのを待ってから付ける
+- 新しい worktree は作らず、準備もしない（1 本目のときに済んでいる）。`SETUP: reused` を出す
+- `.agent-role` は 1 本目のスレッドのものなので書き換えない。役割は指示文に書く（`--role` を付けると、そのように書いた段落が入る）
+- モデルは、T3 のスレッドから呼べば起動元と同じ（t3ctl が options ごと引き継ぐ）。`--provider`/`--model`/`--effort` で変えられる
+- タイトルは t3ctl の形（`<title>_<hostname>`）になる
+- t3ctl が `spawn --existing-worktree` に対応していなければ、MCP の呼び方を出して止まる:
+
+  ```
+  t3_thread_launch {
+    "title": "<repo>-review-<branch>",
+    "message": "<指示文。役割と終わり方も書く>",
+    "workspaceStrategy": { "type": "existing_worktree", "worktreePath": "<WORKTREE の行のパス>" }
+  }
+  ```
+
+- 同じスレッドの文脈を消して別の役割に切り替えるなら `send-to-agent.sh <thread> --fresh "<指示>"`（/clear 相当）
+- 別の worktree でレビューさせるなら `spawn-agent.sh --pr <n>`（同じブランチの worktree が無いときだけ）
 
 ## 後片付け
 

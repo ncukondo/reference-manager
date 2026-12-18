@@ -4,18 +4,22 @@ set -euo pipefail
 # Start an agent in a new T3 Code thread on its own git worktree.
 #
 # Usage:
-#   spawn-agent.sh <branch> (--create | --pr <n> | --existing) [options] [-- <prompt>]
+#   spawn-agent.sh <branch> (--create | --pr <n> | --existing | --attach) [options] [-- <prompt>]
 #
 # Modes (exactly one):
 #   --create          new branch <branch> from --base (default: origin/<default branch>)
 #   --pr <n>          the head branch of PR <n> (resolved with gh); <branch> may be omitted
 #   --existing        an existing remote branch origin/<branch>
+#   --attach          a second thread on the existing worktree of <branch> (e.g. a reviewer);
+#                     needs t3ctl with `spawn --existing-worktree`. No new worktree, no setup,
+#                     .agent-role is left to the first thread. Refused while a thread there runs
 #
 # Options:
 #   --base <ref>              base for --create (default: origin/<default branch>)
 #   --role <name>             role of the agent (written to .agent-role; see SKILL.md)
 #   --role-file <path>        file with the role's instructions, named in the prompt
-#   --title <title>           thread title (default: <repo>-<role|agent>-<branch with / -> ->)
+#   --title <title>           thread title (default: <repo>-<role|agent>-<branch with / -> ->;
+#                             with --attach t3ctl appends _<hostname>)
 #   --provider <id> --model <slug>
 #                             model of the new thread (default: same as the caller)
 #   --effort <level>          override the effort option (effort / reasoningEffort)
@@ -35,7 +39,7 @@ set -euo pipefail
 #   BRANCH: <branch>
 #   TITLE: <title>
 #   MODEL: <provider>/<model> <options> (from <source>)
-#   SETUP: none | done (log: <path>) | failed (log: <path>)
+#   SETUP: none | done (log: <path>) | failed (log: <path>) | reused (--attach)
 #   TASK: sent to <id>                  (only after a setup)
 #
 # Exit: 0 ok, 1 error before/at start, 3 setup failed (thread left on standby,
@@ -68,7 +72,7 @@ DRY_RUN=false
 USER_PROMPT=""
 
 set_mode() {
-  [[ -z "$MODE" || "$MODE" == "$1" ]] || t3wt_die "--create / --pr / --existing は 1 つだけ指定してください"
+  [[ -z "$MODE" || "$MODE" == "$1" ]] || t3wt_die "--create / --pr / --existing / --attach は 1 つだけ指定してください"
   MODE="$1"
 }
 
@@ -76,6 +80,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --create) set_mode create; shift ;;
     --existing) set_mode existing; shift ;;
+    --attach) set_mode attach; shift ;;
     --pr) set_mode pr; PR_NUMBER="${2:?--pr needs a number}"; shift 2 ;;
     --base) BASE="${2:?--base needs a ref}"; shift 2 ;;
     --role) ROLE="${2:?--role needs a name}"; shift 2 ;;
@@ -96,13 +101,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ -n "$MODE" ]] || { usage >&2; t3wt_die "--create / --pr <n> / --existing のどれかを指定してください"; }
+[[ -n "$MODE" ]] || { usage >&2; t3wt_die "--create / --pr <n> / --existing / --attach のどれかを指定してください"; }
 case "$ENDING" in pr|report|none) ;; *) t3wt_die "--ending は pr / report / none のどれか" ;; esac
 [[ -z "$F_PROVIDER" || -n "$F_MODEL" ]] || t3wt_die "--provider には --model も付けてください"
 
 # ---- branch and base ----
 
-git -C "$MAIN_ROOT" fetch --quiet origin 2>/dev/null || t3wt_log "git fetch origin failed; using the refs already fetched"
+# t3ctl offers `spawn <worktree> --existing-worktree` (the help line ends with `]`)
+t3ctl_can_attach() { t3wt_t3ctl_has 'spawn .*--existing-worktree]?'; }
+
+[[ "$MODE" == attach ]] || git -C "$MAIN_ROOT" fetch --quiet origin 2>/dev/null || t3wt_log "git fetch origin failed; using the refs already fetched"
 
 if [[ "$MODE" == "pr" ]]; then
   pr_branch=$(gh pr view "$PR_NUMBER" --json headRefName --jq '.headRefName' 2>/dev/null) ||
@@ -116,18 +124,44 @@ fi
 [[ -n "$BRANCH" ]] || { usage >&2; t3wt_die "<branch> を指定してください"; }
 
 existing_wt=$(t3wt_worktree_for_branch "$BRANCH")
-if [[ -n "$existing_wt" ]]; then
+mcp_attach_hint() {
   cat >&2 <<EOF
-[t3-worktree] ERROR: ブランチ $BRANCH の worktree がすでにあります: $existing_wt
-  同じ worktree に 2 本目のスレッドを付けるときは、T3 のスレッドの中から MCP で起動します:
+  t3ctl が spawn --existing-worktree に対応していないので、T3 のスレッドの中から MCP で起動します:
     t3_thread_launch { "title": "...", "message": "...",
-      "workspaceStrategy": { "type": "existing_worktree", "worktreePath": "$existing_wt" } }
+      "workspaceStrategy": { "type": "existing_worktree", "worktreePath": "$1" } }
+EOF
+}
+if [[ "$MODE" == attach ]]; then
+  [[ -n "$existing_wt" ]] || t3wt_die "ブランチ $BRANCH の worktree がありません。新しく作るなら --create / --existing / --pr を使ってください"
+  [[ -z "$BASE" ]] || t3wt_die "--base は --create のときだけ使えます"
+  [[ "$SETUP_OVERRIDE" == "" || "$SETUP_OVERRIDE" == none ]] || t3wt_die "--attach では準備をしません（1 本目のときに済んでいます）"
+  if ! t3ctl_can_attach; then
+    echo "[t3-worktree] ERROR: --attach には t3ctl の spawn --existing-worktree が要ります" >&2
+    mcp_attach_hint "$existing_wt"
+    exit 1
+  fi
+  busy=""
+  while IFS=$'\t' read -r tid tstate; do
+    [[ -n "$tid" ]] || continue
+    if t3wt_is_running_state "$tstate"; then busy+="${busy:+, }$tid ($tstate)"; fi
+  done < <(t3wt_threads_for_worktree "$existing_wt")
+  if [[ -n "$busy" ]]; then
+    t3wt_die "この worktree で動いているスレッドがあります: $busy（1 つの worktree で同時に動くスレッドは 1 本まで。wait-agents.sh で終わるのを待ってから付けてください）"
+  fi
+elif [[ -n "$existing_wt" ]]; then
+  echo "[t3-worktree] ERROR: ブランチ $BRANCH の worktree がすでにあります: $existing_wt" >&2
+  if t3ctl_can_attach; then
+    echo "  同じ worktree に 2 本目のスレッドを付けるときは: spawn-agent.sh $BRANCH --attach [--role ...] [-- <指示>]" >&2
+  else
+    mcp_attach_hint "$existing_wt"
+  fi
+  cat >&2 <<EOF
   前のスレッドが動いていないことを先に確かめてください（monitor-agents.sh）。
   作り直すときは remove-worktree.sh $BRANCH で片付けてから起動します。
 EOF
   exit 1
 fi
-if git -C "$MAIN_ROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
+if [[ "$MODE" != attach ]] && git -C "$MAIN_ROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
   t3wt_die "ローカルブランチ $BRANCH が worktree 無しで残っています。中身を確かめ、不要なら remove-worktree.sh $BRANCH --delete-branch で消してから起動してください"
 fi
 
@@ -151,6 +185,7 @@ case "$MODE" in
     fi
     git -C "$MAIN_ROOT" rev-parse --verify --quiet "$BASE^{commit}" >/dev/null || t3wt_die "base が見つかりません: $BASE"
     ;;
+  attach) ;;
   pr|existing)
     [[ -z "$BASE" ]] || t3wt_die "--base は --create のときだけ使えます"
     remote_exists "$BRANCH" || t3wt_die "origin/$BRANCH がありません（push 済みか確かめてください）"
@@ -218,7 +253,10 @@ MODEL_LINE=$(jq -r --arg from "$SEL_FROM" '
 # up, the thread starts with a standby message, this script runs the setup in
 # the new worktree, and only then sends the task.
 
-SETUP_CMD=$(t3wt_setup_command "$BASE" "$SETUP_OVERRIDE") || exit 1
+SETUP_CMD=""
+if [[ "$MODE" != attach ]]; then
+  SETUP_CMD=$(t3wt_setup_command "$BASE" "$SETUP_OVERRIDE") || exit 1
+fi
 
 # ---- prompt ----
 
@@ -228,7 +266,13 @@ add_para() { PROMPT+="${PROMPT:+$'\n\n'}$1"; }
 if [[ -n "$SETUP_CMD" ]]; then
   add_para "（この worktree の準備 \`$SETUP_CMD\` は起動スクリプトが実行済み。）"
 fi
-if [[ -n "$ROLE" ]]; then
+if [[ -n "$ROLE" && "$MODE" == attach ]]; then
+  role_text="このスレッドの役割は \`$ROLE\`。この worktree の \`.agent-role\` は 1 本目のスレッドのものなので書き換えない。"
+  if [[ -n "$ROLE_FILE" ]]; then
+    role_text+="役割 \`$ROLE\` の指示は \`$ROLE_FILE\` にある。compact の後も読み直す。"
+  fi
+  add_para "$role_text"
+elif [[ -n "$ROLE" ]]; then
   role_text="作業の前に \`.agent-role\` に \`$ROLE\` と書き（すでにあれば中身を確かめ）、AGENTS.md / CLAUDE.md の役割の指示に従う。"
   if [[ -n "$ROLE_FILE" ]]; then
     role_text+="役割 \`$ROLE\` の指示は \`$ROLE_FILE\` にある。compact の後も \`.agent-role\` を見て読み直す。"
@@ -265,6 +309,36 @@ args=(thread start "$PROJECT" - --worktree "$BASE" --branch "$BRANCH" --title "$
 while IFS= read -r flag; do args+=("$flag"); done < <(jq -r '
   "--provider", .instanceId, "--model", .model,
   (.options[]? | "--option", "\(.id)=\(.value | tostring)")' <<<"$SEL")
+
+if [[ "$MODE" == attach ]]; then
+  # t3ctl picks the caller thread's model itself (with all its options); pass only what was chosen here
+  targs=(spawn "$existing_wt" --existing-worktree --label "$TITLE" --task "$PROMPT")
+  case "$SEL_FROM" in
+    "caller thread"*) ;;
+    *) targs+=(--provider "$(jq -r .instanceId <<<"$SEL")" --model "$(jq -r .model <<<"$SEL")") ;;
+  esac
+  [[ -z "$F_EFFORT" ]] || targs+=(--effort "$F_EFFORT")
+  if [[ "$DRY_RUN" == true ]]; then
+    printf 'DRY-RUN: %s' "$T3CTL_BIN"; printf ' %q' "${targs[@]}"; echo
+    echo "WORKTREE: $existing_wt"
+    echo "BRANCH: $BRANCH"
+    echo "SETUP: reused"
+    echo "$MODEL_LINE"
+    echo "--- prompt ---"
+    printf '%s\n' "$PROMPT"
+    exit 0
+  fi
+  out=$("$T3CTL_BIN" "${targs[@]}" 2>&1) || t3wt_die "t3ctl spawn --existing-worktree が失敗しました: ${out:0:400}"
+  THREAD=$(sed -n 's/^THREAD: //p' <<<"$out" | head -1)
+  [[ -n "$THREAD" ]] || t3wt_die "t3ctl spawn の出力からスレッド id を読めません: ${out:0:400}"
+  echo "THREAD: $THREAD"
+  echo "WORKTREE: $existing_wt"
+  echo "BRANCH: $(t3wt_branch_for_worktree "$existing_wt")"
+  echo "TITLE: $(sed -n 's/^SESSION: //p' <<<"$out" | head -1)"
+  m=$(grep '^MODEL: ' <<<"$out" | head -1 || true); echo "${m:-$MODEL_LINE}"
+  echo "SETUP: reused"
+  exit 0
+fi
 
 if [[ -n "$SETUP_CMD" ]]; then FIRST_MESSAGE="$STANDBY_MESSAGE"; else FIRST_MESSAGE="$PROMPT"; fi
 
