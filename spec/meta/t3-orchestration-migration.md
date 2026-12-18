@@ -1,6 +1,23 @@
 # Proposal: Move worktree-based parallel development from herdr/tmux to T3 Code
 
 Status: **Proposal (not approved, nothing implemented)** — 2026-12-18
+
+> **Update 2026-12-18 — adopt the shared skills.** search-hub's ADR-007
+> (`~/src/github.com/ncukondo/search-hub/spec/decisions/007-t3-code-agent-orchestration.md`)
+> designs two shared skills in agent-skills: `t3-worktree` (spawn/monitor/wait/send/kill/remove-worktree + hooks,
+> no merge) and `worktree-flow` (implement → PR → review → merge, configured per repo by
+> `.agents/worktree-flow.toml`). They are being written on agent-skills branch `feat/t3-worktree-skills`
+> (not merged yet). reference-manager should use them instead of the repo-local scripts proposed in §3.
+> Differences from this memo that follow ADR-007:
+> - Role: stored in a git-ignored `.agent-role` file (it survives compaction), not only in the first message.
+> - Worktree setup (`npm ci` etc.): run by `t3-worktree`'s spawn script before the real task is sent. The T3
+>   project setup script (`runOnWorktreeCreate`) does **not** run for agent-created worktrees (bluewind trial,
+>   t3 v0.1.16), so step 2 in §3.5 is dropped.
+> - herdr stays only during the transition (ADR-007 decision 1); devcontainer tmux is removed (decision 4).
+> - Skills move to `.agents/skills` with `.claude/skills` as a symlink (global CLAUDE.md convention).
+> reference-manager-specific values: `spec_entry = "spec/_index.md"`; keep the repo-only skills
+> (code-with-task-local, review-pr-local, readme-update, update-spec, cleanup-roadmap, create-task,
+> review-task, test) and hooks `validate-vitest.sh`.
 Scope: reference-manager, written so the same design applies to search-hub
 (`~/src/github.com/ncukondo/search-hub`, read-only during this survey).
 
