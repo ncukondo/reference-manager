@@ -1,6 +1,6 @@
 # Proposal: Move worktree-based parallel development from herdr/tmux to T3 Code
 
-Status: **Proposal (not approved, nothing implemented)** — 2026-12-18
+Status: **Being implemented** on branch `chore/t3-worktree-flow` (2026-12-18, not pushed). See "Implementation log" at the end.
 
 > **Update 2026-12-18 — adopt the shared skills.** search-hub's ADR-007
 > (`~/src/github.com/ncukondo/search-hub/spec/decisions/007-t3-code-agent-orchestration.md`)
@@ -166,3 +166,26 @@ Consequences for the plan: the folder-trust risk is not a blocker. `validate-wor
 5. `t3ctl wait` exit codes distinguishing completed / failed / waiting-for-input (like `t3 thread start --wait`: 1 = failed, 2 = waiting).
 6. Optional: `t3ctl spawn --notify <thread-id>` (set `delegatedFrom`/`notifyOnCompletion` so CLI-spawned workers also wake the orchestrator thread).
 7. Document the T3 worktree directory layout and whether it is configurable.
+
+## Implementation log (2026-12-18, branch `chore/t3-worktree-flow`)
+
+- Skills moved to `.agents/skills` (`.claude/skills` → symlink); installed `t3-worktree` and `worktree-flow`
+  from agent-skills `1290728`.
+- **`gh skill install` dropped the executable bit** of all scripts/hooks (18 files are 100755 in agent-skills).
+  Restored with `chmod +x` and committed; both bundled test suites then pass (182 + 71). This will hit
+  search-hub and bluewind too → fix upstream (e.g. a post-install note, or invoke scripts via `bash`).
+- Added `.agents/t3-worktree.toml` (setup = `npm ci` + serena settings.local.json; herdr base allowed during
+  the transition) and `.agents/worktree-flow.toml` (`spec_entry = "spec/_index.md"`).
+- `.claude/settings.json`: hooks now point to the t3-worktree hooks (check-worker-launch, ensure-setup,
+  validate-worktree-path, block-force-push); `validate-vitest.sh` kept; t3/t3ctl permissions added, herdr ones
+  kept for the transition. Old `.claude/hooks/{validate-worktree-path,block-force-push}.sh` removed.
+- `spec/roles/*.md`: end with a report instead of `/exit`; `.agent-role` replaces the CLAUDE.md marker.
+- Repo skills `implement`, `orchestrate`, `review`, `fix-reviews`, `merge-pr`, `status`, `spawn-agent` are thin
+  wrappers over worktree-flow / t3-worktree; `code-with-task` and `pr-comments` no longer reference herdr.
+- CLAUDE.md, `spec/meta/development-process.md`, `scripts/README.md` updated; herdr scripts left in place as legacy.
+- devcontainer: tmux removed (ADR-007 decision 4).
+- Verified: hook behaviour (worktree path allow/deny, force-push block, no-op in main checkout) and
+  `spawn-worker.sh --dry-run`. Not yet verified: a real T3 worker run from this branch.
+- Note: the `validate-worktree-path` hook blocks any Bash command whose text contains the words for adding a
+  worktree without a parsable path (e.g. heredocs that merely mention it). Same as the old hook; write such text
+  with the file tools.
