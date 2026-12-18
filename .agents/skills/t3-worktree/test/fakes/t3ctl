@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Fake t3ctl for tests. Thread state is shared with the fake t3 ($FAKE_STATE/threads).
+#   FAKE_CALLER_MODEL   JSON printed by caller-model (unset: exit 1)
+#   FAKE_T3CTL_ARCHIVE  when set, `help` lists `archive` and archive works
+set -euo pipefail
+: "${FAKE_STATE:?}"
+echo "t3ctl $*" >>"$FAKE_STATE/calls.log"
+cmd="${1:-help}"; shift || true
+f() { printf '%s/threads/%s.json' "$FAKE_STATE" "$1"; }
+
+case "$cmd" in
+  help)
+    echo "usage:"
+    echo "  t3ctl status [--all] [--json]"
+    echo "  t3ctl send <target> <text>..."
+    echo "  t3ctl interrupt <target>"
+    echo "  t3ctl wait <target> [--timeout 秒]"
+    [[ -n "${FAKE_T3CTL_ARCHIVE:-}" ]] && echo "  t3ctl archive <target>"
+    ;;
+  caller-model)
+    [[ -n "${FAKE_CALLER_MODEL:-}" ]] || exit 1
+    printf '%s\n' "$FAKE_CALLER_MODEL"
+    ;;
+  status) exit 1 ;;  # forces the t3 CLI fallback in tests
+  interrupt)
+    [[ -f "$(f "$1")" ]] || { echo "t3ctl: thread not found: $1" >&2; exit 1; }
+    jq '.status = "interrupted" | .activeRunId = null' "$(f "$1")" >"$(f "$1").tmp" && mv "$(f "$1").tmp" "$(f "$1")"
+    echo "interrupted $1"
+    ;;
+  archive)
+    [[ -n "${FAKE_T3CTL_ARCHIVE:-}" ]] || { echo "t3ctl: unknown command: archive" >&2; exit 1; }
+    rm -f "$(f "$1")"
+    echo "archived $1"
+    ;;
+  wait)
+    [[ -f "$(f "$1")" ]] || { echo "t3ctl: thread not found: $1" >&2; exit 1; }
+    s=$(jq -r '.status' "$(f "$1")")
+    case "$s" in running|pending) echo "timeout ($s)"; exit 2 ;; *) echo "$s" ;; esac
+    ;;
+  send)
+    t="$1"; shift
+    printf '%s' "$*" >"$FAKE_STATE/sent-$t"
+    echo "sent to $t"
+    ;;
+  *) echo "t3ctl: unknown command: $cmd" >&2; exit 1 ;;
+esac

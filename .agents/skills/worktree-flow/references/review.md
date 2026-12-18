@@ -1,0 +1,64 @@
+# PR をレビューする
+
+`F` は worktree-flow の `scripts/`、`S` は t3-worktree の `scripts/`。reviewer の役割の指示は `F/flow-config.sh --role-file review`（リポジトリの `roles_dir` が優先、無ければ同梱の `roles/review.md`）。
+
+## A. 実装の worktree でレビューする（既定）
+
+実装の worker が止まった（completed）worktree に、**別のスレッド**として reviewer を付ける。worker と文脈を分けるため。CLI ではできないので、T3 のスレッドの中から MCP で起動する。
+
+1. `"$S/monitor-agents.sh"` で、その worktree で動いているスレッドが無いことを確かめる（1 つの worktree で同時に動くのは 1 本まで）
+2. 起動する
+
+   ```
+   t3_thread_launch {
+     "title": "<repo>-review-<PR 番号>",
+     "message": "<下の指示文>",
+     "workspaceStrategy": { "type": "existing_worktree", "worktreePath": "<worker の WORKTREE のパス>" }
+   }
+   ```
+
+   指示文:
+
+   ```
+   .agent-role に review と書き、<role-file> の指示に従って PR #<n> をレビューする。
+   結果を gh pr review で投稿し、Verdict と見つけたこと（軽微なものも全部）を要約して報告して止まる。コードは直さない。マージはしない。
+   ```
+
+   モデルは省くと起動元と同じになる。大きな PR なら `stronger`（[model-policy.md](model-policy.md)）
+
+3. 待つ: MCP の `t3_thread_wait`、または `"$S/wait-agents.sh" <thread>` をバックグラウンドで
+
+別のやり方: worker のスレッド自身に MCP の `t3_thread_send` で `"freshContext": true` を付けて review の指示を送る（文脈が消えるので、実装の先入観なしにレビューできる）。ただし実装の会話は失われる。
+
+## B. worktree の無い PR をまとめてレビューする（`/review`）
+
+```bash
+gh pr list --state open --json number,headRefName,title
+"$F/spawn-reviewer.sh" <PR 番号>     # origin/<branch> から新しい worktree を作って reviewer を起動
+```
+
+- そのブランチの worktree が残っていれば `spawn-reviewer.sh` は断る（A を使う）
+- 同時に動かすのは `max_workers` まで。超えたら 1 本終わるのを待つ
+- 1 つずつ順に起動する（worktree の作成がぶつからないように）
+
+## C. 2 本目のレビュー（別の提供元）
+
+重要な PR や大きな PR では、別の提供元（今は Claude ⇔ Codex）に**コメントだけ**の 2 本目を頼む（`other-provider`）。
+
+```bash
+"$S/spawn-agent.sh" --pr <n> --role review --ending report --provider <別の提供元> --model <モデル> -- \
+  "PR #<n> を見て、気づいた問題を gh pr review <n> --comment で投稿する。commit・push・--approve・--request-changes はしない。<review.md の要点>"
+```
+
+- Codex には Claude の hooks・CLAUDE.md・`.claude/skills` が効かない。役割の要点と禁止事項を指示文に必ず書く
+- 実装の worktree が残っていれば、`--pr` では断られる。そのときは A と同じく MCP の `existing_worktree` で起動し、`modelSelection` で提供元を指定する
+- 結果は、指揮役が 1 本目の結果と並べてユーザーに報告する
+
+## レビューが終わったら
+
+```bash
+"$F/check-task-completion.sh" <branch> review <PR>   # pending / approved / changes_requested / commented
+gh pr view <PR> --json reviews
+```
+
+**見つけたことを省かずにユーザーへ報告する**（Critical/Major、Minor/Suggestions、テストと CI の状態）。そのうえで「マージするか、直すか」を尋ねる。reviewer のスレッドは止まっている。不要なら `"$S/kill-agent.sh" <thread>` でアーカイブする（worktree は worker と共用なので消さない）。

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Fake npm for tests: logs the call (cwd included) instead of installing.
+echo "npm $* (in $PWD)" >>"${FAKE_STATE:?}/calls.log"
+[[ -z "${FAKE_SETUP_FAIL:-}" ]] || { echo "install failed" >&2; exit 1; }

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Fake gh for tests.
+#   gh pr view <n> --json <fields> [--jq <expr>]  -> $FAKE_GH_PR_JSON
+#                                                   (default {"headRefName": $FAKE_GH_PR_BRANCH})
+#   gh pr checks <n> --json <fields> [--jq <expr>] -> $FAKE_GH_CHECKS, or "no checks reported" (exit 1)
+#   gh pr merge <n> ...                            -> logged; FAKE_GH_MERGE_FAIL makes it fail
+#   gh pr list ...                                 -> $FAKE_GH_PR_LIST (default [])
+set -euo pipefail
+: "${FAKE_STATE:?}"
+echo "gh $*" >>"$FAKE_STATE/calls.log"
+
+jqexpr=""
+args=("$@")
+for i in "${!args[@]}"; do
+  [[ "${args[$i]}" == "--jq" ]] && jqexpr="${args[$((i + 1))]}"
+done
+emit() { if [[ -n "$jqexpr" ]]; then jq -r "$jqexpr" <<<"$1"; else printf '%s\n' "$1"; fi; }
+
+case "${1:-} ${2:-}" in
+  "pr view")
+    [[ -n "${FAKE_GH_PR_JSON:-}${FAKE_GH_PR_BRANCH:-}" ]] || { echo "no pull requests found" >&2; exit 1; }
+    emit "${FAKE_GH_PR_JSON:-$(jq -nc --arg b "$FAKE_GH_PR_BRANCH" '{headRefName: $b}')}"
+    ;;
+  "pr checks")
+    [[ -n "${FAKE_GH_CHECKS:-}" ]] || { echo "no checks reported on the 'x' branch" >&2; exit 1; }
+    emit "$FAKE_GH_CHECKS"
+    ;;
+  "pr merge")
+    [[ -z "${FAKE_GH_MERGE_FAIL:-}" ]] || { echo "merge failed" >&2; exit 1; }
+    ;;
+  "pr list") emit "${FAKE_GH_PR_LIST:-[]}" ;;
+  *) echo "fake gh: unsupported: $*" >&2; exit 1 ;;
+esac

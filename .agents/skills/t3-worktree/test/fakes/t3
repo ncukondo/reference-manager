@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Fake `t3` CLI for tests. State lives in $FAKE_STATE.
+#   thread start <project> - --worktree <base> --branch <b> --title <t> [...] --json
+#       creates a real git worktree under $HOME/.t3/worktrees/<repo>/<b with / -> ->-<16 hex>
+#       (like T3 v0.1.16) and records the prompt and the arguments
+#   thread show <id> --messages 0 --json
+#   thread list --project <p> --json
+#   thread send <id> -
+#   FAKE_T3_START_STATUS  status of a new thread (default running)
+set -euo pipefail
+: "${FAKE_STATE:?}"
+mkdir -p "$FAKE_STATE/threads"
+echo "t3 $*" >>"$FAKE_STATE/calls.log"
+
+[[ "${1:-}" == "thread" ]] || { echo "fake t3: unsupported: $*" >&2; exit 1; }
+sub="${2:-}"; shift 2
+
+case "$sub" in
+  start)
+    project="$1"; shift
+    [[ "${1:-}" == "-" ]] && shift
+    printf '%s\n' "$@" >"$FAKE_STATE/start-args"
+    cat >"$FAKE_STATE/start-prompt"
+    base="" branch="" title=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --worktree) base="$2"; shift 2 ;;
+        --branch) branch="$2"; shift 2 ;;
+        --title) title="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    [[ -z "${FAKE_T3_FAIL_START:-}" ]] || { echo "server error" >&2; exit 1; }
+    n=$(( $(find "$FAKE_STATE/threads" -name '*.json' | wc -l) + 1 ))
+    id="thread-$n"
+    hex=$(printf '%016x' $(( (RANDOM << 30) ^ (RANDOM << 15) ^ RANDOM ^ n )))
+    root="$HOME/.t3/worktrees/$(basename "$project")"
+    mkdir -p "$root"
+    wt="$root/${branch//\//-}-$hex"
+    track=--no-track
+    [[ -n "${FAKE_T3_TRACK:-}" ]] && track=--track
+    git -C "$project" worktree add -q "$track" -b "$branch" "$wt" "$base" >/dev/null 2>&1
+    jq -n --arg id "$id" --arg t "$title" --arg b "$branch" --arg w "$wt" --arg s "${FAKE_T3_START_STATUS:-running}" \
+      '{threadId: $id, title: $t, status: $s, activeRunId: "run-1", branch: $b, worktreePath: $w, pendingRequestCount: 0}' \
+      >"$FAKE_STATE/threads/$id.json"
+    jq -nc --arg id "$id" '{threadId: $id, projectId: "p1", runId: "run-1"}'
+    ;;
+  show)
+    id="$1"
+    f="$FAKE_STATE/threads/$id.json"
+    [[ -f "$f" ]] || { echo "'$id' is not a thread id." >&2; exit 1; }
+    jq '{thread: .}' "$f"
+    ;;
+  list)
+    files=("$FAKE_STATE"/threads/*.json)
+    if [[ -e "${files[0]}" ]]; then
+      jq -s '[.[] | {threadId, title, status, waitingForInput: (.waitingForInput // false), relationshipToParent: null}]' "${files[@]}"
+    else
+      echo "[]"
+    fi
+    ;;
+  send)
+    id="$1"
+    cat >"$FAKE_STATE/sent-$id"
+    ;;
+  *) echo "fake t3: unsupported thread $sub" >&2; exit 1 ;;
+esac
