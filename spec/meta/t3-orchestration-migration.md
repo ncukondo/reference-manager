@@ -109,9 +109,30 @@ Recommendation: **do not keep a herdr backend inside the repos.** Maintaining tw
 7. **Port to search-hub**: copy the same files (only repo name differs); run one cycle there.
 8. Remove herdr leftovers (`~/.herdr/worktrees/search-hub/*` if stale) after confirming no work is left in them.
 
+### 3.5.1 Trial A result (2026-12-18, approved and run)
+
+Launched via `t3_thread_launch` `{workspaceStrategy: {type: worktree, baseRef: origin/main, branch: chore/t3-trial, startFromOrigin: true}, notifyOnCompletion: true}`. The run took about 13 s and finished as `completed`; `t3_thread_wait` returned right away.
+
+| Check | Result |
+|-------|--------|
+| Worktree path | `~/.t3/worktrees/reference-manager/chore-t3-trial-586c7e8bb424ccc9`, i.e. `~/.t3/worktrees/<repo>/<branch-with-dashes>-<hash>` (random suffix → never derive the path from the branch name; read `worktreePath` from the thread) |
+| Branch / base | `chore/t3-trial` at `94532e9` (= origin/main; the local-only commit on main was not included, as expected) |
+| CLAUDE.md auto-loaded | **yes** (no trust problem in practice) |
+| Project skills visible | **yes**, all 18 |
+| PreToolUse hooks | **yes** — `validate-vitest.sh` denied `npx vitest` |
+| SessionStart `check-worker-launch.sh` | did not block (the path does not match `--worktrees` / `~/.herdr/worktrees/`) |
+| Env | `T3CODE_THREAD_ID` set; `CLAUDE_WORKER_ID` empty |
+| Setup | none ran: `node_modules` empty, no `.claude/settings.local.json` → the project setup script (step 2) is required |
+| Dialogs | no trust/MCP approval dialog; serena failed with `CONNECTION_CLOSED` (it fails in the main checkout too, so this is not specific to worktrees) |
+| Role file | readable from the worktree |
+
+Cleanup done: thread archived (`t3_thread_organize archive`), `git worktree remove <path>`, `git branch -D chore/t3-trial`; no remote branch was created.
+
+Consequences for the plan: the folder-trust risk is not a blocker. `validate-worktree-path.sh` should allow `~/.t3/worktrees/<repo>/`. `merge-pr.sh` must look up the worktree path through T3 or `git worktree list` by branch, not compute it.
+
 ### 3.6 Risks
 
-- **Folder trust**: neither `~/.herdr/worktrees/` nor `~/.t3/worktrees/` is a trusted folder in `~/.claude.json` (only `~/src/github.com/ncukondo` covers the main checkouts). In the herdr flow this showed up as a startup dialog; under T3 an untrusted folder may silently skip CLAUDE.md and `.claude/skills` (t3ctl's notes). Trial A must confirm; fix = trust the T3 worktree base once (user action), or ask T3 to place worktrees under the repo's parent.
+- **Folder trust** (trial A: CLAUDE.md, skills and hooks DID load in `~/.t3/worktrees/…`; keep watching): neither `~/.herdr/worktrees/` nor `~/.t3/worktrees/` is a trusted folder in `~/.claude.json` (only `~/src/github.com/ncukondo` covers the main checkouts). In the herdr flow this showed up as a startup dialog; under T3 an untrusted folder may silently skip CLAUDE.md and `.claude/skills` (t3ctl's notes). Trial A must confirm; fix = trust the T3 worktree base once (user action), or ask T3 to place worktrees under the repo's parent.
 - **Uncommitted edits are not copied** into T3 worktrees; base is `origin/main` (fetch first) — unpushed main commits (e.g. ROADMAP edits) will be missing unless `startFromOrigin:false` with a local base.
 - **Worktree cleanup**: T3 does not delete worktrees; without `merge-pr.sh` doing it they accumulate.
 - **Notification reliability**: `notifyOnCompletion` is "best effort" and fires once (first run). Re-sent fix rounds need `t3_thread_wait` or a new notify. The main thread must also survive context compaction (state: GitHub + `t3_thread_list`).
