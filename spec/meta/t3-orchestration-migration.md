@@ -189,3 +189,12 @@ Consequences for the plan: the folder-trust risk is not a blocker. `validate-wor
 - Note: the `validate-worktree-path` hook blocks any Bash command whose text contains the words for adding a
   worktree without a parsable path (e.g. heredocs that merely mention it). Same as the old hook; write such text
   with the file tools.
+- Trial 2 (real T3 worker, 2026-12-18): branch pushed; `spawn-agent.sh chore/t3-trial2 --create --base
+  origin/chore/t3-worktree-flow --role implement --ending report --effort low`. Setup ran before the task
+  (`node_modules` 305 entries, serena settings.local.json written, `git status` clean); `.agent-role` =
+  implement and the role file was found; `.claude/skills` symlink resolved and both shared skills were visible;
+  PreToolUse hook blocked `npx vitest`; no SessionStart message (expected: setup already done). Cleanup: thread
+  archived via MCP, `remove-worktree.sh --delete-branch`; no remote branch created.
+- Follow-up: agent-skills PR #24 (search-hub thread) switches script/hook invocation to `bash "<path>"` to fix
+  the exec-bit loss. After it merges, reinstall both skills here and change the hook registrations in
+  `.claude/settings.json` to `bash "…"`.
