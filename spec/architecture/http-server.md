@@ -59,6 +59,9 @@ was reported.
 
 `POST` and `PUT` answer `400` when the resulting reference would not match the CSL-JSON schema.
 
+Warnings that do not fail a request, such as a failed backup, are returned in the header
+`X-Reference-Manager-Warnings`: a URI-encoded JSON array of strings. See `spec/features/write-safety.md`.
+
 **Note:** Internal API — no public stability guarantee.
 
 ### Pagination Query Parameters

@@ -2,6 +2,7 @@ import type { Readable, Writable } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import packageJson from "../../package.json" with { type: "json" };
+import type { BackupConfig } from "../config/schema.js";
 import { type McpContext, createMcpContext } from "./context.js";
 import { registerAllResources } from "./resources/index.js";
 import { registerAllTools } from "./tools/index.js";
@@ -9,6 +10,8 @@ import { registerAllTools } from "./tools/index.js";
 export interface CreateMcpServerOptions {
   configPath: string;
   libraryPath?: string;
+  /** Backup settings from CLI flags, applied over the config file */
+  backup?: Partial<BackupConfig>;
   stdin?: Readable;
   stdout?: Writable;
 }
@@ -33,6 +36,9 @@ export async function createMcpServer(options: CreateMcpServerOptions): Promise<
   };
   if (options.libraryPath !== undefined) {
     contextOptions.libraryPath = options.libraryPath;
+  }
+  if (options.backup !== undefined) {
+    contextOptions.backup = options.backup;
   }
   const context = await createMcpContext(contextOptions);
 

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { CslItem } from "../core/csl-json/types.js";
 import { CslValidationError } from "../core/csl-json/validator.js";
+import { WARNINGS_HEADER, formatWarningsHeader } from "../utils/warnings.js";
 import { ServerClient } from "./server-client.js";
 
 // Mock fetch
@@ -18,6 +19,31 @@ describe("ServerClient", () => {
   describe("constructor", () => {
     test("should create client with base URL", () => {
       expect(client).toBeInstanceOf(ServerClient);
+    });
+  });
+
+  describe("warnings from the server", () => {
+    test("should show each warning once on stderr, also for failed requests", async () => {
+      const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      const headers = { [WARNINGS_HEADER]: formatWarningsHeader(["バックアップ failed", "other"]) };
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(Response.json({ updated: true }, { headers }))
+        .mockResolvedValueOnce(Response.json({ updated: true }, { headers }));
+
+      await client.update("a", { title: "x" });
+      await client.update("a", { title: "y" });
+
+      expect(stderr.mock.calls.map(([text]) => text)).toEqual([
+        "Warning: バックアップ failed\n",
+        "Warning: other\n",
+      ]);
+
+      stderr.mockClear();
+      const failed = { [WARNINGS_HEADER]: formatWarningsHeader(["third"]) };
+      vi.mocked(fetch).mockResolvedValueOnce(new Response("x", { status: 500, headers: failed }));
+      await expect(client.remove("a")).rejects.toThrow();
+      expect(stderr).toHaveBeenCalledWith("Warning: third\n");
+      stderr.mockRestore();
     });
   });
 

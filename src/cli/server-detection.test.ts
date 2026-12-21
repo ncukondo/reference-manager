@@ -13,7 +13,8 @@ vi.mock("../server/portfile.js");
 // Stand-in child: the real CLI would read the developer's own config
 const FAILING_CHILD =
   'console.error("Error: [a-2026] page: expected string"); process.exitCode = 4';
-vi.mock("./spawn-args.js", () => ({
+vi.mock("./spawn-args.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./spawn-args.js")>()),
   getCliSpawnArgs: vi.fn(() => ({ command: process.execPath, args: ["-e", FAILING_CHILD] })),
 }));
 
@@ -166,6 +167,29 @@ describe("server-detection", () => {
         mockLibraryPath,
       ]);
       expect(daemon.pid).toBeGreaterThan(0);
+    });
+  });
+
+  describe("startServerDaemon settings", () => {
+    test("should pass the config file and backup flags on to the server", async () => {
+      await startServerDaemon(mockLibraryPath, {
+        ...mockConfig,
+        configPath: "/path/to/config.toml",
+        backup: { ...mockConfig.backup, enabled: false, overriddenByCli: true },
+      });
+
+      const args = vi.mocked(getCliSpawnArgs).mock.calls[0]?.[0];
+      expect(args).toEqual([
+        "server",
+        "start",
+        "--library",
+        mockLibraryPath,
+        "--config",
+        "/path/to/config.toml",
+        "--backup-dir",
+        "/tmp/backups",
+        "--no-backup",
+      ]);
     });
   });
 

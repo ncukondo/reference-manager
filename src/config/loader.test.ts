@@ -162,6 +162,18 @@ use_polling = true
       expect(config.watch.usePolling).toBe(true);
     });
 
+    it("should expand ~ in backup.directory", () => {
+      writeFileSync(
+        join(testDir, ".reference-manager.config.toml"),
+        `[backup]
+directory = "~/my-backups"
+`
+      );
+
+      const config = loadTestConfig({ cwd: testDir });
+      expect(config.backup.directory).toBe(join(homedir(), "my-backups"));
+    });
+
     it("should accept camelCase watch.usePolling", () => {
       writeFileSync(
         join(testDir, ".reference-manager.config.toml"),

@@ -73,7 +73,49 @@ describe("execution-context", () => {
 
       expect(context.mode).toBe("local");
       expect(context.library).toBeDefined();
-      expect(mockLoadLibrary).toHaveBeenCalledWith(mockLibraryPath);
+      expect(mockLoadLibrary).toHaveBeenCalledWith(mockLibraryPath, {
+        backup: mockConfig.backup,
+      });
+    });
+
+    test("should warn on a write that backup flags cannot reach the running server", async () => {
+      const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      vi.stubGlobal("fetch", async () => Response.json({ updated: true, items: [] }));
+      vi.mocked(serverDetection.getServerConnection).mockResolvedValue({
+        baseUrl: "http://localhost:3000",
+        pid: 12345,
+      });
+
+      const withoutFlags = await createExecutionContext(mockConfig, mockLoadLibrary);
+      await withoutFlags.library.update("a", { title: "New" });
+      expect(stderr).not.toHaveBeenCalled();
+
+      const backup = { ...mockConfig.backup, enabled: false, overriddenByCli: true };
+      const { library } = await createExecutionContext({ ...mockConfig, backup }, mockLoadLibrary);
+      await library.list();
+      await library.check({ all: true, save: false });
+      expect(stderr).not.toHaveBeenCalled();
+
+      await library.update("a", { title: "New" });
+      await library.update("a", { title: "Newer" });
+      expect(stderr).toHaveBeenCalledTimes(1);
+      expect(String(stderr.mock.calls[0]?.[0])).toContain("--no-backup");
+      stderr.mockRestore();
+      vi.unstubAllGlobals();
+    });
+
+    test("should not auto-start a server when backup flags are given", async () => {
+      vi.mocked(serverDetection.getServerConnection).mockResolvedValue(null);
+      const config = {
+        ...mockConfig,
+        server: { autoStart: true, autoStopMinutes: 0 },
+        backup: { ...mockConfig.backup, overriddenByCli: true },
+      };
+
+      await createExecutionContext(config, mockLoadLibrary);
+
+      const passed = vi.mocked(serverDetection.getServerConnection).mock.calls[0]?.[1];
+      expect(passed?.server.autoStart).toBe(false);
     });
 
     test("should not load library when server is available", async () => {

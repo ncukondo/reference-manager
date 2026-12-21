@@ -1,5 +1,5 @@
 import { loadConfig } from "../config/loader.js";
-import type { Config } from "../config/schema.js";
+import type { BackupConfig, Config } from "../config/schema.js";
 import { Library } from "../core/library.js";
 import { FileWatcher } from "../features/file-watcher/file-watcher.js";
 import type { ILibraryOperations } from "../features/operations/library-operations.js";
@@ -19,19 +19,25 @@ export interface McpContext {
 export interface CreateMcpContextOptions {
   configPath: string;
   libraryPath?: string;
+  /** Backup settings from CLI flags, applied over the config file */
+  backup?: Partial<BackupConfig>;
 }
 
 export async function createMcpContext(options: CreateMcpContextOptions): Promise<McpContext> {
   // Load config from specified path
-  const config = await loadConfig({
+  const baseConfig = await loadConfig({
     userConfigPath: options.configPath,
   });
+  const config: Config = {
+    ...baseConfig,
+    backup: { ...baseConfig.backup, ...options.backup },
+  };
 
   // Determine library path (override or from config)
   const libraryPath = options.libraryPath ?? config.library;
 
   // Load library (kept internally for reload())
-  const library = await Library.load(libraryPath);
+  const library = await Library.load(libraryPath, { backup: config.backup });
 
   // Wrap library with OperationsLibrary for ILibraryOperations interface
   const libraryOperations = new OperationsLibrary(library, config.citation);

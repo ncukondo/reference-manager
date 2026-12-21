@@ -461,7 +461,7 @@ Paths follow platform conventions using XDG Base Directory Specification on Linu
 | Library | `{data}/library.json` |
 | CSL styles | `{data}/csl/` |
 | Attachments | `{data}/attachments/` |
-| Backups | `{cache}/backups/` |
+| Backups | `{cache}/backups/<library-name>-<path hash>/` |
 
 ### Core Settings
 
@@ -541,6 +541,9 @@ See: `spec/decisions/ADR-009-ilibrary-operations-pattern.md`
 --help / -h           Display help
 --version / -V        Display version
 ```
+
+`--no-backup` and `--backup-dir` have no effect on a server that is already running; see
+`spec/features/write-safety.md`.
 
 ## Interactive Features
 

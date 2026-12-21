@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ILibraryOperations } from "../features/operations/library-operations.js";
+import { getLibraryBackupDirectory, listBackups } from "../utils/backup.js";
 import { createMcpContext } from "./context.js";
 
 /**
@@ -231,6 +232,44 @@ debounce_ms = 20
       } finally {
         await ctx.dispose();
       }
+    });
+  });
+
+  describe("backup", () => {
+    const updateAndCountBackups = async (
+      options: Partial<Parameters<typeof createMcpContext>[0]>,
+      directory: string
+    ) => {
+      const item = { id: "a", type: "book", title: "Before" };
+      await fs.writeFile(libraryPath, JSON.stringify([item]), "utf-8");
+      const ctx = await createMcpContext({ configPath, ...options });
+      try {
+        await ctx.libraryOperations.update("a", { title: "After" });
+        await ctx.libraryOperations.save();
+      } finally {
+        await ctx.dispose();
+      }
+      return listBackups(getLibraryBackupDirectory(libraryPath, directory)).length;
+    };
+
+    beforeEach(async () => {
+      const directory = path.join(tempDir, "configured").replace(/\\/g, "/");
+      await fs.appendFile(configPath, `\n[backup]\ndirectory = "${directory}"\n`, "utf-8");
+    });
+
+    it("backs up to the configured directory before a write", async () => {
+      expect(await updateAndCountBackups({}, path.join(tempDir, "configured"))).toBe(1);
+    });
+
+    it("applies command-line backup overrides", async () => {
+      const directory = path.join(tempDir, "override");
+      expect(await updateAndCountBackups({ backup: { directory } }, directory)).toBe(1);
+      expect(
+        await updateAndCountBackups(
+          { backup: { enabled: false } },
+          path.join(tempDir, "configured")
+        )
+      ).toBe(0);
     });
   });
 

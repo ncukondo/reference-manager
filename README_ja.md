@@ -621,6 +621,8 @@ email = "your@email.com"
 [backup]
 max_generations = 50
 max_age_days = 365
+# デフォルトは{cache}/backups
+# directory = "~/reference-backups"
 
 [attachments]
 # 添付ファイルディレクトリを上書き（デフォルトは{data}/attachments）
@@ -682,6 +684,45 @@ ref config edit --local           # プロジェクトローカル設定を編�
 - `attachments.*` — 添付ファイル保存先
 - `cli.*` — CLI動作（制限、ソート、TUIモード）
 - `mcp.*` — MCPサーバー設定
+
+### バックアップ
+
+書き込みのたびに、直前の`library.json`をバックアップディレクトリへ保存します。CLI・HTTPサーバー・MCPサーバーのどこから変更しても同じです。
+
+| OS | デフォルトの場所 |
+|----|------------------|
+| Linux | `~/.cache/reference-manager/backups/` |
+| macOS | `~/Library/Caches/reference-manager/backups/` |
+| Windows | `%LOCALAPPDATA%\reference-manager\Cache\backups\` |
+
+ライブラリごとにサブディレクトリがあり（どのライブラリのものかは中の`library-path.txt`に書かれています）、UTC時刻を名前にしたgzip圧縮ファイルが入ります。新しい10個（`max_generations`の半分のほうが少なければその数）は、古くなっても必ず残します。それより古いものは1時間に1個まで間引き、`max_age_days`を過ぎたら削除し、全体で`max_generations`個まで保持します。
+
+知っておくべき限界が2つあります：
+
+- 1時間以内のバックアップのうち、確実に残るのは、この新しいものと、それより古い状態1つだけです。それより多く保存すると、`ref check --fix`のような1つのコマンドでも、複数のコマンドでも、保存を始める前の状態が消えることがあります。
+- 壊れたライブラリに保存を続けると、壊れた内容のバックアップが正常なものを少しずつ置き換えます。`max_age_days`を過ぎた正常なバックアップは、より新しいものが10個（`max_generations`の半分のほうが少なければその数）たまると削除されます。問題に気づいたら、早めに復元するか、正常なバックアップを別の場所にコピーしてください。
+
+バックアップを書き込めない場合は、警告を表示したうえで、変更の保存を続けます。警告は、バックグラウンドのサーバーが書き込む場合も表示され、MCPではツールの結果に含まれます。ライブラリとして読めないファイルは、バックアップにはせず`last-invalid.json`として残します。
+
+1回のコマンドだけ変えるには`--no-backup`または`--backup-dir <path>`を使います。そのライブラリのサーバーが動いている間は効きません。先にサーバーを止めるか、これらのオプションを付けてサーバーを起動してください。
+
+復元するには、サーバーとライブラリを使っているMCPクライアントを止めます。そのあとライブラリのあるディレクトリに移動し、バックアップを展開して上書きします：
+
+```bash
+ref server stop
+ls ~/.cache/reference-manager/backups/library-*/       # バックアップを選ぶ
+cp library.json library.json.broken                    # 現在のファイルを残す
+gunzip -c ~/.cache/reference-manager/backups/library-0a1b2c3d/20260115T120000000Z-0123456789ab.json.gz > library.json
+```
+
+Windows（PowerShell、フルパスで指定）：
+
+```powershell
+$in = [IO.File]::OpenRead("C:\path\to\backup.json.gz")
+$gz = New-Object IO.Compression.GZipStream($in, [IO.Compression.CompressionMode]::Decompress)
+$out = [IO.File]::Create("C:\path\to\library.json")
+$gz.CopyTo($out); $out.Close(); $gz.Close(); $in.Close()
+```
 
 ## データ形式
 

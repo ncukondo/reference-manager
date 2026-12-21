@@ -1,10 +1,12 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import { type BackupSettings, backupLibraryFile } from "../utils/backup";
 import { writeFileAtomic } from "../utils/file";
 import { computeFileHash, computeHash } from "../utils/hash";
 import { isEqual, isPlainObject } from "../utils/object";
-import { parseCslJson, parseKeyword } from "./csl-json/parser";
+import { reportWarning } from "../utils/warnings";
+import { isReadableCslJson, parseCslJson, parseKeyword, readCslJson } from "./csl-json/parser";
 import { serializeCslJson, writeCslJson } from "./csl-json/serializer";
 import type { CslItem } from "./csl-json/types";
 import { CslValidationError, assertValidCslItem, validateCslJson } from "./csl-json/validator";
@@ -111,6 +113,14 @@ function resolveRemovals(existingItem: CslItem, updates: Partial<CslItem>): Part
 }
 
 /**
+ * Options for loading a library.
+ */
+export interface LibraryLoadOptions {
+  /** Back up the file before each save. No backups are made when omitted. */
+  backup?: BackupSettings & { enabled?: boolean };
+}
+
+/**
  * Library manager for CSL-JSON references.
  * Implements ILibrary interface for use with operations layer.
  */
@@ -130,6 +140,9 @@ export class Library implements ILibrary {
   // unless something changed after it was called.
   // Callers like the server's dispose() hook use it to skip a no-op save.
   private dirty = false;
+  private backupSettings: BackupSettings | null = null;
+  // Backup problems already written to stderr; cleared when they are over
+  private loggedBackupProblems = new Set<"backup" | "deletion">();
 
   // Indices for fast lookup
   private uuidIndex: Map<string, Reference> = new Map();
@@ -153,7 +166,7 @@ export class Library implements ILibrary {
    * Load library from file.
    * If the file does not exist, creates an empty library file.
    */
-  static async load(filePath: string): Promise<Library> {
+  static async load(filePath: string, options: LibraryLoadOptions = {}): Promise<Library> {
     // Check if file exists, create empty library if not
     if (!existsSync(filePath)) {
       // Create parent directories if needed
@@ -163,10 +176,13 @@ export class Library implements ILibrary {
       await writeCslJson(filePath, []);
     }
 
-    const items = await parseCslJson(filePath);
+    // Hash of the bytes that were parsed: the file may already have changed again
+    const { items, hash } = await readCslJson(filePath);
     const library = new Library(filePath, items);
-    // Compute and store file hash after loading
-    library.currentHash = await computeFileHash(filePath);
+    library.currentHash = hash;
+    if (options.backup && options.backup.enabled !== false) {
+      library.backupSettings = options.backup;
+    }
     return library;
   }
 
@@ -209,6 +225,8 @@ export class Library implements ILibrary {
     const items = references.map((ref) => ref.getItem());
     validateCslJson(items, { heading: "Refusing to save a library that could not be read back" });
     const content = serializeCslJson(items);
+    // After validation, so that a refused save leaves the backups alone
+    this.backupBeforeWrite();
     await writeFileAtomic(this.filePath, content);
     this.currentHash = computeHash(content);
   }
@@ -224,6 +242,53 @@ export class Library implements ILibrary {
     const result = this.queue.then(task);
     this.queue = result.catch(() => {});
     return result;
+  }
+
+  /**
+   * Back up the on-disk file that is about to be overwritten. Call only from the queue: then the
+   * file holds the result of the previous save, so each overwritten state is backed up.
+   *
+   * A failed backup only warns. The write itself is atomic, and an unwritable backup directory
+   * should not make the library read-only.
+   */
+  private backupBeforeWrite(): void {
+    if (!this.backupSettings) return;
+    try {
+      const result = backupLibraryFile(this.filePath, this.backupSettings, {
+        trustedHash: this.currentHash,
+        isReadable: isReadableCslJson,
+      });
+      this.loggedBackupProblems.delete("backup");
+      if (result.status === "invalid") {
+        reportWarning(
+          `${this.filePath} was not a valid library before this write; its content was kept in ${result.path}`
+        );
+      }
+      if (result.status === "created") {
+        this.reportBackupProblem("deletion", result.deletionError, "Failed to delete old backups");
+      }
+    } catch (error) {
+      this.reportBackupProblem("backup", error, `Failed to back up ${this.filePath}`);
+    }
+  }
+
+  /**
+   * Every operation gets the warning, but a lasting problem is written to stderr only once: a
+   * command may save many times.
+   */
+  private reportBackupProblem(kind: "backup" | "deletion", error: unknown, summary: string): void {
+    if (error === undefined) {
+      this.loggedBackupProblems.delete(kind);
+      return;
+    }
+    // Node appends the failed call and a file name that differs each time: "EACCES: ..., open '...'"
+    const reason = (error instanceof Error ? error.message : String(error)).split(", ")[0];
+    const place = `${kind === "backup" ? "to" : "in"} ${this.backupSettings?.directory}`;
+    const consequence = kind === "backup" ? ". Continuing without a backup" : "";
+    reportWarning(`${summary} ${place}: ${reason}${consequence}`, {
+      log: !this.loggedBackupProblems.has(kind),
+    });
+    this.loggedBackupProblems.add(kind);
   }
 
   /**

@@ -364,7 +364,16 @@ export const partialConfigSchema = z
  * Inferred types from schemas
  */
 export type LogLevel = z.infer<typeof logLevelSchema>;
-export type BackupConfig = z.infer<typeof backupConfigSchema>;
+/**
+ * Backup configuration.
+ * The optional fields come from CLI flags only; they are not config file keys.
+ */
+export type BackupConfig = z.infer<typeof backupConfigSchema> & {
+  /** false when --no-backup is given */
+  enabled?: boolean;
+  /** true when --no-backup or --backup-dir is given */
+  overriddenByCli?: boolean;
+};
 export type WatchConfig = z.infer<typeof watchConfigSchema>;
 export type ServerConfig = z.infer<typeof serverConfigSchema>;
 export type CitationFormat = z.infer<typeof citationFormatSchema>;
@@ -382,7 +391,11 @@ export type EditConfigFormat = z.infer<typeof editFormatSchema>;
 export type EditConfig = z.infer<typeof editConfigSchema>;
 export type CliConfig = z.infer<typeof cliConfigSchema>;
 export type McpConfig = z.infer<typeof mcpConfigSchema>;
-export type Config = z.infer<typeof configSchema>;
+export type Config = Omit<z.infer<typeof configSchema>, "backup"> & {
+  backup: BackupConfig;
+  /** File given with --config, passed on to spawned servers */
+  configPath?: string;
+};
 export type PartialConfig = z.infer<typeof partialConfigSchema>;
 
 /**
