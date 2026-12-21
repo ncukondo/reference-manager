@@ -74,7 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     such as `custom.attachments` cannot be removed this way
   - Adding or updating with a value the schema rejects fails before anything changes, and saving
     refuses to write a library that could not be read back. In a batch import, only the invalid
-    item fails
+    item fails, and `ref add` lists its id, fields, problems and fixes
   - An invalid library is reported with the file, item `id`, field and how to fix it, instead of a
     raw schema dump with array indices
   - A background server that fails to start reports the actual reason instead of

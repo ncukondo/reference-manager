@@ -89,6 +89,12 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 - [x] `undefined` removes fields through a running server
 - [x] Isolate the manual script from the user's cache
 
+### Step 7: Second review follow-up (PR #123)
+
+- [x] A: `ref add` text output names the entry, field, problem and fix, also for JSON files
+- [x] B: say in the spec that `edit` cannot remove a field
+- [x] C: do not merge the `remove` list into an invalid `custom`
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-update-null-values.sh` (temporary config and library only)

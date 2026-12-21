@@ -136,8 +136,8 @@ interface UpdateResult {
 
 In an update, `null` (or `undefined`) removes the field together with its key, both at the top level
 and directly under `custom`. This is done in `Library.update`, so `update`, the HTTP server and
-`check --fix` behave alike. `edit` validates the edited text first and rejects `null`; delete the
-value there instead.
+`check --fix` behave alike. `edit` cannot remove a field: it rejects `null` when it validates the
+edited text, a deleted line leaves the field unchanged, and `""` is stored as an empty string.
 
 - `null` is user input. It is a validation error for `id`, `type`, `custom` as a whole, and the
   managed `custom` fields that `--set` refuses (`MANAGED_CUSTOM_FIELDS`: `uuid`, `attachments`,
