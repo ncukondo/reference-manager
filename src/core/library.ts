@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import { type BackupSettings, backupLibraryFile } from "../utils/backup";
 import { writeFileAtomic } from "../utils/file";
 import { computeFileHash, computeHash } from "../utils/hash";
 import { isEqual } from "../utils/object";
@@ -28,6 +29,14 @@ export type {
 } from "./library-interface.js";
 
 /**
+ * Options for loading a library.
+ */
+export interface LibraryLoadOptions {
+  /** Back up the file before each save. No backups are made when omitted. */
+  backup?: BackupSettings & { enabled?: boolean };
+}
+
+/**
  * Library manager for CSL-JSON references.
  * Implements ILibrary interface for use with operations layer.
  */
@@ -39,6 +48,8 @@ export class Library implements ILibrary {
   // Mutations (add/update/remove) set this; save() and reload() clear it.
   // Callers like the server's dispose() hook use it to skip a no-op save.
   private dirty = false;
+  private backupSettings: BackupSettings | null = null;
+  private backupFailureReported = false;
 
   // Indices for fast lookup
   private uuidIndex: Map<string, Reference> = new Map();
@@ -62,7 +73,7 @@ export class Library implements ILibrary {
    * Load library from file.
    * If the file does not exist, creates an empty library file.
    */
-  static async load(filePath: string): Promise<Library> {
+  static async load(filePath: string, options: LibraryLoadOptions = {}): Promise<Library> {
     // Check if file exists, create empty library if not
     if (!existsSync(filePath)) {
       // Create parent directories if needed
@@ -76,6 +87,9 @@ export class Library implements ILibrary {
     const library = new Library(filePath, items);
     // Compute and store file hash after loading
     library.currentHash = await computeFileHash(filePath);
+    if (options.backup && options.backup.enabled !== false) {
+      library.backupSettings = options.backup;
+    }
     return library;
   }
 
@@ -90,11 +104,44 @@ export class Library implements ILibrary {
    * change as a "self-write".
    */
   async save(): Promise<void> {
+    this.backupBeforeWrite();
     const items = this.references.map((ref) => ref.getItem());
     const content = serializeCslJson(items);
     await writeFileAtomic(this.filePath, content);
     this.currentHash = computeHash(content);
     this.dirty = false;
+  }
+
+  /**
+   * Back up the on-disk file that save() is about to overwrite.
+   *
+   * Must stay synchronous: yielding here would let the file watcher's reload()
+   * discard the mutation being saved, or let concurrent saves finish out of order.
+   *
+   * A failed backup only warns. The write itself is atomic, and an unwritable
+   * backup directory should not make the library read-only.
+   */
+  private backupBeforeWrite(): void {
+    if (!this.backupSettings) return;
+    try {
+      const result = backupLibraryFile(this.filePath, this.backupSettings, {
+        trustedHash: this.currentHash,
+      });
+      this.backupFailureReported = false;
+      if (result.status === "invalid") {
+        process.stderr.write(
+          `Warning: ${this.filePath} was not a valid library before this write; its content was kept in ${result.path}\n`
+        );
+      }
+    } catch (error) {
+      // Commands may save many times; report a lasting problem once
+      if (this.backupFailureReported) return;
+      this.backupFailureReported = true;
+      const message = error instanceof Error ? error.message : String(error);
+      process.stderr.write(
+        `Warning: Failed to back up ${this.filePath}, saving without a backup: ${message}\n`
+      );
+    }
   }
 
   /**

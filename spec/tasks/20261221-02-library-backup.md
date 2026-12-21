@@ -44,8 +44,8 @@ Users have no way back when `library.json` is damaged. (Issue #122)
 
 ### Step 2: `Library.save()`
 
-- [ ] Write test: `src/core/library.backup.test.ts`
-- [ ] Implement: `src/core/library.ts`
+- [x] Write test: `src/core/library.backup.test.ts`
+- [x] Implement: `src/core/library.ts`
 
 ### Step 3: Wire config and flags into CLI, HTTP server and MCP
 
