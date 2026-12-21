@@ -274,3 +274,20 @@ from MCP.
 - Task: `spec/tasks/completed/20260911-01-file-watcher-polling-fallback.md`
 - Spec: `spec/features/file-monitoring.md`
 - Status: Done (PR #117)
+
+### Fix: Library Data Safety (#121, #126, #127, #128)
+
+Changes could be lost, or the whole library made unreadable, without a warning.
+
+- `null` in an update removes the field; saves are validated first (#121)
+  - Task: `spec/tasks/completed/20261221-01-update-null-values.md`
+  - Status: Done (PR #123)
+- MCP `remove` saves the file (#126)
+  - Task: `spec/tasks/completed/20261221-03-mcp-remove-save.md`
+  - Status: Done (PR #129)
+- BibTeX, RIS and NBIB entries with keywords can be imported (#127)
+  - Task: `spec/tasks/completed/20261221-03-import-keywords.md`
+  - Status: Done (PR #130)
+- Unknown keys of authors, dates, attachments and check results are kept (#128)
+  - Task: `spec/tasks/completed/20261221-03-preserve-unknown-fields.md`
+  - Status: Done (PR #131)
