@@ -1,50 +1,65 @@
 import { z } from "zod";
 
+// Every object here passes unknown keys through. The library file is rewritten as a whole from
+// the parsed data, so a key dropped on read would be lost on the next save (#128).
+
 // CSL-JSON Name (Person)
-const CslNameSchema = z.object({
-  family: z.string().optional(),
-  given: z.string().optional(),
-  literal: z.string().optional(),
-  "dropping-particle": z.string().optional(),
-  "non-dropping-particle": z.string().optional(),
-  suffix: z.string().optional(),
-});
+const CslNameSchema = z
+  .object({
+    family: z.string().optional(),
+    given: z.string().optional(),
+    literal: z.string().optional(),
+    "dropping-particle": z.string().optional(),
+    "non-dropping-particle": z.string().optional(),
+    suffix: z.string().optional(),
+  })
+  .passthrough();
 
 // CSL-JSON Date
-const CslDateSchema = z.object({
-  "date-parts": z.array(z.array(z.number())).optional(),
-  raw: z.string().optional(),
-  season: z.string().optional(),
-  circa: z.boolean().optional(),
-  literal: z.string().optional(),
-});
+const CslDateSchema = z
+  .object({
+    "date-parts": z.array(z.array(z.number())).optional(),
+    raw: z.string().optional(),
+    season: z.string().optional(),
+    circa: z.boolean().optional(),
+    literal: z.string().optional(),
+  })
+  .passthrough();
 
 // Attachment file metadata
-export const AttachmentFileSchema = z.object({
-  filename: z.string(),
-  role: z.string(),
-  label: z.string().optional(),
-});
+export const AttachmentFileSchema = z
+  .object({
+    filename: z.string(),
+    role: z.string(),
+    label: z.string().optional(),
+  })
+  .passthrough();
 
 // Attachments container
-export const AttachmentsSchema = z.object({
-  directory: z.string(),
-  files: z.array(AttachmentFileSchema),
-});
+export const AttachmentsSchema = z
+  .object({
+    directory: z.string(),
+    files: z.array(AttachmentFileSchema),
+  })
+  .passthrough();
 
 // Check finding
-const CheckFindingSchema = z.object({
-  type: z.string(),
-  message: z.string(),
-  details: z.record(z.string(), z.unknown()).optional(),
-});
+const CheckFindingSchema = z
+  .object({
+    type: z.string(),
+    message: z.string(),
+    details: z.record(z.string(), z.unknown()).optional(),
+  })
+  .passthrough();
 
 // Check result data
-const CheckDataSchema = z.object({
-  checked_at: z.string(),
-  status: z.string(),
-  findings: z.array(CheckFindingSchema),
-});
+const CheckDataSchema = z
+  .object({
+    checked_at: z.string(),
+    status: z.string(),
+    findings: z.array(CheckFindingSchema),
+  })
+  .passthrough();
 
 // CSL-JSON Custom Metadata
 // uuid, created_at, timestamp are optional in schema because:
@@ -109,6 +124,15 @@ export const CslItemSchema = z
     // Allow additional fields
   })
   .passthrough();
+
+// Item fetched from a remote service (Crossref, PubMed, ...). Unlike a library item, it keeps only
+// the known keys of names and dates: services attach their own (affiliation, sequence, ORCID, ...).
+export const FetchedCslItemSchema = CslItemSchema.extend({
+  author: z.array(CslNameSchema.strip()).optional(),
+  editor: z.array(CslNameSchema.strip()).optional(),
+  issued: CslDateSchema.strip().optional(),
+  accessed: CslDateSchema.strip().optional(),
+});
 
 // CSL-JSON Library (array of items)
 export const CslLibrarySchema = z.array(CslItemSchema);
