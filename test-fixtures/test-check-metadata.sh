@@ -16,9 +16,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REF="node $PROJECT_DIR/bin/cli.js"
 TMP_LIB="$(mktemp)"
+export REFERENCE_MANAGER_LOCK_DIR="$(mktemp -d)"
 
 cleanup() {
   rm -f "$TMP_LIB"
+  rm -rf "$REFERENCE_MANAGER_LOCK_DIR"
 }
 trap cleanup EXIT
 

@@ -13,6 +13,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 TEST_DIR=$(mktemp -d)
+export REFERENCE_MANAGER_LOCK_DIR="$TEST_DIR/locks"
 LIBRARY_FILE="$TEST_DIR/library.json"
 ATTACHMENTS_DIR="$TEST_DIR/attachments"
 REF="node $PROJECT_DIR/bin/cli.js --library $LIBRARY_FILE"

@@ -1,0 +1,59 @@
+# Task: Library Lock and Minimum Node Version (ADR-018, step 1)
+
+## Purpose
+
+Simultaneous `ref` processes remove each other's changes (#135). ADR-018 solves this with one short
+lock per library around every write. This step adds the lock and tests it on every platform. **No
+command uses it yet**; step 3a does.
+
+## References
+
+- ADR: `spec/decisions/ADR-018-lock-and-reload-on-every-write.md` (section 2; section 8, step 1)
+- Spec: `spec/features/library-lock.md`
+- Related: `src/core/library-lock/`, `test-fixtures/library-lock-worker.ts`
+
+## Steps
+
+### Step 1: Isolate the tests
+
+- [x] Write test: every test script and `vitest.isolation.ts` set `REFERENCE_MANAGER_LOCK_DIR`
+- [x] Set it in `vitest.isolation.ts` and `test-fixtures/*.sh`
+
+### Step 2: Account home, lock directory and lock file name
+
+- [ ] Write test: `account-home.test.ts`, `lock-place.test.ts`; verify Red
+- [ ] Implement (Node; `/bin/sh` and, on Windows, the system call in the single binary)
+- [ ] Verify Green, lint, typecheck
+
+### Step 3: Taking and releasing the lock
+
+- [ ] Write test: `library-lock.test.ts` (waiting, notice, time-out, unusable lock); verify Red
+- [ ] Implement
+- [ ] Verify Green, lint, typecheck
+
+### Step 4: Several processes
+
+- [ ] Write test: `library-lock.e2e.test.ts` with Node and the compiled Bun binary
+  - 8 processes × 50 rounds: exactly one holder; also Node with Bun
+  - Free after SIGKILL; held after forced garbage collection
+  - Same directory in Node and the binary with changed and unset `HOME`, `USER` etc.
+- [ ] Check that the tests fail without the protection they cover
+
+### Step 5: Node versions, build and CI
+
+- [ ] `engines`, externals in `vite.config.ts`
+- [ ] CI: Node 22.13.0, and the Bun version that builds the releases
+
+### Step 6: Documentation
+
+- [ ] Specs, README (en/ja), CHANGELOG
+
+## Completion Checklist
+
+- [ ] Unit tests pass (the full suite runs in CI)
+- [ ] Lint passes (`npm run lint`)
+- [ ] Type check passes (`npm run typecheck`)
+- [ ] Build succeeds (`npm run build`)
+- [ ] CHANGELOG.md updated
+- [ ] PR refers to the issue with `Refs #135` (it stays open until step 3a)
+- [ ] Move this file to `spec/tasks/completed/` (on main after merge)

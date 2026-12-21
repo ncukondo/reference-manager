@@ -13,6 +13,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 export XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
 export XDG_DATA_HOME="$WORK/data" XDG_STATE_HOME="$WORK/state" TMPDIR="$WORK"
+export REFERENCE_MANAGER_LOCK_DIR="$WORK/locks"
 export REFERENCE_MANAGER_NO_UPDATE_CHECK=1
 
 LIB="$WORK/library.json"

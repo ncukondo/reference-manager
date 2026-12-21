@@ -9,6 +9,8 @@ import { join } from "node:path";
  *
  * env-paths honours the XDG variables on Linux only. On other platforms, tests
  * that write a library must pass a backup directory themselves.
+ *
+ * The lock directory does not follow HOME or the XDG variables, on any platform.
  */
 const isolatedHome = join(tmpdir(), `reference-manager-vitest-${process.pid}`);
 
@@ -16,6 +18,7 @@ export const isolatedEnv = {
   XDG_CONFIG_HOME: join(isolatedHome, "config"),
   XDG_DATA_HOME: join(isolatedHome, "data"),
   XDG_CACHE_HOME: join(isolatedHome, "cache"),
+  REFERENCE_MANAGER_LOCK_DIR: join(isolatedHome, "locks"),
 };
 
 /** Vitest global setup: only cleans up afterwards. */
