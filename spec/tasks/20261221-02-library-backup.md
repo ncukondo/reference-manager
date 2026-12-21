@@ -67,10 +67,10 @@ Users have no way back when `library.json` is damaged. (Issue #122)
 
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
+- [x] All tests pass (`npm run test`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
 - [x] CHANGELOG.md updated
 - [x] PR description includes `Closes #122`
 - [ ] Move this file to `spec/tasks/completed/` (on main after merge)
