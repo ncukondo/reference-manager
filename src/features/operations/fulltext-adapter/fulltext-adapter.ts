@@ -72,7 +72,8 @@ export function findFulltextFile(
  * Find all fulltext files in attachments
  */
 export function findFulltextFiles(attachments: Attachments | undefined): AttachmentFile[] {
-  if (!attachments?.files) {
+  // A server's reply is not validated
+  if (!Array.isArray(attachments?.files)) {
     return [];
   }
 

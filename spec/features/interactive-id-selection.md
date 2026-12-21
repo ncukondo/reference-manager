@@ -90,6 +90,13 @@ Reuses existing TTY detection:
 - `isTTY()` from `src/cli/helpers.ts`
 - `checkTTY()` from `src/features/interactive/tty.ts`
 
+### Selection
+
+A row stands for one reference, identified by its position in the list: ids, and even uuids, can occur
+twice in a library that was edited or merged by hand. With `multiSelect: false`, a new mark replaces
+the previous one. Commands that go on with the id of the selected reference still cannot tell such
+references apart; `remove` uses the uuid.
+
 ### Shared Components
 
 Create reusable utilities in `src/features/interactive/`:

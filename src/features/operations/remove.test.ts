@@ -22,6 +22,13 @@ describe("getFulltextAttachmentTypes", () => {
     expect(getFulltextAttachmentTypes(item)).toEqual([]);
   });
 
+  it("should return empty array for a malformed reply of a server", () => {
+    const custom = { uuid: "uuid-1", attachments: { directory: "a", files: {} } };
+    expect(
+      getFulltextAttachmentTypes({ id: "test", type: "book", custom } as unknown as CslItem)
+    ).toEqual([]);
+  });
+
   it("should return ['pdf'] when using attachments format", () => {
     const item: CslItem = {
       id: "test",
@@ -314,23 +321,45 @@ describe("removeReference with attachments on disk", () => {
     expect(result).not.toHaveProperty("attachments");
   });
 
-  it.each(["id", "uuid"] as const)(
-    "removes nothing when two references have the same %s, and says so",
-    async (idType) => {
-      const uuids = [
-        "11111111-1111-4111-8111-111111111111",
-        "22222222-2222-4222-8222-222222222222",
-      ];
+  const UUID = "11111111-1111-4111-8111-111111111111";
+  const PICK =
+    "To choose one, run `ref remove` without an identifier in a terminal and select it from the list. If the library file has a uuid for it, `ref remove --uuid <uuid>` works too.";
+  it.each([
+    { same: "id", idType: "id", ids: ["a", "a"], uuids: [], hint: PICK },
+    {
+      same: "id and uuid",
+      idType: "id",
+      ids: ["a", "a"],
+      uuids: [UUID, UUID],
+      hint: "They also have the same uuid, so correct the library file in a text editor: delete the entry you do not need, or give it another id.",
+    },
+    {
+      same: "uuid",
+      idType: "uuid",
+      ids: ["a0", "a1"],
+      uuids: [UUID, UUID],
+      hint: "Remove one by its id instead: a0, a1.",
+    },
+    {
+      same: "uuid and id",
+      idType: "uuid",
+      ids: ["a", "a"],
+      uuids: [UUID, UUID],
+      hint: "Correct the library file in a text editor: delete the entry you do not need, or its uuid.",
+    },
+  ] as const)(
+    "removes nothing when two references have the same $same, and says what works",
+    async ({ idType, ids, uuids, hint }) => {
       const attachments = { directory: "a-aaaaaaaa", files: [] };
       const items = [0, 1].map((i) => ({
-        id: idType === "id" ? "a" : `a${i}`,
+        id: ids[i],
         type: "book",
         title: `Title ${i}`,
-        custom: { uuid: idType === "uuid" ? uuids[0] : uuids[i], attachments },
+        custom: { ...(uuids[i] && { uuid: uuids[i] }), attachments },
       }));
       await fs.writeFile(libraryPath, JSON.stringify(items));
       const before = await fs.readFile(libraryPath, "utf-8");
-      const identifier = idType === "id" ? "a" : (uuids[0] as string);
+      const identifier = idType === "id" ? "a" : UUID;
 
       const removal = removeReference(await Library.load(libraryPath), {
         identifier,
@@ -341,11 +370,8 @@ describe("removeReference with attachments on disk", () => {
 
       await expect(removal).rejects.toThrow(AmbiguousReferenceError);
       await expect(removal).rejects.toThrow(
-        `2 references have the ${idType} "${identifier}". Nothing was removed.`
+        `2 references have the ${idType} "${identifier}": "Title 0", "Title 1". Nothing was removed. ${hint}`
       );
-      if (idType === "id") {
-        await expect(removal).rejects.toThrow(`${uuids[0]} (Title 0), ${uuids[1]} (Title 1)`);
-      }
       expect(await fs.readFile(libraryPath, "utf-8")).toBe(before);
       expect(await filesOnDisk()).toEqual(["fulltext.pdf", "supplement-data.csv"]);
     }

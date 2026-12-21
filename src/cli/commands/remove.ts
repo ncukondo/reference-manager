@@ -6,10 +6,12 @@ import {
   type AttachmentLocations,
   formatAttachmentCleanup,
   getAttachmentLocations,
+  getRecordedFilenames,
 } from "../../features/attachments/cleanup.js";
 import {
   AmbiguousReferenceError,
   type RemoveResult,
+  assertUnambiguous,
   getFulltextAttachmentTypes,
   removalTargetOf,
   removeReference,
@@ -25,7 +27,7 @@ import {
 } from "../helpers.js";
 
 // Re-export for convenience
-export { getAttachmentLocations, removalTargetOf };
+export { assertUnambiguous, getAttachmentLocations, removalTargetOf };
 export type { RemoveResult };
 
 /**
@@ -92,7 +94,7 @@ export function formatRemoveOutput(result: RemoveCommandResult, identifier: stri
 
 /** Names of the attached files, or undefined if there are none. */
 function listAttachments(item: CslItem): string | undefined {
-  return item.custom?.attachments?.files.map((file) => file.filename).join(", ") || undefined;
+  return getRecordedFilenames(item).join(", ") || undefined;
 }
 
 /**
@@ -277,6 +279,8 @@ export async function handleRemoveAction(
       config,
       useUuid
     );
+
+    await assertUnambiguous(context.library, target);
 
     // Non-TTY with fulltext requires --force
     if (getFulltextAttachmentTypes(item).length > 0 && !isTTY() && !force) {

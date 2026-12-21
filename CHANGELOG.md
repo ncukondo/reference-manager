@@ -143,7 +143,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - JSON output of `remove` has a new `attachments` field
   - Selecting a reference in `ref remove` or `ref search -t` removes exactly that one, even if another
     has the same id. If an id or uuid given to `remove` belongs to several references, nothing is
-    removed; previously the last one was
+    removed, and the message tells how to choose one; previously the last one was removed
+- **The selection screen marks only the selected reference** (#134): if two references had the same id,
+  marking one marked both, and a search in `ref search -t` showed one of them twice. Where only one
+  reference can be selected, a new mark now replaces the previous one; previously the first in the
+  list was used
 
 - **Config loader tests are isolated from the host environment** (#105):
   `src/config/loader.test.ts` read the developer's real

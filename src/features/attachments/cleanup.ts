@@ -79,7 +79,7 @@ function folderNameOf(item: CslItem): string | undefined {
 }
 
 /** Recorded file names. A server's reply is not validated, so nothing is assumed about them. */
-function fileNamesOf(item: CslItem): string[] {
+export function getRecordedFilenames(item: CslItem): string[] {
   const files: unknown = item.custom?.attachments?.files;
   if (!Array.isArray(files)) return [];
   const names = files.map((file) => file?.filename).filter((name) => typeof name === "string");
@@ -114,8 +114,24 @@ function isSame(a: string, b: string): boolean {
   return comparable(a) === comparable(b);
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+const SYSTEM_ERRORS: Record<string, string> = {
+  ENOENT: NOT_FOUND,
+  ENOTDIR: NOT_FOUND,
+  EACCES: "permission denied",
+  EPERM: "permission denied",
+  EBUSY: "in use by another program",
+  EIO: "the drive reported an error",
+  ELOOP: "a symbolic link leads back to itself",
+  EROFS: "the drive is read-only",
+};
+
+/** The problem in words for the user. Messages of Node.js name system calls and code instead. */
+function describeProblem(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  if (error.message === "fetch failed") return "the server does not answer";
+  if (error instanceof TypeError || error instanceof SyntaxError) return "unexpected data";
+  const { code } = error as NodeJS.ErrnoException;
+  return code === undefined ? error.message : (SYSTEM_ERRORS[code] ?? `system error ${code}`);
 }
 
 /** Whether the error means that nothing can be at the path, as opposed to "could not check". */
@@ -133,7 +149,7 @@ async function checkFile(directory: string, filename: string): Promise<Checked> 
   } catch (error) {
     return {
       filename,
-      reason: meansAbsent(error) ? NOT_FOUND : `could not be checked: ${messageOf(error)}`,
+      reason: meansAbsent(error) ? NOT_FOUND : `could not be checked: ${describeProblem(error)}`,
     };
   }
 }
@@ -167,10 +183,48 @@ async function resolveWithoutLinks(base: string, folderName: string): Promise<st
   return isSame(real, path.join(realBase, folderName)) ? real : undefined;
 }
 
+/** Why nothing may be deleted, in words for the user. */
+class Obstacle extends Error {}
+
 interface UsedFolder {
   item: CslItem;
-  /** Real path */
+  /** Real path of the folder, or path of a symbolic link that leads to it */
   folder: string;
+}
+
+/** The user of a file or folder: a reference that has its files there, below it or behind it. */
+function findUserOf(entryPath: string, used: UsedFolder[]): CslItem | undefined {
+  return used.find(({ folder }) => isSame(folder, entryPath) || isInside(folder, entryPath))?.item;
+}
+
+/** Real path of a location below `base`, and of every symbolic link on the way to it. */
+async function findPathsTo(base: string, location: string): Promise<string[]> {
+  // From the configured base, as the other commands do: `..` leads elsewhere from the real one
+  const target = path.join(base, location);
+  const realBase = await realpath(base);
+  const relative = path.relative(base, target);
+  const real = await realpath(target).catch((error) => {
+    if (meansAbsent(error)) return undefined;
+    throw error;
+  });
+  if (relative.startsWith("..") || (real && isSame(real, path.join(realBase, relative)))) {
+    return real ? [real] : [];
+  }
+
+  const links: string[] = [];
+  let current = realBase;
+  for (const segment of relative.split(path.sep)) {
+    const next = path.join(current, segment);
+    try {
+      current = await realpath(next);
+    } catch (error) {
+      if (!meansAbsent(error)) throw error;
+      // Possibly a link to a drive that is not connected
+      return [...links, next];
+    }
+    if (!isSame(current, next)) links.push(next);
+  }
+  return [...links, current];
 }
 
 /**
@@ -178,7 +232,7 @@ interface UsedFolder {
  *
  * Paths are resolved on disk only if they can lead somewhere else than their name says. Doing so
  * for every reference would take one round trip each on a network drive.
- * @throws if the folder of a reference cannot be determined
+ * @throws Obstacle if the folder of a reference cannot be determined
  */
 async function findUsedFolders(base: string, others: CslItem[]): Promise<UsedFolder[]> {
   const realBase = await realpath(base);
@@ -195,25 +249,22 @@ async function findUsedFolders(base: string, others: CslItem[]): Promise<UsedFol
 
   const used: UsedFolder[] = [];
   for (const item of others) {
-    const name = folderNameOf(item);
-    if (name === undefined) continue;
-    const elsewhere = fileNamesOf(item)
-      .filter((filename) => !isPlainFileName(filename))
-      .map((filename) => path.dirname(path.join(name, filename)));
-    for (const location of [name, ...elsewhere]) {
-      if (isOwnName(location)) {
-        used.push({ item, folder: path.join(realBase, location) });
-        continue;
+    try {
+      const name = folderNameOf(item);
+      if (name === undefined) continue;
+      const elsewhere = getRecordedFilenames(item)
+        .filter((filename) => !isPlainFileName(filename))
+        .map((filename) => path.dirname(path.join(name, filename)));
+      for (const location of [name, ...elsewhere]) {
+        const paths = isOwnName(location)
+          ? [path.join(realBase, location)]
+          : await findPathsTo(base, location);
+        used.push(...paths.map((folder) => ({ item, folder })));
       }
-      try {
-        // From the configured base, as the other commands do: `..` leads elsewhere from the real one
-        used.push({ item, folder: await realpath(path.join(base, location)) });
-      } catch (error) {
-        if (meansAbsent(error)) continue;
-        throw new Error(
-          `could not check whether [${item.id}] uses the folder: ${messageOf(error)}`
-        );
-      }
+    } catch (error) {
+      throw new Obstacle(
+        `could not check whether [${item.id}] uses the folder: ${describeProblem(error)}`
+      );
     }
   }
   return used;
@@ -243,11 +294,14 @@ async function findLibraryFiles(
 async function deleteFiles(
   folder: string,
   filenames: string[],
+  used: UsedFolder[],
   isUnchanged: () => Promise<boolean>,
   result: AttachmentCleanupResult
 ): Promise<Map<string, string>> {
   const failures = new Map<string, string>();
   for (const filename of filenames) {
+    // A symbolic link to the folder of another reference; listKept() tells whose it is
+    if (findUserOf(path.join(folder, filename), used)) continue;
     const checked = await checkFile(folder, filename);
     if (checked === "folder") {
       failures.set(filename, "a folder, not a file");
@@ -266,7 +320,7 @@ async function deleteFiles(
       await unlink(path.join(folder, filename));
       result.deleted.push(filename);
     } catch (error) {
-      failures.set(filename, `could not be deleted: ${messageOf(error)}`);
+      failures.set(filename, `could not be deleted: ${describeProblem(error)}`);
     }
   }
   return failures;
@@ -282,10 +336,9 @@ async function listKept(
   const entries = await readdir(folder, { withFileTypes: true });
   return entries
     .map((entry) => {
-      const entryPath = path.join(folder, entry.name);
-      const user = used.find((u) => isSame(u.folder, entryPath) || isInside(u.folder, entryPath));
+      const user = findUserOf(path.join(folder, entry.name), used);
       const ownReason = recorded.includes(entry.name) ? failures.get(entry.name) : NOT_RECORDED;
-      const reason = user ? `used by [${user.item.id}]` : ownReason;
+      const reason = user ? `used by [${user.id}]` : ownReason;
       return {
         filename: entry.isDirectory() ? `${entry.name}/` : entry.name,
         ...(reason !== undefined && { reason }),
@@ -296,12 +349,17 @@ async function listKept(
 
 /** Read the remaining references and find out where they have their files. */
 async function readUsedFolders(options: AttachmentCleanupOptions): Promise<UsedFolder[]> {
-  let others: unknown;
+  let others: CslItem[];
   try {
     others = await options.getOtherItems();
-    if (!Array.isArray(others)) throw new Error("unexpected answer");
+    // A server's reply is not validated
+    if (!Array.isArray(others) || others.some((item) => !(item instanceof Object))) {
+      throw new TypeError("not a list of references");
+    }
   } catch (error) {
-    throw new Error(`could not check whether other references use the folder: ${messageOf(error)}`);
+    throw new Obstacle(
+      `could not check whether other references use the folder: ${describeProblem(error)}`
+    );
   }
   return findUsedFolders(options.locations.attachmentsDirectory, others);
 }
@@ -323,7 +381,12 @@ async function findOwnFolder(
     const libraryFiles = await findLibraryFiles(folder, options.locations);
     return libraryFiles ? { obstacle: libraryFiles } : { folder, used };
   } catch (error) {
-    return { obstacle: messageOf(error) };
+    return {
+      obstacle:
+        error instanceof Obstacle
+          ? error.message
+          : `the folder could not be checked: ${describeProblem(error)}`,
+    };
   }
 }
 
@@ -332,13 +395,13 @@ async function findAccessProblem(base: string, directory: string): Promise<strin
   try {
     await realpath(base);
   } catch (error) {
-    return meansAbsent(error) ? UNREACHABLE : `${UNREACHABLE}: ${messageOf(error)}`;
+    return meansAbsent(error) ? UNREACHABLE : `${UNREACHABLE}: ${describeProblem(error)}`;
   }
   try {
     await realpath(directory);
     return undefined;
   } catch (error) {
-    return meansAbsent(error) ? NOT_FOUND : `could not be checked: ${messageOf(error)}`;
+    return meansAbsent(error) ? NOT_FOUND : `could not be checked: ${describeProblem(error)}`;
   }
 }
 
@@ -372,7 +435,7 @@ async function cleanUpFolder(
   const plain = recorded.filter(isPlainFileName);
   let failures = new Map<string, string>();
   if (options.deleteFiles) {
-    failures = await deleteFiles(folder, plain, isUnchanged, result);
+    failures = await deleteFiles(folder, plain, used, isUnchanged, result);
     // Succeeds only for an empty folder; what is left in it is reported below
     if (await isUnchanged()) await rmdir(folder).catch(() => {});
   }
@@ -386,7 +449,7 @@ async function cleanUpFolder(
     result.kept.push(...(await listKept(folder, plain, failures, used)));
   } catch (error) {
     if (!meansAbsent(error)) {
-      await reportRecorded(result, rest, `the folder cannot be listed: ${messageOf(error)}`);
+      await reportRecorded(result, rest, `the folder cannot be listed: ${describeProblem(error)}`);
     }
   }
   if (!options.deleteFiles) {
@@ -416,7 +479,7 @@ export async function cleanUpAttachments(
     kept: [],
     unverified: [],
   };
-  const recorded = fileNamesOf(item);
+  const recorded = getRecordedFilenames(item);
   try {
     const folderName = folderNameOf(item);
     if (folderName === undefined) return undefined;
@@ -427,7 +490,7 @@ export async function cleanUpAttachments(
       ...result.deleted,
       ...[...result.kept, ...result.unverified].map((file) => file.filename),
     ]);
-    const reason = `could not be checked: ${messageOf(error)}`;
+    const reason = `could not be checked: ${describeProblem(error)}`;
     result.unverified.push(
       ...recorded.filter((name) => !reported.has(name)).map((filename) => ({ filename, reason }))
     );

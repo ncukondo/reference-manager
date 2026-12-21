@@ -614,9 +614,22 @@ When removing a reference via `remove` command:
 | Has other attachments only (non-TTY) | Remove the reference. The files are kept and their location is reported |
 | With `--force` | Remove the reference, delete the attachments of every role and list them |
 
-The result is the same with and without a running server. A reference selected interactively is
-removed by its uuid. If an id or uuid belongs to more than one reference, nothing is removed and the
-matching references are named (exit code 1, HTTP `409`). Other interfaces:
+The result is the same with and without a running server.
+
+If an id or uuid belongs to more than one reference, nothing is removed (exit code 1, HTTP `409`).
+This comes before any question and before the hint to use `--force`. The message names the titles and
+only what works in that case:
+
+| The references share | Suggested |
+|----------------------|-----------|
+| The id | `ref remove` without an identifier, then select one from the list: exactly that one is removed. Or `--uuid`, if the library file has a uuid |
+| The uuid | Remove one by its id |
+| Both | Correct the library file in a text editor |
+
+uuids are not listed: for a reference without a uuid in the file, every start makes up a new one. The
+MCP tool accepts only an id, so its message, the same one, is meant to be passed on to the user.
+
+Other interfaces:
 
 | Interface | Attachments |
 |-----------|-------------|
@@ -644,8 +657,9 @@ file is deleted only if all of these hold; otherwise it is kept and reported wit
 - The folder does not hold the library file (nor its temporary files or copies next to it) or the
   library backups.
 
-A recorded file that is itself a symbolic link is removed without touching its target. The folder is
-deleted only if it is empty afterwards.
+A recorded file that is itself a symbolic link is removed without touching its target, unless the
+folder of a remaining reference is that link or is reached through it. The folder is deleted only if
+it is empty afterwards.
 
 The folder is checked again immediately before each file is deleted.
 

@@ -65,6 +65,12 @@ the user (#134). Decided by the maintainer:
 - [x] Never delete the library file, its neighbours or backups
 - [x] `ref check --fix`: report the files that stay; clearer reasons and refusal text; known limits
 
+### Step 7: Second review of PR #137
+
+- [x] Selection screen: identify rows by position, not by id; tests run the real component
+- [x] Refuse an ambiguous id before any question, and suggest only what works; readable `409`
+- [x] Keep a recorded link that is the folder of another reference; no internal error messages
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-remove-attachments.sh` (everything in a temp directory)

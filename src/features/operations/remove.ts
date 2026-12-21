@@ -34,36 +34,51 @@ export interface RemoveResult {
   attachments?: AttachmentCleanupResult;
 }
 
-/** More than one reference matches, so it is not certain which one is meant. */
+/**
+ * More than one reference matches, so it is not certain which one is meant. The message is for the
+ * user, also when it comes from the server or through the MCP tool.
+ */
 export class AmbiguousReferenceError extends Error {
-  constructor(identifier: string, idType: IdentifierType, matches: CslItem[]) {
-    const list = matches.map(({ title, custom }) => `${custom?.uuid} (${title || "no title"})`);
-    const hint =
-      idType === "uuid"
-        ? "Give them different uuids in the library file first."
-        : `Remove one by its uuid instead (ref remove --uuid): ${list.join(", ")}`;
-    super(
-      `${matches.length} references have the ${idType} "${identifier}". Nothing was removed. ${hint}`
-    );
-    this.name = "AmbiguousReferenceError";
+  override readonly name = "AmbiguousReferenceError";
+}
+
+/**
+ * Tell how to remove one of several matching references, whatever interface the user has.
+ *
+ * Does not list the uuids: the library file may lack them, and then every start makes up new ones.
+ */
+function describeAmbiguity(identifier: string, idType: "id" | "uuid", matches: CslItem[]): string {
+  const allDiffer = (values: (string | undefined)[]) => new Set(values).size === matches.length;
+  let hint =
+    "They also have the same uuid, so correct the library file in a text editor: delete the entry you do not need, or give it another id.";
+  if (idType === "uuid") {
+    hint = allDiffer(matches.map((item) => item.id))
+      ? `Remove one by its id instead: ${matches.map((item) => item.id).join(", ")}.`
+      : "Correct the library file in a text editor: delete the entry you do not need, or its uuid.";
+  } else if (allDiffer(matches.map((item) => item.custom?.uuid))) {
+    hint =
+      "To choose one, run `ref remove` without an identifier in a terminal and select it from the list. If the library file has a uuid for it, `ref remove --uuid <uuid>` works too.";
   }
+  const titles = matches.map((item) => (item.title ? `"${item.title}"` : "(no title)")).join(", ");
+  return `${matches.length} references have the ${idType} "${identifier}": ${titles}. Nothing was removed. ${hint}`;
 }
 
 /**
  * Refuse an id or uuid that several references share, as can happen in a hand-edited or merged
  * library: the library would remove any one of them, and its files with it.
+ * removeReference() does this too; call it earlier to refuse before asking the user anything.
+ * @throws AmbiguousReferenceError
  */
-async function assertUnambiguous(
+export async function assertUnambiguous(
   library: ILibrary,
-  identifier: string,
-  idType: IdentifierType
+  { identifier, idType = "id" }: Pick<RemoveOperationOptions, "identifier" | "idType">
 ): Promise<void> {
   if (idType !== "id" && idType !== "uuid") return;
   const matches = (await library.getAll()).filter(
     (item) => (idType === "uuid" ? item.custom?.uuid : item.id) === identifier
   );
   if (matches.length > 1) {
-    throw new AmbiguousReferenceError(identifier, idType, matches);
+    throw new AmbiguousReferenceError(describeAmbiguity(identifier, idType, matches));
   }
 }
 
@@ -112,7 +127,7 @@ export async function removeReference(
 ): Promise<RemoveResult> {
   const { identifier, idType = "id", locations, deleteAttachments = false } = options;
 
-  await assertUnambiguous(library, identifier, idType);
+  await assertUnambiguous(library, { identifier, idType });
   const { removed, removedItem } = await library.remove(identifier, { idType });
   if (!removed) {
     return { removed: false };

@@ -223,6 +223,17 @@ describe("MCP remove tool", () => {
       );
     });
 
+    it("removes nothing if the id occurs twice, and names a way that does not need this tool", async () => {
+      const twins = ["Alpha", "Beta"].map((title) => ({ id: "a", type: "book", title }));
+      await fs.writeFile(libraryPath, JSON.stringify(twins));
+      libraryOperations = new OperationsLibrary(await Library.load(libraryPath));
+
+      await expect(remove({ id: "a", force: true })).rejects.toThrow(
+        /"Alpha", "Beta"\. Nothing was removed\. To choose one, run `ref remove` .* in a terminal/
+      );
+      expect(await libraryOperations.getAll()).toHaveLength(2);
+    });
+
     it("does nothing with deleteAttachments but without force", async () => {
       await remove({ id: "a", force: false, deleteAttachments: true });
 

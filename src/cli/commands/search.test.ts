@@ -576,6 +576,7 @@ describe("search command", () => {
       const mockExecuteRemove = vi
         .fn()
         .mockResolvedValue({ removed: true, removedItem: createItem("ref1") });
+      const mockAssertUnambiguous = vi.fn().mockResolvedValue(undefined);
       const mockConfirmRemoveIfNeeded = vi.fn().mockResolvedValue(true);
       const mockFormatRemoveOutput = vi.fn().mockReturnValue("Removed: [ref1] Test ref1");
 
@@ -583,6 +584,7 @@ describe("search command", () => {
         executeRemove: mockExecuteRemove,
         confirmRemoveIfNeeded: mockConfirmRemoveIfNeeded,
         formatRemoveOutput: mockFormatRemoveOutput,
+        assertUnambiguous: mockAssertUnambiguous,
         removalTargetOf: (item: CslItem) => ({ identifier: `uuid-of-${item.id}`, idType: "uuid" }),
         getAttachmentLocations: () => "locations",
       }));
@@ -606,6 +608,7 @@ describe("search command", () => {
 
     it("should skip removal when confirmation is declined", async () => {
       const mockExecuteRemove = vi.fn();
+      const mockAssertUnambiguous = vi.fn().mockResolvedValue(undefined);
       const mockConfirmRemoveIfNeeded = vi.fn().mockResolvedValue(false);
       const mockFormatRemoveOutput = vi.fn();
 
@@ -613,6 +616,7 @@ describe("search command", () => {
         executeRemove: mockExecuteRemove,
         confirmRemoveIfNeeded: mockConfirmRemoveIfNeeded,
         formatRemoveOutput: mockFormatRemoveOutput,
+        assertUnambiguous: mockAssertUnambiguous,
         removalTargetOf: (item: CslItem) => ({ identifier: `uuid-of-${item.id}`, idType: "uuid" }),
         getAttachmentLocations: () => "locations",
       }));
@@ -631,6 +635,9 @@ describe("search command", () => {
 
     it("should process multiple items sequentially for remove action", async () => {
       const callOrder: string[] = [];
+      const mockAssertUnambiguous = vi.fn().mockImplementation(async (_library, target) => {
+        callOrder.push(`check-${target.identifier}`);
+      });
       const mockConfirmRemoveIfNeeded = vi.fn().mockImplementation(async (item: CslItem) => {
         callOrder.push(`confirm-${item.id}`);
         return true;
@@ -645,6 +652,7 @@ describe("search command", () => {
         executeRemove: mockExecuteRemove,
         confirmRemoveIfNeeded: mockConfirmRemoveIfNeeded,
         formatRemoveOutput: mockFormatRemoveOutput,
+        assertUnambiguous: mockAssertUnambiguous,
         removalTargetOf: (item: CslItem) => ({ identifier: `uuid-of-${item.id}`, idType: "uuid" }),
         getAttachmentLocations: () => "locations",
       }));
@@ -655,10 +663,13 @@ describe("search command", () => {
       await fn("remove", items, createContext(), createConfig());
 
       expect(callOrder).toEqual([
+        "check-uuid-of-ref1",
         "confirm-ref1",
         "remove-uuid-of-ref1",
+        "check-uuid-of-ref2",
         "confirm-ref2",
         "remove-uuid-of-ref2",
+        "check-uuid-of-ref3",
         "confirm-ref3",
         "remove-uuid-of-ref3",
       ]);

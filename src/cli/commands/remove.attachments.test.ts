@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   context: undefined as unknown,
   config: undefined as unknown,
   isTTY: true,
+  questions: [] as string[],
   select: undefined as unknown as (items: unknown[]) => unknown,
 }));
 vi.mock("../execution-context.js", () => ({ createExecutionContext: async () => mocks.context }));
@@ -28,6 +29,7 @@ vi.mock("../helpers.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../helpers.js")>()),
   isTTY: () => mocks.isTTY,
   loadConfigWithOverrides: async () => mocks.config,
+  readConfirmation: async (question: string) => mocks.questions.push(question) > 0,
 }));
 vi.mock("../../features/interactive/alternate-screen.js", () => ({
   withAlternateScreen: (run: () => unknown) => run(),
@@ -253,6 +255,7 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
       stdout = "";
       stderr = "";
       mocks.isTTY = true;
+      mocks.questions = [];
       vi.spyOn(process.stdout, "write").mockImplementation((text) => {
         stdout += text;
         return true;
@@ -297,6 +300,34 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
       expect(process.exitCode).toBe(1);
       expect(await titlesInFile()).toEqual(["Alpha", "Beta"]);
       expect(await folders()).toEqual(["a-aaaaaaaa", "alpha-1", "beta-1"]);
+    });
+
+    it.each([
+      ["asking in a terminal", true],
+      ["suggesting --force elsewhere", false],
+    ])("refuses an id that occurs twice before %s", async (_name, terminal) => {
+      await setUpTwins();
+      mocks.isTTY = terminal;
+
+      await run("a");
+
+      expect(stderr).toMatch(/^Error: 2 references have the id "a"/);
+      expect(mocks.questions).toEqual([]);
+      expect(stderr).not.toContain("--force");
+      expect(process.exitCode).toBe(1);
+    });
+
+    it.runIf(mode === "server")("explains a refusal that only the server saw", async () => {
+      await setUpTwins();
+      // The second reference was added after the CLI had read the list
+      const [alpha] = await context.library.getAll();
+      vi.spyOn(context.library, "getAll").mockResolvedValue([alpha as CslItem]);
+
+      await run("a", { force: true });
+
+      expect(stderr).toMatch(/^Error: 2 references have the id "a".*Nothing was removed/);
+      expect(process.exitCode).toBe(1);
+      expect(await titlesInFile()).toEqual(["Alpha", "Beta"]);
     });
 
     it("tells when the attachments cannot be reached, also in JSON", async () => {

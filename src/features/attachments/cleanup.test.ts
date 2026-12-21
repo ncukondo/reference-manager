@@ -204,7 +204,7 @@ describe("cleanUpAttachments", () => {
         expect(result?.directory).toBe(inOutput(path.join(base, FOLDER)));
         expect(result?.deleted).toEqual([]);
         expect(result?.kept).toEqual([
-          { filename: "fulltext.pdf", reason: expect.stringContaining("EACCES") },
+          { filename: "fulltext.pdf", reason: "could not be deleted: permission denied" },
         ]);
       }
     );
@@ -482,7 +482,7 @@ describe("cleanUpAttachments", () => {
           expect(result).toMatchObject({ deleted: [], kept: [] });
           expect(result?.unverified[0]).toEqual({
             filename: "fulltext.pdf",
-            reason: expect.stringContaining("EACCES"),
+            reason: "could not be checked: permission denied",
           });
         } finally {
           await fs.chmod(base, 0o755);
@@ -534,8 +534,8 @@ describe("cleanUpAttachments", () => {
       await fs.chmod(closed, 0o755);
 
       expect(await exists(file)).toBe(true);
-      expect(result?.kept[0]?.reason).toMatch(
-        /^could not check whether \[b\] uses the folder: EACCES/
+      expect(result?.kept[0]?.reason).toBe(
+        "could not check whether [b] uses the folder: permission denied"
       );
     }
   );
@@ -650,6 +650,30 @@ describe("cleanUpAttachments", () => {
   });
 
   it.each([
+    ["it is the folder", `${FOLDER}/b`, true],
+    ["the folder is behind it", `${FOLDER}/b/sub`, true],
+    ["another link leads to it", "link/b", true],
+    ["its target is not connected", `${FOLDER}/b`, false],
+  ])(
+    "keeps a link recorded as a file that another reference needs: %s",
+    async (_name, directory, isConnected) => {
+      await write(base, FOLDER, "x.pdf");
+      if (isConnected) await write(outside, "sub", "x.pdf");
+      const target = isConnected ? outside : path.join(tempDir, "unplugged");
+      await fs.symlink(target, path.join(base, FOLDER, "b"));
+      await fs.symlink(path.join(base, FOLDER), path.join(base, "link"));
+
+      const result = await cleanUp(createItem("a", { directory: FOLDER, files: ["x.pdf", "b"] }), [
+        createItem("b", { directory, files: ["x.pdf"] }),
+      ]);
+
+      expect(await exists(path.join(base, FOLDER, "b"))).toBe(true);
+      expect(result?.deleted).toEqual(["x.pdf"]);
+      expect(result?.kept).toEqual([{ filename: "b", reason: "used by [b]" }]);
+    }
+  );
+
+  it.each([
     ["no files", { directory: FOLDER }],
     ["files that are not objects", { directory: FOLDER, files: [null, 1] }],
     ["a folder that is not a string", { directory: 1, files: [] }],
@@ -662,17 +686,60 @@ describe("cleanUpAttachments", () => {
     expect(await exists(file)).toBe(true);
   });
 
-  it("explains an unusable answer about the other references", async () => {
+  it("explains malformed metadata instead of showing an internal error", async () => {
+    const attachments = { directory: 1, files: [{ filename: "x.pdf" }] };
+    const malformed = (id: string) =>
+      ({ id, type: "book", custom: { uuid: id, attachments } }) as unknown as CslItem;
+    await write(base, FOLDER, "x.pdf");
+
+    expect((await cleanUp(malformed("a")))?.unverified).toEqual([
+      { filename: "x.pdf", reason: "could not be checked: unexpected data" },
+    ]);
+    const result = await cleanUp(createItem("a", { directory: FOLDER, files: ["x.pdf"] }), [
+      malformed("b"),
+    ]);
+    expect(result?.kept).toEqual([
+      {
+        filename: "x.pdf",
+        reason: "could not check whether [b] uses the folder: unexpected data",
+      },
+    ]);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "explains a folder that cannot be examined instead of showing an internal error",
+    async () => {
+      const name = "a\\b"; // One folder here, two levels on Windows
+      await write(base, name, "x.pdf");
+
+      const result = await cleanUp(createItem("a", { directory: name, files: ["x.pdf"] }));
+
+      expect(result?.kept).toEqual([
+        { filename: "x.pdf", reason: "the folder could not be checked: not found" },
+      ]);
+    }
+  );
+
+  it.each([
+    ["is not a list", async () => ({ error: "x" }), "unexpected data"],
+    ["has empty entries", async () => [null], "unexpected data"],
+    ["is cut off", async () => JSON.parse("[{"), "unexpected data"],
+    [
+      "never comes",
+      () => Promise.reject(new TypeError("fetch failed")),
+      "the server does not answer",
+    ],
+  ])("explains it when the answer about other references %s", async (_name, answer, reason) => {
     const file = await write(base, FOLDER, "x.pdf");
 
     const result = await cleanUpAttachments(
       createItem("a", { directory: FOLDER, files: ["x.pdf"] }),
-      { locations, deleteFiles: true, getOtherItems: async () => ({ error: "x" }) as never }
+      { locations, deleteFiles: true, getOtherItems: answer as never }
     );
 
     expect(await exists(file)).toBe(true);
     expect(result?.kept[0]?.reason).toBe(
-      "could not check whether other references use the folder: unexpected answer"
+      `could not check whether other references use the folder: ${reason}`
     );
   });
 });

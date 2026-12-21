@@ -128,6 +128,7 @@ phase_cli() { # local|server
   run ref remove t --force
   check "two references with the same id: refused" [ "$STATUS" -eq 1 ]
   check "  nothing removed" ids_are "t,t,u"
+  check "  suggests the selection screen" has 'run `ref remove` without an identifier'
   mv "$FILES" "$FILES-unplugged"
   run ref remove u --force
   check "attachments directory unavailable: reported" \
