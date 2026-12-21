@@ -1,4 +1,6 @@
-import { resolve } from "node:path";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseCslJson } from "./parser";
 
@@ -91,6 +93,30 @@ describe("CSL-JSON Parser", () => {
     it("should throw error for invalid JSON", async () => {
       const filePath = resolve(FIXTURES_DIR, "invalid.json");
       await expect(parseCslJson(filePath)).rejects.toThrow();
+    });
+
+    it("should report file, id, field and fix for an invalid item, without touching the file", async () => {
+      const dir = await mkdtemp(join(tmpdir(), "parser-test-"));
+      const filePath = join(dir, "library.json");
+      const content = JSON.stringify([
+        { id: "ok-2020", type: "book" },
+        { id: "a-2026", type: "article-journal", page: null },
+      ]);
+      try {
+        await writeFile(filePath, content, "utf-8");
+
+        const error = await parseCslJson(filePath).catch((e: Error) => e);
+
+        expect(error).toBeInstanceOf(Error);
+        const { message } = error as Error;
+        expect(message).toContain("Invalid CSL-JSON structure");
+        expect(message).toContain(filePath);
+        expect(message).toContain("[a-2026] page: expected string, received null");
+        expect(message).toContain("remove it or replace it with a string");
+        expect(await readFile(filePath, "utf-8")).toBe(content);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
     });
 
     it("should validate CSL-JSON structure", async () => {

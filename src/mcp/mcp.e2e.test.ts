@@ -268,6 +268,10 @@ directory = "${path.join(tempDir, "backups").replace(/\\/g, "/")}"
       expect(text).toContain("Removed");
       expect(text).toContain("smith2024");
 
+      // The file must already be updated when the tool reports success (#126)
+      const saved = JSON.parse(await fs.readFile(libraryPath, "utf-8")) as Array<{ id: string }>;
+      expect(saved.map((item) => item.id)).toEqual(["jones2023", "brown2022"]);
+
       // Verify the reference was removed
       const searchResult = await mcpClient.callTool({
         name: "search",

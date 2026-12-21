@@ -78,6 +78,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Servers started with `--daemon` or `auto_start` now receive `--config`
   - See "Backups" in the README for how to restore
 
+- **`null` in an update no longer makes the library unreadable** (#121): `ref update <id> file.json`
+  with `{"page": null}` printed `(removed)` but stored `null`, which the read-time schema rejects,
+  so every later command failed
+  - `null` now removes the field, at the top level and directly under `custom`, for the CLI, the
+    HTTP server and `check --fix` alike. `id`, `type`, `custom` as a whole and managed fields
+    such as `custom.attachments` cannot be removed this way
+  - Adding or updating with a value the schema rejects fails before anything changes, and saving
+    refuses to write a library that could not be read back. In a batch import, only the invalid
+    item fails, and `ref add` lists its id, fields, problems and fixes
+  - An invalid library is reported with the file, item `id`, field and how to fix it, instead of a
+    raw schema dump with array indices
+  - A background server that fails to start reports the actual reason instead of
+    `portfile not created within 5000ms`; `server start --daemon` no longer claims success, and a
+    server that cannot listen (port in use) exits instead of lingering. `auto_start` now allows a
+    slow library 30 s to load
+  - `--set field=` and `deprecate --unset` now work through a running server; they had no effect
+  - `--set type=` is refused instead of claiming an update that kept the type
+  - `ref update` prints an error once, writes only JSON with `-o json`, and exits 1 on validation
+    errors
+
 - **Server/MCP mode now notices `library.json` changes synced from another machine**:
   the file watcher relied on native file-system events only, which are never delivered
   for changes made on the Windows side of a WSL drvfs (9p) mount or, on some mounts,
@@ -91,6 +111,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     polling mode for mounts where native watching fails outright
   - `watch.poll_interval_ms` is now honoured by the MCP server too (it was dropped)
 
+- **Unknown keys inside authors, dates, attachments and check results are no longer lost** (#128):
+  a key such as `"static-ordering": true` on an author disappeared from `library.json` on the next
+  save, even one about another reference, because loading dropped it without a warning
+  - `attach add` / `attach detach` keep unknown keys of `custom.attachments` and of the other files
+  - `ref edit` keeps a date as it was unless you edit it. Season, the end of a date range and unknown
+    keys, which the editor does not show, used to be dropped whatever field was edited
+  - CSL-JSON given to `ref add` keeps such keys too. Metadata fetched from Crossref, PubMed etc. is
+    stored as before
+
+- **MCP `remove` now deletes the reference from `library.json`** (#126): it answered
+  `Removed reference: <id>` but only changed the server's memory, so the reference came back after a
+  restart. The file is now saved before success is reported
+
 - **Config loader tests are isolated from the host environment** (#105):
   `src/config/loader.test.ts` read the developer's real
   `~/.config/reference-manager/config.toml`, so default-value assertions
@@ -100,6 +133,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variable the loader reads is cleared before each test. The two e2e tests
   that build a config from `loadConfig` are isolated the same way
 
+- **Simultaneous updates are no longer missing from `library.json`** (#125): overlapping saves in the
+  HTTP and MCP servers could finish out of order and leave an older state in the file, although
+  every request had answered with success
+  - `Library.save()` now runs one save at a time, in order. A failed save is reported to its own
+    caller and does not block later ones
+  - A reload triggered by the file watcher no longer undoes changes that were already saved, are being
+    saved, or were made while it was reading the file. Changes synced from another machine are still
+    loaded, with one exception: if you save a change here before such a synced version has been loaded,
+    your save overwrites the file and the synced version is lost
+  - Changes made while a save is being written still count as unsaved, so shutdown flushes them
+
 - **Self-Upgrade hardening** (#101):
   - Update-check fetch now aborts after 3s so a hung GitHub API request
     cannot stall the CLI past the user's command
@@ -107,6 +151,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `rm` + `rename` sequence left a crash window with no binary installed
   - Update notification only fires when the latest release is semver-newer
     than the running version (no more notices when the local build is ahead)
+
+- **BibTeX, RIS and NBIB records with keywords can be added again** (#127): `ref add` always failed
+  with `keywords.join is not a function`. Keywords are split by each format's own separators, and a
+  comma inside a keyword (`Diabetes Mellitus, Type 2`) is kept
 
 ### Added
 

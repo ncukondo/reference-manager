@@ -128,6 +128,9 @@ The following fields are transformed for better editability:
 - Year-month: `"2024-03"`
 - Full date: `"2024-03-15"`
 
+The editor shows only the first date. A date left as shown keeps its stored value, including what is
+not shown (season, end of a range, unknown keys); an edited date replaces it as a whole.
+
 On save, these are converted back to their internal/file formats.
 
 ### Validation Pipeline

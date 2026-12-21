@@ -322,4 +322,37 @@ describe("CslCustomSchema typed fields", () => {
       expect((result.custom as Record<string, unknown>).external_tool_data).toEqual({ foo: "bar" });
     });
   });
+
+  // Passing unknown keys through must not loosen the checks on the known ones (#128)
+  describe("known keys of nested objects are still validated", () => {
+    const file = { filename: "a.pdf", role: "fulltext" };
+    const finding = { type: "retracted", message: "m" };
+    const check = { checked_at: "2024-01-01", status: "ok", findings: [] };
+
+    it.each([
+      ["author.family", { author: [{ family: 1, x: 1 }] }],
+      ["author entry", { author: ["Smith, John"] }],
+      ["editor.literal", { editor: [{ literal: null, x: 1 }] }],
+      ["issued", { issued: "2024" }],
+      ["issued.date-parts", { issued: { "date-parts": [["2024"]], x: 1 } }],
+      ["accessed.raw", { accessed: { raw: 2024, x: 1 } }],
+      ["attachments.directory", { custom: { attachments: { files: [], x: 1 } } }],
+      [
+        "attachments.files.role",
+        { custom: { attachments: { directory: "d", files: [{ filename: "a.pdf", x: 1 }] } } },
+      ],
+      [
+        "attachments.files.label",
+        { custom: { attachments: { directory: "d", files: [{ ...file, label: 1 }] } } },
+      ],
+      ["check.status", { custom: { check: { ...check, status: 1, x: 1 } } }],
+      ["check.findings.type", { custom: { check: { ...check, findings: [{ message: "m" }] } } }],
+      [
+        "check.findings.details",
+        { custom: { check: { ...check, findings: [{ ...finding, details: "d" }] } } },
+      ],
+    ])("rejects an invalid %s", (_name, fields) => {
+      expect(CslItemSchema.safeParse({ ...baseItem, ...fields }).success).toBe(false);
+    });
+  });
 });

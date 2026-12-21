@@ -246,6 +246,9 @@ ref update [identifier] [file] [options]
 
 **Note:** `--set` and `[file]` are mutually exclusive.
 
+**JSON file:** `null` removes a field, like `--set "field="`. See `spec/core/data-model.md`
+(Removing Fields).
+
 ### edit
 
 ```

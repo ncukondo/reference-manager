@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getLibraryBackupDirectory, listBackups } from "../utils/backup";
+import * as validator from "./csl-json/validator";
 import { Library } from "./library";
 
 describe("Library backup on save", () => {
@@ -49,6 +50,42 @@ describe("Library backup on save", () => {
     await library.save();
 
     expect(contents()).toEqual([external]);
+  });
+
+  it("backs up every state that overlapping saves overwrite", async () => {
+    const library = await Library.load(libraryPath, { backup });
+    const saves: Promise<void>[] = [];
+    for (let i = 1; i <= 6; i++) {
+      await library.update("a", { title: `Version ${i}` });
+      saves.push(library.save());
+    }
+    await Promise.all(saves);
+
+    const titles = contents().map((content) => JSON.parse(content)[0].title);
+    const overwritten = ["Version 5", "Version 4", "Version 3", "Version 2", "Version 1"];
+    expect(titles).toEqual([...overwritten, "Original"]);
+  });
+
+  it("leaves the backups alone when validation refuses the save", async () => {
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const strict = { ...backup, maxGenerations: 1 };
+    const library = await Library.load(libraryPath, { backup: strict });
+    await library.update("a", { title: "First" });
+    await library.save();
+    const before = contents();
+
+    vi.spyOn(validator, "validateCslJson").mockImplementation(() => {
+      throw new Error("refused");
+    });
+    await library.update("a", { title: "Second" });
+    await expect(library.save()).rejects.toThrow("refused");
+    writeFileSync(libraryPath, "[{ broken");
+    await expect(library.save()).rejects.toThrow("refused");
+
+    expect(contents()).toEqual(before);
+    const dir = getLibraryBackupDirectory(libraryPath, backup.directory);
+    expect(readdirSync(dir)).not.toContain("last-invalid.json");
+    expect(stderr).not.toHaveBeenCalled();
   });
 
   it("does not back up when disabled or not configured", async () => {

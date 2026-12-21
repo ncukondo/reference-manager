@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UrlArchiveFormat, UrlConfig } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
+import { CslValidationError } from "../../core/csl-json/validator.js";
 import { generateId } from "../../core/identifier/generator.js";
 import type { ILibrary } from "../../core/library-interface.js";
 import { detectDuplicate } from "../duplicate/detector.js";
@@ -258,7 +259,17 @@ async function processImportResult(
   const finalItem: CslItem = { ...item, id };
 
   // Add to library
-  const addedToLibrary = await library.add(finalItem);
+  // One invalid item must not abort the batch: the items before it are already in memory
+  let addedToLibrary: CslItem;
+  try {
+    addedToLibrary = await library.add(finalItem);
+  } catch (error) {
+    if (!(error instanceof CslValidationError)) throw error;
+    return {
+      type: "failed",
+      item: { source: result.source, error: error.message, reason: "validation_error" },
+    };
+  }
   addedIds.add(id);
 
   // Build result (uuid comes from the library-added item which has ensured UUID)

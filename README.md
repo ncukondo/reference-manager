@@ -388,6 +388,7 @@ ref update smith2024 --set "id=smith2024-revised"
 
 # Clear a field
 ref update smith2024 --set "abstract="
+echo '{"abstract": null}' | ref update smith2024   # Same, from JSON
 
 # Generate citations
 ref cite smith2024

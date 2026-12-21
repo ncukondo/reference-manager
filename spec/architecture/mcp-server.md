@@ -77,6 +77,7 @@ For `list` and `search` tools. See `spec/features/pagination.md` for details.
 
 ### Tool Behavior
 
+- Write tools save the library file before they report success; if saving fails, the call returns an error
 - `remove` requires `force: true` to execute (safety)
 - `add` accepts PMID, DOI, BibTeX, RIS, or CSL-JSON
 - `cite` defaults to APA style, text format

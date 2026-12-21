@@ -6,10 +6,15 @@
  * - @citation-js/plugin-ris for RIS
  */
 
-import { Cite } from "@citation-js/core";
+import { Cite, plugins } from "@citation-js/core";
 import "@citation-js/plugin-bibtex";
 import "@citation-js/plugin-ris";
 import type { CslItem } from "../../core/csl-json/types.js";
+import {
+  protectBibtexKeywordCommas,
+  protectRisKeywordCommas,
+  splitImportedKeywords,
+} from "./keywords.js";
 
 /**
  * Result of a parse operation
@@ -245,6 +250,36 @@ export function parseNbib(content: string): ParseResult {
 }
 
 /**
+ * Build the citation-js input, marking the commas that are part of a keyword
+ */
+function prepareInput(content: string, format: string): unknown {
+  if (format === "ris") {
+    return protectRisKeywordCommas(content);
+  }
+
+  // Run only the first parsing step, which yields entries with their raw field values
+  const entries = plugins.input.chainLink(content);
+  if (Array.isArray(entries)) {
+    for (const entry of entries) {
+      const properties = entry?.properties;
+      if (typeof properties?.keywords === "string") {
+        properties.keywords = protectBibtexKeywordCommas(properties.keywords);
+      }
+    }
+  }
+  return entries;
+}
+
+/**
+ * Convert the keyword string set by citation-js to the array used in memory
+ */
+function normalizeKeyword(item: Omit<CslItem, "keyword"> & { keyword?: unknown }): CslItem {
+  const { keyword, ...rest } = item;
+  const keywords = splitImportedKeywords(keyword);
+  return (keywords ? { ...rest, keyword: keywords } : rest) as CslItem;
+}
+
+/**
  * Parse content using citation-js
  */
 function parseWithCitationJs(content: string, format: string): ParseResult {
@@ -257,7 +292,7 @@ function parseWithCitationJs(content: string, format: string): ParseResult {
 
   try {
     // Parse with citation-js (auto-detection works well for bibtex/ris)
-    const cite = new Cite(trimmed);
+    const cite = new Cite(prepareInput(trimmed, format));
 
     // Get CSL-JSON output
     const items = cite.get({ format: "real", type: "json" }) as CslItem[];
@@ -276,7 +311,7 @@ function parseWithCitationJs(content: string, format: string): ParseResult {
       };
     }
 
-    return { success: true, items };
+    return { success: true, items: items.map(normalizeKeyword) };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
 

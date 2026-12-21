@@ -97,6 +97,24 @@ describe("detachAttachment", () => {
     });
   });
 
+  it("should keep unknown keys of the container and of the remaining files (#128)", async () => {
+    const remaining = { filename: "fulltext.pdf", role: "fulltext", "x-sha256": "abc" };
+    const existing = {
+      directory: "Smith-2024-123e4567",
+      "x-synced-at": "2024-02-01",
+      files: [remaining, { filename: "notes.md", role: "notes" }],
+    };
+    mockReference.custom = { ...mockReference.custom, attachments: existing };
+
+    await detachAttachment(mockLibrary, {
+      identifier: "Smith-2024",
+      filename: "notes.md",
+      attachmentsDirectory: attachmentsBaseDir,
+    });
+
+    expect(updatedItem?.custom?.attachments).toEqual({ ...existing, files: [remaining] });
+  });
+
   describe("delete file with --remove-files", () => {
     it("should remove file from disk when removeFiles=true", async () => {
       const options: DetachAttachmentOptions = {

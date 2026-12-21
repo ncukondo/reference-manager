@@ -4,6 +4,12 @@
 
 - Implemented via `write-file-atomic`
 
+## Validation
+
+- The library is validated before every write; content that could not be read back is never written
+- In a batch import, an invalid item is reported as `failed` and the others are added
+- See `guidelines/validation.md`
+
 ## Backup
 
 `Library.save()` copies the on-disk file to the backup directory before overwriting it. This covers
@@ -72,6 +78,17 @@ PowerShell has no `gunzip`; see the README for the equivalent.
 ## Hashing
 
 - SHA-256 via Node.js `crypto`
+
+## Serialized Saves
+
+- Each `Library` runs its saves one at a time, in the order they were requested. When a save
+  succeeds, the state at the time of that call is in the file
+- The queue covers everything that belongs to one save, not just the write: validate → back up → write
+- A failed save rejects for its caller only. Later saves still run
+- `reload()` uses the same queue; see `file-monitoring.md`
+- Not covered: several processes, or several `Library` instances, writing the same file
+- No timeout: if reading or writing the file stalls (e.g. on a cloud or network mount), later saves
+  wait until it finishes, including the one at shutdown
 
 ## Conflict Detection
 

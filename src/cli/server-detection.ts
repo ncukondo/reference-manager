@@ -1,13 +1,17 @@
-import { spawn } from "node:child_process";
 import type { Config } from "../config/schema.js";
 import {
   getPortfilePath,
   isProcessRunning,
-  portfileExists,
   readPortfile,
   removePortfile,
 } from "../server/portfile.js";
-import { getCliSpawnArgs, getServerStartArgs } from "./spawn-args.js";
+import {
+  SERVER_START_TIMEOUT_MS,
+  type ServerDaemon,
+  spawnServerDaemon,
+  waitForServerStart,
+} from "./server-daemon.js";
+import { getServerStartArgs } from "./spawn-args.js";
 
 /**
  * Server connection information.
@@ -35,8 +39,8 @@ export async function getServerConnection(
     // No server running
     if (config.server.autoStart) {
       // Auto-start server
-      await startServerDaemon(libraryPath, config);
-      await waitForPortfile(5000); // 5 second timeout
+      const daemon = await startServerDaemon(libraryPath, config);
+      await waitForPortfile(SERVER_START_TIMEOUT_MS, daemon);
       // Retry connection
       return await getServerConnection(libraryPath, config);
     }
@@ -67,36 +71,21 @@ export async function getServerConnection(
  * Start server in daemon mode.
  * Spawns server process directly (without --daemon flag) in background.
  * @param libraryPath - Path to the library file
- * @param config - Configuration, passed on to the server
+ * @param config - Configuration; its --config file and backup flags are passed on to the server
+ * @returns The started process, for waitForPortfile
  */
-export async function startServerDaemon(libraryPath: string, config: Config): Promise<void> {
-  const { command, args } = getCliSpawnArgs(getServerStartArgs(libraryPath, config));
-
-  // Spawn server in detached mode (without --daemon to run foreground in child)
-  const child = spawn(command, args, {
-    detached: true,
-    stdio: "ignore",
-  });
-
-  child.unref(); // Allow parent to exit
+export async function startServerDaemon(
+  libraryPath: string,
+  config: Config
+): Promise<ServerDaemon> {
+  return spawnServerDaemon(getServerStartArgs(libraryPath, config), getPortfilePath());
 }
 
 /**
  * Wait for portfile to appear.
  * @param timeoutMs - Timeout in milliseconds
+ * @param daemon - The process being started; if it exits first, its error is thrown at once
  */
-export async function waitForPortfile(timeoutMs: number): Promise<void> {
-  const portfilePath = getPortfilePath();
-  const startTime = Date.now();
-  const checkInterval = 50; // Check every 50ms
-
-  while (Date.now() - startTime < timeoutMs) {
-    if (await portfileExists(portfilePath)) {
-      return;
-    }
-    // Wait before next check
-    await new Promise((resolve) => setTimeout(resolve, checkInterval));
-  }
-
-  throw new Error(`Server failed to start: portfile not created within ${timeoutMs}ms`);
+export async function waitForPortfile(timeoutMs: number, daemon?: ServerDaemon): Promise<void> {
+  await waitForServerStart(getPortfilePath(), timeoutMs, daemon);
 }
