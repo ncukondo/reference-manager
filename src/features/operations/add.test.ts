@@ -1,6 +1,9 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { Library } from "../../core/library.js";
+import { Library } from "../../core/library.js";
 import { addReferences } from "./add.js";
 
 // Mock the importer module
@@ -61,6 +64,51 @@ describe("addReferences", () => {
       }),
       save: vi.fn(),
     } as unknown as Library;
+  });
+
+  describe("items the schema rejects (#121)", () => {
+    it("should report the invalid item as failed and add and save the others", async () => {
+      const dir = await mkdtemp(join(tmpdir(), "add-test-"));
+      try {
+        const libraryPath = join(dir, "library.json");
+        const library = await Library.load(libraryPath);
+        const bad = { ...createItem("Bad-2021"), volume: 12 } as unknown as CslItem;
+        mockedImportFromInputs.mockResolvedValue({
+          results: [
+            { success: true, item: createItem("Good-2020"), source: "refs.bib" },
+            { success: true, item: bad, source: "refs.bib" },
+            { success: true, item: createItem("Good-2022"), source: "refs.bib" },
+          ],
+        });
+
+        const result = await addReferences(["refs.bib"], library, { force: true });
+
+        expect(result.added.map((i) => i.id)).toEqual(["Good-2020", "Good-2022"]);
+        expect(result.failed).toEqual([
+          {
+            source: "refs.bib",
+            reason: "validation_error",
+            error: expect.stringContaining("[Bad-2021] volume"),
+          },
+        ]);
+        const ids = ["Good-2020", "Good-2022"];
+        expect((await library.getAll()).map((i) => i.id)).toEqual(ids);
+        const saved = JSON.parse(await readFile(libraryPath, "utf-8")) as CslItem[];
+        expect(saved.map((i) => i.id)).toEqual(ids);
+        expect(library.isDirty()).toBe(false);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("should still propagate other errors from the library", async () => {
+      vi.mocked(mockLibrary.add).mockRejectedValue(new Error("disk on fire"));
+      mockedImportFromInputs.mockResolvedValue({
+        results: [{ success: true, item: createItem("Good-2020"), source: "refs.bib" }],
+      });
+
+      await expect(addReferences(["refs.bib"], mockLibrary, {})).rejects.toThrow("disk on fire");
+    });
   });
 
   describe("basic operations", () => {
