@@ -10,7 +10,8 @@ import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
 import { OperationsLibrary } from "../../features/operations/operations-library.js";
-import { createReferencesRoute } from "../../server/routes/references.js";
+import { createServer } from "../../server/index.js";
+import * as fileUtils from "../../utils/file.js";
 import type { ExecutionContext } from "../execution-context.js";
 import { ServerClient } from "../server-client.js";
 import { executeRemove, formatRemoveOutput } from "./remove.js";
@@ -22,6 +23,25 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
   let folder: string;
   let library: Library;
   let context: ExecutionContext;
+
+  /** With a backup directory that is a file, every backup fails. */
+  const connect = async (backupDirectory?: string) => {
+    library = await Library.load(
+      libraryPath,
+      backupDirectory
+        ? { backup: { directory: backupDirectory, maxGenerations: 5, maxAgeDays: 5 } }
+        : {}
+    );
+    if (mode === "local") {
+      context = { mode, library: new OperationsLibrary(library) };
+      return;
+    }
+    // The server may have been started with another attachments directory
+    const config = { attachments: { directory: path.join(tempDir, "other") } } as Config;
+    const app = createServer(library, config);
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => app.request(url, init));
+    context = { mode, library: new ServerClient("http://localhost") };
+  };
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "cli-remove-attachments-"));
@@ -45,19 +65,7 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
         { id: "b", type: "book", title: "B" },
       ])
     );
-    library = await Library.load(libraryPath);
-
-    if (mode === "local") {
-      context = { mode, library: new OperationsLibrary(library) };
-    } else {
-      // The server may have been started with another attachments directory
-      const config = { attachments: { directory: path.join(tempDir, "other") } } as Config;
-      const route = createReferencesRoute(library, config);
-      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
-        route.fetch(new Request(url.replace("/api/references", ""), init))
-      );
-      context = { mode, library: new ServerClient("http://localhost") };
-    }
+    await connect();
   });
 
   afterEach(async () => {
@@ -119,5 +127,53 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
     expect(formatRemoveOutput(result, "a")).toContain(
       "  fulltext.pdf (the folder is also used by [b])"
     );
+  });
+
+  describe("when the backup fails", () => {
+    let stderr: string[];
+
+    beforeEach(async () => {
+      stderr = [];
+      vi.spyOn(process.stderr, "write").mockImplementation((text) => {
+        stderr.push(String(text));
+        return true;
+      });
+      const blocked = path.join(tempDir, "blocked");
+      await fs.writeFile(blocked, "");
+      await connect(blocked);
+    });
+
+    it("saves, warns, and then deletes the files", async () => {
+      const write = fileUtils.writeFileAtomic;
+      const seen: string[][] = [];
+      vi.spyOn(fileUtils, "writeFileAtomic").mockImplementation(async (...args) => {
+        await write(...args);
+        seen.push(await filesOnDisk());
+      });
+
+      const result = await executeRemove(
+        { identifier: "a", attachmentsDirectory, deleteAttachments: true },
+        context
+      );
+
+      expect(seen).toEqual([["fulltext.pdf", "supplement-data.csv"]]);
+      expect(result.attachments?.deleted).toEqual(["fulltext.pdf", "supplement-data.csv"]);
+      expect(await fs.readdir(attachmentsDirectory)).toEqual([]);
+      expect(await idsInFile()).toEqual(["b"]);
+      expect(stderr.join("")).toContain(`Warning: Failed to back up ${libraryPath}`);
+    });
+
+    it("deletes nothing when the save fails too", async () => {
+      vi.spyOn(fileUtils, "writeFileAtomic").mockRejectedValue(new Error("EACCES: no write"));
+      vi.spyOn(console, "error").mockImplementation(() => {}); // Hono logs the error
+
+      await expect(
+        executeRemove({ identifier: "a", attachmentsDirectory, deleteAttachments: true }, context)
+      ).rejects.toThrow();
+
+      expect(await filesOnDisk()).toEqual(["fulltext.pdf", "supplement-data.csv"]);
+      expect(await idsInFile()).toEqual(["a", "b"]);
+      expect(stderr.join("")).toContain("Warning: Failed to back up");
+    });
   });
 });

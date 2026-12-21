@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { computeHash } from "../../utils/hash";
 import { ensureCustomMetadata } from "../identifier/uuid";
 import type { CslLibrary } from "./types";
 import { validateCslJson } from "./validator";
@@ -32,9 +33,31 @@ export function parseKeyword(keyword: unknown): string[] | undefined {
  * @throws Error if file cannot be read or JSON is invalid
  */
 export async function parseCslJson(filePath: string): Promise<CslLibrary> {
-  // Read file
-  const content = await readFile(filePath, "utf-8");
+  return (await readCslJson(filePath)).items;
+}
 
+/**
+ * Like parseCslJson(), and also return the hash of exactly the bytes that were parsed.
+ */
+export async function readCslJson(filePath: string): Promise<{ items: CslLibrary; hash: string }> {
+  const content = await readFile(filePath);
+  return {
+    items: parseCslJsonContent(content.toString("utf-8"), filePath),
+    hash: computeHash(content),
+  };
+}
+
+/** Whether the content of a library file could be loaded. */
+export function isReadableCslJson(content: string): boolean {
+  try {
+    parseCslJsonContent(content, "");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseCslJsonContent(content: string, filePath: string): CslLibrary {
   // Parse JSON
   let rawData: unknown;
   try {

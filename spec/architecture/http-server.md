@@ -64,6 +64,9 @@ field with their location (see `spec/features/json-output.md`). The CLI deletes 
 server has saved the removal, using its own `attachments.directory`: requests cannot make the server
 delete files, and the result is the same without a server.
 
+Warnings that do not fail a request, such as a failed backup, are returned in the header
+`X-Reference-Manager-Warnings`: a URI-encoded JSON array of strings. See `spec/features/write-safety.md`.
+
 **Note:** Internal API — no public stability guarantee.
 
 ### Pagination Query Parameters

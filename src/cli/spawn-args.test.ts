@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { getCliSpawnArgs } from "./spawn-args.js";
+import type { Config } from "../config/schema.js";
+import { getCliSpawnArgs, getServerStartArgs } from "./spawn-args.js";
 
 describe("getCliSpawnArgs", () => {
   let originalArgv: string[];
@@ -85,5 +86,36 @@ describe("getCliSpawnArgs", () => {
       command: "/usr/local/bin/ref",
       args: ["server", "start", "--library", "/lib.json"],
     });
+  });
+});
+
+describe("getServerStartArgs", () => {
+  const backup = { maxGenerations: 50, maxAgeDays: 365, directory: "/backups" };
+  const config = (overrides: Partial<Config>) => ({ backup, ...overrides }) as Config;
+
+  test("passes library and port", () => {
+    expect(getServerStartArgs("/lib.json", config({}), 4000)).toEqual([
+      "server",
+      "start",
+      "--library",
+      "/lib.json",
+      "--port",
+      "4000",
+    ]);
+  });
+
+  test("passes the config file so that the server uses the same settings", () => {
+    expect(getServerStartArgs("/lib.json", config({ configPath: "/c.toml" }))).toEqual(
+      expect.arrayContaining(["--config", "/c.toml"])
+    );
+  });
+
+  test("passes backup flags only when they were given", () => {
+    expect(getServerStartArgs("/lib.json", config({}))).not.toContain("--backup-dir");
+    const args = getServerStartArgs(
+      "/lib.json",
+      config({ backup: { ...backup, enabled: false, overriddenByCli: true } })
+    );
+    expect(args).toEqual(expect.arrayContaining(["--backup-dir", "/backups", "--no-backup"]));
   });
 });

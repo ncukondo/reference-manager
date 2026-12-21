@@ -27,6 +27,7 @@ export default defineConfig({
     },
     rollupOptions: {
       external: [
+        "node:async_hooks",
         "node:fs",
         "node:fs/promises",
         "node:path",
@@ -42,6 +43,7 @@ export default defineConfig({
         "node:readline",
         "node:module",
         "node:util",
+        "node:zlib",
         "@citation-js/core",
         "@citation-js/plugin-bibtex",
         "@citation-js/plugin-csl",

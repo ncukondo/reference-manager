@@ -275,7 +275,7 @@ from MCP.
 - Spec: `spec/features/file-monitoring.md`
 - Status: Done (PR #117)
 
-### Fix: Library Data Safety (#121, #126, #127, #128)
+### Fix: Library Data Safety (#121, #122, #125, #126, #127, #128)
 
 Changes could be lost, or the whole library made unreadable, without a warning.
 
@@ -294,3 +294,6 @@ Changes could be lost, or the whole library made unreadable, without a warning.
 - Saves and reloads run one at a time, so a change reported as successful stays in the file (#125)
   - Task: `spec/tasks/completed/20261221-04-serialize-saves.md`
   - Status: Done (PR #132)
+- `library.json` is backed up before every write; a failed backup is reported (#122)
+  - Task: `spec/tasks/completed/20261221-02-library-backup.md`
+  - Status: Done (PR #124)

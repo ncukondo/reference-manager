@@ -66,6 +66,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Backups are now actually created** (#122): `library.json` is backed up before every write from the
+  CLI, HTTP server and MCP server. The settings and flags existed, but nothing used them
+  - Stored gzip-compressed in `<backup.directory>/<library-name>-<path hash>/`; `~` in
+    `backup.directory` is expanded
+  - Empty files and files that cannot be read as a library never become a generation, and bursts of
+    saves are thinned out so they cannot push older generations out
+  - The newest 10 (or half of `max_generations`) are kept whatever their age, so the first saves after a
+    long pause do not delete the good backups
+  - A failed backup warns and the write continues. The warning reaches the user through a background
+    server (response header `X-Reference-Manager-Warnings`) and MCP (extra text in the tool result) too
+  - `--no-backup` and `--backup-dir` work for commands, `ref server start` and `ref mcp`. A server that
+    is already running keeps its own settings, and the CLI says so
+  - Servers started with `--daemon` or `auto_start` now receive `--config`
+  - See "Backups" in the README for how to restore
+
 - **`null` in an update no longer makes the library unreadable** (#121): `ref update <id> file.json`
   with `{"page": null}` printed `(removed)` but stored `null`, which the read-time schema rejects,
   so every later command failed

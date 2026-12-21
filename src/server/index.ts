@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Config } from "../config/schema.js";
 import { Library } from "../core/library.js";
 import { FileWatcher } from "../features/file-watcher/file-watcher.js";
+import { WARNINGS_HEADER, collectWarnings, formatWarningsHeader } from "../utils/warnings.js";
 import { createAddRoute } from "./routes/add.js";
 import { createCheckRoute } from "./routes/check.js";
 import { createCiteRoute } from "./routes/cite.js";
@@ -32,6 +33,14 @@ export interface ServerWithFileWatcherResult {
  */
 export function createServer(library: Library, config: Config) {
   const app = new Hono();
+
+  // Tell the client about problems such as a failed backup
+  app.use(async (c, next) => {
+    const { warnings } = await collectWarnings(next);
+    if (warnings.length > 0) {
+      c.header(WARNINGS_HEADER, formatWarningsHeader(warnings));
+    }
+  });
 
   // Health check route
   app.route("/health", healthRoute);
@@ -75,7 +84,7 @@ export async function startServerWithFileWatcher(
   config: Config
 ): Promise<ServerWithFileWatcherResult> {
   // Load library
-  const library = await Library.load(libraryPath);
+  const library = await Library.load(libraryPath, { backup: config.backup });
 
   // Create the Hono app
   const app = createServer(library, config);

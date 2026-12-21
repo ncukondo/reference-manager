@@ -773,6 +773,8 @@ email = "your@email.com"
 [backup]
 max_generations = 50
 max_age_days = 365
+# Defaults to {cache}/backups
+# directory = "~/reference-backups"
 
 [attachments]
 # Override attachments directory (defaults to {data}/attachments)
@@ -842,6 +844,45 @@ ref config edit --local           # Edit project-local config
 - `attachments.*` — Attachments storage
 - `cli.*` — CLI behavior (limits, sorting, TUI mode)
 - `mcp.*` — MCP server settings
+
+### Backups
+
+Before every write, the current `library.json` is saved to the backup directory, whether the change comes from the CLI, the HTTP server or the MCP server.
+
+| OS | Default location |
+|----|------------------|
+| Linux | `~/.cache/reference-manager/backups/` |
+| macOS | `~/Library/Caches/reference-manager/backups/` |
+| Windows | `%LOCALAPPDATA%\reference-manager\Cache\backups\` |
+
+Each library has its own subdirectory (`library-path.txt` inside tells which), with gzip-compressed files named by UTC time. The newest 10 (or half of `max_generations`, if that is less) are always kept, whatever their age. Older ones are thinned to one per hour and deleted after `max_age_days`, and at most `max_generations` are kept in total.
+
+Two limits to know:
+
+- Within an hour, only those newest backups and one older state are certain to be kept. After more saves than that, by one command such as `ref check --fix` or by several, the state from before them may be gone.
+- If the library is damaged and you keep saving to it, backups of the damaged library gradually replace the good ones. Good backups older than `max_age_days` are deleted as soon as 10 newer ones exist (or half of `max_generations`, if that is less). Restore, or copy the good backup elsewhere, soon after you notice a problem.
+
+If a backup cannot be written, `ref` warns and still tries to save your change. The warning also appears when a background server does the writing, and in the tool result for MCP. A file that could not be read as a library is kept as `last-invalid.json` instead of becoming a backup.
+
+Use `--no-backup` or `--backup-dir <path>` to change this for one command. They have no effect while a server is running for the library: stop it first, or start it with those options.
+
+To restore, stop the server and any MCP client using the library. Then go to the directory of your library and decompress a backup over it:
+
+```bash
+ref server stop
+ls ~/.cache/reference-manager/backups/library-*/       # pick a backup
+cp library.json library.json.broken                    # keep the current file
+gunzip -c ~/.cache/reference-manager/backups/library-0a1b2c3d/20260115T120000000Z-0123456789ab.json.gz > library.json
+```
+
+On Windows (PowerShell, full paths required):
+
+```powershell
+$in = [IO.File]::OpenRead("C:\path\to\backup.json.gz")
+$gz = New-Object IO.Compression.GZipStream($in, [IO.Compression.CompressionMode]::Decompress)
+$out = [IO.File]::Create("C:\path\to\library.json")
+$gz.CopyTo($out); $out.Close(); $gz.Close(); $in.Close()
+```
 
 ## Data Format
 

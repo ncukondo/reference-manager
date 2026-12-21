@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { isolatedEnv } from "./vitest.isolation";
 
 /** Import .md files as raw text strings (replaces ?raw suffix for bun compatibility) */
 function rawMdPlugin(): Plugin {
@@ -19,6 +20,8 @@ export default defineConfig({
   test: {
     globals: true,
     watch: false,
+    env: isolatedEnv,
+    globalSetup: ["./vitest.isolation.ts"],
     include: ["src/**/*.test.ts"],
     coverage: {
       provider: "v8",

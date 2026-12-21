@@ -33,6 +33,7 @@ import type {
 } from "../features/operations/index.js";
 import type { RemoveResult } from "../features/operations/remove.js";
 import type { UpdateOperationResult } from "../features/operations/update.js";
+import { readWarningsHeader } from "../utils/warnings.js";
 
 import type { IdentifierType } from "../core/library-interface.js";
 
@@ -68,7 +69,41 @@ function listRemovals(
  * Client for communicating with the reference-manager HTTP server.
  */
 export class ServerClient implements ILibraryOperations {
-  constructor(private baseUrl: string) {}
+  private shownWarnings = new Set<string>();
+
+  /**
+   * @param options.backupFlagsGiven - --no-backup or --backup-dir was given, which cannot change
+   *   the settings of a running server. Warns when something is written.
+   */
+  constructor(
+    private baseUrl: string,
+    private options: { backupFlagsGiven?: boolean } = {}
+  ) {}
+
+  /** fetch() that shows the warnings of the server on stderr, each once per command. */
+  private async request(url: string, init?: RequestInit): Promise<Response> {
+    const response = await (init ? fetch(url, init) : fetch(url));
+    for (const warning of readWarningsHeader(response.headers)) {
+      this.warn(warning);
+    }
+    return response;
+  }
+
+  /** request() for operations that change the library. */
+  private async requestWrite(url: string, init: RequestInit): Promise<Response> {
+    if (this.options.backupFlagsGiven) {
+      this.warn(
+        "--no-backup and --backup-dir have no effect while a server is running for this library; its own backup settings apply. Run `ref server stop` first to use them."
+      );
+    }
+    return this.request(url, init);
+  }
+
+  private warn(message: string): void {
+    if (this.shownWarnings.has(message)) return;
+    this.shownWarnings.add(message);
+    process.stderr.write(`Warning: ${message}\n`);
+  }
 
   // ─────────────────────────────────────────────────────────────────────────
   // ILibrary Query methods
@@ -80,7 +115,7 @@ export class ServerClient implements ILibraryOperations {
    */
   async getAll(): Promise<CslItem[]> {
     const url = `${this.baseUrl}/api/references`;
-    const response = await fetch(url);
+    const response = await this.request(url);
 
     if (!response.ok) {
       throw new Error(await response.text());
@@ -101,7 +136,7 @@ export class ServerClient implements ILibraryOperations {
       idType === "uuid"
         ? `${this.baseUrl}/api/references/uuid/${encodeURIComponent(identifier)}`
         : `${this.baseUrl}/api/references/id/${encodeURIComponent(identifier)}`;
-    const response = await fetch(url);
+    const response = await this.request(url);
 
     if (response.status === 404) {
       return undefined;
@@ -125,7 +160,7 @@ export class ServerClient implements ILibraryOperations {
    */
   async add(item: CslItem): Promise<CslItem> {
     const url = `${this.baseUrl}/api/references`;
-    const response = await fetch(url, {
+    const response = await this.requestWrite(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(item),
@@ -161,7 +196,7 @@ export class ServerClient implements ILibraryOperations {
         ? `${this.baseUrl}/api/references/uuid/${encodeURIComponent(identifier)}`
         : `${this.baseUrl}/api/references/id/${encodeURIComponent(identifier)}`;
 
-    const response = await fetch(url, {
+    const response = await this.requestWrite(url, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ updates, onIdCollision, remove: listRemovals(updates) }),
@@ -197,7 +232,7 @@ export class ServerClient implements ILibraryOperations {
       idType === "uuid"
         ? `${this.baseUrl}/api/references/uuid/${encodeURIComponent(identifier)}`
         : `${this.baseUrl}/api/references/id/${encodeURIComponent(identifier)}`;
-    const response = await fetch(url, {
+    const response = await this.requestWrite(url, {
       method: "DELETE",
     });
 
@@ -236,7 +271,7 @@ export class ServerClient implements ILibraryOperations {
    */
   async import(inputs: string[], options?: ImportOptions): Promise<AddReferencesResult> {
     const url = `${this.baseUrl}/api/add`;
-    const response = await fetch(url, {
+    const response = await this.requestWrite(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ inputs, options }),
@@ -251,11 +286,14 @@ export class ServerClient implements ILibraryOperations {
 
   async check(options: CheckOperationOptions): Promise<CheckOperationResult> {
     const url = `${this.baseUrl}/api/check`;
-    const response = await fetch(url, {
+    const init = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(options),
-    });
+    };
+    const response = await (options.save === false
+      ? this.request(url, init)
+      : this.requestWrite(url, init));
 
     if (!response.ok) {
       throw new Error(await response.text());
@@ -271,7 +309,7 @@ export class ServerClient implements ILibraryOperations {
    */
   async cite(options: CiteOptions): Promise<CiteResult> {
     const url = `${this.baseUrl}/api/cite`;
-    const response = await fetch(url, {
+    const response = await this.request(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(options),
@@ -291,7 +329,7 @@ export class ServerClient implements ILibraryOperations {
    */
   async list(options?: ListOptions): Promise<ListResult> {
     const url = `${this.baseUrl}/api/list`;
-    const response = await fetch(url, {
+    const response = await this.request(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(options ?? {}),
@@ -311,7 +349,7 @@ export class ServerClient implements ILibraryOperations {
    */
   async search(options: SearchOperationOptions): Promise<SearchResult> {
     const url = `${this.baseUrl}/api/search`;
-    const response = await fetch(url, {
+    const response = await this.request(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(options),
@@ -335,7 +373,7 @@ export class ServerClient implements ILibraryOperations {
    */
   async attachAdd(options: AddAttachmentOptions): Promise<AddAttachmentResult> {
     const url = `${this.baseUrl}/api/attachments/add`;
-    const response = await fetch(url, {
+    const response = await this.requestWrite(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(options),
@@ -355,7 +393,7 @@ export class ServerClient implements ILibraryOperations {
    */
   async attachList(options: ListAttachmentsOptions): Promise<ListAttachmentsResult> {
     const url = `${this.baseUrl}/api/attachments/list`;
-    const response = await fetch(url, {
+    const response = await this.request(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(options),
@@ -375,7 +413,7 @@ export class ServerClient implements ILibraryOperations {
    */
   async attachGet(options: GetAttachmentOptions): Promise<GetAttachmentResult> {
     const url = `${this.baseUrl}/api/attachments/get`;
-    const response = await fetch(url, {
+    const response = await this.request(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(options),
@@ -395,7 +433,7 @@ export class ServerClient implements ILibraryOperations {
    */
   async attachDetach(options: DetachAttachmentOptions): Promise<DetachAttachmentResult> {
     const url = `${this.baseUrl}/api/attachments/detach`;
-    const response = await fetch(url, {
+    const response = await this.requestWrite(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(options),
@@ -415,7 +453,7 @@ export class ServerClient implements ILibraryOperations {
    */
   async attachSync(options: SyncAttachmentOptions): Promise<SyncAttachmentResult> {
     const url = `${this.baseUrl}/api/attachments/sync`;
-    const response = await fetch(url, {
+    const response = await this.requestWrite(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(options),
@@ -435,7 +473,7 @@ export class ServerClient implements ILibraryOperations {
    */
   async attachOpen(options: OpenAttachmentOptions): Promise<OpenAttachmentResult> {
     const url = `${this.baseUrl}/api/attachments/open`;
-    const response = await fetch(url, {
+    const response = await this.requestWrite(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(options),

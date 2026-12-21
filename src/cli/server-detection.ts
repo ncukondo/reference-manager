@@ -11,6 +11,7 @@ import {
   spawnServerDaemon,
   waitForServerStart,
 } from "./server-daemon.js";
+import { getServerStartArgs } from "./spawn-args.js";
 
 /**
  * Server connection information.
@@ -70,14 +71,14 @@ export async function getServerConnection(
  * Start server in daemon mode.
  * Spawns server process directly (without --daemon flag) in background.
  * @param libraryPath - Path to the library file
- * @param _config - Configuration (reserved for future use)
+ * @param config - Configuration; its --config file and backup flags are passed on to the server
  * @returns The started process, for waitForPortfile
  */
 export async function startServerDaemon(
   libraryPath: string,
-  _config: Config
+  config: Config
 ): Promise<ServerDaemon> {
-  return spawnServerDaemon(["server", "start", "--library", libraryPath], getPortfilePath());
+  return spawnServerDaemon(getServerStartArgs(libraryPath, config), getPortfilePath());
 }
 
 /**

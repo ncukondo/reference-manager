@@ -168,7 +168,7 @@ function fillDefaults(partial: DeepPartialConfig): Config {
     backup: {
       maxGenerations: partial.backup?.maxGenerations ?? defaultConfig.backup.maxGenerations,
       maxAgeDays: partial.backup?.maxAgeDays ?? defaultConfig.backup.maxAgeDays,
-      directory: partial.backup?.directory ?? defaultConfig.backup.directory,
+      directory: expandTilde(partial.backup?.directory ?? defaultConfig.backup.directory),
     },
     watch: fillWatchDefaults(partial.watch),
     server: {
@@ -291,7 +291,7 @@ function fillFulltextDefaults(
 /**
  * Expand ~ to home directory
  */
-function expandTilde(path: string): string {
+export function expandTilde(path: string): string {
   if (path.startsWith("~/")) {
     return join(homedir(), path.slice(2));
   }

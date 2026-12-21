@@ -74,6 +74,9 @@ describe("MCP Server E2E", () => {
     await fs.writeFile(
       configPath,
       `library = "${libraryPath.replace(/\\/g, "/")}"
+
+[backup]
+directory = "${path.join(tempDir, "backups").replace(/\\/g, "/")}"
 `,
       "utf-8"
     );
@@ -113,6 +116,9 @@ describe("MCP Server E2E", () => {
     transport = new StdioClientTransport({
       command: "node",
       args: [CLI_PATH, "mcp", "--config", configPath],
+      // By default the transport passes only a few variables, which would drop
+      // the isolated XDG directories (see vitest.isolation.ts)
+      env: { ...process.env } as Record<string, string>,
     });
 
     client = new Client({ name: "e2e-test-client", version: "1.0.0" });

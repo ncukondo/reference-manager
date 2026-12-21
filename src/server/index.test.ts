@@ -4,6 +4,8 @@ import * as path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../config/schema.js";
 import { Library } from "../core/library.js";
+import { getLibraryBackupDirectory, listBackups } from "../utils/backup.js";
+import { readWarningsHeader } from "../utils/warnings.js";
 import { createServer, startServerWithFileWatcher } from "./index.js";
 
 /**
@@ -177,6 +179,68 @@ describe("startServerWithFileWatcher", () => {
       expect(result.fileWatcher.getPath()).toBe(libraryPath);
     } finally {
       await result.dispose();
+    }
+  });
+
+  it("should back up the library before a write through the API", async () => {
+    await fs.writeFile(
+      libraryPath,
+      JSON.stringify([{ id: "a", type: "book", title: "Before" }]),
+      "utf-8"
+    );
+    const result = await startServerWithFileWatcher(libraryPath, config);
+
+    try {
+      const response = await result.app.request("/api/references/id/a", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ updates: { title: "After" } }),
+      });
+      expect(response.status).toBe(200);
+
+      const backupDir = getLibraryBackupDirectory(libraryPath, config.backup.directory);
+      expect(listBackups(backupDir)).toHaveLength(1);
+    } finally {
+      await result.dispose();
+    }
+  });
+
+  it("should return backup warnings in a header and leave the body alone", async () => {
+    vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const item = { id: "a", type: "book", title: "Before" };
+    await fs.writeFile(libraryPath, JSON.stringify([item]), "utf-8");
+    const blocked = path.join(tempDir, "ファイル");
+    await fs.writeFile(blocked, "");
+    config.backup.directory = blocked;
+    config.attachments = { directory: path.join(tempDir, "attachments") };
+    const result = await startServerWithFileWatcher(libraryPath, config);
+
+    try {
+      const update = (title: string) =>
+        result.app.request("/api/references/id/a", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ updates: { title } }),
+        });
+      for (const title of ["First", "Second"]) {
+        const response = await update(title);
+        expect(response.status).toBe(200);
+        expect(Object.keys(await response.json())).not.toContain("warnings");
+        expect(readWarningsHeader(response.headers)).toEqual([
+          expect.stringContaining(`Failed to back up ${libraryPath} to ${blocked}`),
+        ]);
+      }
+      const list = await result.app.request("/api/references");
+      expect(readWarningsHeader(list.headers)).toEqual([]);
+
+      const removal = await result.app.request("/api/references/id/a", { method: "DELETE" });
+      expect(await removal.json()).toMatchObject({ removed: true, removedItem: { id: "a" } });
+      expect(readWarningsHeader(removal.headers)).toEqual([
+        expect.stringContaining(`Failed to back up ${libraryPath} to ${blocked}`),
+      ]);
+    } finally {
+      await result.dispose();
+      vi.restoreAllMocks();
     }
   });
 

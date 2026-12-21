@@ -73,6 +73,7 @@ import type { CliOptions } from "./helpers.js";
 import {
   ExitCode,
   exitWithError,
+  getBackupOverrides,
   loadConfigWithOverrides,
   readStdinContent,
   resolveClipboardEnabled,
@@ -820,6 +821,7 @@ function registerMcpCommand(program: Command): void {
         const mcpOptions: Parameters<typeof mcpStart>[0] = {
           // Treat empty string as undefined to use default config path
           configPath: globalOpts.config || undefined,
+          backup: getBackupOverrides(globalOpts),
         };
         if (globalOpts.library !== undefined) {
           mcpOptions.libraryPath = globalOpts.library;

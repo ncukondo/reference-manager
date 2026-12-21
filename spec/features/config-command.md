@@ -345,9 +345,9 @@ All configuration keys can be read and written via `config get/set`:
 |-----|------|---------|-------------|
 | `library` | string | `{data}/library.json` | Library file path |
 | `log_level` | enum | `info` | Log level: `silent`, `info`, `debug` |
-| `backup.max_generations` | integer | `50` | Max backup files to keep |
+| `backup.max_generations` | integer | `50` | Max backups to keep per library |
 | `backup.max_age_days` | integer | `365` | Max backup age |
-| `backup.directory` | string | `{cache}/backups` | Backup directory |
+| `backup.directory` | string | `{cache}/backups` | Backup directory (one subdirectory per library; `~` is expanded) |
 | `server.auto_start` | boolean | `false` | Auto-start server |
 | `server.auto_stop_minutes` | integer | `0` | Auto-stop delay (0 = never) |
 | `citation.default_style` | string | `apa` | Default CSL style |

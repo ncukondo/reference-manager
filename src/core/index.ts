@@ -6,6 +6,7 @@
 export { Reference } from "./reference";
 export type { ReferenceCreateOptions } from "./reference";
 export { Library } from "./library";
+export type { LibraryLoadOptions } from "./library";
 
 // CSL-JSON types and utilities
 export type { CslItem, CslLibrary, CslCustom } from "./csl-json/types";

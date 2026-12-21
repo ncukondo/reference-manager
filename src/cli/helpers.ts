@@ -5,8 +5,8 @@
 import { readFileSync } from "node:fs";
 import { stdin, stdout } from "node:process";
 import * as readline from "node:readline";
-import { loadConfig } from "../config/loader.js";
-import type { Config } from "../config/schema.js";
+import { expandTilde, loadConfig } from "../config/loader.js";
+import type { BackupConfig, Config } from "../config/schema.js";
 
 /**
  * Output format type
@@ -77,6 +77,21 @@ export function parseJsonInput(input: string): unknown {
 }
 
 /**
+ * Get the backup settings given with --no-backup and --backup-dir
+ */
+export function getBackupOverrides(
+  options: Pick<CliOptions, "backup" | "backupDir">
+): Partial<BackupConfig> {
+  return {
+    // Commander sets `backup: true` when --no-backup is absent
+    ...(options.backup !== undefined && { enabled: options.backup }),
+    // The shell does not expand ~ in `--backup-dir=~/x`
+    ...(options.backupDir && { directory: expandTilde(options.backupDir) }),
+    overriddenByCli: options.backup === false || Boolean(options.backupDir),
+  };
+}
+
+/**
  * Load config with CLI argument overrides
  * @param options - CLI options
  * @returns Config with overrides applied
@@ -105,12 +120,10 @@ export async function loadConfigWithOverrides(options: CliOptions): Promise<Conf
   }
 
   // Backup settings
-  if (options.backup !== undefined || options.backupDir) {
-    overrides.backup = {
-      ...config.backup,
-      ...(options.backup !== undefined && { enabled: options.backup }),
-      ...(options.backupDir && { directory: options.backupDir }),
-    };
+  overrides.backup = { ...config.backup, ...getBackupOverrides(options) };
+
+  if (options.config) {
+    overrides.configPath = options.config;
   }
 
   // Attachments directory
