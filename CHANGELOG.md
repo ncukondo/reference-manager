@@ -109,6 +109,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Library API** (#135): change a library with `Library.write(change)`. `Library.load()` no longer creates a
   missing file; the first write does
 
+- **`ref edit` and `ref check --fix` do not overwrite what another command has changed meanwhile** (#135): if a
+  field that the user changed no longer has the value that was shown, that reference is left alone and the
+  command names the fields (edit: `Not saved: title was changed by another command meanwhile`, exit code 1).
+  Tags and notes are added to the current ones instead, as with `tags+=`. Before, the later command won without
+  a message
+  - **`ref edit` keeps the edited text** whenever something in it was not saved: after such a conflict, when
+    the library cannot be written, and when the text cannot be read. It prints the path
+    (`The edited text is kept in ...`). Before, the text was deleted
+  - `ref edit` names a reference by the id it has now, also if another command has changed it meanwhile
+  - Each fix of `check --fix` starts from the reference as the fix before has left it, so two tags of one
+    reference are both kept. If a fix cannot be saved (for example, the lock is not free), `--fix` stops, says
+    that the fixes applied before were saved and the others were not, and exits with 1
+  - `fulltext fetch` says that the PDF was saved if saving the Markdown fails
+
+- **A reference whose uuid occurs twice is not written by `edit`, `attach`, `fulltext` or `check`** (#135):
+  which one is meant would be a guess, so they refuse it and say so, as `remove` does. Before, `edit` and the
+  others chose by the id. Give one of them another uuid in the library file, or remove the copy
+
 ### Fixed
 
 - **Tests no longer open files with the system's applications** (#145): two e2e tests ran
@@ -128,6 +146,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - On Windows, saving is tried again for up to 2 s while another program has the library open
   - `ref edit` writes only the fields that were edited, so it keeps what other commands have saved while the
     editor was open. If some references could not be saved, it exits with 1 (0 before)
+  - `update --set custom.tags+=...` (and `-=`), `attach add`, `detach`, `sync` and `open`, and
+    `fulltext attach`, `detach` and `fetch` change the list as it is when they write: of several simultaneous
+    ones on one reference, all entries are kept. Before, some were lost
+  - `check` saves its results into the current references, so an attachment added during `check --all` stays
   - A library that cannot be read is never overwritten; the command names the newest backup. If the file is
     missing although it has backups, commands say so on stderr instead of silently showing an empty library
 

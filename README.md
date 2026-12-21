@@ -583,6 +583,7 @@ ref edit
 - Opens references in YAML or JSON format
 - Protected fields (uuid, timestamps, fulltext) shown as comments
 - Validation with re-edit option on errors
+- Only the fields you changed are saved. A field that another command has changed while the editor was open is not overwritten: the command names it, and keeps your text (see [Simultaneous Commands](#simultaneous-commands))
 - Date fields simplified to ISO format (`"2024-03-15"`)
 
 ### Output Formats
@@ -786,7 +787,10 @@ ref config edit --local           # Edit project-local config
 
 ### Simultaneous Commands
 
-Several `ref` commands can change one library at the same time, for example when several agents work in parallel. Each change is made to the current file while the other commands wait, so none of them is lost. If two commands change the same field of a reference, the later one wins.
+Several `ref` commands can change one library at the same time, for example when several agents work in parallel. Each change is made to the current file while the other commands wait, so none of them is lost. If two commands change the same field of a reference, the later one wins, with these exceptions:
+
+- Tags added with `--set custom.tags+=...` and attachments added with `ref attach add` are added to the current list, so all of them are kept.
+- `ref edit` and `ref check --fix` do not overwrite a field that another command has changed since they showed it. They leave that reference alone and name the field; tags and notes are added to instead. `ref edit` then keeps the edited text and prints its path, so nothing you typed is lost.
 
 - A command that has to wait says so after 2 seconds. It gives up when one other command has held the lock for 30 seconds. Ctrl+C ends this waiting, and nothing is changed. If the command is waiting for the network or for input from a pipe, press Ctrl+C twice.
 - The protection only works between commands of the same user account on the same computer, all in a version that has it. **End older versions that are still running**, above all MCP clients and extensions.

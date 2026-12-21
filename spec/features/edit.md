@@ -198,18 +198,30 @@ other commands may have saved while the editor was open.
 - The unit is a field, or a key directly under `custom`. A list such as `author` or `custom.tags` counts as one
 - A deleted line is not a change: the field stays
 - Without any change, nothing is written, and the lock is not taken
-- If another command has changed the same field meanwhile, the edit wins, without a message (ADR-018, step 4)
+- If another command has changed a field that the user changed too, so that it no longer has the value that the
+  editor showed, the reference is not saved: it is reported as `conflict` with the fields, for example
+  `Not saved: title was changed by another command meanwhile`. Writing would replace the other change without
+  the user knowing it (ADR-018, section 3)
+- Tags (`custom.tags`) and the note are exceptions: what the user added or removed is applied to the current
+  ones, as with `tags+=`. A note that the user only added to is added to the current note; any other change
+  to a note that has changed meanwhile is a conflict
+- A reference is named by the id it has now, also if another command has changed it
 
-See: `src/features/edit/user-changes.ts`
+See: `src/features/edit/user-changes.ts`, `src/features/operations/user-changes.ts`
+
+### Keeping the Edited Text
+
+The temporary file with the edited text is deleted only when everything in it was saved. It is kept, and its path
+printed (`The edited text is kept in <path>`), if a reference was not saved (conflict, not found, ambiguous, ID
+collision), if the library could not be written (for example, the lock was not free), and if the text could not
+be parsed. It is deleted when the editor exits with an error or the user aborts after a validation error.
 
 ### References That Share a UUID
 
-A hand-edited or merged library can have one uuid several times. Then an item of the text belongs to the
-reference that has its ID, too. If the user changed the ID, it belongs to the one that the text does not name any
-more, if exactly one is left. The reference in the current library must have the same uuid and ID as when it was
-opened. In every other case, the item is not saved and reported as `ambiguous` or `not_found`.
-
-See: `src/features/edit/match-originals.ts`
+A hand-edited or merged library can have one uuid several times. The text is still matched with the opened
+references (`src/features/edit/match-originals.ts`), but a reference whose uuid several references have, when
+it was opened or now, is not saved: which one is meant would be a guess. It is reported as `ambiguous`; give
+one of them another uuid in the library file, or delete the copy.
 
 ### Protected Fields
 

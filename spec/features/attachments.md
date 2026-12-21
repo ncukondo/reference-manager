@@ -691,6 +691,9 @@ See: `src/features/attachments/cleanup.ts`
 - Parent folders of a nested folder stay, even if they are empty.
 - The files are not protected by the lock of the library. A command that attaches a file while another one removes
   the reference can leave the file without an entry (ADR-018, step 5).
+- The list of attachments is protected: `attach add`, `detach`, `sync` and `open` change entries of the list as it
+  is when they write, so simultaneous commands keep each other's entries (ADR-018, section 3). A file that can no
+  longer be recorded (the reference was removed, a fulltext of its format was added meanwhile) is named.
 
 ## Limitations
 
