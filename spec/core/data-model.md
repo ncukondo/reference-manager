@@ -132,6 +132,15 @@ interface UpdateResult {
 | Not found | `false` | - | `'not_found'` |
 | ID collision | `false` | - | `'id_collision'` |
 
+### Removing Fields
+
+In an update, `null` (or `undefined`) removes the field together with its key, both at the top level
+and directly under `custom`. This applies to every entry point, since it is done in `Library.update`.
+
+- `id`, `type` and `custom` as a whole cannot be removed: validation error
+- `null` deeper inside a value is not a removal and is validated like any other value
+- A `null` already stored in an unknown field is kept when an update sends it back unchanged
+
 ### Change Detection
 
 Updates only occur when data actually changes:

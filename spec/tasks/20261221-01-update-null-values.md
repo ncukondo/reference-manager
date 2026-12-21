@@ -67,30 +67,30 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 
 ### Step 4: Server start failures
 
-- [ ] Write test: `src/cli/server-daemon.test.ts`, `server-detection.test.ts`,
+- [x] Write test: `src/cli/server-daemon.test.ts`, `server-detection.test.ts`,
       `commands/server.test.ts`
-- [ ] Implement: `src/cli/server-daemon.ts`, used by auto-start and `server start --daemon`
-- [ ] Verify Green, lint, typecheck
+- [x] Implement: `src/cli/server-daemon.ts`, used by auto-start and `server start --daemon`
+- [x] Verify Green, lint, typecheck
 
 ### Step 5: Docs
 
-- [ ] Specs, README (en/ja), CHANGELOG
+- [x] Specs, README (en/ja), CHANGELOG
 
 ## Manual Verification
 
 **Script**: `test-fixtures/test-update-null-values.sh` (temporary config and library only)
 
-- [ ] `null` removes the key and the library stays readable
-- [ ] A value the schema rejects is refused and the file is unchanged
-- [ ] A library that already contains `null` reports id, field and fix
+- [x] `null` removes the key and the library stays readable
+- [x] A value the schema rejects is refused and the file is unchanged
+- [x] A library that already contains `null` reports id, field and fix
 
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] Manual verification: `./test-fixtures/test-update-null-values.sh`
-- [ ] CHANGELOG.md updated
-- [ ] Close linked issue (include `Closes #121` in PR description)
+- [x] All tests pass (`npm run test`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] Manual verification: `./test-fixtures/test-update-null-values.sh`
+- [x] CHANGELOG.md updated
+- [x] Close linked issue (include `Closes #121` in PR description)
 - [ ] Move this file to `spec/tasks/completed/`

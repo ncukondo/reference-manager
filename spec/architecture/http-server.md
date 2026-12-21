@@ -37,6 +37,12 @@ Format (JSON):
 }
 ```
 
+### Startup Failures
+
+A background server (`--daemon` or `auto_start`) writes its stderr to `server.log` next to the
+portfile, recreated on each start. The parent waits for the portfile and stops as soon as the child
+exits, reporting the child's error (e.g. an invalid library) instead of a timeout.
+
 ## API Endpoints
 
 | Method | Endpoint | Purpose |
@@ -48,6 +54,8 @@ Format (JSON):
 | `DELETE` | `/api/references/:uuid` | Remove reference |
 | `POST` | `/api/cite` | Generate citations |
 | `GET` | `/health` | Health check |
+
+`POST` and `PUT` answer `400` when the resulting reference would not match the CSL-JSON schema.
 
 **Note:** Internal API — no public stability guarantee.
 

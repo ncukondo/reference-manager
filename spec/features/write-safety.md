@@ -4,6 +4,11 @@
 
 - Implemented via `write-file-atomic`
 
+## Validation
+
+- The library is validated before every write; content that could not be read back is never written
+- See `guidelines/validation.md`
+
 ## Backup
 
 - Created before write

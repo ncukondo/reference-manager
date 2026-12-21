@@ -66,6 +66,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`null` in an update no longer makes the library unreadable** (#121): `ref update <id> file.json`
+  with `{"page": null}` printed `(removed)` but stored `null`, which the read-time schema rejects,
+  so every later command failed
+  - `null` now removes the field, at the top level and directly under `custom`, for the CLI, the
+    HTTP server and `check --fix` alike. `id`, `type` and `custom` as a whole cannot be removed
+  - Adding or updating with a value the schema rejects fails before anything changes, and saving
+    refuses to write a library that could not be read back
+  - An invalid library is reported with the file, item `id`, field and how to fix it, instead of a
+    raw schema dump with array indices
+  - A background server that fails to start reports the actual reason instead of
+    `portfile not created within 5000ms`; `server start --daemon` no longer claims success
+  - `ref update` prints an error once, writes only JSON with `-o json`, and exits 1 on validation
+    errors
+
 - **Server/MCP mode now notices `library.json` changes synced from another machine**:
   the file watcher relied on native file-system events only, which are never delivered
   for changes made on the Windows side of a WSL drvfs (9p) mount or, on some mounts,
