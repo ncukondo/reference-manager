@@ -1079,11 +1079,12 @@ export function extractCommandName(argv: string[], program?: Command): string {
   let skipNext = false;
   for (let i = 2; i < argv.length; i++) {
     const token = argv[i];
-    if (!token) continue;
+    // Before the check for empty tokens: the value of an option may be ""
     if (skipNext) {
       skipNext = false;
       continue;
     }
+    if (!token) continue;
     if (token.startsWith("-")) {
       // `--opt=value` bundles its value, no skip needed.
       if (!token.includes("=") && valueTakingFlags.has(token)) skipNext = true;

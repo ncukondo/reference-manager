@@ -48,6 +48,8 @@ describe("ref mcp (removed)", () => {
     [["mcp", "--config", "/does/not/exist.toml"]],
     [["mcp", "--library", "/does/not/exist.json"]],
     [["--library", "/does/not/exist.json", "--no-backup", "mcp"]],
+    [["--config", "", "mcp", "--version"]],
+    [["--library", "", "mcp", "--help"]],
     [["mcp", "--library"]],
     [["mcp", "start", "extra"]],
     [["mcp", "--unknown", "-x"]],
