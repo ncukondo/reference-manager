@@ -52,6 +52,7 @@ spec/
 │   ├── superseded.md            # Superseded pointers, deprecate command
 │   ├── file-monitoring.md       # File watching, reload
 │   ├── write-safety.md          # Atomic write, backup, merge
+│   ├── library-lock.md          # Lock between processes
 │   ├── metadata.md              # Standard and custom fields
 │   └── json-output.md           # JSON output for add/remove/update
 ├── guidelines/                  # Development guidelines
@@ -121,6 +122,7 @@ spec/
 | Duplicate detection | `features/duplicate-detection.md` |
 | Superseded references | `features/superseded.md` |
 | Conflict resolution | `features/write-safety.md` |
+| Lock between processes | `features/library-lock.md` |
 | File watching | `features/file-monitoring.md` |
 | JSON output (add/remove/update) | `features/json-output.md` |
 

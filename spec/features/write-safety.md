@@ -115,7 +115,8 @@ PowerShell has no `gunzip`; see the README for the equivalent.
 - The queue covers everything that belongs to one save, not just the write: validate → back up → write
 - A failed save rejects for its caller only. Later saves still run
 - `reload()` uses the same queue; see `file-monitoring.md`
-- Not covered: several processes, or several `Library` instances, writing the same file
+- Not covered: several processes, or several `Library` instances, writing the same file. The lock for this
+  exists but is not used yet; see `library-lock.md`
 - No timeout: if reading or writing the file stalls (e.g. on a cloud or network mount), later saves
   wait until it finishes, including the one at shutdown
 

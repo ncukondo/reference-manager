@@ -35,6 +35,7 @@ Module dependency rules and architecture layers.
 │  - reference.ts                 │
 │  - csl-json/                    │
 │  - identifier/                  │
+│  - library-lock/                │
 └────────────────────┬────────────┘
                      │
 ┌────────────────────▼────────────┐
@@ -145,6 +146,7 @@ export async function loadConfig(path: string): Promise<Config> {
 - `reference.ts`: Single reference entity
 - `csl-json/`: CSL-JSON parsing, serialization, validation
 - `identifier/`: ID generation, normalization, UUID management
+- `library-lock/`: Lock between processes (internal, not in the public API)
 
 **Dependencies**: `utils/`, `config/`
 

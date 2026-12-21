@@ -50,6 +50,11 @@ reference-manager/
 │   │   │   ├── normalize.ts       # Normalization
 │   │   │   ├── normalize.test.ts
 │   │   │   └── types.ts           # Identifier type definitions
+│   │   ├── library-lock/          # Lock between processes
+│   │   │   ├── library-lock.ts    # Taking and releasing the lock
+│   │   │   ├── lock-place.ts      # Lock directory and file name
+│   │   │   ├── account-home.ts    # Home directory, independent of the environment
+│   │   │   └── sqlite.ts          # Built-in SQLite of Node or Bun
 │   │   └── index.ts               # Core module exports
 │   │
 │   ├── features/                  # Feature modules
