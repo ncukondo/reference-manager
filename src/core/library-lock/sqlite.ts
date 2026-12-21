@@ -9,6 +9,20 @@ const SQLITE_BUSY = 5;
 
 /** @throws if there is no built-in SQLite or the file cannot be opened */
 export function openLockDatabase(path: string): LockDatabase {
+  const database = openDatabase(path);
+  try {
+    // SQLite's own waiting would block the process
+    database.exec("PRAGMA busy_timeout = 0");
+    // No journal file, so that a directory that is not writable does not matter
+    database.exec("PRAGMA journal_mode = MEMORY");
+    return database;
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+}
+
+function openDatabase(path: string): LockDatabase {
   if (process.versions.bun) {
     const { Database } = process.getBuiltinModule("bun:sqlite") as typeof import("bun:sqlite");
     return new Database(path, { create: true, readwrite: true });
@@ -38,8 +52,27 @@ function loadNodeSqlite(): typeof import("node:sqlite") | undefined {
 }
 
 /** Whether another connection has the lock. Node reports `errcode`, Bun `errno`. */
-export function isBusyError(error: unknown): boolean {
+function isBusyError(error: unknown): boolean {
   const { errcode, errno } = error as { errcode?: number; errno?: number };
   // The lowest byte is the primary result code
   return ((errcode ?? errno ?? 0) & 0xff) === SQLITE_BUSY;
+}
+
+/**
+ * Try to take the lock, which closing the database releases.
+ * @returns false if another connection has it
+ * @throws if locking does not work
+ */
+export function tryLock(database: LockDatabase): boolean {
+  try {
+    database.exec("BEGIN IMMEDIATE");
+  } catch (error) {
+    if (isBusyError(error)) return false;
+    throw error;
+  }
+  // If the file can only be read, SQLite opens it for reading, and the statement above succeeds
+  // without excluding anybody. Only a change shows it. It is never committed, so the file stays
+  // empty
+  database.exec("PRAGMA user_version = 0");
+  return true;
 }

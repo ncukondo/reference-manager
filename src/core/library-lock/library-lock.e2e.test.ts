@@ -12,11 +12,13 @@ import * as path from "node:path";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import viteConfig from "../../../vite.config";
-import { LibraryLockTimeoutError, acquireLibraryLock, withLibraryLock } from "./index";
+import { LibraryLockTimeoutError, withLibraryLock } from "./index";
+import { getLockDirectory, getLockFileName } from "./lock-place";
 
 const WORKER = path.resolve("test-fixtures/library-lock-worker.ts");
 const BUN = process.env.REFERENCE_MANAGER_TEST_BUN;
 const isWindows = process.platform === "win32";
+const isRoot = process.getuid?.() === 0;
 
 /** Command line that runs the worker */
 type Runtime = [string, ...string[]];
@@ -110,12 +112,19 @@ async function runTogether(runtimes: Runtime[], rounds: number) {
     if (!enter.startsWith("+") || log[i + 1] !== enter.replace("+", "-")) overlaps++;
   }
   return {
-    failures: results.filter(({ code, stderr }) => code !== 0 || stderr !== ""),
+    // On a slow machine, waiting can take long enough for the notice
+    failures: results.filter(
+      ({ code, stderr }) => code !== 0 || stderr.replace(/^Waiting for .*\n/gm, "") !== ""
+    ),
     entries: log.length / 2,
     overlaps,
     counter: Number(fs.readFileSync(counter, "utf-8")),
   };
 }
+
+/** Take and release the lock in this process */
+const takeLock = (timeoutMs: number) =>
+  withLibraryLock(library, { signal: new AbortController().signal, timeoutMs }, () => undefined);
 
 const PROCESSES = 8;
 const ROUNDS = 50;
@@ -136,18 +145,52 @@ function describeRuntime(getRuntime: () => Runtime) {
     const holder = start(getRuntime(), ["hold", library]);
     expect(await holder.firstLine).toBe("held");
 
-    const error = await acquireLibraryLock(library, { timeoutMs: 300 }).catch((caught) => caught);
+    const error = await takeLock(300).catch((caught) => caught);
     expect(error).toBeInstanceOf(LibraryLockTimeoutError);
-    expect(error.message).toContain(`process ${holder.child.pid} `);
+    expect(error.message).toContain(`process ${holder.child.pid},`);
 
     await kill(holder.child);
-    await withLibraryLock(library, () => undefined, { timeoutMs: 10000 });
+    await takeLock(10000);
   });
 
   it("should print nothing of its own", async () => {
     const { closed } = start(getRuntime(), ["once", library]);
-    expect(await closed).toEqual({ code: 0, stdout: "locked\n", stderr: "" });
+    expect(await closed).toEqual({ code: 0, stdout: "ready\nlocked\n", stderr: "" });
   });
+
+  it.skipIf(isRoot)(
+    "should fail if the lock file can only be read, also while another process has it",
+    async () => {
+      const holder = start(getRuntime(), ["hold", library]);
+      await holder.firstLine;
+      const realPath = fs.realpathSync.native(library);
+      const lockFile = path.join(getLockDirectory(), getLockFileName(realPath));
+      fs.chmodSync(lockFile, 0o444);
+      try {
+        const { code, stdout, stderr } = await start(getRuntime(), ["once", library]).closed;
+        expect({ code, stdout }).toEqual({ code: 1, stdout: "ready\n" });
+        expect(stderr).toMatch(/readonly.*REFERENCE_MANAGER_LOCK_DIR/);
+      } finally {
+        fs.chmodSync(lockFile, 0o644);
+      }
+    }
+  );
+
+  // On Windows, a signal sent by another process ends the process at once
+  it.skipIf(isWindows)(
+    "should stop waiting on SIGINT and not run the action",
+    async () => {
+      const holder = start(getRuntime(), ["hold", library]);
+      await holder.firstLine;
+      const waiting = start(getRuntime(), ["once", library]);
+      await waiting.firstLine;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      waiting.child.kill("SIGINT");
+      const { code, stdout } = await waiting.closed;
+      expect({ code, stdout }).toEqual({ code: 130, stdout: "ready\n" });
+    },
+    15000
+  );
 }
 
 describe("library lock in Node", () => {
@@ -158,7 +201,7 @@ describe("library lock in Node", () => {
     const [file, ...args] = node;
     const { closed } = start([file, "--no-experimental-sqlite", ...args], ["once", library]);
     const { code, stdout, stderr } = await closed;
-    expect({ code, stdout }).toEqual({ code: 1, stdout: "" });
+    expect({ code, stdout }).toEqual({ code: 1, stdout: "ready\n" });
     expect(stderr).toContain("node:sqlite");
     expect(stderr).toContain("REFERENCE_MANAGER_LOCK_DIR");
   });

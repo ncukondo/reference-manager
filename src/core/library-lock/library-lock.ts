@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { LOCK_DIR_VARIABLE, getLockDirectory, getLockFileName } from "./lock-place";
-import { type LockDatabase, isBusyError, openLockDatabase } from "./sqlite";
+import { type LockDatabase, openLockDatabase, tryLock } from "./sqlite";
 
 /**
  * One lock per library, held by one process at a time during a write (ADR-018, section 2).
@@ -9,13 +10,16 @@ import { type LockDatabase, isBusyError, openLockDatabase } from "./sqlite";
  * It is an open write transaction on an empty SQLite file. The operating system releases it when
  * the process ends for any reason, so a lock never has to be judged stale. Never open a lock file
  * in another way or delete it: on Linux and macOS, closing any handle of a file drops the locks
- * that the process has on it.
+ * that the process has on it, and a new file at the same place is another lock.
  */
 
 const RETRY_MIN_MS = 10;
 const RETRY_MAX_MS = 30;
-const NOTICE_AFTER_MS = 2000;
+const FIRST_NOTICE_MS = 2000;
+const NOTICE_INTERVAL_MS = 10000;
 const TIMEOUT_MS = 30000;
+/** How often a lock file may be replaced while this process waits for it */
+const MAX_REPLACEMENTS = 10;
 
 const CHANGE_DIRECTORY_HINT = `set ${LOCK_DIR_VARIABLE} to a writable directory on a local disk, the same for every process that writes the library`;
 
@@ -32,50 +36,46 @@ export class LibraryLockUnavailableError extends Error {
   }
 }
 
-/** Another process has kept the lock for too long. */
+/** The lock was not released for too long. */
 export class LibraryLockTimeoutError extends Error {
-  constructor(timeoutMs: number, lockFile: string, holder: Holder | undefined) {
-    const advice = holder
-      ? "If that process hangs, end it and try again"
-      : `If no other process is writing, that directory may not support file locks: ${CHANGE_DIRECTORY_HINT}`;
+  constructor(timeoutMs: number, lockFile: string, explanation: string) {
     super(
-      `Cannot write to the library: ${describeHolder(holder)} has held the lock ${lockFile} for ${timeoutMs / 1000} s. ${advice}.`
+      `Cannot write to the library: the lock ${lockFile} was not released for ${timeoutMs / 1000} s. ${explanation}.`
     );
     this.name = "LibraryLockTimeoutError";
   }
 }
 
-export interface LibraryLock {
-  /** The locked library without symbolic links. Write to this path: a link may change meanwhile */
-  readonly realPath: string;
-  /** Can be called more than once */
-  release(): void;
-}
-
 export interface LibraryLockOptions {
-  /** Longest wait while the same process holds the lock */
+  /**
+   * Ends the waiting, for example on Ctrl+C. Required, because a handler for SIGINT that does not
+   * end the process would otherwise let the write happen after the user has given up.
+   */
+  signal: AbortSignal;
+  /** Longest wait without the lock changing hands */
   timeoutMs?: number;
-  /** Called once if the wait is long. Default: write to stderr */
+  /** Called from time to time during a long wait. Default: write to stderr */
   onWaiting?: (message: string) => void;
 }
 
-/** The process that took the lock last. For messages only, as it can be out of date */
+/** Who took the lock last. For messages only: it is out of date if the holder could not write it */
 interface Holder {
+  /** Different each time the lock is taken, also by the same process */
+  acquisition: string;
   pid: number;
   /** When that process started (epoch ms) */
   startedAt: number;
 }
 
 /**
- * Databases with an open transaction. Without a reference, garbage collection would close them and
- * drop the lock during the write.
+ * The locks this process holds, with their lock files. Without this reference, garbage collection
+ * could close a database and drop the lock during the write.
  */
-const heldDatabases = new Set<LockDatabase>();
+const heldDatabases = new Map<LockDatabase, string>();
+/** When this process last released each lock file */
+const releaseTimes = new Map<string, number>();
 
-function describeHolder(holder: Holder | undefined): string {
-  if (!holder) return "another process";
-  return `process ${holder.pid} (started ${new Date(holder.startedAt).toLocaleString()})`;
-}
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function getHolderFile(lockFile: string): string {
   return lockFile.replace(/\.sqlite$/, ".holder.json");
@@ -83,11 +83,11 @@ function getHolderFile(lockFile: string): string {
 
 function readHolder(lockFile: string): Holder | undefined {
   try {
-    const holder: Partial<Holder> | null = JSON.parse(
+    const { acquisition, pid, startedAt } = JSON.parse(
       readFileSync(getHolderFile(lockFile), "utf-8")
-    );
-    if (typeof holder?.pid !== "number" || typeof holder.startedAt !== "number") return undefined;
-    return { pid: holder.pid, startedAt: holder.startedAt };
+    ) as Partial<Holder>;
+    const isComplete = acquisition && typeof pid === "number" && typeof startedAt === "number";
+    return isComplete ? { acquisition, pid, startedAt } : undefined;
   } catch {
     // Not written yet, or being written
     return undefined;
@@ -95,7 +95,11 @@ function readHolder(lockFile: string): Holder | undefined {
 }
 
 function writeHolder(lockFile: string): void {
-  const holder: Holder = { pid: process.pid, startedAt: Math.round(performance.timeOrigin) };
+  const holder: Holder = {
+    acquisition: randomUUID(),
+    pid: process.pid,
+    startedAt: Math.round(performance.timeOrigin),
+  };
   try {
     writeFileSync(getHolderFile(lockFile), JSON.stringify(holder), { mode: 0o600 });
   } catch {
@@ -103,121 +107,166 @@ function writeHolder(lockFile: string): void {
   }
 }
 
-/** @returns false if another connection has the lock */
-function tryLock(database: LockDatabase): boolean {
+function isRunning(pid: number): boolean {
   try {
-    database.exec("BEGIN IMMEDIATE");
+    process.kill(pid, 0);
     return true;
   } catch (error) {
-    if (isBusyError(error)) return false;
-    throw error;
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
 }
 
+/** A process that has ended does not hold the lock, whatever the file says */
+function describeHolder(holder: Holder | undefined): string | undefined {
+  if (!holder || !isRunning(holder.pid)) return undefined;
+  const start = new Date(holder.startedAt).toLocaleString();
+  return `last known holder: process ${holder.pid}, started ${start}`;
+}
+
+function explainTimeout(lockFile: string, holder: Holder | undefined): string {
+  if ([...heldDatabases.values()].includes(lockFile)) {
+    return "This process holds it itself, which is a bug: a write must not wait for another write";
+  }
+  const description = describeHolder(holder);
+  return description
+    ? `If the process that holds it hangs, end it and try again (${description})`
+    : `Its holder is unknown. If no other process is writing, that directory may not support file locks: ${CHANGE_DIRECTORY_HINT}`;
+}
+
+/** Wait until the lock is taken. There is no limit as long as it changes hands. */
 async function waitForLock(
-  database: LockDatabase,
   lockFile: string,
+  tryOnce: () => boolean,
   options: LibraryLockOptions
 ): Promise<void> {
   const {
+    signal,
     timeoutMs = TIMEOUT_MS,
     onWaiting = (message) => void process.stderr.write(`${message}\n`),
   } = options;
   const start = performance.now();
-  let holderSince = start;
+  let lastChange = start;
+  let nextNotice = start + FIRST_NOTICE_MS;
   let holder: Holder | undefined;
-  let isNoticeDue = true;
 
-  while (!tryLock(database)) {
+  while (!tryOnce()) {
     const now = performance.now();
     const current = readHolder(lockFile);
-    if (current && (current.pid !== holder?.pid || current.startedAt !== holder.startedAt)) {
-      if (holder) holderSince = now;
+    if (current && current.acquisition !== holder?.acquisition) {
+      if (holder) lastChange = now;
       holder = current;
     }
-    if (now - holderSince >= timeoutMs) {
-      throw new LibraryLockTimeoutError(timeoutMs, lockFile, holder);
+    if (now - lastChange >= timeoutMs) {
+      throw new LibraryLockTimeoutError(timeoutMs, lockFile, explainTimeout(lockFile, holder));
     }
-    if (isNoticeDue && now - start >= NOTICE_AFTER_MS) {
-      isNoticeDue = false;
-      onWaiting(`Waiting for ${describeHolder(holder)} to finish writing to the library...`);
+    if (now >= nextNotice) {
+      nextNotice += NOTICE_INTERVAL_MS;
+      const seconds = Math.floor((now - start) / 1000);
+      const description = describeHolder(holder);
+      onWaiting(
+        `Waiting for other writes to the library to finish (${seconds} s${description ? `; ${description}` : ""})...`
+      );
     }
     // Random, so that waiting processes do not keep colliding
-    const delay = RETRY_MIN_MS + Math.random() * (RETRY_MAX_MS - RETRY_MIN_MS);
-    await new Promise((resolve) => setTimeout(resolve, delay));
+    await sleep(RETRY_MIN_MS + Math.random() * (RETRY_MAX_MS - RETRY_MIN_MS));
+    signal.throwIfAborted();
   }
 }
 
-/**
- * Take the lock of a library, waiting for it if necessary. It is not reentrant: a second call in
- * the same process waits like any other.
- *
- * @param libraryPath - An existing file; see `createLibraryFile()`
- * @throws {LibraryLockTimeoutError} if one process keeps the lock for too long
- * @throws {LibraryLockUnavailableError} if locking does not work here
- */
-export async function acquireLibraryLock(
-  libraryPath: string,
-  options: LibraryLockOptions = {}
-): Promise<LibraryLock> {
-  const realPath = realpathSync.native(libraryPath);
-  let directory: string | undefined;
-  let database: LockDatabase | undefined;
-  try {
-    directory = getLockDirectory();
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const lockFile = join(directory, getLockFileName(realPath));
-    const opened = openLockDatabase(lockFile);
-    database = opened;
-    // SQLite's own waiting would block the process
-    opened.exec("PRAGMA busy_timeout = 0");
-    await waitForLock(opened, lockFile, options);
-    heldDatabases.add(opened);
-    writeHolder(lockFile);
-    return { realPath, release: () => releaseDatabase(opened) };
-  } catch (error) {
-    database?.close();
-    if (error instanceof LibraryLockTimeoutError) throw error;
-    throw new LibraryLockUnavailableError(error, directory);
-  }
+/** Which file is at a path, without opening it */
+function identifyFile(path: string): string | undefined {
+  const stats = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return stats && `${stats.dev}:${stats.ino}`;
 }
 
-function releaseDatabase(database: LockDatabase): void {
-  if (!heldDatabases.delete(database)) return;
-  try {
-    database.exec("ROLLBACK");
-  } finally {
+/** Take the lock. The database is in `heldDatabases` until `releaseLock()`. */
+async function takeLock(
+  directory: string,
+  lockFile: string,
+  options: LibraryLockOptions
+): Promise<LockDatabase> {
+  /** Errors of the lock itself, but not of waiting for it, mean that it is not usable */
+  const attempt = <T>(step: () => T): T => {
+    try {
+      return step();
+    } catch (error) {
+      throw new LibraryLockUnavailableError(error, directory);
+    }
+  };
+
+  attempt(() => mkdirSync(directory, { recursive: true, mode: 0o700 }));
+  for (let i = 0; i < MAX_REPLACEMENTS; i++) {
+    const database = attempt(() => openLockDatabase(lockFile));
+    try {
+      const openedFile = attempt(() => identifyFile(lockFile));
+      await waitForLock(lockFile, () => attempt(() => tryLock(database)), options);
+      // A file that was deleted meanwhile excludes nobody any more
+      if (openedFile && openedFile === attempt(() => identifyFile(lockFile))) {
+        heldDatabases.set(database, lockFile);
+        writeHolder(lockFile);
+        return database;
+      }
+    } catch (error) {
+      database.close();
+      throw error;
+    }
     database.close();
   }
+  throw new LibraryLockUnavailableError(`${lockFile} is replaced again and again`, directory);
 }
 
-/** Run an action under the lock of a library. It gets the real path, which it must write to. */
-export async function withLibraryLock<T>(
-  libraryPath: string,
-  action: (realPath: string) => T | Promise<T>,
-  options: LibraryLockOptions = {}
-): Promise<T> {
-  const lock = await acquireLibraryLock(libraryPath, options);
-  try {
-    return await action(lock.realPath);
-  } finally {
-    lock.release();
-  }
+function releaseLock(database: LockDatabase, lockFile: string): void {
+  heldDatabases.delete(database);
+  releaseTimes.set(lockFile, performance.now());
+  // Rolls the transaction back
+  database.close();
+}
+
+/** Others retry only now and then. Without a pause, a series of writes would leave them no turn. */
+async function giveOthersATurn(lockFile: string): Promise<void> {
+  const elapsed = performance.now() - (releaseTimes.get(lockFile) ?? Number.NEGATIVE_INFINITY);
+  if (elapsed >= 0 && elapsed < RETRY_MAX_MS) await sleep(RETRY_MAX_MS - elapsed);
 }
 
 /**
- * Create an empty library if there is no file yet: only an existing one has a real path, and with
- * it a lock. Never replaces a file that another process created in the meantime.
+ * Run an action under the lock of a library, waiting for the lock if necessary.
  *
- * @returns whether this call created it
+ * The action gets the real path of the library and must write to that: a symbolic link may change
+ * meanwhile. It must not start or wait for another write, which would wait for this one.
+ *
+ * After `signal` is aborted, the action does not start any more. An action that is running is not
+ * interrupted.
+ *
+ * @param libraryPath - An existing file; see `createLibraryFile()`
+ * @throws {LibraryLockTimeoutError} if the lock is not released for too long
+ * @throws {LibraryLockUnavailableError} if locking does not work here
+ * @throws the reason of `signal` if it is aborted before the action starts
  */
-export function createLibraryFile(libraryPath: string): boolean {
-  mkdirSync(dirname(libraryPath), { recursive: true });
+export async function withLibraryLock<T>(
+  libraryPath: string,
+  options: LibraryLockOptions,
+  action: (realPath: string) => T | Promise<T>
+): Promise<T> {
+  const { signal } = options;
+  signal.throwIfAborted();
+  const realPath = realpathSync.native(libraryPath);
+  let directory: string;
   try {
-    writeFileSync(libraryPath, "[]", { flag: "wx" });
-    return true;
+    directory = getLockDirectory();
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-    throw error;
+    throw new LibraryLockUnavailableError(error);
+  }
+  const lockFile = join(directory, getLockFileName(realPath));
+
+  await giveOthersATurn(lockFile);
+  signal.throwIfAborted();
+  const database = await takeLock(directory, lockFile, options);
+  try {
+    // Ctrl+C during the synchronous steps before is only reported in the next turn
+    await new Promise((resolve) => setImmediate(resolve));
+    signal.throwIfAborted();
+    return await action(realPath);
+  } finally {
+    releaseLock(database, lockFile);
   }
 }
