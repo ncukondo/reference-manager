@@ -175,6 +175,30 @@ describe("addAttachment", () => {
         { filename: "supplement.pdf", role: "supplement" },
       ]);
     });
+
+    it("should keep unknown keys of the container and of the other files (#128)", async () => {
+      const existing = {
+        directory: "Smith-2024-123e4567",
+        "x-synced-at": "2024-02-01",
+        files: [{ filename: "notes.md", role: "notes", "x-sha256": "abc" }],
+      };
+      mockReference.custom = {
+        uuid: "123e4567-e89b-12d3-a456-426614174000",
+        attachments: existing,
+      };
+
+      await addAttachment(mockLibrary, {
+        identifier: "Smith-2024",
+        filePath: sourceFile,
+        role: "supplement",
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(updatedItem?.custom?.attachments).toEqual({
+        ...existing,
+        files: [...existing.files, { filename: "supplement.pdf", role: "supplement" }],
+      });
+    });
   });
 
   describe("fulltext role constraint", () => {

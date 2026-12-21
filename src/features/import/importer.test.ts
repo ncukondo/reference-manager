@@ -94,6 +94,28 @@ describe("importer", () => {
         }
       });
 
+      it("should keep unknown keys at every level (#128)", async () => {
+        const item = {
+          id: "rich",
+          type: "article-journal",
+          author: [{ family: "Mao", "static-ordering": true }],
+          issued: { "date-parts": [[2020]], "x-source": "s" },
+          custom: { attachments: { directory: "d", "x-a": 1, files: [] } },
+        };
+
+        const { results } = await importFromContent(JSON.stringify(item), "json", {});
+
+        expect(results).toEqual([{ success: true, item, source: "json" }]);
+      });
+
+      it("should reject invalid values of known nested keys", async () => {
+        const item = { id: "a", type: "book", author: [{ family: 1, "x-a": 1 }] };
+
+        const { results } = await importFromContent(JSON.stringify(item), "json", {});
+
+        expect(results[0]).toMatchObject({ success: false, reason: "validation_error" });
+      });
+
       it("should handle invalid JSON", async () => {
         const content = "{ invalid json }";
 

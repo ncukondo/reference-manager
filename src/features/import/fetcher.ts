@@ -9,7 +9,7 @@ import { util, Cite } from "@citation-js/core";
 import "@citation-js/plugin-doi";
 import "@citation-js/plugin-isbn";
 import packageJson from "../../../package.json" with { type: "json" };
-import { type CslItem, CslItemSchema } from "../../core/csl-json/types.js";
+import { type CslItem, FetchedCslItemSchema } from "../../core/csl-json/types.js";
 
 // Set User-Agent for polite access to Crossref API (higher rate limits, no throttling)
 util.setUserAgent(
@@ -113,7 +113,7 @@ function parseRawItems(rawItems: unknown[]): {
   const validationErrors = new Map<string, string>();
 
   for (const rawItem of rawItems) {
-    const parseResult = CslItemSchema.safeParse(rawItem);
+    const parseResult = FetchedCslItemSchema.safeParse(rawItem);
     if (parseResult.success) {
       const pmid = extractPmidFromId(parseResult.data.id);
       if (pmid) {
@@ -273,7 +273,7 @@ async function fetchDoiViaCrossrefApi(doi: string): Promise<FetchResult> {
     }
 
     const normalized = normalizeCrossrefToCsl(data.message);
-    const parseResult = CslItemSchema.safeParse(normalized);
+    const parseResult = FetchedCslItemSchema.safeParse(normalized);
     if (!parseResult.success) {
       return {
         success: false,
@@ -327,7 +327,7 @@ export async function fetchDoi(doi: string): Promise<FetchResult> {
     }
 
     // Validate using zod schema
-    const parseResult = CslItemSchema.safeParse(rawItems[0]);
+    const parseResult = FetchedCslItemSchema.safeParse(rawItems[0]);
     if (!parseResult.success) {
       return {
         success: false,
@@ -383,7 +383,7 @@ export async function fetchIsbn(isbn: string): Promise<FetchResult> {
     }
 
     // Validate using zod schema
-    const parseResult = CslItemSchema.safeParse(rawItems[0]);
+    const parseResult = FetchedCslItemSchema.safeParse(rawItems[0]);
     if (!parseResult.success) {
       return {
         success: false,
@@ -526,7 +526,7 @@ export async function fetchArxiv(arxivId: string): Promise<FetchResult> {
     };
 
     // Validate using zod schema
-    const parseResult = CslItemSchema.safeParse(item);
+    const parseResult = FetchedCslItemSchema.safeParse(item);
     if (!parseResult.success) {
       return {
         success: false,

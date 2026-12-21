@@ -89,9 +89,7 @@ async function updateMetadata(
   remainingFiles: AttachmentFile[]
 ): Promise<void> {
   const updatedAttachments: Attachments | undefined =
-    remainingFiles.length > 0
-      ? { directory: attachments.directory, files: remainingFiles }
-      : undefined;
+    remainingFiles.length > 0 ? { ...attachments, files: remainingFiles } : undefined;
 
   await library.update(item.id, {
     custom: {

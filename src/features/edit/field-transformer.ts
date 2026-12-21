@@ -43,7 +43,7 @@ export function isoToDateParts(isoDate: string): number[][] {
  * Transforms a CSL date object to ISO string for editing.
  */
 export function transformDateToEdit(
-  date: { "date-parts"?: number[][] } | undefined
+  date: { "date-parts"?: number[][] | undefined } | undefined
 ): string | undefined {
   if (!date || !date["date-parts"]) {
     return undefined;

@@ -8,8 +8,13 @@ import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { type IdentifierType, MANAGED_CUSTOM_FIELDS } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
+import {
+  transformDateFromEdit,
+  transformDateToEdit,
+} from "../../features/edit/field-transformer.js";
 import { type EditFormat, executeEdit, resolveEditor } from "../../features/edit/index.js";
 import { formatChangeDetails } from "../../features/operations/change-details.js";
+import { isEqual } from "../../utils/object.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
@@ -70,6 +75,21 @@ export interface EditCommandResult {
 }
 
 /**
+ * Put back the original dates that the user did not edit.
+ *
+ * The editor shows a date as `YYYY-MM-DD`, which leaves out everything else in it (season, end of
+ * a range, keys of other tools). Without this, editing any field would drop those.
+ */
+function restoreUneditedDates(original: CslItem, edited: Record<string, unknown>): void {
+  for (const field of ["issued", "accessed"] as const) {
+    const shown = transformDateToEdit(original[field]);
+    if (shown && isEqual(edited[field], transformDateFromEdit(shown))) {
+      edited[field] = original[field];
+    }
+  }
+}
+
+/**
  * Merge edited item with original, preserving protected fields.
  */
 function mergeWithProtectedFields(
@@ -79,6 +99,8 @@ function mergeWithProtectedFields(
   // Create result excluding _extractedUuid
   const { _extractedUuid, ...rest } = edited;
   const result: Record<string, unknown> = { ...rest };
+
+  restoreUneditedDates(original, result);
 
   // Merge custom field, preserving protected fields
   const originalCustom = original.custom as Record<string, unknown> | undefined;
