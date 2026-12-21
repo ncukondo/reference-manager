@@ -231,9 +231,6 @@ backup.max_generations       integer   Maximum backup generations
 backup.max_age_days          integer   Maximum backup age in days
 backup.directory             string    Backup directory path
 
-server.auto_start            boolean   No effect (the server was removed)
-server.auto_stop_minutes     integer   No effect (the server was removed)
-
 citation.default_style       string    Default citation style
 citation.csl_directory       string[]  CSL style file directories
 citation.default_locale      string    Default locale for citations
@@ -300,10 +297,6 @@ Open a configuration file in the default editor.
 # max_age_days = 365
 # directory = "~/.cache/reference-manager/backups"
 
-[server]
-# auto_start = false
-# auto_stop_minutes = 0
-
 [citation]
 # default_style = "apa"
 # default_locale = "en-US"
@@ -343,8 +336,6 @@ All configuration keys can be read and written via `config get/set`:
 | `backup.max_generations` | integer | `50` | Max backups to keep per library |
 | `backup.max_age_days` | integer | `365` | Max backup age |
 | `backup.directory` | string | `{cache}/backups` | Backup directory (one subdirectory per library; `~` is expanded) |
-| `server.auto_start` | boolean | `false` | No effect; see Removed Keys |
-| `server.auto_stop_minutes` | integer | `0` | No effect; see Removed Keys |
 | `citation.default_style` | string | `apa` | Default CSL style |
 | `citation.csl_directory` | string[] | `[{data}/csl]` | CSL directories |
 | `citation.default_locale` | string | `en-US` | Default locale |
@@ -367,15 +358,15 @@ All configuration keys can be read and written via `config get/set`:
 
 ### Removed Keys
 
-`mcp.*` belonged to the MCP server (ADR-018). A config file may still contain it:
+`mcp.*` belonged to the MCP server, `server.*` and `watch.*` to the HTTP server and its file watcher (ADR-018). A
+config file may still contain them, in any config file that is read:
 
-- Ignored without an error or a warning, whatever its value. So is `REFERENCE_MANAGER_MCP_DEFAULT_LIMIT`
+- Ignored without an error or a warning, whatever their value. So is `REFERENCE_MANAGER_MCP_DEFAULT_LIMIT`
 - `config set` says that the key was removed and exits with 1
-- `config unset` deletes it from the file; `config unset mcp` deletes the whole section
+- `config unset` deletes it from the file; `config unset mcp` (`server`, `watch`) deletes the whole section
 - Not in `config show`, `config keys`, the template or shell completion
 
-`server.*` and `watch.*` belonged to the HTTP server. No command uses them any more; they are removed in the same
-way with its code (ADR-018, step 3b).
+See: `REMOVED_SECTIONS` in `src/config/key-parser.ts`
 
 ### Environment Variable Overrides
 

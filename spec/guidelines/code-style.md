@@ -17,8 +17,8 @@ Configured in `biome.json`:
 
 | Element | Convention | Example |
 |---------|------------|---------|
-| Files | kebab-case | `file-watcher.ts` |
-| Test files | `.test.ts` suffix | `file-watcher.test.ts` |
+| Files | kebab-case | `library-lock.ts` |
+| Test files | `.test.ts` suffix | `library-lock.test.ts` |
 | Classes/Interfaces/Types | PascalCase | `Library`, `CSLItem` |
 | Functions/Variables | camelCase | `generateId`, `userId` |
 | Constants | UPPER_SNAKE_CASE | `MAX_RETRIES` |

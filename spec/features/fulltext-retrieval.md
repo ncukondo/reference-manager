@@ -236,7 +236,6 @@ check_command_windows = "python -c \"import my_converter\""
 | Context | stdout | stderr | Rationale |
 |---------|--------|--------|-----------|
 | CLI | file mode: ignore / stdout mode: capture | `inherit` (flows to terminal) | User sees converter progress |
-| HTTP | capture | capture (debug log) | No terminal in server context |
 
 The `progress` config option can override stderr handling:
 - `inherit` (default): stderr flows directly to user's terminal
@@ -389,16 +388,6 @@ The new commands complement the existing manual workflow:
 `fetch` internally uses the same `fulltextAttach` operation for attaching downloaded files, ensuring consistent metadata and directory structure.
 
 See: `src/features/operations/fulltext/attach.ts`
-
-## HTTP Server Endpoints
-
-| Method | Endpoint | Purpose |
-|--------|----------|---------|
-| `GET` | `/api/references/:uuid/fulltext/discover` | Check OA availability |
-| `POST` | `/api/references/:uuid/fulltext/fetch` | Download and attach |
-| `POST` | `/api/references/:uuid/fulltext/convert` | Convert XML/PDF to Markdown (body: `{ from?, converter? }`) |
-
-See: `spec/architecture/http-server.md`
 
 ## Error Handling
 

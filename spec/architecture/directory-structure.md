@@ -23,13 +23,6 @@ reference-manager/
 │   │       ├── bibtex.ts
 │   │       └── pretty.ts
 │   │
-│   ├── server/                    # HTTP server (unused, removed in ADR-018 step 3b)
-│   │   ├── index.ts               # Server entry point
-│   │   ├── routes/                # API routes
-│   │   │   ├── references.ts
-│   │   │   └── health.ts
-│   │   └── portfile.ts            # Portfile management
-│   │
 │   ├── core/                      # Core logic
 │   │   ├── library.ts             # Library management
 │   │   ├── library.test.ts        # Library tests
@@ -80,11 +73,6 @@ reference-manager/
 │   │   │   ├── three-way.ts
 │   │   │   ├── three-way.test.ts
 │   │   │   └── types.ts           # Merge type definitions
-│   │   ├── file-watcher/          # File watching
-│   │   │   ├── index.ts
-│   │   │   ├── file-watcher.ts
-│   │   │   ├── file-watcher.test.ts
-│   │   │   └── types.ts           # File watcher type definitions
 │   │   ├── fulltext/              # Full-text file management
 │   │   │   ├── index.ts
 │   │   │   ├── manager.ts         # File attach/detach logic
@@ -105,7 +93,7 @@ reference-manager/
 │   │   │   ├── normalizer.ts      # DOI normalization
 │   │   │   ├── rate-limiter.ts    # Rate limiting
 │   │   │   └── cache.ts           # Response cache
-│   │   └── operations/            # Unified operations (CLI/Server共通)
+│   │   └── operations/            # Operations that commands use
 │   │       ├── index.ts
 │   │       ├── add.ts             # Add references
 │   │       ├── add.test.ts
@@ -153,11 +141,10 @@ reference-manager/
 |-----------|----------------|
 | `src/cli/` | Command registration, output formatting |
 | `src/cli/commands/` | Per-command output formatting (thin wrappers) |
-| `src/server/` | HTTP server, routes call operations directly |
-| `src/features/operations/` | Unified operations (add, list, etc.) used by CLI and Server |
+| `src/features/operations/` | Operations (add, list, etc.) used by CLI commands |
 | `src/features/import/` | Multi-format import (BibTeX, RIS, PMID, DOI) |
 | `src/features/fulltext/` | Full-text file management (attach, get, detach) |
-| `src/features/` | Other features: search, duplicate, merge, file-watcher |
+| `src/features/` | Other features: search, duplicate, merge |
 | `src/core/` | CSL-JSON operations, ID generation, core logic |
 | `src/config/` | Config resolution (env → current dir → user config) |
 | `src/utils/` | Shared utilities: logging, file ops, hashing |
@@ -191,22 +178,22 @@ Benefits:
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│                    CLI / Server                         │
-│  CLI: routing + output formatting                       │
-│  Server: HTTP handling + call operations                │
+│                         CLI                             │
+│  routing + output formatting                            │
+│                                                         │
 └─────────────────────┬───────────────────────────────────┘
                       │
                       ↓
 ┌─────────────────────────────────────────────────────────┐
 │              features/operations/                       │
 │  Unified operations: add, list, search, remove, etc.    │
-│  Used by both CLI and Server                            │
+│  Used by the CLI                                        │
 └─────────────────────┬───────────────────────────────────┘
                       │
                       ↓
 ┌─────────────────────────────────────────────────────────┐
 │                      Features                           │
-│  import/, search/, duplicate/, merge/, file-watcher/    │
+│  import/, search/, duplicate/, merge/                   │
 └─────────────────────┬───────────────────────────────────┘
                       │
                       ↓

@@ -49,9 +49,10 @@ See `spec/guidelines/testing.md` for the TDD cycle.
 
 ### Step 4: Documents, CI, completion
 
-- [ ] Specs (architecture, settings), ADR-005 and ADR-009 "Superseded by ADR-018"
-- [ ] README (English and Japanese), CHANGELOG
-- [ ] `test-fixtures/*.sh`, CI and release workflows, shell completion
+- [x] Specs (architecture, settings), ADR-005 and ADR-009 "Superseded by ADR-018"
+- [x] README (English and Japanese), CHANGELOG
+- [x] `test-fixtures/*.sh`, CI and release workflows, shell completion (nothing left in the workflows; the
+      `[server]` lines of three scripts are kept, as they are ignored)
 
 ## Manual Verification
 

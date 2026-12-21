@@ -216,7 +216,7 @@ The background server (`ref server`, `server.auto_start`) has been removed, too.
 1. Run `ref server stop` **before** you upgrade. If you have already upgraded, run `ref server`: it names the process of an old server that may still be running, so that you can end it.
 2. Remove `ref server` from your scripts. It now only prints a notice and exits with 1.
 
-The `server.*` and `watch.*` settings no longer have any effect. You can delete them from the config file.
+Old `server.*` and `watch.*` settings are ignored, whatever their value. `ref config unset server` and `ref config unset watch` delete them from the config file.
 
 ## Shell Completion
 

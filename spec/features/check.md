@@ -328,11 +328,11 @@ When findings are detected, `--fix` presents actions interactively (TTY only):
   2) Skip
 ```
 
-Default `--fix` behavior updates all changed fields at once. Individual field selection is available via programmatic API (server) using `update_selected_fields` action with `fields` parameter.
+Default `--fix` behavior updates all changed fields at once. Individual field selection (`update_selected_fields`) is not available in the CLI.
 
 Non-TTY: `--fix` exits with error.
 
-## ILibraryOperations Integration
+## Operation
 
 ```typescript
 interface CheckOperationOptions {
@@ -356,7 +356,7 @@ interface CheckOperationResult {
 }
 ```
 
-Added to `ILibraryOperations`:
+Method of `OperationsLibrary`:
 
 ```typescript
 check(options: CheckOperationOptions): Promise<CheckOperationResult>;
