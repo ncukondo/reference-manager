@@ -120,9 +120,12 @@ describe("applyUserChanges", () => {
     ["removed", "not_found"],
     ["ambiguous", "ambiguous"],
   ])("tells that the reference is %s", (problem, errorType) => {
-    const draft = libraryWith();
+    // A library that has the uuid twice, as `ref add` of an export did before
+    const draft =
+      problem === "removed"
+        ? libraryWith()
+        : new ReferenceCollection([shown, { ...shown, id: "copy" }]);
     if (problem === "removed") draft.remove("a");
-    else draft.add({ ...shown, id: "copy" });
 
     expect(applyUserChanges(draft, shown, { title: "Ours" })).toEqual({
       updated: false,

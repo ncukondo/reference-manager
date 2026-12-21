@@ -41,6 +41,24 @@ describe("ReferenceCollection", () => {
     });
   });
 
+  describe("add", () => {
+    it("should give a new uuid to a reference whose uuid another one has", () => {
+      const collection = new ReferenceCollection([item("a", UUIDS[0])]);
+
+      const added = collection.add(item("b", UUIDS[0]));
+
+      expect(added.custom?.uuid).not.toBe(UUIDS[0]);
+      expect(collection.find(UUIDS[0], { idType: "uuid" })?.id).toBe("a");
+      expect(collection.find(added.custom?.uuid ?? "", { idType: "uuid" })?.id).toBe("b");
+      expect(collection.getRepeatedUuids().size).toBe(0);
+    });
+
+    it("should keep a uuid that nobody has", () => {
+      const collection = new ReferenceCollection([item("a", UUIDS[0])]);
+      expect(collection.add(item("b", UUIDS[1])).custom?.uuid).toBe(UUIDS[1]);
+    });
+  });
+
   describe("isChanged", () => {
     const create = () => new ReferenceCollection([item("a", UUIDS[0])]);
 

@@ -132,7 +132,8 @@ export interface LibraryDraft {
   getAll(): CslItem[];
 
   /**
-   * Add a reference, with a new id and uuid if it has none.
+   * Add a reference, with a new id if it has none, and a new uuid if it has none or another
+   * reference has its uuid.
    * @returns The added item
    * @throws CslValidationError if the item does not match the schema
    */

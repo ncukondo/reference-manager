@@ -182,10 +182,18 @@ export class ReferenceCollection implements LibraryDraft {
   }
 
   /**
-   * Add a reference, with a new id and uuid if it has none.
+   * Add a reference, with a new id if it has none, and a new uuid if it has none or another
+   * reference has its uuid.
    * @throws CslValidationError if the item does not match the schema
    */
-  add(item: CslItem): CslItem {
+  add(requested: CslItem): CslItem {
+    // A uuid that another reference has would make the two impossible to tell apart, as after
+    // `ref export`, a change and `ref add`. A new one is made up below
+    const uuid = requested?.custom?.uuid;
+    const item =
+      uuid && this.uuidIndex.has(uuid)
+        ? { ...requested, custom: { ...requested.custom, uuid: undefined } }
+        : requested;
     // Check now, to tell which item is invalid. The id may be absent here; it is generated below.
     assertValidCslItem(
       { ...item, id: item?.id || "" },

@@ -55,7 +55,10 @@ describe("updateAttachments", () => {
     ["removed", () => library.changeExternally((draft) => draft.remove("a"))],
     [
       "ambiguous",
-      () => library.changeExternally((draft) => draft.add({ ...item, id: "copy" } as CslItem)),
+      // A library that has the uuid twice, as `ref add` of an export did before
+      () => {
+        library = new InMemoryLibrary([item, { ...item, id: "copy" }]);
+      },
     ],
   ])("tells that the reference is %s", async (problem, elsewhere) => {
     elsewhere();
