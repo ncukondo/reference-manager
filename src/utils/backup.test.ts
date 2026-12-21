@@ -1,236 +1,237 @@
-import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanupOldBackups, createBackup, getBackupDirectory, listBackups } from "./backup";
+import {
+  type BackupSettings,
+  backupLibraryFile,
+  getLibraryBackupDirectory,
+  listBackups,
+  selectBackupsToDelete,
+} from "./backup";
+import { computeHash } from "./hash";
 
-describe("Backup Utils", () => {
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const NOW = Date.UTC(2026, 0, 15, 12, 0, 0);
+
+const lib = (id: string) => JSON.stringify([{ id, type: "book" }]);
+
+describe("backup", () => {
   let testDir: string;
-  let libraryName: string;
+  let libraryPath: string;
+  let settings: BackupSettings;
 
   beforeEach(() => {
-    testDir = join(tmpdir(), `backup-test-${Date.now()}`);
-    libraryName = "test-library";
-    mkdirSync(testDir, { recursive: true });
+    testDir = mkdtempSync(join(tmpdir(), "backup-test-"));
+    libraryPath = join(testDir, "library.json");
+    settings = { directory: join(testDir, "backups"), maxGenerations: 50, maxAgeDays: 365 };
   });
 
   afterEach(() => {
-    if (existsSync(testDir)) {
-      rmSync(testDir, { recursive: true, force: true });
-    }
+    rmSync(testDir, { recursive: true, force: true });
   });
 
-  describe("getBackupDirectory", () => {
-    it("should return backup directory path", () => {
-      const backupDir = getBackupDirectory(libraryName);
+  const backups = () => listBackups(getLibraryBackupDirectory(libraryPath, settings.directory));
+  const contents = () => backups().map((b) => gunzipSync(readFileSync(b.path)).toString("utf-8"));
 
-      expect(backupDir).toContain("reference-manager");
-      expect(backupDir).toContain("backups");
-      expect(backupDir).toContain(libraryName);
+  describe("getLibraryBackupDirectory", () => {
+    it("is a readable subdirectory of the configured directory", () => {
+      writeFileSync(libraryPath, "[]");
+      const dir = getLibraryBackupDirectory(libraryPath, settings.directory);
+      expect(dirname(dir)).toBe(settings.directory);
+      expect(basename(dir)).toMatch(/^library-[0-9a-f]{8}$/);
     });
 
-    it("should handle different library names", () => {
-      const backupDir1 = getBackupDirectory("lib1");
-      const backupDir2 = getBackupDirectory("lib2");
-
-      expect(backupDir1).not.toBe(backupDir2);
-      expect(backupDir1).toContain("lib1");
-      expect(backupDir2).toContain("lib2");
-    });
-  });
-
-  describe("createBackup", () => {
-    it("should create backup file with timestamp", async () => {
-      const sourceFile = join(testDir, "source.json");
-      const content = '{"test": "data"}';
-      writeFileSync(sourceFile, content);
-
-      const backupPath = await createBackup(sourceFile, libraryName);
-
-      expect(existsSync(backupPath)).toBe(true);
-      expect(backupPath).toContain(libraryName);
-      expect(backupPath).toMatch(/\.backup$/);
+    it("separates libraries with the same file name in different places", () => {
+      mkdirSync(join(testDir, "a"));
+      mkdirSync(join(testDir, "b"));
+      const a = join(testDir, "a", "library.json");
+      const b = join(testDir, "b", "library.json");
+      writeFileSync(a, "[]");
+      writeFileSync(b, "[]");
+      expect(getLibraryBackupDirectory(a, settings.directory)).not.toBe(
+        getLibraryBackupDirectory(b, settings.directory)
+      );
     });
 
-    it("should preserve file content in backup", async () => {
-      const sourceFile = join(testDir, "source.json");
-      const content = '{"test": "data", "unicode": "日本語"}';
-      writeFileSync(sourceFile, content, "utf-8");
-
-      const backupPath = await createBackup(sourceFile, libraryName);
-
-      const { readFileSync } = await import("node:fs");
-      const backupContent = readFileSync(backupPath, "utf-8");
-      expect(backupContent).toBe(content);
-    });
-
-    it("should create backup directory if it does not exist", async () => {
-      const sourceFile = join(testDir, "source.json");
-      writeFileSync(sourceFile, "content");
-
-      const backupPath = await createBackup(sourceFile, libraryName);
-      const backupDir = getBackupDirectory(libraryName);
-
-      expect(existsSync(backupDir)).toBe(true);
-      expect(existsSync(backupPath)).toBe(true);
-    });
-
-    it("should handle large files", async () => {
-      const sourceFile = join(testDir, "large.json");
-      const largeContent = JSON.stringify({ data: "x".repeat(100000) });
-      writeFileSync(sourceFile, largeContent);
-
-      const backupPath = await createBackup(sourceFile, libraryName);
-
-      expect(existsSync(backupPath)).toBe(true);
-      expect(statSync(backupPath).size).toBeGreaterThan(0);
-    });
-
-    it("should create unique backup filenames for multiple backups", async () => {
-      const sourceFile = join(testDir, "source.json");
-      writeFileSync(sourceFile, "content1");
-
-      const backup1 = await createBackup(sourceFile, libraryName);
-
-      await new Promise((resolve) => setTimeout(resolve, 10));
-
-      writeFileSync(sourceFile, "content2");
-      const backup2 = await createBackup(sourceFile, libraryName);
-
-      expect(backup1).not.toBe(backup2);
-      expect(existsSync(backup1)).toBe(true);
-      expect(existsSync(backup2)).toBe(true);
+    it.skipIf(process.platform === "win32")("treats a symlink as the library it points to", () => {
+      writeFileSync(libraryPath, "[]");
+      const link = join(testDir, "link.json");
+      symlinkSync(libraryPath, link);
+      expect(getLibraryBackupDirectory(link, settings.directory)).toBe(
+        getLibraryBackupDirectory(libraryPath, settings.directory)
+      );
     });
   });
 
-  describe("listBackups", () => {
-    it("should list all backups for a library", async () => {
-      const sourceFile = join(testDir, "source.json");
-      writeFileSync(sourceFile, "content");
+  describe("backupLibraryFile", () => {
+    it("stores the exact current content", () => {
+      const content = JSON.stringify([{ id: "a", type: "book", title: "日本語" }], null, 2);
+      writeFileSync(libraryPath, content);
 
-      await createBackup(sourceFile, libraryName);
-      await createBackup(sourceFile, libraryName);
+      const result = backupLibraryFile(libraryPath, settings);
 
-      const backups = await listBackups(libraryName);
-
-      expect(backups.length).toBeGreaterThanOrEqual(2);
-      expect(backups.every((b) => b.endsWith(".backup"))).toBe(true);
+      expect(result.status).toBe("created");
+      expect(contents()).toEqual([content]);
     });
 
-    it("should return empty array if no backups exist", async () => {
-      const backups = await listBackups("non-existent-library");
-
-      expect(backups).toEqual([]);
+    it("records which library the directory belongs to", () => {
+      writeFileSync(libraryPath, lib("a"));
+      backupLibraryFile(libraryPath, settings);
+      const dir = getLibraryBackupDirectory(libraryPath, settings.directory);
+      expect(readFileSync(join(dir, "library-path.txt"), "utf-8")).toContain("library.json");
     });
 
-    it("should sort backups by modification time (newest first)", async () => {
-      const sourceFile = join(testDir, "source.json");
-      writeFileSync(sourceFile, "content1");
-
-      const backup1 = await createBackup(sourceFile, libraryName);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-
-      writeFileSync(sourceFile, "content2");
-      const backup2 = await createBackup(sourceFile, libraryName);
-
-      const backups = await listBackups(libraryName);
-
-      const index1 = backups.indexOf(backup1);
-      const index2 = backups.indexOf(backup2);
-
-      expect(index2).toBeLessThan(index1);
+    it("lists newest first, even within one millisecond", () => {
+      for (const id of ["a", "b", "c"]) {
+        writeFileSync(libraryPath, lib(id));
+        backupLibraryFile(libraryPath, settings, { now: NOW });
+      }
+      expect(contents()).toEqual([lib("c"), lib("b"), lib("a")]);
     });
-  });
 
-  describe("cleanupOldBackups", () => {
-    it("should keep backups within generation limit", async () => {
-      const sourceFile = join(testDir, "source.json");
+    it("skips content identical to the newest backup", () => {
+      writeFileSync(libraryPath, lib("a"));
+      backupLibraryFile(libraryPath, settings, { now: NOW });
+      const result = backupLibraryFile(libraryPath, settings, { now: NOW + MINUTE });
+      expect(result.status).toBe("skipped");
+      expect(backups()).toHaveLength(1);
+    });
 
+    it("does nothing when the library does not exist yet", () => {
+      expect(backupLibraryFile(libraryPath, settings).status).toBe("skipped");
+      expect(existsSync(settings.directory)).toBe(false);
+    });
+
+    it.each([
+      ["an empty file", ""],
+      ["whitespace", " \n"],
+      ["an empty library", "[]"],
+      ["an empty library with whitespace", "[\n]\n"],
+      ["invalid JSON", '[{"id": "a"'],
+      ["non-array JSON", "{}"],
+    ])("does not make a generation of, or prune for, %s", (_name, bad) => {
+      const tight = { ...settings, maxGenerations: 1, maxAgeDays: 1 };
+      writeFileSync(libraryPath, lib("good"));
+      backupLibraryFile(libraryPath, tight, { now: NOW });
+
+      writeFileSync(libraryPath, bad);
+      // Trusted hash or not, and even when the good generation has expired
+      backupLibraryFile(libraryPath, tight, { now: NOW + 9 * DAY });
+
+      expect(contents()).toEqual([lib("good")]);
+    });
+
+    it("does not make a generation of an empty library that was loaded from disk", () => {
+      writeFileSync(libraryPath, "[]");
+      const result = backupLibraryFile(libraryPath, settings, { trustedHash: computeHash("[]") });
+      expect(result.status).toBe("skipped");
+    });
+
+    it("keeps one copy of invalid content outside the rotation", () => {
+      for (const bad of ["[{ first", "[{ second"]) {
+        writeFileSync(libraryPath, bad);
+        const result = backupLibraryFile(libraryPath, settings);
+        expect(result.status).toBe("invalid");
+        if (result.status !== "invalid") throw new Error("unreachable");
+        expect(readFileSync(result.path, "utf-8")).toBe(bad);
+      }
+      const dir = getLibraryBackupDirectory(libraryPath, settings.directory);
+      expect(readdirSync(dir).filter((f) => f.includes("invalid"))).toHaveLength(1);
+      expect(backups()).toHaveLength(0);
+    });
+
+    it("applies max generations", () => {
       for (let i = 0; i < 5; i++) {
-        writeFileSync(sourceFile, `content${i}`);
-        await createBackup(sourceFile, libraryName);
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        writeFileSync(libraryPath, lib(`v${i}`));
+        backupLibraryFile(
+          libraryPath,
+          { ...settings, maxGenerations: 3 },
+          { now: NOW + i * 2 * HOUR }
+        );
       }
-
-      await cleanupOldBackups(libraryName, { maxGenerations: 3 });
-
-      const backups = await listBackups(libraryName);
-      expect(backups.length).toBe(3);
+      expect(contents()).toEqual([lib("v4"), lib("v3"), lib("v2")]);
     });
 
-    it("should delete backups older than max age", async () => {
-      const sourceFile = join(testDir, "source.json");
-      writeFileSync(sourceFile, "content");
-
-      const backup = await createBackup(sourceFile, libraryName);
-
-      const oldDate = new Date(Date.now() - 2 * 365 * 24 * 60 * 60 * 1000);
-      const { utimesSync } = await import("node:fs");
-      utimesSync(backup, oldDate, oldDate);
-
-      await cleanupOldBackups(libraryName, { maxAgeMs: 365 * 24 * 60 * 60 * 1000 });
-
-      const backups = await listBackups(libraryName);
-      expect(backups).not.toContain(backup);
+    it("leaves unrelated files in the directory alone", () => {
+      writeFileSync(libraryPath, lib("a"));
+      backupLibraryFile(libraryPath, { ...settings, maxGenerations: 1 }, { now: NOW });
+      const other = join(
+        getLibraryBackupDirectory(libraryPath, settings.directory),
+        "mine.json.gz"
+      );
+      writeFileSync(other, "x");
+      writeFileSync(libraryPath, lib("b"));
+      backupLibraryFile(libraryPath, { ...settings, maxGenerations: 1 }, { now: NOW + 9 * DAY });
+      expect(existsSync(other)).toBe(true);
+      expect(contents()).toEqual([lib("b")]);
     });
 
-    it("should apply both generation and age limits", async () => {
-      const sourceFile = join(testDir, "source.json");
+    it("throws when the backup directory cannot be created", () => {
+      writeFileSync(libraryPath, lib("a"));
+      writeFileSync(join(testDir, "file"), "");
+      expect(() =>
+        backupLibraryFile(libraryPath, { ...settings, directory: join(testDir, "file") })
+      ).toThrow();
+    });
+  });
 
-      for (let i = 0; i < 3; i++) {
-        writeFileSync(sourceFile, `content${i}`);
-        await createBackup(sourceFile, libraryName);
-        await new Promise((resolve) => setTimeout(resolve, 10));
+  describe("selectBackupsToDelete", () => {
+    const at = (time: number) => ({ path: String(time), time, hash: "" });
+    const kept = (times: number[], limits = { maxGenerations: 50, maxAgeDays: 365 }, now = NOW) => {
+      const all = [...times].sort((a, b) => b - a).map(at);
+      const deleted = new Set(selectBackupsToDelete(all, limits, now));
+      return all.filter((b) => !deleted.has(b)).map((b) => b.time);
+    };
+
+    it("deletes backups beyond the age limit", () => {
+      expect(kept([NOW, NOW - 2 * DAY], { maxGenerations: 50, maxAgeDays: 1 })).toEqual([NOW]);
+    });
+
+    it("keeps the newest 10 of a burst and the state before the burst", () => {
+      const burst = Array.from({ length: 100 }, (_, i) => NOW - i * 1000);
+      const result = kept(burst);
+      expect(result.slice(0, 10)).toEqual(burst.slice(0, 10));
+      expect(result).toEqual([...burst.slice(0, 10), burst[99]]);
+    });
+
+    it("does not let a burst push out older generations", () => {
+      const daily = Array.from({ length: 30 }, (_, i) => NOW - (i + 1) * DAY);
+      const burst = Array.from({ length: 200 }, (_, i) => NOW - i * 1000);
+      expect(kept([...daily, ...burst])).toEqual(expect.arrayContaining(daily));
+    });
+
+    it("keeps history when thinning runs after every write", () => {
+      const start = NOW - 5 * HOUR;
+      let times: number[] = [];
+      for (let t = start; t <= NOW; t += MINUTE) {
+        times = kept([t, ...times], undefined, t);
       }
-
-      await cleanupOldBackups(libraryName, {
-        maxGenerations: 2,
-        maxAgeMs: 365 * 24 * 60 * 60 * 1000,
-      });
-
-      const backups = await listBackups(libraryName);
-      expect(backups.length).toBeLessThanOrEqual(2);
+      expect(times).toContain(start);
+      // 10 newest plus about one per hour
+      expect(times.length).toBeGreaterThanOrEqual(14);
+      expect(times.length).toBeLessThanOrEqual(16);
     });
 
-    it("should not delete backups if within limits", async () => {
-      const sourceFile = join(testDir, "source.json");
-      writeFileSync(sourceFile, "content");
-
-      await createBackup(sourceFile, libraryName);
-      await createBackup(sourceFile, libraryName);
-
-      const beforeBackups = await listBackups(libraryName);
-
-      await cleanupOldBackups(libraryName, {
-        maxGenerations: 50,
-        maxAgeMs: 365 * 24 * 60 * 60 * 1000,
-      });
-
-      const afterBackups = await listBackups(libraryName);
-      expect(afterBackups.length).toBe(beforeBackups.length);
-    });
-
-    it("should handle cleanup with no backups", async () => {
-      await expect(
-        cleanupOldBackups("non-existent", {
-          maxGenerations: 50,
-          maxAgeMs: 365 * 24 * 60 * 60 * 1000,
-        })
-      ).resolves.not.toThrow();
-    });
-
-    it("should use default limits if not specified", async () => {
-      const sourceFile = join(testDir, "source.json");
-
-      for (let i = 0; i < 60; i++) {
-        writeFileSync(sourceFile, `content${i}`);
-        await createBackup(sourceFile, libraryName);
-      }
-
-      await cleanupOldBackups(libraryName);
-
-      const backups = await listBackups(libraryName);
-      expect(backups.length).toBeLessThanOrEqual(50);
+    it("leaves room for older generations when max generations is small", () => {
+      const burst = Array.from({ length: 10 }, (_, i) => NOW - i * 1000);
+      expect(kept(burst, { maxGenerations: 4, maxAgeDays: 365 })).toEqual([
+        NOW,
+        NOW - 1000,
+        NOW - 9000,
+      ]);
     });
   });
 });

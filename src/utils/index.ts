@@ -2,11 +2,12 @@ export { createLogger, type Logger, type LogLevel } from "./logger";
 export { computeHash, computeFileHash } from "./hash";
 export { writeFileAtomic, ensureDirectoryExists } from "./file";
 export {
-  createBackup,
-  cleanupOldBackups,
-  getBackupDirectory,
+  backupLibraryFile,
+  getLibraryBackupDirectory,
   listBackups,
-  type BackupOptions,
+  type BackupEntry,
+  type BackupResult,
+  type BackupSettings,
 } from "./backup";
 export { pickDefined, isEqual } from "./object";
 export { getOpenerCommand, openWithSystemApp } from "./opener";
