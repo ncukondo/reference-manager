@@ -620,6 +620,8 @@ email = "your@email.com"
 [backup]
 max_generations = 50
 max_age_days = 365
+# デフォルトは{cache}/backups
+# directory = "~/reference-backups"
 
 [attachments]
 # 添付ファイルディレクトリを上書き（デフォルトは{data}/attachments）
@@ -681,6 +683,38 @@ ref config edit --local           # プロジェクトローカル設定を編�
 - `attachments.*` — 添付ファイル保存先
 - `cli.*` — CLI動作（制限、ソート、TUIモード）
 - `mcp.*` — MCPサーバー設定
+
+### バックアップ
+
+書き込みのたびに、直前の`library.json`をバックアップディレクトリへ保存します。CLI・HTTPサーバー・MCPサーバーのどこから変更しても同じです。
+
+| OS | デフォルトの場所 |
+|----|------------------|
+| Linux | `~/.cache/reference-manager/backups/` |
+| macOS | `~/Library/Caches/reference-manager/backups/` |
+| Windows | `%LOCALAPPDATA%\reference-manager\Cache\backups\` |
+
+ライブラリごとにサブディレクトリがあり（どのライブラリのものかは中の`library-path.txt`に書かれています）、UTC時刻を名前にしたgzip圧縮ファイルが入ります。新しい10個は必ず残し、それより古いものは1時間に1個まで間引いたうえで、`max_generations`と`max_age_days`の範囲で保持します。バックアップを書き込めない場合は、警告を表示して変更はそのまま保存します。
+
+1回のコマンドだけ変えるには`--no-backup`または`--backup-dir <path>`を使います。そのライブラリのサーバーが動いている間は効きません。先にサーバーを止めるか、これらのオプションを付けてサーバーを起動してください。
+
+復元するには、サーバーとライブラリを使っているMCPクライアントを止めてから、バックアップを展開して上書きします：
+
+```bash
+ref server stop
+ls ~/.cache/reference-manager/backups/library-*/       # バックアップを選ぶ
+cp library.json library.json.broken                    # 現在のファイルを残す
+gunzip -c 20260115T120000000Z-0123456789ab.json.gz > library.json
+```
+
+Windows（PowerShell、フルパスで指定）：
+
+```powershell
+$in = [IO.File]::OpenRead("C:\path\to\backup.json.gz")
+$gz = New-Object IO.Compression.GZipStream($in, [IO.Compression.CompressionMode]::Decompress)
+$out = [IO.File]::Create("C:\path\to\library.json")
+$gz.CopyTo($out); $out.Close(); $gz.Close(); $in.Close()
+```
 
 ## データ形式
 

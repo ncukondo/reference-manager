@@ -772,6 +772,8 @@ email = "your@email.com"
 [backup]
 max_generations = 50
 max_age_days = 365
+# Defaults to {cache}/backups
+# directory = "~/reference-backups"
 
 [attachments]
 # Override attachments directory (defaults to {data}/attachments)
@@ -841,6 +843,38 @@ ref config edit --local           # Edit project-local config
 - `attachments.*` — Attachments storage
 - `cli.*` — CLI behavior (limits, sorting, TUI mode)
 - `mcp.*` — MCP server settings
+
+### Backups
+
+Before every write, the current `library.json` is saved to the backup directory, whether the change comes from the CLI, the HTTP server or the MCP server.
+
+| OS | Default location |
+|----|------------------|
+| Linux | `~/.cache/reference-manager/backups/` |
+| macOS | `~/Library/Caches/reference-manager/backups/` |
+| Windows | `%LOCALAPPDATA%\reference-manager\Cache\backups\` |
+
+Each library has its own subdirectory (`library-path.txt` inside tells which), with gzip-compressed files named by UTC time. The newest 10 are always kept, and older ones are thinned to one per hour, up to `max_generations` and `max_age_days`. If a backup cannot be written, `ref` warns and saves your change anyway.
+
+Use `--no-backup` or `--backup-dir <path>` to change this for one command. They have no effect while a server is running for the library: stop it first, or start it with those options.
+
+To restore, stop the server and any MCP client using the library, then decompress a backup over it:
+
+```bash
+ref server stop
+ls ~/.cache/reference-manager/backups/library-*/       # pick a backup
+cp library.json library.json.broken                    # keep the current file
+gunzip -c 20260115T120000000Z-0123456789ab.json.gz > library.json
+```
+
+On Windows (PowerShell, full paths required):
+
+```powershell
+$in = [IO.File]::OpenRead("C:\path\to\backup.json.gz")
+$gz = New-Object IO.Compression.GZipStream($in, [IO.Compression.CompressionMode]::Decompress)
+$out = [IO.File]::Create("C:\path\to\library.json")
+$gz.CopyTo($out); $out.Close(); $gz.Close(); $in.Close()
+```
 
 ## Data Format
 

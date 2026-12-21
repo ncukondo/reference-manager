@@ -66,6 +66,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Backups are now actually created** (#122): `library.json` is backed up before every write from the
+  CLI, HTTP server and MCP server. The settings and flags existed, but nothing used them
+  - Stored gzip-compressed in `<backup.directory>/<library-name>-<path hash>/`; `~` in
+    `backup.directory` is expanded
+  - Empty or invalid files never become a generation, and bursts of saves are thinned out so they
+    cannot push older generations out
+  - A failed backup warns and the write continues
+  - `--no-backup` and `--backup-dir` work for commands, `ref server start` and `ref mcp`. A server that
+    is already running keeps its own settings, and the CLI says so
+  - Servers started with `--daemon` or `auto_start` now receive `--config`
+  - See "Backups" in the README for how to restore
+
 - **Server/MCP mode now notices `library.json` changes synced from another machine**:
   the file watcher relied on native file-system events only, which are never delivered
   for changes made on the Windows side of a WSL drvfs (9p) mount or, on some mounts,

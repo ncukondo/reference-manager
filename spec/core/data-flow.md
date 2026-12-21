@@ -105,6 +105,8 @@ Format Output
 ```
 Library.save()
   ↓
+Back up the on-disk file (warn and continue on failure)
+  ↓
 Compute current file hash
   ↓
 Compare with stored hash

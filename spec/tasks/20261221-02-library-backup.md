@@ -55,15 +55,15 @@ Users have no way back when `library.json` is damaged. (Issue #122)
 
 ### Step 4: Docs
 
-- [ ] Specs, README (en/ja) including restore steps, CHANGELOG
+- [x] Specs, README (en/ja) including restore steps, CHANGELOG
 
 ## Manual Verification
 
 **Script**: `test-fixtures/test-backup.sh` (isolated config, cache and temp directories)
 
-- [ ] `update` creates a backup holding the previous content, and the documented restore works
-- [ ] `--no-backup` and `--backup-dir` work
-- [ ] HTTP server and MCP writes create backups
+- [x] `update` creates a backup holding the previous content, and the documented restore works
+- [x] `--no-backup` and `--backup-dir` work
+- [x] HTTP server and MCP writes create backups
 
 ## Completion Checklist
 
@@ -71,6 +71,6 @@ Users have no way back when `library.json` is damaged. (Issue #122)
 - [ ] Lint passes (`npm run lint`)
 - [ ] Type check passes (`npm run typecheck`)
 - [ ] Build succeeds (`npm run build`)
-- [ ] CHANGELOG.md updated
-- [ ] PR description includes `Closes #122`
+- [x] CHANGELOG.md updated
+- [x] PR description includes `Closes #122`
 - [ ] Move this file to `spec/tasks/completed/` (on main after merge)

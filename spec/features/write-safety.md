@@ -6,11 +6,68 @@
 
 ## Backup
 
-- Created before write
-- Location: `{cache}/backups/<library-name>/` (platform-specific cache directory)
-- Retention:
-  - Max 50 generations OR
-  - Max age 1 year
+`Library.save()` copies the on-disk file to the backup directory before overwriting it. This covers
+every write path: CLI, HTTP server and MCP server. Library API users opt in with
+`Library.load(path, { backup })`.
+
+See: `src/utils/backup.ts`
+
+### Location
+
+`<backup.directory>/<library-name>-<path hash>/<UTC timestamp>-<content hash>.json.gz`
+
+- `backup.directory` defaults to `{cache}/backups` (platform-specific cache directory)
+- The hash of the library's real path keeps libraries with the same file name apart. Moving a library
+  therefore starts a new directory; the old one stays
+- `library-path.txt` in each directory names the library it belongs to
+- Files are gzip-compressed and readable by the owner only
+
+### What becomes a generation
+
+- The bytes on disk, not the in-memory state. External edits made since loading are preserved
+- Skipped when identical to the newest backup
+- Never an empty file, an empty library (`[]`) or content that is not a JSON array, so damaged files
+  cannot push good generations out. Old backups are not pruned in these cases either
+- Non-empty invalid content is kept in a single `last-invalid.json` (overwritten each time), with a
+  warning
+
+### Retention
+
+After each new backup:
+
+1. Drop backups older than `max_age_days` (default 365)
+2. Thin out: keep the newest 10 (at most half of `max_generations`), and of the older ones at most one
+   per hour. A burst of saves such as `ref check --fix` therefore cannot replace the whole history
+3. Keep at most `max_generations` (default 50)
+
+### Failure
+
+A failed backup prints a warning to stderr and the write continues. The write itself is atomic, and an
+unwritable cache directory should not make the library read-only. A lasting failure is reported once per
+process.
+
+### `--no-backup` and `--backup-dir`
+
+Backup settings belong to the process that writes the file:
+
+- The flags apply to local commands, `ref server start` (including `--daemon`) and `ref mcp`
+- With a flag given, a command does not auto-start a server
+- If a server is already running for the library, its settings apply and the CLI warns that the flags have
+  no effect
+
+### Restore
+
+There is no restore command. Stop any server and MCP client that uses the library, then decompress the
+chosen backup over it:
+
+```bash
+ref server stop
+ls ~/.cache/reference-manager/backups/          # one directory per library
+cp library.json library.json.broken             # keep the current file
+gunzip -c <backup>.json.gz > library.json
+```
+
+PowerShell has no `gunzip`; see the README for the equivalent.
 
 ## Hashing
 
