@@ -9,6 +9,7 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...original,
     linkSync: vi.fn(original.linkSync),
+    rmSync: vi.fn(original.rmSync),
     writeFileSync: vi.fn(original.writeFileSync),
   };
 });
@@ -27,6 +28,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.mocked(fs.linkSync).mockRestore();
+  vi.mocked(fs.rmSync).mockRestore();
   vi.mocked(fs.writeFileSync).mockRestore();
   fs.rmSync(directory, { recursive: true, force: true });
 });
@@ -55,6 +57,14 @@ describe("createLibraryFile", () => {
     });
     expect(createLibraryFile(library)).toBe(true);
     expect(fs.linkSync).toHaveBeenCalledTimes(1);
+  });
+
+  it("should succeed even if the temporary file cannot be deleted", () => {
+    // On Windows, for example while a virus scanner reads it
+    vi.mocked(fs.rmSync).mockImplementation(fail("EBUSY"));
+    expect(createLibraryFile(library)).toBe(true);
+    expect(createLibraryFile(library)).toBe(false);
+    expect(fs.readFileSync(library, "utf-8")).toBe("[]");
   });
 
   it("should leave nothing behind if the disk is full", () => {

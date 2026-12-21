@@ -34,7 +34,7 @@ export function createLibraryFile(libraryPath: string): boolean {
     if (isExistsError(error)) return false;
     return createWithoutLink(libraryPath);
   } finally {
-    rmSync(temporaryPath, { force: true });
+    deleteIfPossible(temporaryPath);
   }
 }
 
@@ -63,7 +63,16 @@ function writeNewFile(path: string): void {
     isComplete = true;
   } finally {
     closeSync(file);
-    if (!isComplete) rmSync(path, { force: true });
+    if (!isComplete) deleteIfPossible(path);
+  }
+}
+
+/** The library exists already. On Windows, a virus scanner can have the temporary file open */
+function deleteIfPossible(path: string): void {
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    // A temporary file that stays does no harm
   }
 }
 
