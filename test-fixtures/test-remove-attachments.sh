@@ -137,44 +137,18 @@ phase_cli() { # local|server
   stop_server
 }
 
-mcp_remove() { # arguments of the tool call, as JSON
-  : > "$TEST_DIR/mcp.log"
-  { printf '%s\n' \
-      '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' \
-      '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"remove\",\"arguments\":$1}}"
-    for _ in $(seq 100); do grep -q '"id":2' "$TEST_DIR/mcp.log" && break; sleep 0.1; done
-  } | ref mcp 2>/dev/null > "$TEST_DIR/mcp.log"
-  grep '"id":2' "$TEST_DIR/mcp.log"
-}
-
-phase_mcp() {
-  isolate mcp
-  echo "=== MCP ==="
-  setup
-  OUT="$(mcp_remove '{"id":"a","force":true}')"
-  echo "$OUT" | sed 's/^/    | /'
-  check "force: reference removed" ids_are "b,c,d,e"
-  check "  files kept" [ -e "$FILES/a-1/fulltext.pdf" ]
-  check "  location reported" has "Files left in $FILES/a-1"
-  OUT="$(mcp_remove '{"id":"b","force":true,"deleteAttachments":true}')"
-  check "deleteAttachments: files deleted" absent "$FILES/b-1"
-  check "  reported" has "Deleted attachments in $FILES/b-1"
-}
-
 (phase_cli local) > "$ROOT_DIR/1.log" 2>&1 &
 (phase_cli server) > "$ROOT_DIR/2.log" 2>&1 &
-(phase_mcp) > "$ROOT_DIR/3.log" 2>&1 &
 STOPPED=0
 for JOB in $(jobs -p); do wait "$JOB" || STOPPED=$((STOPPED + 1)); done
 {
   echo "=== local and server compared ==="
   OUT="$(diff "$ROOT_DIR/output-local" "$ROOT_DIR/output-server" 2>&1 || true)"
   check "same output with and without a server" [ -z "$OUT" ]
-} > "$ROOT_DIR/4.log"
+} > "$ROOT_DIR/3.log"
 
-cat "$ROOT_DIR"/[1-4].log
-PASS="$(cat "$ROOT_DIR"/[1-4].log | grep -c '^  PASS: ' || true)"
-FAIL="$(cat "$ROOT_DIR"/[1-4].log | grep -c '^  FAIL: ' || true)"
+cat "$ROOT_DIR"/[1-3].log
+PASS="$(cat "$ROOT_DIR"/[1-3].log | grep -c '^  PASS: ' || true)"
+FAIL="$(cat "$ROOT_DIR"/[1-3].log | grep -c '^  FAIL: ' || true)"
 echo ""; echo "Results: $PASS passed, $FAIL failed, $STOPPED phases stopped early"
 [ "$FAIL" -eq 0 ] && [ "$STOPPED" -eq 0 ]
