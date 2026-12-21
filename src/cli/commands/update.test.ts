@@ -761,6 +761,36 @@ describe("update command", () => {
       expect(result).toMatchObject({ updated: true, idChanged: true, newId: "Smith-2020a" });
       expect(library.items.map((item) => item.id)).toEqual(["Smith-2020", "Smith-2020a"]);
     });
+
+    // Another process adds a tag while this one starts
+    it.each([
+      ["+=", { $add: "ours" }, ["a", "theirs", "ours"]],
+      ["-=", { $remove: "a" }, ["theirs"]],
+    ])("should apply %s to the current tags", async (_, operation, expected) => {
+      const library = new InMemoryLibrary([
+        { id: "Smith-2020", type: "article", custom: { tags: ["a"] } } as CslItem,
+      ]);
+      const elsewhere = () =>
+        library.changeExternally((draft) =>
+          draft.update("Smith-2020", { custom: { tags: ["a", "theirs"] } } as Partial<CslItem>)
+        );
+      const find = library.find.bind(library);
+      library.find = async (...args) => {
+        const found = await find(...args);
+        elsewhere();
+        return found;
+      };
+      const write = library.write.bind(library);
+      library.write = async (change) => {
+        if (library.items[0]?.custom?.tags?.length === 1) elsewhere();
+        return write(change);
+      };
+
+      const updates = { custom: { tags: operation } } as unknown as Partial<CslItem>;
+      await executeUpdate({ identifier: "Smith-2020", updates }, { library } as ExecutionContext);
+
+      expect(library.items[0]?.custom?.tags).toEqual(expected);
+    });
   });
 
   describe("executeInteractiveUpdate", () => {

@@ -1,5 +1,6 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { IdentifierType, LibraryAccess, UpdateResult } from "../../core/library-interface.js";
+import { hasArrayOperations, resolveArrayOperations } from "./array-operations.js";
 
 /**
  * Options for updateReference operation
@@ -9,7 +10,10 @@ export interface UpdateOperationOptions {
   identifier: string;
   /** Identifier type: 'id' (default), 'uuid', 'doi', 'pmid', or 'isbn' */
   idType?: IdentifierType;
-  /** Partial updates to apply to the reference */
+  /**
+   * Partial updates to apply to the reference. A list may be given as `{ $add: value }` or
+   * `{ $remove: value }` (`+=`, `-=`), which is applied to the list as it is when it is written
+   */
   updates: Partial<CslItem>;
   /** How to handle ID collision: 'fail' (default) or 'suffix' */
   onIdCollision?: "fail" | "suffix";
@@ -46,9 +50,16 @@ export async function updateReference(
 ): Promise<UpdateOperationResult> {
   const { identifier, idType = "id", updates, onIdCollision = "fail" } = options;
 
-  const updateResult = await library.write((draft) =>
-    draft.update(identifier, updates, { idType, onIdCollision })
-  );
+  const updateResult = await library.write((draft): UpdateResult => {
+    if (!hasArrayOperations(updates as Record<string, unknown>)) {
+      return draft.update(identifier, updates, { idType, onIdCollision });
+    }
+    // Against the current list, so that simultaneous commands add to the same one
+    const current = draft.find(identifier, { idType });
+    if (!current) return { updated: false };
+    const resolved = resolveArrayOperations(updates as Record<string, unknown>, current);
+    return draft.update(identifier, resolved as Partial<CslItem>, { idType, onIdCollision });
+  });
 
   if (!updateResult.updated) {
     const result: UpdateOperationResult = { updated: false };

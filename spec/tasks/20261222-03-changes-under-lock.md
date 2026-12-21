@@ -41,7 +41,7 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 2: `tags+=` and `-=` in the draft
 
-- [ ] `update --set field+=value` / `-=` are resolved against the current reference
+- [x] `update --set field+=value` / `-=` are resolved against the current reference
 
 ### Step 3: Lists of attachments in the draft
 
