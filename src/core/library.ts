@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { writeFileAtomic } from "../utils/file";
 import { computeFileHash, computeHash } from "../utils/hash";
-import { isEqual } from "../utils/object";
+import { isEqual, isPlainObject } from "../utils/object";
 import { parseCslJson, parseKeyword } from "./csl-json/parser";
 import { serializeCslJson, writeCslJson } from "./csl-json/serializer";
 import type { CslItem } from "./csl-json/types";
@@ -31,10 +31,6 @@ export type {
 
 /** Fields an update may change but not remove. */
 const REQUIRED_FIELDS = ["id", "type"] as const;
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /**
  * Turn `null` into `undefined`, i.e. "remove this field".

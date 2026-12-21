@@ -274,6 +274,29 @@ describe("References Route", () => {
       }
     );
 
+    it.each([
+      ["a string", "abc"],
+      ["an array", ["x"]],
+      ["a number", 5],
+      ["null", null],
+    ])("PUT should reject custom given as %s even with a remove list", async (_name, custom) => {
+      await library.add({ id: "a-2026", type: "book", custom: { tags: ["t"], note: "n" } });
+      await library.save();
+      const before = await readFileItems();
+
+      for (const fields of [[], ["custom"]]) {
+        const res = await send("PUT", "/id/a-2026", {
+          updates: { custom },
+          remove: { fields, custom: ["tags"] },
+        });
+
+        expect(res.status).toBe(400);
+        expect(((await res.json()) as { error: string }).error).toContain("custom");
+      }
+      expect(await readFileItems()).toEqual(before);
+      expect(library.isDirty()).toBe(false);
+    });
+
     it("POST / should return 400 for an invalid item and keep serving", async () => {
       const res = await send("POST", "/", { type: "book", title: "A", page: null });
 

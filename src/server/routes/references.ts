@@ -12,17 +12,24 @@ import {
 } from "../../features/operations/fulltext/index.js";
 import { removeReference } from "../../features/operations/remove.js";
 import { type UpdateOperationOptions, updateReference } from "../../features/operations/update.js";
+import { isPlainObject } from "../../utils/object.js";
 
 const RemoveSchema = z
   .object({ fields: z.array(z.string()), custom: z.array(z.string()) })
   .optional();
 
-/** Add the fields to remove to the updates, as `undefined`. */
+/**
+ * Add the fields to remove to the updates, as `undefined`.
+ * An invalid `custom` is left as it is, for `Library.update` to reject: merging would turn it into
+ * a valid-looking object.
+ */
 function withRemovals(
   updates: Partial<CslItem>,
   remove: z.infer<typeof RemoveSchema>
 ): Partial<CslItem> {
   if (!remove) return updates;
+  if (updates.custom !== undefined && !isPlainObject(updates.custom)) return updates;
+
   const toUndefined = (keys: string[]) => Object.fromEntries(keys.map((key) => [key, undefined]));
   return {
     ...updates,
