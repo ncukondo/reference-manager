@@ -1,5 +1,5 @@
 # t3-worktree settings for reference-manager (see .agents/skills/t3-worktree/SKILL.md)
-# Worktree setup: install deps and enable the project's serena MCP server.
-setup = "npm ci && mkdir -p .claude && printf '{\"enableAllProjectMcpServers\":true,\"enabledMcpjsonServers\":[\"serena\"]}' > .claude/settings.local.json"
+# Worktree setup: install deps.
+setup = "npm ci"
 # Transition period: herdr worktrees are still allowed (remove after herdr is retired).
 extra_allowed_worktree_roots = "~/.herdr/worktrees/reference-manager"

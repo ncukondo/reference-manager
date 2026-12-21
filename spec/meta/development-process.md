@@ -76,7 +76,7 @@ Worktrees are created by **T3 Code**, not by hand: the shared skills `t3-worktre
   use `git branch --show-current`, `git worktree list --porcelain`, or the thread's `worktreePath`.
 - Manual worktree creation is only allowed under that base (and, during the herdr transition,
   `~/.herdr/worktrees/reference-manager/`), enforced by the t3-worktree `validate-worktree-path.sh` hook.
-- Worktree setup (`npm ci`, enabling serena) is configured in `.agents/t3-worktree.toml` (`setup`). The spawn
+- Worktree setup (`npm ci`) is configured in `.agents/t3-worktree.toml` (`setup`). The spawn
   script runs it before sending the task; the `ensure-setup.sh` SessionStart hook is the safety net for threads
   started from the T3 UI. (T3's project setup script does not run for agent-created worktrees.)
 
