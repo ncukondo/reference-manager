@@ -14,14 +14,16 @@ export function extractUuidFromComment(content: string): string | undefined {
 
 /**
  * Transforms date fields from ISO strings back to date-parts format.
+ * An unquoted year is a number in YAML: it is read as its text, like a quoted one.
  */
 function transformDateFields(item: Record<string, unknown>): Record<string, unknown> {
   const result = { ...item };
 
   for (const dateField of ["issued", "accessed"]) {
-    const value = result[dateField];
-    if (typeof value === "string" && ISO_DATE_REGEX.test(value)) {
-      result[dateField] = transformDateFromEdit(value);
+    const raw = result[dateField];
+    const value = typeof raw === "number" ? String(raw) : raw;
+    if (typeof value === "string") {
+      result[dateField] = ISO_DATE_REGEX.test(value) ? transformDateFromEdit(value) : value;
     }
   }
 
@@ -45,7 +47,9 @@ function parseSection(section: string): Record<string, unknown>[] {
     return [];
   }
 
-  const parsed = yaml.load(yamlOnly);
+  // Without timestamps: the default schema makes an unquoted 2021-01-02 a Date, which no check
+  // expects and which is saved as a text the library cannot read back (#142)
+  const parsed = yaml.load(yamlOnly, { schema: yaml.CORE_SCHEMA });
 
   if (!Array.isArray(parsed)) {
     return [];
