@@ -33,12 +33,12 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 
 ### Step 2: Never save content that cannot be read back
 
-- [ ] Write test: `src/core/library.test.ts` (a value that changes when written as JSON, such as a
+- [x] Write test: `src/core/library.test.ts` (a value that changes when written as JSON, such as a
       `Date` in `issued`, is refused and the file is left as it was)
-- [ ] Verify Red
-- [ ] Implement: check the JSON about to be written the way reading checks it
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Verify Red
+- [x] Implement: check the JSON about to be written the way reading checks it
+- [x] Verify Green
+- [x] Lint/Type check
 
 ## Manual Verification
 

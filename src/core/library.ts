@@ -6,10 +6,16 @@ import { writeFileAtomic } from "../utils/file";
 import { computeFileHash, computeHash } from "../utils/hash";
 import { isEqual, isPlainObject } from "../utils/object";
 import { reportWarning } from "../utils/warnings";
-import { isReadableCslJson, parseCslJson, parseKeyword, readCslJson } from "./csl-json/parser";
+import {
+  assertReadableCslJson,
+  isReadableCslJson,
+  parseCslJson,
+  parseKeyword,
+  readCslJson,
+} from "./csl-json/parser";
 import { serializeCslJson, writeCslJson } from "./csl-json/serializer";
 import type { CslItem } from "./csl-json/types";
-import { CslValidationError, assertValidCslItem, validateCslJson } from "./csl-json/validator";
+import { CslValidationError, assertValidCslItem } from "./csl-json/validator";
 import {
   type FindOptions,
   type ILibrary,
@@ -223,8 +229,10 @@ export class Library implements ILibrary {
   /** Everything between the snapshot and the finished write. Call only from the queue. */
   private async writeReferences(references: Reference[]): Promise<void> {
     const items = references.map((ref) => ref.getItem());
-    validateCslJson(items, { heading: "Refusing to save a library that could not be read back" });
     const content = serializeCslJson(items);
+    assertReadableCslJson(content, {
+      heading: "Refusing to save a library that could not be read back",
+    });
     // After validation, so that a refused save leaves the backups alone
     this.backupBeforeWrite();
     await writeFileAtomic(this.filePath, content);
