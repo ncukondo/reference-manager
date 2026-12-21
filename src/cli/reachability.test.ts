@@ -29,11 +29,10 @@ function findReachable(entries: string[]): { files: string[]; packages: Set<stri
 }
 
 /**
- * A server of this version would write without the lock between processes, so no command may start
- * or contact one while its code still exists (ADR-018, step 3a).
+ * A server would write without the lock between processes, so none may come back (ADR-018).
  */
 describe("what the CLI can reach", () => {
-  const { files, packages } = findReachable(["cli/index.ts", "cli/entry-bun.ts"]);
+  const { files, packages } = findReachable(["cli/index.ts", "cli/entry-bun.ts", "index.ts"]);
 
   it("follows static and dynamic imports", () => {
     expect(files).toContain("core/library-lock/library-lock.ts");
@@ -41,20 +40,20 @@ describe("what the CLI can reach", () => {
     expect(files.length).toBeGreaterThan(100);
   });
 
-  it("does not include the server, its client, or the file watcher", () => {
+  it("does not include a server, its client, or a file watcher", () => {
     const parts =
-      /^server\/|^cli\/(server-(client|daemon|detection)|spawn-args|commands\/server)\.ts$|file-watcher/;
+      /^server\/|^mcp\/|^cli\/(server-(client|daemon|detection)|spawn-args)\.ts$|file-watcher/;
     expect(files.filter((file) => parts.test(file))).toEqual([]);
-    for (const name of ["hono", "@hono/node-server", "chokidar"]) {
+    for (const name of ["hono", "@hono/node-server", "chokidar", "@modelcontextprotocol/sdk"]) {
       expect(packages).not.toContain(name);
     }
   });
 
-  it("finds them where they are still used", () => {
-    const { files, packages } = findReachable(["cli/commands/server.ts"]);
-    expect(files).toEqual(
-      expect.arrayContaining(["server/index.ts", "cli/server-daemon.ts", "cli/spawn-args.ts"])
+  it("needs none of their packages", () => {
+    const { dependencies, devDependencies } = JSON.parse(
+      readFileSync(resolve(SRC, "../package.json"), "utf-8")
     );
-    expect(packages).toContain("hono");
+    const names = Object.keys({ ...dependencies, ...devDependencies });
+    expect(names.filter((name) => /hono|chokidar|modelcontextprotocol/.test(name))).toEqual([]);
   });
 });
