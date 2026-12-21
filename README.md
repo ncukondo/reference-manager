@@ -855,9 +855,14 @@ Before every write, the current `library.json` is saved to the backup directory,
 | macOS | `~/Library/Caches/reference-manager/backups/` |
 | Windows | `%LOCALAPPDATA%\reference-manager\Cache\backups\` |
 
-Each library has its own subdirectory (`library-path.txt` inside tells which), with gzip-compressed files named by UTC time. The newest 10 (or half of `max_generations`, if that is less) are always kept, whatever their age. Older ones are thinned to one per hour and deleted after `max_age_days`, and at most `max_generations` are kept in total. One limit to know: when a command saves more than 10 times in a row, such as `ref check --fix`, the state right before it may be thinned out if there is another backup from the hour before.
+Each library has its own subdirectory (`library-path.txt` inside tells which), with gzip-compressed files named by UTC time. The newest 10 (or half of `max_generations`, if that is less) are always kept, whatever their age. Older ones are thinned to one per hour and deleted after `max_age_days`, and at most `max_generations` are kept in total.
 
-If a backup cannot be written, `ref` warns and saves your change anyway. The warning also appears when a background server does the writing, and in the tool result for MCP. A file that could not be read as a library is kept as `last-invalid.json` instead of becoming a backup.
+Two limits to know:
+
+- Within an hour, only those newest backups and one older state are certain to be kept. After more saves than that, by one command such as `ref check --fix` or by several, the state from before them may be gone.
+- If the library is damaged and you keep saving to it, backups of the damaged library gradually replace the good ones. Good backups older than `max_age_days` are deleted as soon as 10 newer ones exist (or half of `max_generations`, if that is less). Restore, or copy the good backup elsewhere, soon after you notice a problem.
+
+If a backup cannot be written, `ref` warns and still tries to save your change. The warning also appears when a background server does the writing, and in the tool result for MCP. A file that could not be read as a library is kept as `last-invalid.json` instead of becoming a backup.
 
 Use `--no-backup` or `--backup-dir <path>` to change this for one command. They have no effect while a server is running for the library: stop it first, or start it with those options.
 

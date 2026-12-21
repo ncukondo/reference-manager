@@ -72,8 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `backup.directory` is expanded
   - Empty files and files that cannot be read as a library never become a generation, and bursts of
     saves are thinned out so they cannot push older generations out
-  - The newest 10 (or half of `max_generations`) are kept whatever their age, so good backups survive a
-    long pause
+  - The newest 10 (or half of `max_generations`) are kept whatever their age, so the first saves after a
+    long pause do not delete the good backups
   - A failed backup warns and the write continues. The warning reaches the user through a background
     server (response header `X-Reference-Manager-Warnings`) and MCP (extra text in the tool result) too
   - `--no-backup` and `--backup-dir` work for commands, `ref server start` and `ref mcp`. A server that

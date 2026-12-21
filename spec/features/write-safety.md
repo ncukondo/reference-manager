@@ -46,20 +46,25 @@ After each new backup:
 
 1. Keep the newest 10, or half of `max_generations` if that is less, whatever their age. After a long
    pause they can be the only good ones: if the library was damaged in the meantime, its first new
-   backups must not expire them
+   backups must not expire them. This only buys time: once that many newer backups exist, expired good
+   ones are deleted (with `max_generations` 1 or 2, by the first new backup)
 2. Of the older ones, drop those older than `max_age_days` (default 365) and keep at most one per hour.
    A burst of saves such as `ref check --fix` therefore cannot replace the whole history
 3. Keep at most `max_generations` (default 50)
 
-Limit: if a backup from less than an hour before a burst of more than 10 saves exists, the state right
-before the burst is thinned out.
+Limit: of the backups made within one hour, by one command or several, only the newest ones of step 1 and
+one older state are certain to stay. With more saves than that, the state before them can be thinned out if
+another backup from less than an hour earlier exists.
 
-Backups dated in the future (made while the clock was wrong) are left alone and not counted. Temporary
-files older than an hour, left by a process that died, are removed.
+Backups dated in the future (made while the clock was wrong) are left alone until their date arrives and
+are not counted. Each period with a wrong clock can therefore add up to `max_generations` files on top of
+the normal limit; they may be deleted by hand. Temporary files older than an hour, left by a process that
+died, are removed.
 
 ### Failure
 
-A failed backup causes a warning and the write continues. The write itself is atomic, and an unwritable
+A failed backup causes a warning and the write continues. The warning is issued before the write, so it does
+not say whether the change was saved. The write itself is atomic, and an unwritable
 cache directory should not make the library read-only. If only deleting old backups fails, the warning says
 so; the new backup exists.
 
@@ -69,7 +74,7 @@ These warnings, and the one about `last-invalid.json`, must reach the user who m
 |------|-------|
 | Local command | stderr |
 | Through a server (also `auto_start` and `--daemon`) | Response header `X-Reference-Manager-Warnings`, which the CLI prints to stderr. Bodies and `-o json` stay unchanged |
-| MCP | An extra text block `Warning: ...` in the tool result |
+| MCP | An extra text block `Warning: ...` in the tool result, also when the tool fails |
 
 Every request gets the warning. The writing process's own stderr (`server.log` for a background server)
 gets a lasting failure only once. A command prints the same warning once.
