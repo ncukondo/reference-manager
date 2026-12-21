@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createReferencesRoute } from "../server/routes/references";
 import * as fileUtils from "../utils/file";
+import * as parser from "./csl-json/parser";
 import type { CslItem } from "./csl-json/types";
 import { Library } from "./library";
 
@@ -17,6 +18,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 vi.mock("../utils/file", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../utils/file")>();
   return { ...actual, writeFileAtomic: vi.fn(actual.writeFileAtomic) };
+});
+
+vi.mock("./csl-json/parser", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./csl-json/parser")>();
+  return { ...actual, parseCslJson: vi.fn(actual.parseCslJson) };
 });
 
 const sleep = (ms: number) => new Promise<undefined>((resolve) => setTimeout(resolve, ms));
@@ -56,6 +62,20 @@ describe("Library concurrent saves", () => {
       await release.opened;
     });
     return { written: written.opened, release: release.open };
+  }
+
+  /** Hold the next reload after it has read the file, before it replaces memory. */
+  function holdNextReloadAfterRead() {
+    const read = createGate();
+    const release = createGate();
+    vi.mocked(parser.parseCslJson).mockImplementationOnce(async (path) => {
+      const actual = await vi.importActual<typeof parser>("./csl-json/parser");
+      const items = await actual.parseCslJson(path);
+      read.open();
+      await release.opened;
+      return items;
+    });
+    return { read: read.opened, release: release.open };
   }
 
   beforeEach(async () => {
@@ -236,9 +256,57 @@ describe("Library concurrent saves", () => {
       await library.add(book("ours"));
 
       await expect(library.save()).rejects.toThrow("disk unavailable");
-      expect(await reload).toBe(true);
+      await reload;
       expect(await idsInMemory()).toEqual(["external"]);
       expect(library.isDirty()).toBe(false);
+    });
+
+    // Operations may do slow work between changing the library and saving it
+    describe("with a change made while the file is being read and saved only later", () => {
+      beforeEach(async () => {
+        await writeExternally("external");
+        const held = holdNextReloadAfterRead();
+        const reload = library.reload();
+        await held.read;
+        await library.add(book("ours"));
+        held.release();
+        expect(await reload).toBe(false);
+      });
+
+      it("keeps the change", async () => {
+        expect(await idsInMemory()).toEqual(["ours"]);
+        await library.save();
+        expect(await idsInFile()).toEqual(["ours"]);
+        expect(await idsInMemory()).toEqual(["ours"]);
+      });
+
+      it("loads the external change if that save fails", async () => {
+        vi.mocked(mkdir).mockImplementationOnce(() =>
+          Promise.reject(new Error("disk unavailable"))
+        );
+        await expect(library.save()).rejects.toThrow("disk unavailable");
+        expect(await idsInMemory()).toEqual(["external"]);
+      });
+
+      it("loads the next external change after the save", async () => {
+        await library.save();
+        await writeExternally("synced later");
+        expect(await library.reload()).toBe(true);
+        expect(await idsInMemory()).toEqual(["synced later"]);
+      });
+    });
+
+    it("loads a second external change that arrives during a reload", async () => {
+      await writeExternally("external 1");
+      const held = holdNextReloadAfterRead();
+      const firstReload = library.reload();
+      await held.read;
+      await writeExternally("external 2");
+      const secondReload = library.reload();
+      held.release();
+
+      expect(await Promise.all([firstReload, secondReload])).toEqual([true, true]);
+      expect(await idsInMemory()).toEqual(["external 2"]);
     });
 
     it("still saves after a reload that failed", async () => {

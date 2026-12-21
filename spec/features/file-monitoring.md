@@ -131,8 +131,10 @@ class Library {
   - Old index continues serving requests
 - Reloads and saves of one `Library` never overlap. Otherwise a reload between the write and the hash
   update would mistake the self-write for an external change
-- If a save is waiting, the reload runs after it, so the change being saved is not discarded. The save
-  overwrites the external change (last write wins); if the save fails, the external change is loaded
+- A reload does not discard changes that are waiting to be saved, or that were made while it was
+  reading the file. It is skipped, and their save overwrites the external change (last write wins).
+  If that save fails, the external change is loaded instead
+- Unsaved changes made before the reload was requested are discarded: the file is authoritative
 
 ## Use Cases
 

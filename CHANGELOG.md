@@ -93,7 +93,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every request had answered with success
   - `Library.save()` now runs one save at a time, in order. A failed save is reported to its own
     caller and does not block later ones
-  - A reload triggered by the file watcher no longer discards changes that are being saved
+  - A reload triggered by the file watcher no longer undoes changes that were already saved, are being
+    saved, or were made while it was reading the file. Changes synced from another machine are still
+    loaded
   - Changes made while a save is being written still count as unsaved, so shutdown flushes them
 
 - **Self-Upgrade hardening** (#101):
