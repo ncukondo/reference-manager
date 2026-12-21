@@ -62,11 +62,11 @@ TTY-required tests (run manually in a terminal):
 
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
+- [x] All tests pass (`npm run test`)
 - [x] Lint passes (`npm run lint`)
 - [x] Type check passes (`npm run typecheck`)
 - [x] Build succeeds (`npm run build`)
 - [x] Manual verification: `./test-fixtures/test-unknown-fields.sh`
 - [x] CHANGELOG.md updated
-- [ ] Close linked issue (include `Closes #128` in PR description)
+- [x] Close linked issue (include `Closes #128` in PR description)
 - [ ] Move this file to `spec/tasks/completed/`
