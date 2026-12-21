@@ -9,8 +9,8 @@
 
 interface ReferenceForDirectory {
   id: string;
-  PMID?: string;
-  custom?: { uuid?: string };
+  PMID?: string | undefined;
+  custom?: { uuid?: string | undefined } | undefined;
 }
 
 interface ParsedDirectoryName {
