@@ -291,3 +291,6 @@ Changes could be lost, or the whole library made unreadable, without a warning.
 - Unknown keys of authors, dates, attachments and check results are kept (#128)
   - Task: `spec/tasks/completed/20261221-03-preserve-unknown-fields.md`
   - Status: Done (PR #131)
+- Saves and reloads run one at a time, so a change reported as successful stays in the file (#125)
+  - Task: `spec/tasks/completed/20261221-04-serialize-saves.md`
+  - Status: Done (PR #132)
