@@ -136,17 +136,50 @@ export class Library implements ILibrary {
   /**
    * Load library from file. Reads only: if there is no file, the library is empty, and the first
    * `write()` creates the file.
+   *
+   * If there are backups, a warning says that a missing library is not new, and the error for a
+   * damaged one names the newest.
    */
   static async load(filePath: string, options: LibraryLoadOptions = {}): Promise<Library> {
     const library = new Library(filePath);
-    const content = await readFileIfExists(filePath);
-    if (content) library.replaceMemory(content);
-
     const { backup, signal } = options;
     library.backupDirectory = backup?.directory;
     if (backup && backup.enabled !== false) library.backupSettings = backup;
     if (signal) library.signal = signal;
+    await library.loadFile();
     return library;
+  }
+
+  private async loadFile(): Promise<void> {
+    try {
+      const content = await readFileIfExists(this.filePath);
+      if (content) this.replaceMemory(content);
+      else this.warnIfNotNew();
+    } catch (error) {
+      const backup = this.describeNewestBackup();
+      // Its type stays, as callers look at it
+      if (backup && error instanceof Error) error.message += `\n${backup}`;
+      throw error;
+    }
+  }
+
+  private warnIfNotNew(): void {
+    const backup = this.describeNewestBackup();
+    if (!backup) return;
+    reportWarning(
+      `The library ${this.filePath} does not exist, but it has backups. It is treated as empty.\n${backup}`
+    );
+  }
+
+  /** @returns undefined if there is none */
+  private describeNewestBackup(): string | undefined {
+    try {
+      const newest = this.listBackups()[0];
+      if (!newest) return undefined;
+      return `The newest backup of this library, from ${new Date(newest.time).toLocaleString()}: ${newest.path}`;
+    } catch {
+      return undefined; // Reading must not fail because of the backups
+    }
   }
 
   /** Take over the content of the file. */
@@ -281,12 +314,8 @@ export class Library implements ILibrary {
       `Cannot write to the library ${this.filePath}, because it cannot be read: ${error.message}`,
       "Nothing was changed.",
     ];
-    const newest = this.listBackups()[0];
-    if (newest) {
-      lines.push(
-        `The newest backup, from ${new Date(newest.time).toLocaleString()}: ${newest.path}`
-      );
-    }
+    const backup = this.describeNewestBackup();
+    if (backup) lines.push(backup);
     if (!existsSync(this.filePath)) {
       lines.push("To start with an empty library instead, create this file with the content []");
     }

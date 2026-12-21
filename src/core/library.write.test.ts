@@ -388,6 +388,42 @@ describe("Library.write", () => {
     });
   });
 
+  describe("when it is already damaged or missing at the start", () => {
+    beforeEach(async () => {
+      await (await Library.load(file, { backup })).write(addBook("d"));
+      stderr = "";
+    });
+
+    it.each(["", '[{"id": "a", "ty', '[{"id":"a","type":"book","page":null}]'])(
+      "should name the backup if the content is %j",
+      async (content) => {
+        fs.writeFileSync(file, content);
+        const reason = await Library.load(file).catch((caught) => caught);
+        const error = await Library.load(file, { backup }).catch((caught) => caught);
+        expect(error.message).toContain(reason.message);
+        expect(error.message).toMatch(/newest backup.*\.json\.gz/);
+        // Commands choose their exit code by it
+        expect(error.constructor).toBe(reason.constructor);
+      }
+    );
+
+    it("should warn if the file is missing, and still load an empty library", async () => {
+      fs.rmSync(file);
+      const library = await Library.load(file, { backup: { ...backup, enabled: false } });
+      expect(await library.getAll()).toEqual([]);
+      expect(stderr).toMatch(/^Warning: .*does not exist/);
+      expect(stderr).toContain(file);
+      expect(stderr).toMatch(/newest backup.*\.json\.gz/);
+    });
+
+    it("should not warn without backups, or if the caller does not name their directory", async () => {
+      fs.rmSync(file);
+      await Library.load(file);
+      await Library.load(path.join(directory, "new.json"), { backup });
+      expect(stderr).toBe("");
+    });
+  });
+
   describe("with a new library", () => {
     beforeEach(() => {
       file = path.join(directory, "new", "folder", "library.json");
