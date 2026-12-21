@@ -294,6 +294,22 @@ describe("Library.write", () => {
       expect(backups()[0]).toBe(JSON.stringify([book("external")]));
     });
 
+    it("should keep 20 of 20 changes that come just before the library is replaced", async () => {
+      const library = await Library.load(file);
+      for (let i = 0; i < 20; i++) {
+        vi.mocked(fs.fsyncSync).mockImplementationOnce(() => {
+          const changed = JSON.stringify([...read(), book(`external-${i}`)]);
+          // Editors overwrite the file, sync clients replace it
+          const target = i % 2 ? file : `${file}.synced`;
+          fs.writeFileSync(target, changed);
+          if (target !== file) original.renameSync(target, file);
+        });
+        await library.write(addBook(`ours-${i}`));
+      }
+      const expected = Array.from({ length: 20 }, (_, i) => [`external-${i}`, `ours-${i}`]);
+      expect(idsInFile()).toEqual(["a", "b", "c", ...expected.flat()]);
+    });
+
     it("should start again after a refused rename, too", async () => {
       const library = await Library.load(file);
       onRename(() => {

@@ -41,8 +41,8 @@ async function reportPendingSignals(): Promise<void> {
 }
 
 /**
- * Run an interactive program that has its own use for Ctrl+C. The terminal sends SIGINT to it and
- * to us: in vim it ends the insert mode, and must not discard the edited text.
+ * Run an interactive program that has its own use for SIGINT. The terminal sends it to every process
+ * in the foreground, so to us too: C-g in a terminal Emacs must not discard the edited text.
  */
 export async function ignoringKeyboardInterruptions<T>(run: () => Promise<T>): Promise<T> {
   isKeyboardIgnored = true;
