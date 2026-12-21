@@ -16,6 +16,7 @@ import {
   removalTargetOf,
   removeReference,
 } from "../../features/operations/remove.js";
+import { UserInputError } from "../../utils/errors.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
@@ -189,7 +190,7 @@ async function resolveRemoveTarget(
     // Non-TTY mode: read from stdin (pipeline support)
     const stdinId = await readIdentifierFromStdin();
     if (!stdinId) {
-      throw new Error(
+      throw new UserInputError(
         "No identifier provided. Provide an ID, pipe one via stdin, or run interactively in a TTY."
       );
     }
@@ -199,7 +200,7 @@ async function resolveRemoveTarget(
   const idType = useUuid ? "uuid" : "id";
   const item = await context.library.find(identifier, { idType });
   if (!item) {
-    throw new Error(`Reference not found: ${identifier}`);
+    throw new UserInputError(`Reference not found: ${identifier}`);
   }
   return { identifier, idType, item, label: identifier };
 }
@@ -246,13 +247,12 @@ function handleRemoveError(
   } else {
     process.stderr.write(`Error: ${message}\n`);
   }
-  // Exit code 1 for "not found" or "No identifier" errors (user input issues)
+  // Exit code 1 for what the user can correct
   // Exit code 4 for other errors (internal/system errors)
   const isUserError =
     error instanceof RemovalRefusedError ||
     error instanceof AmbiguousReferenceError ||
-    message.includes("not found") ||
-    message.includes("No identifier");
+    error instanceof UserInputError;
   setExitCode(isUserError ? ExitCode.ERROR : ExitCode.INTERNAL_ERROR);
 }
 

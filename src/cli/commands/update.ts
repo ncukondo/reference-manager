@@ -6,6 +6,7 @@ import { type IdentifierType, MANAGED_CUSTOM_FIELDS } from "../../core/library-i
 import { Library } from "../../core/library.js";
 import { formatChangeDetails } from "../../features/operations/change-details.js";
 import { type UpdateOperationResult, updateReference } from "../../features/operations/update.js";
+import { InputParseError, UserInputError } from "../../utils/errors.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
@@ -506,13 +507,9 @@ function handleUpdateError(
     process.stderr.write(`Error: ${message}\n`);
   }
 
-  if (message.includes("Parse error")) {
+  if (error instanceof InputParseError) {
     setExitCode(3);
-  } else if (
-    error instanceof CslValidationError ||
-    message.includes("not found") ||
-    message.includes("validation")
-  ) {
+  } else if (error instanceof CslValidationError || error instanceof UserInputError) {
     setExitCode(ExitCode.ERROR);
   } else {
     setExitCode(ExitCode.INTERNAL_ERROR);

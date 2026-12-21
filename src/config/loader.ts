@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse as parseTOML } from "@iarna/toml";
+import { UserInputError } from "../utils/errors.js";
 import {
   defaultConfig,
   getDefaultCurrentDirConfigFilename,
@@ -363,7 +364,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
 
   // If configPath is specified, it must exist (explicit user intent)
   if (options.configPath && !existsSync(options.configPath)) {
-    throw new Error(`Config file not found: ${options.configPath}`);
+    throw new UserInputError(`Config file not found: ${options.configPath}`);
   }
 
   // 1. Load user config (lowest priority)

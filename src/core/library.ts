@@ -123,6 +123,8 @@ export class Library implements ILibrary {
   private signal: AbortSignal = new AbortController().signal;
   // By a write of this object: then nobody can have used it with an older version
   private isNewFile = false;
+  // By the warning that the library is missing
+  private hasNamedBackup = false;
   // See ReferenceCollection. Collected over all reads, as callers may still have items of each
   private generatedUuids = new Map<string, string>();
   // Backup problems already written to stderr; cleared when they are over
@@ -166,6 +168,7 @@ export class Library implements ILibrary {
   private warnIfNotNew(): void {
     const backup = this.describeNewestBackup();
     if (!backup) return;
+    this.hasNamedBackup = true;
     reportWarning(
       `The library ${this.filePath} does not exist, but it has backups. It is treated as empty.\n${backup}`
     );
@@ -315,7 +318,7 @@ export class Library implements ILibrary {
       "Nothing was changed.",
     ];
     const backup = this.describeNewestBackup();
-    if (backup) lines.push(backup);
+    if (backup && !this.hasNamedBackup) lines.push(backup);
     if (!existsSync(this.filePath)) {
       lines.push("To start with an empty library instead, create this file with the content []");
     }

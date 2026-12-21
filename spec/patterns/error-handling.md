@@ -72,6 +72,8 @@ if (error instanceof DuplicateReferenceError) {
 - Include context (IDs, file paths, field names)
 - Use `cause` to preserve error chain
 - Test error conditions explicitly
+- Choose the exit code by the class of an error (`src/utils/errors.ts`), never by words in its message: it
+  can name a path, which can contain any words
 
 ### Don't
 

@@ -115,9 +115,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     none: set for only one, it removes the protection
   - On Windows, saving is tried again for up to 2 s while another program has the library open
   - `ref edit` writes only the fields that were edited, so it keeps what other commands have saved while the
-    editor was open
+    editor was open. If some references could not be saved, it exits with 1 (0 before)
   - A library that cannot be read is never overwritten; the command names the newest backup. If the file is
     missing although it has backups, commands say so on stderr instead of silently showing an empty library
+
+- **The exit code of `ref update` and `ref remove` no longer depends on file names** (#135): a path that
+  contained words such as `validation` or `not found` could change it
 
 - **A change that could not be saved is no longer saved later** (#133): it stayed in memory, and the next
   successful save of the same process wrote it, although the user had been told that it failed

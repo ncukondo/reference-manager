@@ -7,6 +7,7 @@ import { stdin, stdout } from "node:process";
 import * as readline from "node:readline";
 import { expandTilde, loadConfig } from "../config/loader.js";
 import type { BackupConfig, Config } from "../config/schema.js";
+import { InputParseError } from "../utils/errors.js";
 
 /**
  * Output format type
@@ -64,13 +65,13 @@ export async function readJsonInput(file?: string): Promise<string> {
  */
 export function parseJsonInput(input: string): unknown {
   if (!input || input.trim() === "") {
-    throw new Error("Parse error: Empty input");
+    throw new InputParseError("Parse error: Empty input");
   }
 
   try {
     return JSON.parse(input);
   } catch (error) {
-    throw new Error(
+    throw new InputParseError(
       `Parse error: Invalid JSON: ${error instanceof Error ? error.message : String(error)}`
     );
   }

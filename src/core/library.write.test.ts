@@ -382,7 +382,8 @@ describe("Library.write", () => {
       const library = await Library.load(file, { backup: { ...backup, enabled: false } });
       expect(await library.getAll()).toEqual([]);
       const error = await library.write(addBook("e")).catch((caught) => caught);
-      expect(error.message).toMatch(/backup.*\.json\.gz/);
+      // Together with the warning, only once
+      expect(`${stderr}${error.message}`.match(/\.json\.gz/g)).toHaveLength(1);
       expect(error.message).toContain("create this file with the content []");
       expect(fs.existsSync(file)).toBe(false);
     });
