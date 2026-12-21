@@ -96,6 +96,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Update notification only fires when the latest release is semver-newer
     than the running version (no more notices when the local build is ahead)
 
+- **BibTeX, RIS and NBIB records with keywords can be added again** (#127): `ref add` always failed
+  with `keywords.join is not a function`. Keywords are split by each format's own separators, and a
+  comma inside a keyword (`Diabetes Mellitus, Type 2`) is kept
+
 ### Added
 
 - **Self-Upgrade checksum verification** (#101): the release workflow now
