@@ -36,7 +36,7 @@ spec/
 │   ├── build-system.md          # TypeScript, Vite, ESM
 │   ├── directory-structure.md   # Project layout
 │   ├── module-dependencies.md   # Layer rules
-│   ├── cli.md                   # CLI commands, config, server integration
+│   ├── cli.md                   # CLI commands, config, library access
 │   └── http-server.md           # HTTP server, portfile, API
 ├── features/                    # Feature specifications
 │   ├── add.md                   # Multi-format import (PMID, DOI, BibTeX, RIS)

@@ -49,22 +49,22 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 6: Acceptance tests with processes (Node and the Bun binary; Linux, Windows, macOS)
 
-- [ ] 8 of 8 simultaneous updates stay
-- [ ] Two simultaneous `add` of one DOI: one reference
-- [ ] 1,000 references added to 7,700: lock held under 1 s
-- [ ] An external change just before a write survives 20 of 20
-- [ ] SIGKILL during writes: no change that was reported as saved is lost
-- [ ] Refused renames on Windows
+- [x] 8 of 8 simultaneous updates stay
+- [x] Two simultaneous `add` of one DOI: one reference
+- [x] 1,000 references added to 7,700: lock held under 1 s
+- [x] An external change just before a write survives 20 of 20
+- [x] SIGKILL during writes: no change that was reported as saved is lost
+- [x] Refused renames on Windows (these tests run only in CI)
 
 ### Step 7: Documents
 
-- [ ] Specs, READMEs (English and Japanese), CHANGELOG, shell completion
+- [x] Specs, READMEs (English and Japanese), CHANGELOG, shell completion
 
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] CHANGELOG.md updated
-- [ ] `Refs #135`, `Closes #133` in the PR description
+- [x] All tests pass (`npm run test`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] CHANGELOG.md updated
+- [x] `Refs #135`, `Closes #133` in the PR description

@@ -6,9 +6,8 @@ Conceptual data flow diagrams for major operations.
 
 ```
 ┌──────────────────────────────────────┐
-│           CLI / Server               │
-│  CLI: routing + output formatting    │
-│  Server: HTTP handling               │
+│                CLI                   │
+│  Routing + output formatting         │
 └─────────────────┬────────────────────┘
                   │
                   ↓
@@ -66,16 +65,15 @@ Parse/Fetch
   ├─ File → Parse (JSON, BibTeX, RIS)
   └─ Identifier → Fetch (PMID, DOI)
   ↓
-Duplicate Detection
-  ├─ Duplicate found → Skip or Error
-  └─ No duplicate → Continue
-  ↓
-Generate ID (if missing)
-  ├─ Handle collisions (suffix a, b, c...)
-  ↓
-Add to Library
-  ↓
-Save (backup → atomic write)
+Library.write() — under the lock, on the current file:
+  Duplicate Detection
+    ├─ Duplicate found → Skip
+    └─ No duplicate → Continue
+    ↓
+  Generate ID (if missing)
+    ├─ Handle collisions (suffix a, b, c...)
+    ↓
+  Add to the draft
 ```
 
 ## Search
@@ -100,38 +98,30 @@ Sort (match strength, year, author, title)
 Format Output
 ```
 
-## Save
+## Write
 
 ```
-Library.save()
+Library.write(change)
   ↓
-Take a snapshot of the state in memory
+Take the lock of the library
   ↓
-Wait for earlier saves and reloads (one at a time)
+Read the file ←──────────────────────────────┐
+  ↓                                          │
+Apply the change to a draft                  │
+  ↓                                          │
+Validate → refuse if it could not be read back
+  ↓                                          │
+Back up the file (warn and continue on failure)
+  ↓                                          │
+Write and sync a temporary file              │
+  ↓                                          │
+Read the file again ── changed ──────────────┘
   ↓
-Validate → refuse the save if it could not be read back
+Rename the temporary file
   ↓
-Back up the on-disk file (warn and continue on failure)
+The draft becomes the content in memory
   ↓
-Atomic write
-  ↓
-Store the hash of the written content (to recognize our own write)
+Release the lock
 ```
 
-The file is not compared with the stored hash before the write: an external change that has not been
-loaded yet is overwritten, and the backup holds it. Detecting it and merging before the write, as
-described in `features/write-safety.md`, is not implemented (#136).
-
-## File Watching (Server Mode)
-
-```
-File change event
-  ↓
-Compute new hash
-  ↓
-Compare with stored hash
-  ├─ Match → Self-write, skip reload
-  └─ Mismatch → External change
-      ↓
-    Reload library
-```
+See `features/write-safety.md`.

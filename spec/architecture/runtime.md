@@ -13,10 +13,7 @@
   npm install -g reference-manager
   ```
 
-## Server Startup Model
+## Processes
 
-- `reference-manager` CLI automatically starts a local background server when needed
-- Server lifecycle:
-  - Auto-start on demand
-  - PID and port tracked via portfile
-  - Reused across CLI invocations
+No background process: every command loads the library file, does its work and ends. Several can run at the same
+time; a lock keeps their writes apart (`spec/features/library-lock.md`).

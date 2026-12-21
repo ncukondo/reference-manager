@@ -43,8 +43,8 @@ First positional argument completes available subcommands:
 
 ```bash
 ref <TAB>
-# → list search add remove update cite fulltext server completion
-# Hidden commands (removed ones such as mcp) are not offered
+# → list search add remove update cite fulltext completion
+# Hidden commands (removed ones such as mcp and server) are not offered
 ```
 
 ### Global Options
@@ -70,7 +70,6 @@ Each command provides its specific options:
 | `cite` | `--style`, `--csl-file`, `--locale`, `--format`, `--in-text`, `--uuid` |
 | `config` | Subcommands: `show`, `get`, `set`, `unset`, `list-keys`, `path`, `edit` |
 | `fulltext` | Subcommands: `attach`, `get`, `detach` |
-| `server` | Subcommands: `start`, `stop`, `status` |
 
 ### Option Values
 
@@ -85,7 +84,6 @@ Context-aware value completion:
 | `--log-level` | `silent`, `info`, `debug` |
 | `config <subcmd>` | `show`, `get`, `set`, `unset`, `list-keys`, `path`, `edit` |
 | `fulltext <subcmd>` | `attach`, `get`, `detach` |
-| `server <action>` | `start`, `stop`, `status` |
 
 ### Dynamic ID Completion
 
@@ -236,7 +234,6 @@ Completion errors are silent to avoid disrupting the user's workflow.
 | Empty library | No ID completions offered |
 | Very long ID | Truncate display, complete full ID |
 | Special characters in ID | Properly escaped by tabtab |
-| Server mode | Load IDs via server if running |
 | No config file | Use defaults, still complete commands |
 
 ## Configuration

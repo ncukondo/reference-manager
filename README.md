@@ -209,6 +209,15 @@ Do not pin an old version to keep `ref mcp`. It saves its own copy of the whole 
 
 Old `mcp.*` settings and `REFERENCE_MANAGER_MCP_DEFAULT_LIMIT` are ignored. `ref config unset mcp` deletes them from the config file.
 
+### Moving from the HTTP Server
+
+The background server (`ref server`, `server.auto_start`) has been removed, too. Commands now work on the library file directly.
+
+1. Run `ref server stop` **before** you upgrade. If you have already upgraded, run `ref server`: it names the process of an old server that may still be running, so that you can end it.
+2. Remove `ref server` from your scripts. It now only prints a notice and exits with 1.
+
+The `server.*` and `watch.*` settings no longer have any effect. You can delete them from the config file.
+
 ## Shell Completion
 
 Enable intelligent tab completion for Bash, Zsh, or Fish:
@@ -722,18 +731,6 @@ max_age_days = 365
 [attachments]
 # Override attachments directory (defaults to {data}/attachments)
 directory = "~/references/attachments"
-
-[server]
-auto_start = true
-auto_stop_minutes = 60
-
-[watch]
-# Server mode reloads library.json when it changes on disk. Native file
-# events are backed by a stat poll so changes synced from another machine
-# (OneDrive, Dropbox, WSL /mnt/c paths) are picked up within this interval.
-poll_interval_ms = 5000
-# Set to true only if native file watching fails on your mount (some NFS/9p setups)
-use_polling = false
 ```
 
 ### Environment Variables
@@ -742,6 +739,7 @@ use_polling = false
 |----------|-------------|
 | `REFERENCE_MANAGER_LIBRARY` | Override library file path |
 | `REFERENCE_MANAGER_ATTACHMENTS_DIR` | Override attachments directory |
+| `REFERENCE_MANAGER_LOCK_DIR` | Override the directory of the lock files, `~/.reference-manager/locks`. Must be an absolute path. See the warning in [Simultaneous Commands](#simultaneous-commands) |
 | `EMAIL` | Shared email for API services (fallback for all services) |
 | `PUBMED_EMAIL` | Email for PubMed API (overrides `EMAIL`) |
 | `PUBMED_API_KEY` | API key for PubMed (higher rate limits) |
@@ -780,16 +778,25 @@ ref config edit --local           # Edit project-local config
 **Key categories:**
 - `library`, `log_level`, `email` — Core settings
 - `backup.*` — Backup configuration
-- `server.*` — HTTP server settings
 - `citation.*` — Citation defaults (style, locale, format)
 - `pubmed.*` — PubMed API credentials
 - `fulltext.*` — Fulltext settings and source credentials
 - `attachments.*` — Attachments storage
 - `cli.*` — CLI behavior (limits, sorting, TUI mode)
 
+### Simultaneous Commands
+
+Several `ref` commands can change one library at the same time, for example when several agents work in parallel. Each change is made to the current file while the other commands wait, so none of them is lost. If two commands change the same field of a reference, the later one wins.
+
+- A command that has to wait says so after 2 seconds. It gives up when one other command has held the lock for 30 seconds. Ctrl+C ends the waiting, and nothing is changed.
+- The protection only works between commands of the same user account on the same computer, all in a version that has it. **End older versions that are still running**, above all MCP clients and extensions.
+- Text editors, sync clients (OneDrive, Dropbox, ...) and `ref` on another computer do not know the lock. Changes that they saved before a write are kept, but one that arrives at the very moment of the write can be lost. `ref` in WSL and `ref` on Windows do not protect the library from each other either.
+
+> **Warning**: Set `REFERENCE_MANAGER_LOCK_DIR` only if the default directory cannot be used, and then for **every** process that writes the library, including editors and agents that run `ref`. If only one of them has it, there is no protection between them, and no message tells you. Do not use a directory that is cleaned automatically, such as `/tmp`, and do not delete the lock files.
+
 ### Backups
 
-Before every write, the current `library.json` is saved to the backup directory, whether the change comes from the CLI or the HTTP server.
+Before every write, the current `library.json` is saved to the backup directory.
 
 | OS | Default location |
 |----|------------------|
@@ -804,14 +811,13 @@ Two limits to know:
 - Within an hour, only those newest backups and one older state are certain to be kept. After more saves than that, by one command such as `ref check --fix` or by several, the state from before them may be gone.
 - If the library is damaged and you keep saving to it, backups of the damaged library gradually replace the good ones. Good backups older than `max_age_days` are deleted as soon as 10 newer ones exist (or half of `max_generations`, if that is less). Restore, or copy the good backup elsewhere, soon after you notice a problem.
 
-If a backup cannot be written, `ref` warns and still tries to save your change. The warning also appears when a background server does the writing. A file that could not be read as a library is kept as `last-invalid.json` instead of becoming a backup.
+If a backup cannot be written, `ref` warns and still tries to save your change. A file that cannot be read as a library is never overwritten: the command fails and names the newest backup.
 
-Use `--no-backup` or `--backup-dir <path>` to change this for one command. They have no effect while a server is running for the library: stop it first, or start it with those options.
+Use `--no-backup` or `--backup-dir <path>` to change this for one command.
 
-To restore, stop the server. Then go to the directory of your library and decompress a backup over it:
+To restore, make sure that no `ref` command is running. Then go to the directory of your library and decompress a backup over it:
 
 ```bash
-ref server stop
 ls ~/.cache/reference-manager/backups/library-*/       # pick a backup
 cp library.json library.json.broken                    # keep the current file
 gunzip -c ~/.cache/reference-manager/backups/library-0a1b2c3d/20260115T120000000Z-0123456789ab.json.gz > library.json

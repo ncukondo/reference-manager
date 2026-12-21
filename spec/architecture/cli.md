@@ -98,16 +98,18 @@ This follows the same pattern as `ref attach` → `ref attach open`.
 | `check [ids...]` | Check reference status (retraction, version changes) |
 | `fulltext <subcommand>` | Manage full-text files (attach/get/detach/open) |
 | `config <subcommand>` | Manage configuration (show/get/set/edit) |
-| `server start\|stop\|status` | Manage HTTP server |
 | `completion [action]` | Manage shell completion (install/uninstall) |
 
-### Removed: `mcp`
+### Removed: `mcp` and `server`
 
-`ref mcp` is a hidden command until 1.0: not in the help, not in shell completion. It says on stderr what
-replaces the MCP server and exits with 1. An MCP client reads stdout as protocol messages, so nothing is
-written there, whatever arguments follow (also `--help` and `--version`).
+Both are hidden commands until 1.0: not in the help, not in shell completion. They say on stderr what replaces
+them and exit with 1. An MCP client reads stdout as protocol messages, so nothing is written there, whatever
+arguments follow (also `--help` and `--version`).
 
-See: `src/cli/commands/mcp.ts`, ADR-018
+`ref server` also names the process in the portfile of an older version (`<tmp>/reference-manager/server.port`)
+if it exists. It does not end it: the operating system can have given the id to another program.
+
+See: `src/cli/commands/mcp.ts`, `src/cli/commands/server-notice.ts`, ADR-018
 
 ## Command Options
 
@@ -391,25 +393,6 @@ ref config <subcommand> [options]
 | `--local` | Write to current directory config |
 | `--user` | Write to user config |
 
-### server
-
-```
-ref server <subcommand> [options]
-```
-
-| Subcommand | Description |
-|------------|-------------|
-| `start` | Start HTTP server |
-| `stop` | Stop running server |
-| `status` | Check server status |
-
-**server start options:**
-
-| Flag | Short | Description |
-|------|-------|-------------|
-| `--port <port>` | | Specify port number |
-| `--daemon` | `-d` | Run in background |
-
 ## Pagination and Sorting
 
 Available for `list` and `search` commands.
@@ -436,6 +419,10 @@ See `spec/features/pagination.md` for complete specification.
 | `2` | Conflict (merge conflict, user cancelled) |
 | `3` | Parse error (invalid JSON) |
 | `4` | I/O error |
+| `130` | Ended by SIGINT (Ctrl+C) |
+| `143` | Ended by SIGTERM |
+
+A command that finished in spite of the signal exits with `0`. See `spec/features/write-safety.md`.
 
 ## Configuration
 
@@ -481,10 +468,6 @@ log_level = "info"
 max_generations = 50
 max_age_days = 365
 
-[server]
-auto_start = false
-auto_stop_minutes = 0
-
 [pubmed]
 email = ""
 api_key = ""
@@ -513,25 +496,15 @@ Use the `config` command to view and modify settings without editing files direc
 
 See `spec/features/config-command.md` for complete specification.
 
-## Server Integration
+## Library Access
 
-### Two Modes of Operation
+Each command loads the library file itself, and changes it with `Library.write()`; see
+`spec/features/write-safety.md`. Nothing of the HTTP server or its client can be reached from the CLI, which
+`src/cli/reachability.test.ts` checks.
 
-1. **Local mode**: Direct file access (via `OperationsLibrary`)
-2. **Server mode**: HTTP API access (via `ServerClient`, faster for large libraries)
+Commands use the `ILibraryOperations` interface, implemented by `OperationsLibrary`.
 
-### Automatic Detection
-
-CLI automatically detects running server via portfile:
-- Server running → Use server API
-- Server not running + `auto_start = true` → Start server
-- Otherwise → Direct file access
-
-### ILibraryOperations Pattern
-
-CLI commands use unified `ILibraryOperations` interface, eliminating mode-specific branching.
-
-See: `spec/decisions/ADR-009-ilibrary-operations-pattern.md`
+See: `spec/decisions/ADR-009-ilibrary-operations-pattern.md`, `spec/decisions/ADR-018-lock-and-reload-on-every-write.md`
 
 ## Global Options
 
@@ -549,9 +522,6 @@ See: `spec/decisions/ADR-009-ilibrary-operations-pattern.md`
 --help / -h           Display help
 --version / -V        Display version
 ```
-
-`--no-backup` and `--backup-dir` have no effect on a server that is already running; see
-`spec/features/write-safety.md`.
 
 ## Interactive Features
 

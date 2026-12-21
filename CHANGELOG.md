@@ -23,6 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `ref config set` says that the key was removed, and `ref config unset mcp` deletes the section
   - Library API: `Config` no longer contains `mcp`, `McpConfig` and `mcpConfigSchema`
 
+- **BREAKING: HTTP server** (#135, ADR-018): no command starts or uses a background server any more. Each
+  works on the library file directly
+  - **Run `ref server stop` before upgrading.** After upgrading, `ref server` names the process of an old
+    server that may still be running, but does not end it
+  - Remove `ref server` from scripts. It remains until 1.0 as a hidden command that prints a notice to stderr
+    and exits with 1
+  - The `server.*` and `watch.*` settings have no effect
+
 ### Added
 
 - **Superseded references** (#108): `ref deprecate <id> --to <id>` records that a reference
@@ -84,23 +92,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Node.js 22.13 or later is required** (not 23.0–23.3) (#135): these versions have the built-in SQLite
   that will protect the library from simultaneous writes. The single binary is not affected
-  - The lock itself is included but not used by any command yet
+
+- **Ctrl+C and SIGTERM end a command that is waiting** (#135): nothing is saved, and it exits with 130 or 143
+  (SIGTERM: 0 before). A second signal ends it at once. Before, Ctrl+C did not end a running command
+
+- **Library API** (#135): change a library with `Library.write(change)`. `Library.load()` no longer creates a
+  missing file; the first write does
 
 ### Fixed
 
-- **Backups are now actually created** (#122): `library.json` is backed up before every write from the
-  CLI, HTTP server and MCP server. The settings and flags existed, but nothing used them
+- **Simultaneous `ref` commands no longer remove each other's changes** (#135): each command saved its own copy
+  of the whole library, so some of several simultaneous updates were missing afterwards, although all were
+  reported as saved. Now each change is made to the current file, under a lock that all `ref` processes of the
+  user account share
+  - Two simultaneous `add` of the same DOI add one reference
+  - Changes by editors and sync clients that were saved before the write are kept, too
+  - The protection needs every process to run a version that has it. The first write says once to end older
+    ones, above all MCP clients and extensions
+  - `REFERENCE_MANAGER_LOCK_DIR` changes the directory of the lock files. Set it for every process or for
+    none: set for only one, it removes the protection
+  - On Windows, saving is tried again for up to 2 s while another program has the library open
+  - A library that cannot be read is never overwritten; the command names the newest backup
+
+- **A change that could not be saved is no longer saved later** (#133): it stayed in memory, and the next
+  successful save of the same process wrote it, although the user had been told that it failed
+
+- **Adding many references is faster** (#135): 1,000 references are added to 7,700 in less than a second instead
+  of almost a minute
+
+- **Backups are now actually created** (#122): `library.json` is backed up before every write. The
+  settings and flags existed, but nothing used them
   - Stored gzip-compressed in `<backup.directory>/<library-name>-<path hash>/`; `~` in
     `backup.directory` is expanded
   - Empty files and files that cannot be read as a library never become a generation, and bursts of
     saves are thinned out so they cannot push older generations out
   - The newest 10 (or half of `max_generations`) are kept whatever their age, so the first saves after a
     long pause do not delete the good backups
-  - A failed backup warns and the write continues. The warning reaches the user through a background
-    server (response header `X-Reference-Manager-Warnings`) and MCP (extra text in the tool result) too
-  - `--no-backup` and `--backup-dir` work for commands, `ref server start` and `ref mcp`. A server that
-    is already running keeps its own settings, and the CLI says so
-  - Servers started with `--daemon` or `auto_start` now receive `--config`
+  - A failed backup warns and the write continues
+  - `--no-backup` and `--backup-dir` work for every command
   - See "Backups" in the README for how to restore
 
 - **`null` in an update no longer makes the library unreadable** (#121): `ref update <id> file.json`

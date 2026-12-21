@@ -1,8 +1,61 @@
 # Write Safety & Conflict Handling
 
-## Atomic Write
+Every change goes through `Library.write(change)`. Reasons, limits and alternatives:
+`spec/decisions/ADR-018-lock-and-reload-on-every-write.md`; the lock: `library-lock.md`.
 
-- Implemented via `write-file-atomic`
+## Steps of a Write
+
+1. Take the lock of the library
+2. Read the file. If it differs from the content in memory, replace the memory
+3. Apply the change to a draft and validate it. If nothing changed, stop here
+4. Back up the file
+5. Write and sync `<library>.<uuid>.tmp` beside the real path, with the mode and owner of the library
+6. Look at the library again. If its content differs from step 2, or its inode, size or times change
+   while it is read, start again at step 2 (at most 5 times, then fail)
+7. Rename the temporary file. If this is refused (`EPERM`, `EBUSY`, `EACCES`: on Windows, another program has
+   the file open), go back to step 6 for at most 2 s. Only now does the draft become the content in memory
+8. Release the lock
+
+So a failed change leaves nothing behind: not in the file, and not in memory, where a later write could save
+it. Temporary files older than a day, left by killed processes, are deleted after a successful write.
+
+See: `src/core/library.ts` (`write`, `writeUnderLock`), `src/core/replace-library-file.ts`
+
+### The Change
+
+- Gets the draft with `find`, `getAll`, `add`, `update` and `remove`. Whatever it decides (duplicates, new ids,
+  the target of an update) must come from the draft, not from what was read earlier
+- Synchronous, and may run more than once. Files, network and prompts come before or after the write
+- To find a reference that was read earlier, give the reference itself: it is found by uuid, or by id if the
+  file has no uuid for it. An id or uuid that occurs twice is refused
+- Writes within a process run one after another. A change must not wait for another write
+
+**Not yet computed from the draft** (ADR-018, step 4): lists of attachments, `tags+=` and notes, and the fields
+of `edit`. They are based on what the command read at its start, so for the same field of the same
+reference, the later command still wins.
+
+### Unreadable and Missing Files
+
+- A file that cannot be read, or is missing although this process loaded it or it has backups, is tried again
+  for 2 s without the lock: a sync client may be replacing it. Then the command fails and names the newest
+  backup. The file is never replaced
+- A missing library without backups is new. The first write creates it; reading never does
+
+### Interrupting
+
+SIGINT and SIGTERM end the waiting for the lock, for a readable file and for a refused rename. Nothing is
+saved then, and the CLI exits with 130 or 143. A change whose rename has already happened is saved, and the
+command goes on. A second signal ends the process at once, which never leaves a partly written library.
+
+While an external editor is open (`ref edit`), SIGINT belongs to the editor and is ignored.
+
+See: `src/cli/interruption.ts`
+
+### Notice About Older Versions
+
+Versions without the lock can overwrite changes, and this cannot be detected. So the first write of an
+account, unless to a library that the command itself created, tells the user once on stderr to end them. The
+file `old-versions-notice` in the lock directory records this.
 
 ## Validation
 
@@ -12,12 +65,11 @@
 
 ## Backup
 
-`Library.save()` copies the on-disk file to the backup directory before overwriting it. This covers
-every write path: CLI and HTTP server. Library API users opt in with
-`Library.load(path, { backup })`.
+`Library.write()` copies the on-disk file to the backup directory before replacing it. Library API users opt
+in with `Library.load(path, { backup })`.
 
-The backup runs inside the save queue (see Serialized Saves), after validation. Overlapping saves
-therefore back up every state they overwrite, and a refused save changes nothing in the backups.
+The backup is made under the lock, after validation. Simultaneous commands therefore back up every state they
+replace, and a refused change does nothing to the backups.
 
 See: `src/utils/backup.ts`
 
@@ -37,8 +89,8 @@ See: `src/utils/backup.ts`
 - Skipped when identical to the newest backup
 - Never an empty file, an empty library (`[]`) or content that could not be loaded as a library, so
   damaged files cannot push good generations out. Old backups are not pruned in these cases either
-- Non-empty unreadable content is kept in a single `last-invalid.json` (overwritten each time), with a
-  warning
+- Unreadable content is not backed up, as `write()` never replaces it. A `last-invalid.json` in the
+  directory comes from an older version
 
 ### Retention
 
@@ -68,34 +120,19 @@ not say whether the change was saved. The write itself is atomic, and an unwrita
 cache directory should not make the library read-only. If only deleting old backups fails, the warning says
 so; the new backup exists.
 
-These warnings, and the one about `last-invalid.json`, must reach the user who made the change:
-
-| Path | Where |
-|------|-------|
-| Local command | stderr |
-| Through a server (also `auto_start` and `--daemon`) | Response header `X-Reference-Manager-Warnings`, which the CLI prints to stderr. Bodies and `-o json` stay unchanged |
-
-Every request gets the warning. The writing process's own stderr (`server.log` for a background server)
-gets a lasting failure only once. A command prints the same warning once.
+Warnings go to stderr; stdout and `-o json` stay unchanged. A command prints the same warning once.
 
 See: `src/utils/warnings.ts`
 
 ### `--no-backup` and `--backup-dir`
 
-Backup settings belong to the process that writes the file:
-
-- The flags apply to local commands and `ref server start` (including `--daemon`)
-- With a flag given, a command does not auto-start a server
-- If a server is already running for the library, its settings apply. The CLI warns that the flags have no
-  effect when a command writes
+They apply to the one command they are given to.
 
 ### Restore
 
-There is no restore command. Stop any server that uses the library, then decompress the
-chosen backup over it:
+There is no restore command. Decompress the chosen backup over the library while no `ref` command runs:
 
 ```bash
-ref server stop
 ls ~/.cache/reference-manager/backups/          # one directory per library
 cp library.json library.json.broken             # keep the current file
 gunzip -c ~/.cache/reference-manager/backups/<library>/<backup>.json.gz > library.json
@@ -107,23 +144,13 @@ PowerShell has no `gunzip`; see the README for the equivalent.
 
 - SHA-256 via Node.js `crypto`
 
-## Serialized Saves
-
-- Each `Library` runs its saves one at a time, in the order they were requested. When a save
-  succeeds, the state at the time of that call is in the file
-- The queue covers everything that belongs to one save, not just the write: validate → back up → write
-- A failed save rejects for its caller only. Later saves still run
-- `reload()` uses the same queue; see `file-monitoring.md`
-- Not covered: several processes, or several `Library` instances, writing the same file. The lock for this
-  exists but is not used yet; see `library-lock.md`
-- No timeout: if reading or writing the file stalls (e.g. on a cloud or network mount), later saves
-  wait until it finishes, including the one at shutdown
-
 ## Conflict Detection
 
-- Base hash recorded at read
-- Rechecked before write
-- Mismatch triggers merge
+- Between `ref` processes there are no conflicts: each change is made to the current file, under the lock
+- An external change that is there before step 6 is taken over. One that comes between this last look and the
+  rename is lost; this gap is small but cannot be closed
+
+The merge described below is not implemented (#136).
 
 ## Merge Strategy
 

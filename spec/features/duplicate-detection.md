@@ -25,3 +25,7 @@ ISBN matching considers the reference type:
 
 - Duplicate detected → **reject**
 - Use `--force` to skip duplicate check
+- The check runs under the lock of the library, on the current file: of two simultaneous `add` of one DOI, one
+  adds it and the other reports the duplicate
+- `add` looks up existing references through an index that is built once (`DuplicateIndex`), with the same
+  matches as comparing one by one
