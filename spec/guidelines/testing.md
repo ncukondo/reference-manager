@@ -7,6 +7,10 @@
   - Non-watch mode is set in `vitest.config.ts` with `watch: false`
 - Watch mode: `npm run test:watch` (interactive watch mode, for development)
   - Explicitly uses `--watch` flag to override config
+- Projects (`vitest.workspace.ts`): `unit` (`npm test`), `e2e` (`*.e2e.test.ts`, `npm run test:e2e`),
+  `remote` (`*.remote.test.ts`, network, `npm run test:remote`); each runs only its own files
+  - The projects extend `vitest.config.ts`, and extending joins arrays: keep `include` and `exclude` out of
+    the base config, in the projects only (checked by `src/test-projects.test.ts`)
 
 ## Test-Driven Development (TDD) Workflow
 
