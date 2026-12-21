@@ -323,6 +323,56 @@ describe("fetchDoi", () => {
   });
 });
 
+// Library items keep unknown nested keys (#128); fetched ones must not bring in what the service
+// attaches to every author.
+describe("service-specific keys of names and dates", () => {
+  const rawItem = {
+    id: "pmid:12345678",
+    type: "article-journal",
+    title: "T",
+    DOI: "10.1000/xyz",
+    author: [{ family: "Jones", given: "A", sequence: "first", affiliation: [], ORCID: "0" }],
+    editor: [{ family: "Doe", affiliation: [] }],
+    issued: { "date-parts": [[2024, 1]], "date-time": "2024-01-01T00:00:00Z", timestamp: 1 },
+    accessed: { "date-parts": [[2024, 2]], timestamp: 1 },
+    source: "Crossref",
+  };
+  const expected = {
+    ...rawItem,
+    author: [{ family: "Jones", given: "A" }],
+    editor: [{ family: "Doe" }],
+    issued: { "date-parts": [[2024, 1]] },
+    accessed: { "date-parts": [[2024, 2]] },
+  };
+
+  beforeEach(() => {
+    resetRateLimiters();
+    mockFetch.mockReset();
+    mockCiteAsync.mockReset();
+  });
+
+  it("are left out of PubMed results", async () => {
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => [rawItem] });
+    expect((await fetchPmids(["12345678"], {}))[0].item).toEqual(expected);
+  });
+
+  it("are left out of DOI results", async () => {
+    mockCiteAsync.mockResolvedValueOnce({ get: () => [rawItem] });
+    expect((await fetchDoi("10.1000/xyz")).item).toEqual(expected);
+  });
+
+  it("are left out of Crossref REST API results", async () => {
+    mockCiteAsync.mockRejectedValueOnce(new Error("doi.org is down"));
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ message: rawItem }) });
+    expect((await fetchDoi("10.1000/xyz")).item).toEqual(expected);
+  });
+
+  it("are left out of ISBN results", async () => {
+    mockCiteAsync.mockResolvedValueOnce({ get: () => [rawItem] });
+    expect((await fetchIsbn("9784000000000")).item).toEqual(expected);
+  });
+});
+
 describe("FetchResult type", () => {
   it("should have success and item on success", () => {
     const result: FetchResult = {

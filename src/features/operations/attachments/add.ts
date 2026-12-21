@@ -260,6 +260,7 @@ export async function addAttachment(
   // Update metadata
   const updatedFiles = buildUpdatedFiles(existingFiles, newFile, existingFile);
   const updatedAttachments: Attachments = {
+    ...existingAttachments,
     directory: dirName,
     files: updatedFiles,
   };

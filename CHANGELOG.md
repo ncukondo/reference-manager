@@ -99,6 +99,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     polling mode for mounts where native watching fails outright
   - `watch.poll_interval_ms` is now honoured by the MCP server too (it was dropped)
 
+- **Unknown keys inside authors, dates, attachments and check results are no longer lost** (#128):
+  a key such as `"static-ordering": true` on an author disappeared from `library.json` on the next
+  save, even one about another reference, because loading dropped it without a warning
+  - `attach add` / `attach detach` keep unknown keys of `custom.attachments` and of the other files
+  - `ref edit` keeps a date as it was unless you edit it. Season, the end of a date range and unknown
+    keys, which the editor does not show, used to be dropped whatever field was edited
+  - CSL-JSON given to `ref add` keeps such keys too. Metadata fetched from Crossref, PubMed etc. is
+    stored as before
+
 - **MCP `remove` now deletes the reference from `library.json`** (#126): it answered
   `Removed reference: <id>` but only changed the server's memory, so the reference came back after a
   restart. The file is now saved before success is reported
