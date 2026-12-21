@@ -12,6 +12,10 @@ import { NOTICE_MARKER } from "./src/core/library-lock/old-versions-notice";
  * that write a library must pass a backup directory themselves.
  *
  * The lock directory does not follow HOME or the XDG variables, on any platform.
+ *
+ * REFERENCE_MANAGER_NO_OPEN keeps `ref` from opening files and URLs with the
+ * system's applications (`fulltext open`, `attach open`, `url --open`, ...):
+ * a test must never start the developer's PDF viewer or browser.
  */
 const isolatedHome = join(tmpdir(), `reference-manager-vitest-${process.pid}`);
 
@@ -20,6 +24,7 @@ export const isolatedEnv = {
   XDG_DATA_HOME: join(isolatedHome, "data"),
   XDG_CACHE_HOME: join(isolatedHome, "cache"),
   REFERENCE_MANAGER_LOCK_DIR: join(isolatedHome, "locks"),
+  REFERENCE_MANAGER_NO_OPEN: "1",
 };
 
 /** Vitest global setup */
