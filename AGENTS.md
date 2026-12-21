@@ -1,4 +1,6 @@
-# Claude Code Context
+# Agent Instructions
+
+Shared instructions for every coding agent (Claude Code, Codex, agy, ...). Claude Code reads this file through `CLAUDE.md`.
 
 ## Project Overview
 
@@ -64,5 +66,3 @@ Notes:
 - All specs written in English to minimize token usage
 - Refer to relevant spec files when in doubt
 - Read `package.json` as needed to check test commands, build scripts, CLI entry points, etc.
-
-<!-- role: implement -->

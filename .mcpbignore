@@ -17,6 +17,7 @@ coverage/
 .github/
 .devcontainer/
 .serena/
+.agents/
 .claude/
 .mcp.json
 
@@ -27,6 +28,7 @@ vite.config.ts
 
 # Documentation (not needed for runtime)
 CHANGELOG.md
+AGENTS.md
 CLAUDE.md
 
 # Other
