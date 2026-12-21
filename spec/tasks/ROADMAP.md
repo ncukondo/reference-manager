@@ -227,14 +227,7 @@ Record that a reference should no longer be cited, and where to cite instead, wi
 
 ## Next Steps
 
-### MCPB Registry Submission
-
-Submit to Anthropic's official extension registry when ready.
-
-- **Scope**:
-  - Prepare icon.png (256x256)
-  - Submit via Anthropic extension form
-  - Address review feedback if any
+See "Lock and Reload on Every Write; Remove the HTTP and MCP Servers" below.
 
 ---
 
@@ -308,11 +301,13 @@ Simultaneous `ref` processes must not remove each other's changes. See
 Nothing is released from `main` between step 2 and step 5.
 
 - Step 1: lock module, Node versions
-  - Status: Pending
+  - Task: `spec/tasks/completed/20261221-06-library-lock.md`
+  - Status: Done (PR #139)
 - Step 2: remove MCP
-  - Status: Pending
+  - Task: `spec/tasks/completed/20261221-06-remove-mcp.md`
+  - Status: Done (PR #140)
 - Step 3a: `Library.write()` for all writes, CLI without a server (closes #133)
-  - Status: Pending (after steps 1 and 2)
+  - Status: In progress
 - Step 3b: delete unreachable server code
   - Status: Pending (after step 3a)
 - Step 4: remaining changes computed under the lock
