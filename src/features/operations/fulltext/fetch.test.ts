@@ -471,6 +471,40 @@ describe("fulltextFetch", () => {
     expect(mockedConvertPmcXml).toHaveBeenCalled();
   });
 
+  it("should say that the PDF was saved if the Markdown cannot be", async () => {
+    vi.mocked(mockLibrary.find).mockResolvedValue(
+      createItem("test-id", { DOI: "10.1234/test", PMCID: "PMC1234567" })
+    );
+    mockedDiscoverOA.mockResolvedValue({
+      oaStatus: "open",
+      locations: [
+        { source: "pmc", url: "https://example.org/a.pdf", urlType: "pdf", version: "published" },
+      ],
+      errors: [],
+      discoveredIds: {},
+      skipped: [],
+      checkedSources: [],
+    });
+    mockedDownloadPdf.mockResolvedValue({ success: true, size: 1000 });
+    mockedDownloadPmcXml.mockResolvedValue({ success: true, size: 5000 });
+    mockedConvertPmcXml.mockResolvedValue({ success: true, title: "Test", sections: 5 });
+    mockedFulltextAttach
+      .mockResolvedValueOnce({ success: true, filename: "fulltext.pdf", type: "pdf" })
+      .mockRejectedValueOnce(new Error("The lock was not free"));
+
+    const result = await fulltextFetch(mockLibrary, {
+      identifier: "test-id",
+      fulltextConfig: defaultConfig,
+      fulltextDirectory: "/fulltext",
+    });
+
+    expect(result).toMatchObject({
+      success: false,
+      attachedFiles: ["pdf"],
+      error: "The lock was not free. The PDF was saved, the Markdown was not",
+    });
+  });
+
   it("should filter by --source option", async () => {
     vi.mocked(mockLibrary.find).mockResolvedValue(createItem("test-id", { DOI: "10.1234/test" }));
     mockedDiscoverOA.mockResolvedValue({
