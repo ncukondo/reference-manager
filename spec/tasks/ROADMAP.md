@@ -307,10 +307,11 @@ Nothing is released from `main` between step 2 and step 5.
   - Task: `spec/tasks/completed/20261221-06-remove-mcp.md`
   - Status: Done (PR #140)
 - Step 3a: `Library.write()` for all writes, CLI without a server (closes #133)
-  - Status: In progress
+  - Task: `spec/tasks/completed/20261221-07-locked-writes.md`
+  - Status: Done (PR #141)
 - Step 3b: delete unreachable server code
-  - Status: Pending (after step 3a)
+  - Status: Pending
 - Step 4: remaining changes computed under the lock
-  - Status: Pending (after step 3a)
+  - Status: Pending
 - Step 5: attachment files
   - Status: Pending (after step 4)
