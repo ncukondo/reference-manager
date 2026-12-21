@@ -1,0 +1,70 @@
+# Task: All Writes Through `Library.write()` (ADR-018, step 3a)
+
+## Purpose
+
+Several `ref` processes that write at the same time remove each other's changes (#135), and a change that
+could not be saved is written later (#133). Every write now runs under the lock of the library and starts
+from the current file. The CLI no longer contacts or starts a server.
+
+## References
+
+- Design: `spec/decisions/ADR-018-lock-and-reload-on-every-write.md`, sections 1, 3, 5, 6 and step 3a
+- Spec: `spec/features/library-lock.md`, `spec/features/write-safety.md`
+- Related: `src/core/library.ts`, `src/core/library-lock/`, `src/features/operations/`, `src/cli/`
+
+**Not in this step**: deleting the server, its client, the file watcher and the old methods of `Library`
+(3b); computing attachment lists and `tags+=` under the lock (4); the order of attachment file operations (5).
+
+## Steps
+
+Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
+
+### Step 1: The references in memory as a synchronous collection
+
+- [ ] Move the references, their indices and changes out of `Library` without changing behavior
+- [ ] A reference that was read earlier is found again by uuid, or by id if the file has no uuid for it
+
+### Step 2: The steps of a write
+
+- [ ] `replaceLibraryFile()`: temporary file, look again, rename, with retries
+- [ ] `Library.write()`: lock, read, change a draft, validate, back up, replace
+- [ ] Unreadable and missing files; new libraries; reading never creates a file
+- [ ] The notice about old versions at the first write
+
+### Step 3: `add` under the lock
+
+- [ ] `DuplicateIndex`: the same matches as `detectDuplicate()`
+- [ ] Duplicates and ids are determined in the change
+
+### Step 4: Operations and commands
+
+- [ ] All operations write through `write()`; the interface they use has no other way
+
+### Step 5: CLI without a server
+
+- [ ] Command context and shell completion load the library themselves
+- [ ] `ref server …` is a hidden command that only prints a notice
+- [ ] SIGINT and SIGTERM end the waiting for the lock
+- [ ] Nothing of the server or its client can be reached from the CLI
+
+### Step 6: Acceptance tests with processes (Node and the Bun binary; Linux, Windows, macOS)
+
+- [ ] 8 of 8 simultaneous updates stay
+- [ ] Two simultaneous `add` of one DOI: one reference
+- [ ] 1,000 references added to 7,700: lock held under 1 s
+- [ ] An external change just before a write survives 20 of 20
+- [ ] SIGKILL during writes: no change that was reported as saved is lost
+- [ ] Refused renames on Windows
+
+### Step 7: Documents
+
+- [ ] Specs, READMEs (English and Japanese), CHANGELOG, shell completion
+
+## Completion Checklist
+
+- [ ] All tests pass (`npm run test`)
+- [ ] Lint passes (`npm run lint`)
+- [ ] Type check passes (`npm run typecheck`)
+- [ ] Build succeeds (`npm run build`)
+- [ ] CHANGELOG.md updated
+- [ ] `Refs #135`, `Closes #133` in the PR description
