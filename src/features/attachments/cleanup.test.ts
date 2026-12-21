@@ -724,11 +724,6 @@ describe("cleanUpAttachments", () => {
     ["is not a list", async () => ({ error: "x" }), "unexpected data"],
     ["has empty entries", async () => [null], "unexpected data"],
     ["is cut off", async () => JSON.parse("[{"), "unexpected data"],
-    [
-      "never comes",
-      () => Promise.reject(new TypeError("fetch failed")),
-      "the server does not answer",
-    ],
   ])("explains it when the answer about other references %s", async (_name, answer, reason) => {
     const file = await write(base, FOLDER, "x.pdf");
 

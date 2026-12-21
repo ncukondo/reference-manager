@@ -128,7 +128,6 @@ const SYSTEM_ERRORS: Record<string, string> = {
 /** The problem in words for the user. Messages of Node.js name system calls and code instead. */
 function describeProblem(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
-  if (error.message === "fetch failed") return "the server does not answer";
   if (error instanceof TypeError || error instanceof SyntaxError) return "unexpected data";
   const { code } = error as NodeJS.ErrnoException;
   return code === undefined ? error.message : (SYSTEM_ERRORS[code] ?? `system error ${code}`);
