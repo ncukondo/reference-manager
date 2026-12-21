@@ -300,3 +300,22 @@ Changes could be lost, or the whole library made unreadable, without a warning.
 - Removing a reference deletes its attachments with `--force`, or keeps them and reports where they are (#134)
   - Task: `spec/tasks/completed/20261221-05-remove-attachments.md`
   - Status: Done (PR #137)
+
+### Lock and Reload on Every Write; Remove the HTTP and MCP Servers (#135, #133)
+
+Simultaneous `ref` processes must not remove each other's changes. See
+`spec/decisions/ADR-018-lock-and-reload-on-every-write.md`, section 8, for scope and acceptance.
+Nothing is released from `main` between step 2 and step 5.
+
+- Step 1: lock module, Node versions
+  - Status: Pending
+- Step 2: remove MCP
+  - Status: Pending
+- Step 3a: `Library.write()` for all writes, CLI without a server (closes #133)
+  - Status: Pending (after steps 1 and 2)
+- Step 3b: delete unreachable server code
+  - Status: Pending (after step 3a)
+- Step 4: remaining changes computed under the lock
+  - Status: Pending (after step 3a)
+- Step 5: attachment files
+  - Status: Pending (after step 4)

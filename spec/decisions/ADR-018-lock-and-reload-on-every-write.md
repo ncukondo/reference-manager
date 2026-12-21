@@ -4,7 +4,7 @@ Date: 2026-12-21
 
 ## Status
 
-Proposed (issue #135). Once implemented, ADR-005, 008, 009, 010 and 017 become "Superseded by ADR-018", each in the step that removes its subject.
+Accepted (issue #135). Once implemented, ADR-005, 008, 009, 010 and 017 become "Superseded by ADR-018", each in the step that removes its subject.
 
 ## Context
 
