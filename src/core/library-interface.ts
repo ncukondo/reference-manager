@@ -68,8 +68,11 @@ export interface UpdateResult {
   item?: CslItem;
   /** The original item before update (when item is available) */
   oldItem?: CslItem;
-  /** Error type when update failed (only when updated=false) */
-  errorType?: "not_found" | "id_collision";
+  /**
+   * Error type when update failed (only when updated=false). "ambiguous": the reference was read
+   * earlier, and its uuid, or its id if the file has none for it, occurs twice
+   */
+  errorType?: "not_found" | "id_collision" | "ambiguous";
   /** True if the ID was changed due to collision resolution */
   idChanged?: boolean;
   /** The new ID after collision resolution (only when idChanged=true) */
@@ -106,6 +109,14 @@ export const MANAGED_CUSTOM_FIELDS = new Set([
 export type ReferenceTarget = string | CslItem;
 
 /**
+ * A reference that was read earlier, as it is now; or why it is not found: it was removed, or which
+ * one it is would be a guess, as its uuid (or its id if the file has no uuid for it) occurs twice.
+ */
+export type FoundAgain =
+  | { item: CslItem; problem?: undefined }
+  | { item?: undefined; problem: "removed" | "ambiguous" };
+
+/**
  * The current content of the library, to be changed in `Library.write()`.
  *
  * Synchronous, so that a change cannot wait for anything while other processes wait for the lock.
@@ -114,6 +125,9 @@ export type ReferenceTarget = string | CslItem;
 export interface LibraryDraft {
   /** @param options - Applies to a string only */
   find(target: ReferenceTarget, options?: FindOptions): CslItem | undefined;
+
+  /** Like `find()` with an item that was read earlier, but tells why it is not found. */
+  findAgain(item: CslItem): FoundAgain;
 
   getAll(): CslItem[];
 

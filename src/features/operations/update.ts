@@ -1,5 +1,5 @@
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess, UpdateResult } from "../../core/library-interface.js";
 
 /**
  * Options for updateReference operation
@@ -26,7 +26,7 @@ export interface UpdateOperationResult {
   /** The original item before update (when item is available) */
   oldItem?: CslItem;
   /** Error type when update failed (only when updated=false) */
-  errorType?: "not_found" | "id_collision";
+  errorType?: UpdateResult["errorType"];
   /** True if the ID was changed due to collision resolution */
   idChanged?: boolean;
   /** The new ID after collision resolution (only when idChanged=true) */

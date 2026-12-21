@@ -45,7 +45,7 @@ const FAILURE_REASONS: Partial<Record<EditItemState, string>> = {
   not_found: "Not found",
   id_collision: "ID collision",
   ambiguous:
-    "Not saved: several references have its uuid, and its id does not tell which one it is",
+    "Not saved: several references have its uuid, or its id if the library file has no uuid for it",
 };
 
 const hasFailed = ({ state }: EditItemResult) => state in FAILURE_REASONS;
@@ -79,13 +79,6 @@ export interface EditCommandResult {
   results: EditItemResult[];
   error?: string;
   aborted?: boolean;
-}
-
-/**
- * Get UUID from custom field of an item.
- */
-function getUuidFromItem(item: CslItem): string | undefined {
-  return (item.custom as Record<string, unknown>)?.uuid as string | undefined;
 }
 
 /**
@@ -178,57 +171,20 @@ function toEdit(
   return { editedId: editedItem.id as string, original, changes };
 }
 
-/**
- * Whether the current library does not tell which reference is the original one. That takes several
- * references with its uuid, now or when it was opened; usually the uuid alone identifies it.
- *
- * @param sharedUuids - Those that several references had when the editor was opened
- */
-function findProblem(
-  original: CslItem,
-  current: CslItem[],
-  sharedUuids: ReadonlySet<string>
-): "ambiguous" | "not_found" | undefined {
-  const uuid = getUuidFromItem(original);
-  if (!uuid) return undefined;
-  const sameUuid = current.filter((item) => getUuidFromItem(item) === uuid);
-  const sameId = sameUuid.filter((item) => item.id === original.id);
-  if (sameUuid.length > 1) return sameId.length === 1 ? undefined : "ambiguous";
-  // The only one left is another one
-  return sharedUuids.has(uuid) && sameId.length === 0 ? "not_found" : undefined;
-}
-
 /** Apply only the changes of the user, as another command can have changed the reference meanwhile. */
-function applyEdits(
-  edits: Edit[],
-  sharedUuids: ReadonlySet<string>,
-  draft?: LibraryDraft
-): EditItemResult[] {
-  const current = draft?.getAll() ?? [];
+function applyEdits(edits: Edit[], draft?: LibraryDraft): EditItemResult[] {
   return edits.map(({ editedId, original, changes }) => {
     if (!original) return { id: editedId, state: "not_found" };
     if (original === "unclear") return { id: editedId, state: "ambiguous" };
     if (!changes || !draft) {
       return { id: editedId, state: "unchanged", item: original, oldItem: original };
     }
-    const problem = findProblem(original, current, sharedUuids);
-    if (problem) return { id: editedId, state: problem, oldItem: original };
     const result = draft.update(original, changes, { onIdCollision: "suffix" });
+    if (result.errorType === "ambiguous") {
+      return { id: editedId, state: "ambiguous", oldItem: original };
+    }
     return toEditItemResult(editedId, result, result.oldItem ?? original);
   });
-}
-
-/** Uuids that several references have, as can happen in a hand-edited or merged library. */
-function findSharedUuids(items: CslItem[]): Set<string> {
-  const seen = new Set<string>();
-  const shared = new Set<string>();
-  for (const item of items) {
-    const uuid = getUuidFromItem(item);
-    if (!uuid) continue;
-    if (seen.has(uuid)) shared.add(uuid);
-    seen.add(uuid);
-  }
-  return shared;
 }
 
 /**
@@ -258,7 +214,6 @@ export async function executeEditCommand(
   }
 
   const { items } = resolved;
-  const sharedUuids = findSharedUuids(await context.library.getAll());
 
   // 2. Resolve editor
   const editor = customEditor || resolveEditor();
@@ -282,8 +237,8 @@ export async function executeEditCommand(
   const { editedItems } = editResult;
   const edits = editedItems.map((item) => toEdit(item, editedItems, items, format));
   const results = edits.some(({ changes }) => changes)
-    ? await context.library.write((draft) => applyEdits(edits, sharedUuids, draft))
-    : applyEdits(edits, sharedUuids);
+    ? await context.library.write((draft) => applyEdits(edits, draft))
+    : applyEdits(edits);
   const updatedIds = results
     .filter(({ state }) => state === "updated")
     .map(({ newId, id }) => newId ?? id);

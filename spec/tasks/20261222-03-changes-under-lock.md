@@ -35,9 +35,9 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 1: Finding a reference again
 
-- [ ] A uuid that several references have, now or in an earlier read, is refused; so is an id that occurs
+- [x] A uuid that several references have, now or in an earlier read, is refused; so is an id that occurs
       twice when the file has no uuid for the reference
-- [ ] The draft tells why a reference read earlier is not found (removed, or ambiguous)
+- [x] The draft tells why a reference read earlier is not found (removed, or ambiguous)
 
 ### Step 2: `tags+=` and `-=` in the draft
 

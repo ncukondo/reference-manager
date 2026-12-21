@@ -92,24 +92,51 @@ describe("ReferenceCollection", () => {
       expect(current.isChanged()).toBe(false);
     });
 
-    it("should prefer the one with the same id if a uuid occurs twice", () => {
-      const current = new ReferenceCollection([item("a", UUIDS[0]), item("b", UUIDS[0])]);
-      expect(current.find(item("a", UUIDS[0]))?.id).toBe("a");
-      expect(current.find(item("b", UUIDS[0]))?.id).toBe("b");
-    });
-
-    it("should not take another one with the same uuid for it if the uuid occurs twice", () => {
+    it.each([
+      ["with the same id", "a"],
+      ["with another id", "b"],
+      ["that is not there any more", "gone"],
+    ])("should refuse one %s if its uuid occurs twice", (_, id) => {
       const current = new ReferenceCollection([
         item("a", UUIDS[0]),
         item("a", UUIDS[1]),
         item("b", UUIDS[0]),
       ]);
-      expect(current.find(item("gone", UUIDS[0]))).toBeUndefined();
+      const read = item(id, UUIDS[0]);
+      expect(current.find(read)).toBeUndefined();
+      expect(current.findAgain(read)).toEqual({ problem: "ambiguous" });
       const copy = current.copy();
-      copy.update(item("a", UUIDS[0]), { title: "changed" });
-      expect(copy.getAll().map(({ title }) => title)).toEqual(["changed", "a", "b"]);
-      copy.update(item("b", UUIDS[0]), { title: "changed" });
-      expect(copy.getAll().map(({ title }) => title)).toEqual(["changed", "a", "changed"]);
+      expect(copy.update(read, { title: "changed" })).toEqual({
+        updated: false,
+        errorType: "ambiguous",
+      });
+      expect(copy.remove(read)).toEqual({ removed: false });
+      expect(copy.isChanged()).toBe(false);
+    });
+
+    it("should refuse a uuid that occurred twice in an earlier read", () => {
+      const current = new ReferenceCollection(
+        [item("a", UUIDS[0])],
+        new Map(),
+        new Set([UUIDS[0]])
+      );
+      expect(current.findAgain(item("a", UUIDS[0]))).toEqual({ problem: "ambiguous" });
+      expect(current.copy().find(item("a", UUIDS[0]))).toBeUndefined();
+    });
+
+    it("should tell the uuids that occurred twice, also earlier", () => {
+      const current = new ReferenceCollection(
+        [item("a", UUIDS[0]), item("b", UUIDS[0])],
+        new Map(),
+        new Set([UUIDS[1]])
+      );
+      expect([...current.getRepeatedUuids()].sort()).toEqual([UUIDS[0], UUIDS[1]]);
+    });
+
+    it("should tell that it was removed", () => {
+      const current = new ReferenceCollection([item("a", UUIDS[1])]);
+      expect(current.findAgain(item("a", UUIDS[0]))).toEqual({ problem: "removed" });
+      expect(current.findAgain(item("a", UUIDS[1]))).toEqual({ item: current.find("a") });
     });
   });
 
@@ -139,6 +166,16 @@ describe("ReferenceCollection", () => {
         generated
       );
       expect(current.find(read)).toBeUndefined();
+      expect(current.findAgain(read)).toEqual({ problem: "ambiguous" });
+    });
+
+    it("should find it again if the other one with its id is gone", () => {
+      const current = new ReferenceCollection(
+        [item("a", UUIDS[1]), item("a", UUIDS[2])],
+        generated
+      ).copy();
+      current.remove(item("a", UUIDS[2]));
+      expect(current.find(read)?.custom?.uuid).toBe(UUIDS[1]);
     });
   });
 });
