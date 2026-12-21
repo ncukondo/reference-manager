@@ -68,7 +68,7 @@ Editor resolution order (same as Git):
    - Re-edit → go to step 4
    - Restore original → go to step 2
    - Abort → go to step 8
-8. **Update**: If all valid, update references in library
+8. **Update**: If all valid, write the fields that the user changed (see Changed Fields)
 9. **Cleanup**: Delete temporary file
 
 ### YAML Format (Default)
@@ -171,6 +171,20 @@ Validation is per-item. If ANY item fails, all items are blocked until errors ar
 
 Note: In JSON format, protected fields are nested under `_protected` key and ignored on save.
 Same field transformations (date, keyword) apply as in YAML format.
+
+### Changed Fields
+
+Only what the user changed is written, to the reference as it is then. Everything else keeps the values that
+other commands may have saved while the editor was open.
+
+- The text is compared with the original after the same conversion to text and back, so what the format
+  cannot show is not taken for a change
+- The unit is a field, or a key directly under `custom`. A list such as `author` or `custom.tags` counts as one
+- A deleted line is not a change: the field stays
+- Without any change, nothing is written, and the lock is not taken
+- If another command has changed the same field meanwhile, the edit wins, without a message (ADR-018, step 4)
+
+See: `src/features/edit/user-changes.ts`
 
 ### Protected Fields
 

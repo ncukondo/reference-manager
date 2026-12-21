@@ -51,7 +51,7 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 - [x] 8 of 8 simultaneous updates stay
 - [x] Two simultaneous `add` of one DOI: one reference
-- [x] 1,000 references added to 7,700: lock held under 1 s
+- [x] 1,000 references added to 7,700: lock held under 1 s (0.5-0.8 s; the test allows 3 s for slow CI)
 - [x] An external change just before a write survives 20 of 20
 - [x] SIGKILL during writes: no change that was reported as saved is lost
 - [x] Refused renames on Windows (these tests run only in CI)
@@ -59,6 +59,17 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 ### Step 7: Documents
 
 - [x] Specs, READMEs (English and Japanese), CHANGELOG, shell completion
+
+## Left for Later Steps
+
+Found in the review of this step; not fixed here.
+
+- **Step 3b**: an invalid value left in `watch.*` or `server.*` makes every command fail
+- **Step 4**: of simultaneous `attach add` or `tags+=` on one reference, some are lost
+- **Step 4**: if `edit` cannot save, the edited text is lost
+- **Step 5**: if the waiting for the lock is interrupted or times out, the operation on the attachment file has
+  already been done: `detach --remove-files` has deleted it without changing the entry, `add --move` has moved
+  it without adding one
 
 ## Completion Checklist
 

@@ -788,7 +788,7 @@ ref config edit --local           # Edit project-local config
 
 Several `ref` commands can change one library at the same time, for example when several agents work in parallel. Each change is made to the current file while the other commands wait, so none of them is lost. If two commands change the same field of a reference, the later one wins.
 
-- A command that has to wait says so after 2 seconds. It gives up when one other command has held the lock for 30 seconds. Ctrl+C ends the waiting, and nothing is changed.
+- A command that has to wait says so after 2 seconds. It gives up when one other command has held the lock for 30 seconds. Ctrl+C ends this waiting, and nothing is changed. If the command is waiting for the network or for input from a pipe, press Ctrl+C twice.
 - The protection only works between commands of the same user account on the same computer, all in a version that has it. **End older versions that are still running**, above all MCP clients and extensions.
 - Text editors, sync clients (OneDrive, Dropbox, ...) and `ref` on another computer do not know the lock. Changes that they saved before a write are kept, but one that arrives at the very moment of the write can be lost. `ref` in WSL and `ref` on Windows do not protect the library from each other either.
 
@@ -811,7 +811,7 @@ Two limits to know:
 - Within an hour, only those newest backups and one older state are certain to be kept. After more saves than that, by one command such as `ref check --fix` or by several, the state from before them may be gone.
 - If the library is damaged and you keep saving to it, backups of the damaged library gradually replace the good ones. Good backups older than `max_age_days` are deleted as soon as 10 newer ones exist (or half of `max_generations`, if that is less). Restore, or copy the good backup elsewhere, soon after you notice a problem.
 
-If a backup cannot be written, `ref` warns and still tries to save your change. A file that cannot be read as a library is never overwritten: the command fails and names the newest backup.
+If a backup cannot be written, `ref` warns and still tries to save your change. A file that cannot be read as a library is never overwritten: the command fails and names the newest backup. If the file is missing although it has backups, a warning says so.
 
 Use `--no-backup` or `--backup-dir <path>` to change this for one command.
 

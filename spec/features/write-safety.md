@@ -30,9 +30,10 @@ See: `src/core/library.ts` (`write`, `writeUnderLock`), `src/core/replace-librar
   file has no uuid for it. An id or uuid that occurs twice is refused
 - Writes within a process run one after another. A change must not wait for another write
 
-**Not yet computed from the draft** (ADR-018, step 4): lists of attachments, `tags+=` and notes, and the fields
-of `edit`. They are based on what the command read at its start, so for the same field of the same
-reference, the later command still wins.
+**Not yet computed from the draft** (ADR-018, step 4): lists of attachments, `tags+=` and notes. They are
+based on what the command read at its start, so for the same field of the same reference, the later command
+still wins. `edit` writes only the fields that the user edited, but does not notice that another command has
+changed one of them meanwhile: there, too, the later command wins.
 
 ### Unreadable and Missing Files
 
@@ -40,12 +41,18 @@ reference, the later command still wins.
   for 2 s without the lock: a sync client may be replacing it. Then the command fails and names the newest
   backup. The file is never replaced
 - A missing library without backups is new. The first write creates it; reading never does
+- A command that finds the library damaged when it starts fails at once and names the newest backup, too. If
+  the library is missing but has backups, it says so on stderr and goes on with an empty library; stdout and
+  the exit code of reading commands stay the same
 
 ### Interrupting
 
 SIGINT and SIGTERM end the waiting for the lock, for a readable file and for a refused rename. Nothing is
 saved then, and the CLI exits with 130 or 143. A change whose rename has already happened is saved, and the
 command goes on. A second signal ends the process at once, which never leaves a partly written library.
+
+The first signal does not end the waiting for the network or for stdin. The command goes on until its write,
+which is refused, unless a second signal ends it before.
 
 While an external editor is open (`ref edit`), SIGINT belongs to the editor and is ignored.
 

@@ -93,8 +93,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Node.js 22.13 or later is required** (not 23.0–23.3) (#135): these versions have the built-in SQLite
   that will protect the library from simultaneous writes. The single binary is not affected
 
-- **Ctrl+C and SIGTERM end a command that is waiting** (#135): nothing is saved, and it exits with 130 or 143
-  (SIGTERM: 0 before). A second signal ends it at once. Before, Ctrl+C did not end a running command
+- **Ctrl+C and SIGTERM keep a command from changing the library** (#135): the first one ends the waiting for
+  the library, nothing is saved, and the command exits with 130 or 143 (SIGTERM: 0 before). It does not end
+  the waiting for the network or for input from a pipe; press Ctrl+C a second time for that, which ends the
+  command at once. Before, Ctrl+C did not end a running command at all
 
 - **Library API** (#135): change a library with `Library.write(change)`. `Library.load()` no longer creates a
   missing file; the first write does
@@ -112,7 +114,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `REFERENCE_MANAGER_LOCK_DIR` changes the directory of the lock files. Set it for every process or for
     none: set for only one, it removes the protection
   - On Windows, saving is tried again for up to 2 s while another program has the library open
-  - A library that cannot be read is never overwritten; the command names the newest backup
+  - `ref edit` writes only the fields that were edited, so it keeps what other commands have saved while the
+    editor was open
+  - A library that cannot be read is never overwritten; the command names the newest backup. If the file is
+    missing although it has backups, commands say so on stderr instead of silently showing an empty library
 
 - **A change that could not be saved is no longer saved later** (#133): it stayed in memory, and the next
   successful save of the same process wrote it, although the user had been told that it failed

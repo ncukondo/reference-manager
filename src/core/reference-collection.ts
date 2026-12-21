@@ -23,7 +23,7 @@ const REQUIRED_FIELDS = ["id", "type"] as const;
  * Turn `null` into `undefined`, i.e. "remove this field".
  *
  * A `null` that is already stored is left alone. The schema lets unknown fields hold `null`, and
- * callers such as `edit` and `check` send back everything they read, so treating it as a removal
+ * callers such as `check` send back values that they have read, so treating it as a removal
  * would drop another tool's data.
  */
 function nullToRemoval(
