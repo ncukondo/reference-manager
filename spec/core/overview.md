@@ -5,7 +5,7 @@
 ## Primary Purpose
 
 Enable programmatic access to reference management for:
-- **AI agents** via MCP (Model Context Protocol)
+- **AI agents** via CLI (they need a terminal; see ADR-018)
 - **Shell scripts** via CLI
 - **Pandoc workflows** via CSL-JSON compatibility
 
@@ -18,7 +18,7 @@ Researchers who use AI and scripts to automate:
 
 ## Core Principles
 
-1. **Automation-first**: Every operation available via CLI and MCP
+1. **Automation-first**: Every operation available via CLI
 2. **CSL-JSON as single source of truth**: The JSON file is the only persistent store
 3. **Pandoc compatibility**: Citation keys are CSL-JSON `id` values
 4. **Conflict tolerance**: Backup, hashing, and 3-way merge for concurrent access
@@ -28,12 +28,12 @@ Researchers who use AI and scripts to automate:
 ```
 ┌─────────────────────────────────────────────────┐
 │                   Interfaces                     │
-│  ┌─────────┐  ┌─────────┐  ┌─────────────────┐  │
-│  │   CLI   │  │   MCP   │  │  HTTP (internal)│  │
-│  └────┬────┘  └────┬────┘  └────────┬────────┘  │
-└───────┼────────────┼────────────────┼───────────┘
-        │            │                │
-        ▼            ▼                ▼
+│  ┌─────────┐               ┌─────────────────┐  │
+│  │   CLI   │               │  HTTP (internal)│  │
+│  └────┬────┘               └────────┬────────┘  │
+└───────┼─────────────────────────────┼───────────┘
+        │                             │
+        ▼                             ▼
 ┌─────────────────────────────────────────────────┐
 │              Operations Layer                    │
 │   search, list, add, remove, cite, fulltext     │

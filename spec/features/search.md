@@ -117,7 +117,7 @@ See `spec/features/pagination.md` for complete sorting and pagination options.
 
 **Defaults for search:**
 - Sort: `updated` (descending) - most recently modified first
-- Limit: unlimited (CLI/HTTP), 20 (MCP)
+- Limit: unlimited
 
 **`relevance` sort** uses weighted scoring:
 1. Match strength (exact > partial)

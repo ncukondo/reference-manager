@@ -1,7 +1,7 @@
 # HTTP Server
 
 > **Internal component** — Used for performance optimization only.
-> External access should use CLI or MCP.
+> External access should use the CLI.
 
 ## Framework
 

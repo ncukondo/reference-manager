@@ -43,7 +43,8 @@ First positional argument completes available subcommands:
 
 ```bash
 ref <TAB>
-# → list search add remove update cite fulltext server mcp completion
+# → list search add remove update cite fulltext server completion
+# Hidden commands (removed ones such as mcp) are not offered
 ```
 
 ### Global Options
@@ -70,7 +71,6 @@ Each command provides its specific options:
 | `config` | Subcommands: `show`, `get`, `set`, `unset`, `list-keys`, `path`, `edit` |
 | `fulltext` | Subcommands: `attach`, `get`, `detach` |
 | `server` | Subcommands: `start`, `stop`, `status` |
-| `mcp` | `--config` |
 
 ### Option Values
 

@@ -9,7 +9,6 @@ Applies to commands returning multiple results:
 Applies across all interfaces:
 - CLI (`spec/architecture/cli.md`)
 - HTTP API (`spec/architecture/http-server.md`)
-- MCP Server (`spec/architecture/mcp-server.md`)
 
 ## Options
 
@@ -68,7 +67,6 @@ Number of results to skip (0-based).
 |-----------|---------------|
 | CLI | unlimited (`0`) |
 | HTTP API | unlimited (`0`) |
-| MCP | `20` (configurable) |
 
 ## Configuration
 
@@ -79,16 +77,12 @@ Number of results to skip (0-based).
 default_limit = 0          # 0 = unlimited
 default_sort = "updated"
 default_order = "desc"
-
-[mcp]
-default_limit = 20         # Token-saving default for AI agents
 ```
 
 ### Environment Variables
 
 ```
 REFERENCE_MANAGER_CLI_DEFAULT_LIMIT=50
-REFERENCE_MANAGER_MCP_DEFAULT_LIMIT=20
 ```
 
 ### Priority
@@ -206,34 +200,6 @@ Query parameters:
 - `limit`: Maximum results
 - `offset`: Skip count
 
-### MCP
-
-Tool arguments:
-
-```json
-{
-  "name": "list",
-  "arguments": {
-    "format": "json",
-    "sort": "updated",
-    "order": "desc",
-    "limit": 10,
-    "offset": 0
-  }
-}
-```
-
-```json
-{
-  "name": "search",
-  "arguments": {
-    "query": "RNA",
-    "sort": "updated",
-    "limit": 5
-  }
-}
-```
-
 ## Type Definitions
 
 See: `src/features/operations/pagination.ts`
@@ -266,5 +232,4 @@ interface PaginatedResult<T> {
 
 - `spec/features/search.md` - Search query syntax
 - `spec/architecture/cli.md` - CLI command options
-- `spec/architecture/mcp-server.md` - MCP tool parameters
 - `spec/architecture/http-server.md` - HTTP API endpoints

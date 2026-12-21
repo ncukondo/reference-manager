@@ -251,8 +251,6 @@ cli.tui.limit                integer   Result limit in TUI mode
 cli.tui.debounce_ms          integer   Search debounce delay (ms)
 cli.tui.clipboard_auto_copy  boolean   Auto-copy TUI output to clipboard
 cli.edit.default_format      enum      Default edit format (yaml, json)
-
-mcp.default_limit            integer   Default result limit for MCP
 ```
 
 ### `ref config path`
@@ -330,9 +328,6 @@ Open a configuration file in the default editor.
 
 [cli.edit]
 # default_format = "yaml"  # yaml, json
-
-[mcp]
-# default_limit = 20
 ```
 
 ## Configuration Keys
@@ -364,12 +359,20 @@ All configuration keys can be read and written via `config get/set`:
 | `cli.tui.debounce_ms` | integer | `200` | Search debounce |
 | `cli.tui.clipboard_auto_copy` | boolean | `false` | Auto-copy TUI output to clipboard |
 | `cli.edit.default_format` | enum | `yaml` | Edit format: `yaml`, `json` |
-| `mcp.default_limit` | integer | `20` | MCP result limit |
 
 **Path placeholders:**
 - `{data}`: Platform-specific data directory
 - `{cache}`: Platform-specific cache directory
 - `{config}`: Platform-specific config directory
+
+### Removed Keys
+
+`mcp.*` belonged to the MCP server (ADR-018). A config file may still contain it:
+
+- Ignored without an error or a warning, whatever its value. So is `REFERENCE_MANAGER_MCP_DEFAULT_LIMIT`
+- `config set` says that the key was removed and exits with 1
+- `config unset` deletes it from the file
+- Not in `config show`, `config keys`, the template or shell completion
 
 ### Environment Variable Overrides
 
@@ -380,7 +383,6 @@ The following environment variables override config file values:
 | `REFERENCE_MANAGER_LIBRARY` | `library` |
 | `REFERENCE_MANAGER_ATTACHMENTS_DIR` | `attachments.directory` |
 | `REFERENCE_MANAGER_CLI_DEFAULT_LIMIT` | `cli.default_limit` |
-| `REFERENCE_MANAGER_MCP_DEFAULT_LIMIT` | `mcp.default_limit` |
 | `PUBMED_EMAIL` | `pubmed.email` |
 | `PUBMED_API_KEY` | `pubmed.api_key` |
 

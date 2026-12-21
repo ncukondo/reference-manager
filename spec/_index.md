@@ -37,8 +37,7 @@ spec/
 │   ├── directory-structure.md   # Project layout
 │   ├── module-dependencies.md   # Layer rules
 │   ├── cli.md                   # CLI commands, config, server integration
-│   ├── http-server.md           # HTTP server, portfile, API
-│   └── mcp-server.md            # MCP stdio server for AI agents
+│   └── http-server.md           # HTTP server, portfile, API
 ├── features/                    # Feature specifications
 │   ├── add.md                   # Multi-format import (PMID, DOI, BibTeX, RIS)
 │   ├── citation.md              # Citation generation
@@ -105,7 +104,7 @@ spec/
 | `search -t` | `features/interactive-search.md` |
 | ID-less invocation (cite, edit, etc.) | `features/interactive-id-selection.md` |
 | `server` | `architecture/http-server.md` |
-| `mcp` | `architecture/mcp-server.md` |
+| `mcp` (removed, notice only) | `architecture/cli.md` |
 | `check` | `features/check.md` |
 | `deprecate` | `features/superseded.md` |
 | `duplicates` | `features/superseded.md` |

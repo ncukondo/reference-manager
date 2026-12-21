@@ -68,11 +68,11 @@ See `spec/architecture/module-dependencies.md` for complete rules.
 ```
 cli/
 server/  ──> features/ ──> core/ ──> utils/
-mcp/                            └──> config/
+                                └──> config/
 ```
 
 - Lower layers must not import from upper layers
-- Core is independent (no imports from features/cli/server/mcp)
+- Core is independent (no imports from features/cli/server)
 
 ### 4. Quality Gates
 
@@ -99,7 +99,6 @@ When importing from existing modules:
 | Bug fix | `spec/features/` (relevant), `spec/guidelines/testing.md` |
 | Refactoring | `spec/architecture/`, `spec/decisions/` |
 | CLI work | `spec/architecture/cli.md` |
-| MCP work | `spec/architecture/mcp-server.md` |
 | Architecture change | `spec/core/`, `spec/architecture/`, create ADR |
 
 ## Pre-release Context

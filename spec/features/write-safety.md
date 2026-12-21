@@ -13,7 +13,7 @@
 ## Backup
 
 `Library.save()` copies the on-disk file to the backup directory before overwriting it. This covers
-every write path: CLI, HTTP server and MCP server. Library API users opt in with
+every write path: CLI and HTTP server. Library API users opt in with
 `Library.load(path, { backup })`.
 
 The backup runs inside the save queue (see Serialized Saves), after validation. Overlapping saves
@@ -74,7 +74,6 @@ These warnings, and the one about `last-invalid.json`, must reach the user who m
 |------|-------|
 | Local command | stderr |
 | Through a server (also `auto_start` and `--daemon`) | Response header `X-Reference-Manager-Warnings`, which the CLI prints to stderr. Bodies and `-o json` stay unchanged |
-| MCP | An extra text block `Warning: ...` in the tool result, also when the tool fails |
 
 Every request gets the warning. The writing process's own stderr (`server.log` for a background server)
 gets a lasting failure only once. A command prints the same warning once.
@@ -85,14 +84,14 @@ See: `src/utils/warnings.ts`
 
 Backup settings belong to the process that writes the file:
 
-- The flags apply to local commands, `ref server start` (including `--daemon`) and `ref mcp`
+- The flags apply to local commands and `ref server start` (including `--daemon`)
 - With a flag given, a command does not auto-start a server
 - If a server is already running for the library, its settings apply. The CLI warns that the flags have no
   effect when a command writes
 
 ### Restore
 
-There is no restore command. Stop any server and MCP client that uses the library, then decompress the
+There is no restore command. Stop any server that uses the library, then decompress the
 chosen backup over it:
 
 ```bash
