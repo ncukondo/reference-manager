@@ -24,6 +24,11 @@ export function pickDefined<T, K extends keyof T>(
   return result as { [P in K]?: Exclude<T[P], undefined> };
 }
 
+/** Whether a value is an object with named properties: not null, not an array. */
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /**
  * Deep equality comparison for arbitrary values.
  * Supports primitives, arrays, and plain objects (recursive).

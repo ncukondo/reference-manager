@@ -1,8 +1,9 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fileUtils from "../utils/file";
 import type { CslItem } from "./csl-json/types";
+import { CslValidationError } from "./csl-json/validator";
 import { Library } from "./library";
 
 vi.mock("../utils/file", async () => {
@@ -645,6 +646,225 @@ describe("Library", () => {
         expect(result.updated).toBe(false);
         expect(result.item?.custom?.timestamp).toBe(originalTimestamp);
       });
+    });
+  });
+
+  describe("null values and invalid items (#121)", () => {
+    // Callers reach update() with unvalidated JSON, so the tests pass values the types forbid.
+    // biome-ignore lint/suspicious/noExplicitAny: deliberately invalid input
+    const untyped = (value: unknown) => value as any;
+
+    beforeEach(async () => {
+      await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
+    });
+
+    const readItems = async () => JSON.parse(await readFile(testFilePath, "utf-8"));
+
+    describe("update with null", () => {
+      it("should remove a top-level field and keep the library readable", async () => {
+        const library = await Library.load(testFilePath);
+
+        const result = await library.update("smith-2023", untyped({ title: null, DOI: null }));
+        await library.save();
+
+        expect(result.updated).toBe(true);
+        expect(result.item).not.toHaveProperty("title");
+        const [saved] = await readItems();
+        expect(saved).not.toHaveProperty("title");
+        expect(saved).not.toHaveProperty("DOI");
+
+        const reloaded = await Library.load(testFilePath);
+        expect(await reloaded.getAll()).toHaveLength(3);
+      });
+
+      it("should drop a removed identifier from the index", async () => {
+        const library = await Library.load(testFilePath);
+
+        await library.update("smith-2023", untyped({ DOI: null }));
+
+        expect(await library.find("10.1234/jmi.2023.0045", { idType: "doi" })).toBeUndefined();
+      });
+
+      it("should drop the key for undefined as well", async () => {
+        const library = await Library.load(testFilePath);
+
+        const result = await library.update("smith-2023", untyped({ title: undefined }));
+
+        expect(result.updated).toBe(true);
+        expect(result.item).not.toHaveProperty("title");
+      });
+
+      it("should remove a custom field and keep the others", async () => {
+        const library = await Library.load(testFilePath);
+        await library.update("smith-2023", { custom: { tags: ["a"], my_field: "x" } });
+
+        const result = await library.update("smith-2023", untyped({ custom: { tags: null } }));
+
+        expect(result.updated).toBe(true);
+        expect(result.item?.custom).not.toHaveProperty("tags");
+        expect(result.item?.custom?.my_field).toBe("x");
+        expect(result.item?.custom?.uuid).toBe("550e8400-e29b-41d4-a716-446655440001");
+      });
+
+      it.each([
+        "uuid",
+        "created_at",
+        "timestamp",
+        "attachments",
+        "superseded_by",
+        "superseded_reason",
+        "superseded_at",
+      ])("should refuse to remove the managed field custom.%s", async (field) => {
+        const library = await Library.load(testFilePath);
+
+        const error = await library
+          .update("smith-2023", untyped({ title: "New", custom: { [field]: null } }))
+          .catch((e) => e);
+
+        expect(error).toBeInstanceOf(CslValidationError);
+        expect(error.message).toContain(`"custom.${field}"`);
+        expect(library.isDirty()).toBe(false);
+      });
+
+      it.each(["id", "type"])("should refuse to remove %s with undefined too", async (field) => {
+        const library = await Library.load(testFilePath);
+
+        await expect(library.update("smith-2023", untyped({ [field]: undefined }))).rejects.toThrow(
+          `Cannot remove "${field}"`
+        );
+        expect(library.isDirty()).toBe(false);
+      });
+
+      it.each(["uuid", "created_at", "timestamp"])(
+        "should refuse to remove custom.%s with undefined too",
+        async (field) => {
+          const library = await Library.load(testFilePath);
+
+          await expect(
+            library.update("smith-2023", untyped({ custom: { [field]: undefined } }))
+          ).rejects.toThrow(`Cannot remove "custom.${field}"`);
+          expect(library.isDirty()).toBe(false);
+        }
+      );
+
+      it("should let callers remove a managed field with undefined", async () => {
+        const library = await Library.load(testFilePath);
+        await library.update("smith-2023", { custom: { superseded_by: "x" } });
+
+        const result = await library.update("smith-2023", {
+          custom: { superseded_by: undefined },
+        });
+
+        expect(result.updated).toBe(true);
+        expect(result.item?.custom).not.toHaveProperty("superseded_by");
+      });
+
+      it("should accept keyword in its CSL-JSON string form, where empty removes it", async () => {
+        const library = await Library.load(testFilePath);
+
+        const set = await library.update("smith-2023", untyped({ keyword: "a; b" }));
+        expect(set.item?.keyword).toEqual(["a", "b"]);
+
+        const same = await library.update("smith-2023", untyped({ keyword: "a; b" }));
+        expect(same.updated).toBe(false);
+
+        const cleared = await library.update("smith-2023", untyped({ keyword: "" }));
+        expect(cleared.updated).toBe(true);
+        expect(cleared.item).not.toHaveProperty("keyword");
+      });
+
+      it("should report no change when the field is already absent", async () => {
+        const library = await Library.load(testFilePath);
+
+        const result = await library.update(
+          "smith-2023",
+          untyped({ page: null, custom: { tags: null } })
+        );
+
+        expect(result.updated).toBe(false);
+        expect(library.isDirty()).toBe(false);
+      });
+
+      it("should keep a null already stored in an unknown field when it is sent back", async () => {
+        const items = structuredClone(sampleItems) as Record<string, unknown>[];
+        const first = items[0] as Record<string, unknown>;
+        first["x-foreign"] = null;
+        first.custom = { ...(first.custom as object), zotero: null };
+        await writeFile(testFilePath, JSON.stringify(items), "utf-8");
+        const library = await Library.load(testFilePath);
+        const item = (await library.find("smith-2023")) as CslItem;
+
+        expect((await library.update("smith-2023", item)).updated).toBe(false);
+
+        const result = await library.update("smith-2023", {
+          ...item,
+          custom: { ...item.custom, tags: ["t"] },
+        });
+        expect(result.item).toHaveProperty("x-foreign", null);
+        expect(result.item?.custom).toHaveProperty("zotero", null);
+      });
+
+      it.each(["id", "type", "custom"])("should refuse to remove %s", async (field) => {
+        const library = await Library.load(testFilePath);
+
+        await expect(library.update("smith-2023", untyped({ [field]: null }))).rejects.toThrow(
+          new RegExp(`Cannot remove .*"${field}"`)
+        );
+        expect(library.isDirty()).toBe(false);
+      });
+    });
+
+    describe("rejecting invalid items before they enter memory", () => {
+      it.each([
+        ["a number in a string field", { volume: 12 }, "volume"],
+        ["a nested null", { author: [{ family: "A", given: null }] }, "author[0].given"],
+        ["a malformed custom field", { custom: { tags: "a" } }, "custom.tags"],
+        ["custom that is not an object", { custom: "abc" }, "custom"],
+        ["an id that is not a string", { id: 5 }, "id"],
+      ])("should reject %s in update()", async (_name, updates, field) => {
+        const library = await Library.load(testFilePath);
+        const before = structuredClone(await library.getAll());
+
+        const error = await library.update("smith-2023", untyped(updates)).catch((e) => e);
+
+        expect(error).toBeInstanceOf(CslValidationError);
+        expect(error.message).toContain(`[smith-2023] ${field}`);
+        expect(await library.getAll()).toEqual(before);
+        expect(library.isDirty()).toBe(false);
+
+        // The library must still accept and save later changes
+        await library.update("smith-2023", { title: "Still works" });
+        await library.save();
+        expect((await readItems())[0].title).toBe("Still works");
+      });
+
+      it.each([
+        ["null field", { type: "book", page: null }],
+        ["missing type", { title: "No type" }],
+        ["author of the wrong shape", { type: "book", author: "Smith" }],
+        ["null item", null],
+      ])("should reject %s in add()", async (_name, item) => {
+        const library = await Library.load(testFilePath);
+
+        await expect(library.add(untyped(item))).rejects.toThrow(CslValidationError);
+
+        expect(await library.getAll()).toHaveLength(3);
+        expect(library.isDirty()).toBe(false);
+      });
+    });
+
+    it("should refuse to save content it could not read back", async () => {
+      const library = await Library.load(testFilePath);
+      const before = await readFile(testFilePath, "utf-8");
+      // Bypass update(): items are handed out by reference
+      const item = (await library.find("tanaka-2022")) as CslItem;
+      item.page = untyped(null);
+
+      const error = await library.save().catch((e) => e);
+
+      expect(error).toBeInstanceOf(CslValidationError);
+      expect(error.message).toContain("[tanaka-2022] page");
+      expect(await readFile(testFilePath, "utf-8")).toBe(before);
     });
   });
 

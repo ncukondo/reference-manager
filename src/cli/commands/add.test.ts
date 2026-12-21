@@ -240,6 +240,39 @@ describe("add command", () => {
       expect(output).toContain("API: https://api.example.com");
     });
 
+    it.each([false, true])(
+      "should show id, field, reason and fix of every problem in an invalid item (verbose: %s)",
+      (verbose) => {
+        const error = [
+          "Cannot add an invalid reference:",
+          '  - [k1] volume: expected string, received number → replace it with "12"',
+          `  - [k1] page: expected string, received null → ${"remove it or replace it with a string"}`,
+        ].join("\n");
+
+        const output = formatAddOutput(
+          {
+            added: [],
+            failed: [
+              { source: "refs.bib", error, reason: "validation_error" },
+              { source: "10.1/x", error: "Not found", reason: "not_found" },
+            ],
+            skipped: [],
+          },
+          verbose
+        );
+
+        expect(output).toBe(
+          [
+            "Failed to add 2 item(s):",
+            "  - refs.bib: Cannot add an invalid reference:",
+            '      - [k1] volume: expected string, received number → replace it with "12"',
+            "      - [k1] page: expected string, received null → remove it or replace it with a string",
+            "  - 10.1/x: Not found",
+          ].join("\n")
+        );
+      }
+    );
+
     it("should truncate long errors in non-verbose mode", () => {
       const longError = "A".repeat(200);
       const result: AddCommandResult = {

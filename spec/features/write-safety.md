@@ -4,6 +4,12 @@
 
 - Implemented via `write-file-atomic`
 
+## Validation
+
+- The library is validated before every write; content that could not be read back is never written
+- In a batch import, an invalid item is reported as `failed` and the others are added
+- See `guidelines/validation.md`
+
 ## Backup
 
 - Created before write

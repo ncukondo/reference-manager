@@ -327,6 +327,7 @@ ref update smith2024 --set "id=smith2024-revised"
 
 # フィールドをクリア
 ref update smith2024 --set "abstract="
+echo '{"abstract": null}' | ref update smith2024   # JSONで同じ操作
 
 # 引用を生成
 ref cite smith2024

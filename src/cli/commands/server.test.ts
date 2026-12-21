@@ -1,20 +1,18 @@
 import { spawn } from "node:child_process";
-import { promises as fs } from "node:fs";
+import { EventEmitter, once } from "node:events";
+import { promises as fs, writeFileSync } from "node:fs";
+import { type AddressInfo, createServer } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../../config/schema.js";
+import { FileWatcher } from "../../features/file-watcher/file-watcher.js";
 import * as portfile from "../../server/portfile.js";
 import { runShutdown, serverStart, serverStatus, serverStop } from "./server.js";
 import type { ServerStartOptions } from "./server.js";
 
 // Mock child_process.spawn for daemon mode tests
-vi.mock("node:child_process", () => ({
-  spawn: vi.fn(() => ({
-    unref: vi.fn(),
-    pid: 12345,
-  })),
-}));
+vi.mock("node:child_process", () => ({ spawn: vi.fn() }));
 
 // Wrap portfile exports so individual tests can force removePortfile to
 // throw (the real implementation swallows errors, which is not what we
@@ -99,6 +97,80 @@ describe("server command", () => {
   });
 
   describe("serverStart", () => {
+    /** Child that writes the portfile, or exits with the given code */
+    const mockChild = (exitCode?: number, portfilePid = 12345) =>
+      vi.mocked(spawn).mockImplementation((() => {
+        if (exitCode === undefined) {
+          // The log directory is created before spawning
+          writeFileSync(testPortfilePath, JSON.stringify({ port: 3000, pid: portfilePid }));
+        }
+        const child = Object.assign(new EventEmitter(), {
+          unref: vi.fn(),
+          kill: vi.fn(),
+          pid: 12345,
+        });
+        if (exitCode !== undefined) setImmediate(() => child.emit("exit", exitCode, null));
+        return child;
+      }) as never);
+
+    beforeEach(() => {
+      mockChild();
+    });
+
+    it("should not claim a server that another process started first", async () => {
+      mockChild(undefined, 999);
+
+      await expect(
+        serverStart({
+          daemon: true,
+          library: "/path/to/library.json",
+          portfilePath: testPortfilePath,
+          config: createTestConfig("/path/to/library.json"),
+        })
+      ).rejects.toThrow("Server is already running (PID: 999)");
+      expect(mockStdout.join("")).not.toContain("Server started");
+    });
+
+    it("should release the file watcher when the port is in use", async () => {
+      const dir = path.dirname(testPortfilePath);
+      await fs.mkdir(dir, { recursive: true });
+      const libraryPath = path.join(dir, "library.json");
+      await fs.writeFile(libraryPath, "[]", "utf-8");
+      const blocker = createServer().listen(0, "127.0.0.1");
+      await once(blocker, "listening");
+      const close = vi.spyOn(FileWatcher.prototype, "close");
+
+      try {
+        await expect(
+          serverStart({
+            port: (blocker.address() as AddressInfo).port,
+            library: libraryPath,
+            portfilePath: testPortfilePath,
+            config: createTestConfig(libraryPath),
+          })
+        ).rejects.toThrow("EADDRINUSE");
+        expect(close).toHaveBeenCalled();
+      } finally {
+        close.mockRestore();
+        blocker.close();
+      }
+    });
+
+    it("should fail instead of claiming success when the background server exits (#121)", async () => {
+      mockChild(4);
+      const libraryPath = "/path/to/library.json";
+
+      await expect(
+        serverStart({
+          daemon: true,
+          library: libraryPath,
+          portfilePath: testPortfilePath,
+          config: createTestConfig(libraryPath),
+        })
+      ).rejects.toThrow("Server failed to start: process exited with code 4");
+      expect(mockStdout.join("")).not.toContain("Server started");
+    });
+
     it("should start server in daemon mode by spawning child process", async () => {
       const libraryPath = "/path/to/library.json";
       const options: ServerStartOptions = {
@@ -116,7 +188,6 @@ describe("server command", () => {
         expect.arrayContaining(["server", "start", "--library", libraryPath]),
         expect.objectContaining({
           detached: true,
-          stdio: "ignore",
         })
       );
 

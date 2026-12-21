@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { UrlArchiveFormat, UrlConfig } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { CslItemSchema } from "../../core/csl-json/types.js";
+import { toCslItemError } from "../../core/csl-json/validator.js";
 import {
   cacheArxivResult,
   cacheDoiResult,
@@ -284,7 +285,7 @@ function parseJsonContent(content: string): ImportResult {
       } else {
         results.push({
           success: false,
-          error: `Invalid CSL-JSON: ${parseResult.error.message}`,
+          error: toCslItemError(item, parseResult.error, { heading: "Invalid CSL-JSON" }).message,
           source: "json",
           reason: "validation_error",
         });
