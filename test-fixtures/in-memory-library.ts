@@ -36,8 +36,21 @@ export class InMemoryLibrary implements LibraryAccess {
     this.collection = draft;
   }
 
+  /**
+   * Change the references as another process would, right after the next `find()`: between the
+   * moment an operation reads a reference and the moment it writes.
+   */
+  changeAfterFind(change: (draft: LibraryDraft) => void): void {
+    this.afterFind.push(change);
+  }
+
+  private afterFind: ((draft: LibraryDraft) => void)[] = [];
+
   async find(identifier: string, options?: FindOptions): Promise<CslItem | undefined> {
-    return this.collection.find(identifier, options);
+    const found = this.collection.find(identifier, options);
+    const change = this.afterFind.shift();
+    if (change) this.changeExternally(change);
+    return found;
   }
 
   async getAll(): Promise<CslItem[]> {

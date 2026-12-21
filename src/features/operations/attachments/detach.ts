@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import { deleteDirectoryIfEmpty } from "../../attachments/directory-manager.js";
 import type { AttachmentFile } from "../../attachments/types.js";
-import { saveAttachments } from "./save.js";
+import { describeAttachmentsProblem, updateAttachments } from "./save.js";
 
 /**
  * Options for detachAttachment operation
@@ -154,18 +154,26 @@ export async function detachAttachment(
   // Delete files from disk if requested
   const deletedFiles = removeFiles ? await deleteFiles(dirPath, detachedFilenames) : [];
 
-  // Update metadata
-  const remainingFiles = attachments.files.filter((f) => !detachedFilenames.includes(f.filename));
+  // Remove the entries from the list as it is now: another command may have added others
+  const saved = await updateAttachments(library, item, (current) => {
+    const remaining = current?.files.filter((f) => !detachedFilenames.includes(f.filename)) ?? [];
+    if (!current || remaining.length === current.files.length) {
+      return { attachments: current, result: remaining.length };
+    }
+    const attachments = remaining.length > 0 ? { ...current, files: remaining } : undefined;
+    return { attachments, result: remaining.length };
+  });
   // If the reference was removed meanwhile, there is no entry left either
-  await saveAttachments(
-    library,
-    item,
-    remainingFiles.length > 0 ? { ...attachments, files: remainingFiles } : undefined
-  );
+  if (saved.problem === "ambiguous") {
+    return {
+      ...errorResult(describeAttachmentsProblem(identifier, saved.problem)),
+      deleted: deletedFiles,
+    };
+  }
 
   // Try to delete directory if empty and files were deleted
   const directoryDeleted =
-    removeFiles && remainingFiles.length === 0 ? await tryDeleteEmptyDirectory(dirPath) : false;
+    removeFiles && !saved.result ? await tryDeleteEmptyDirectory(dirPath) : false;
 
   return {
     success: true,

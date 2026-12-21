@@ -11,7 +11,7 @@ import { openWithSystemApp } from "../../../utils/opener.js";
 import { normalizePathForOutput } from "../../../utils/path.js";
 import { ensureDirectory } from "../../attachments/directory-manager.js";
 import type { Attachments } from "../../attachments/types.js";
-import { saveAttachments } from "./save.js";
+import { describeAttachmentsProblem, updateAttachments } from "./save.js";
 
 /**
  * Options for openAttachment operation
@@ -182,11 +182,14 @@ export async function openAttachment(
   const attachments = ref.custom?.attachments;
   const { dirPath, directoryCreated } = await resolveDirectory(ref, attachmentsDirectory);
 
-  // Update metadata if directory was created and no attachments metadata exists yet
+  // Record the directory if it was created and there is still no list
   if (directoryCreated && !attachments?.directory) {
-    const saved = await saveAttachments(library, item, { directory: basename(dirPath), files: [] });
-    if (!saved) {
-      return { success: false, error: `Reference '${identifier}' was removed meanwhile` };
+    const saved = await updateAttachments(library, item, (current) => ({
+      attachments: current ?? { directory: basename(dirPath), files: [] },
+      result: undefined,
+    }));
+    if (saved.problem) {
+      return { success: false, error: describeAttachmentsProblem(identifier, saved.problem) };
     }
   }
 

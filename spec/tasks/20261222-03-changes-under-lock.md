@@ -45,7 +45,7 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 3: Lists of attachments in the draft
 
-- [ ] `attach add`, `detach`, `sync`, `open` (and `fulltext`, which uses them) change entries of the current
+- [x] `attach add`, `detach`, `sync`, `open` (and `fulltext`, which uses them) change entries of the current
       list
 
 ### Step 4: Changes of the user (`edit`, `check --fix`)
