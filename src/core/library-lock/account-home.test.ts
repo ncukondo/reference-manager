@@ -6,6 +6,7 @@ import {
   getAccountHome,
   homeFromShell,
   homeFromUserInfo,
+  runShell,
 } from "./account-home";
 
 const isWindows = process.platform === "win32";
@@ -115,12 +116,22 @@ describe.skipIf(isWindows)("homeFromShell", () => {
   });
 
   it.each([
-    ["the shell does not run", { status: null, stdout: "" }],
+    ["the shell does not run", { status: null, stdout: "", error: "spawnSync /bin/sh ENOENT" }],
     ["id is missing", { status: 127, stdout: "" }],
     ["another number is printed", { status: 1, stdout: "999\n" }],
-  ])("should not use HOME if %s", (_, id) => {
+  ])("should not use HOME but name the failed command if %s", (_, id) => {
     vi.stubEnv("HOME", "/home/container");
-    expect(() => homeFromShell(fakeShell(id).run, 12345)).toThrow(/account name/);
+    const reason = id.error ?? `exit code ${id.status}`;
+    expect(() => homeFromShell(fakeShell(id).run, 12345)).toThrow(
+      new RegExp(`"id -un" failed: ${reason}`)
+    );
+  });
+
+  it("should give up on a command that takes too long", () => {
+    const start = performance.now();
+    const result = runShell("sleep 20", 200);
+    expect(performance.now() - start).toBeLessThan(10000);
+    expect(result).toEqual({ status: null, stdout: "", error: "no answer after 0.2 s" });
   });
 
   it("should fail if expanding the name fails", () => {

@@ -11,15 +11,20 @@ import { isAbsolute } from "node:path";
  */
 
 export interface ShellResult {
-  /** Exit code; null if the shell did not run or was killed */
+  /** Exit code; null if the shell did not run or was stopped */
   status: number | null;
   stdout: string;
+  /** Why there is no exit code */
+  error?: string;
 }
 
 export type RunShell = (command: string) => ShellResult;
 
 /** Names that are safe to use unquoted in a shell command */
 const ACCOUNT_NAME = /^[A-Za-z_][A-Za-z0-9_.@-]*$/;
+
+/** The user database may be on a server that does not answer */
+const SHELL_TIMEOUT_MS = 5000;
 
 /** @throws if the home directory cannot be determined */
 export function getAccountHome(): string {
@@ -51,18 +56,27 @@ export function homeFromUserInfo(userInfo: () => { homedir: string } = osUserInf
   return requireAbsolute(home, "user database");
 }
 
-function runShell(command: string): ShellResult {
-  const { status, stdout } = spawnSync("/bin/sh", ["-c", command], {
+export function runShell(command: string, timeoutMs = SHELL_TIMEOUT_MS): ShellResult {
+  const { status, stdout, error } = spawnSync("/bin/sh", ["-c", command], {
     encoding: "utf-8",
     env: { PATH: "/usr/bin:/bin" },
     stdio: ["ignore", "pipe", "ignore"],
+    timeout: timeoutMs,
+    killSignal: "SIGKILL",
   });
-  return { status, stdout: stdout ?? "" };
+  if (!error) return { status, stdout };
+  const isTimeout = (error as NodeJS.ErrnoException).code === "ETIMEDOUT";
+  const reason = isTimeout ? `no answer after ${timeoutMs / 1000} s` : error.message;
+  return { status: null, stdout: "", error: reason };
+}
+
+function describeFailure(command: string, { status, error }: ShellResult): string {
+  return `"${command}" failed: ${error ?? `exit code ${status}`}`;
 }
 
 /** For Bun on Linux and macOS. The shell looks up both in the same user database as Node. */
 export function homeFromShell(
-  run: RunShell = runShell,
+  run: RunShell = (command) => runShell(command),
   userId: number | undefined = process.geteuid?.()
 ): string {
   // Not $USER or $LOGNAME: the name that belongs to the user id
@@ -72,13 +86,22 @@ export function homeFromShell(
   if (name === String(userId) && (id.status !== 0 || process.platform === "darwin")) {
     return homeWithoutAccount();
   }
-  if (id.status !== 0 || !ACCOUNT_NAME.test(name)) {
+  if (id.status !== 0) {
+    throw new Error(`the account name is unknown (${describeFailure("id -un", id)})`);
+  }
+  if (!ACCOUNT_NAME.test(name)) {
     throw new Error(`the account name "${name}" cannot be used to find the home directory`);
   }
 
   // A name that the shell does not know stays as it is, which is not an absolute path
-  const home = run(`printf %s ~${name}`);
-  return requireAbsolute(home.status === 0 ? home.stdout : undefined, `~${name}`);
+  const command = `printf %s ~${name}`;
+  const home = run(command);
+  if (home.status !== 0) {
+    throw new Error(
+      `the home directory of the account is unknown (${describeFailure(command, home)})`
+    );
+  }
+  return requireAbsolute(home.stdout, `~${name}`);
 }
 
 /** For Bun on Windows: the function that Node uses there. */

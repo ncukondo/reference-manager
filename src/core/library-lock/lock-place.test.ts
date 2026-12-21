@@ -33,6 +33,24 @@ describe("getLockDirectory", () => {
   );
 });
 
+describe.runIf(process.platform === "win32")("getLockDirectory on Windows", () => {
+  it.each(["\\locks", "/locks", "C:locks"])(
+    "should refuse %s, which depends on the current drive or its current directory",
+    (directory) => {
+      vi.stubEnv("REFERENCE_MANAGER_LOCK_DIR", directory);
+      expect(() => getLockDirectory()).toThrow(/absolute/);
+    }
+  );
+
+  it.each(["C:\\locks", "c:/locks", "\\\\server\\share\\locks"])(
+    "should accept %s",
+    (directory) => {
+      vi.stubEnv("REFERENCE_MANAGER_LOCK_DIR", directory);
+      expect(getLockDirectory()).toBe(directory);
+    }
+  );
+});
+
 describe("getLockFileName", () => {
   it("should be the same for every spelling of a path that some file system treats as equal", () => {
     const composed = "/data/R\u00e9f\u00e9rences/library.json";

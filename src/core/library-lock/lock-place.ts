@@ -15,7 +15,9 @@ export const LOCK_DIR_VARIABLE = "REFERENCE_MANAGER_LOCK_DIR";
 export function getLockDirectory(): string {
   const directory = process.env[LOCK_DIR_VARIABLE];
   if (!directory) return join(getAccountHome(), ".reference-manager", "locks");
-  if (!isAbsolute(directory)) {
+  // On Windows, \locks is absolute for Node, but depends on the current drive
+  const dependsOnDrive = process.platform === "win32" && /^[\\/](?![\\/])/.test(directory);
+  if (!isAbsolute(directory) || dependsOnDrive) {
     throw new Error(`${LOCK_DIR_VARIABLE} must be an absolute path, not "${directory}"`);
   }
   return directory;
@@ -26,6 +28,8 @@ export function getLockDirectory(): string {
  * same one only wait for each other.
  *
  * Never change this: versions with different names would not protect the library from each other.
+ * That already holds for characters whose lower case only a newer Unicode version knows, as it
+ * comes with Node or Bun. Those are too rare to matter.
  *
  * @param realPath - Path without symbolic links
  */
