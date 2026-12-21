@@ -123,7 +123,7 @@ Settings: `.agents/worktree-flow.toml` (spec entry, check command, merge method,
 ### Roles and Completion
 
 - The spawn scripts write the role name to `.agent-role` in the worktree (excluded via `.git/info/exclude`);
-  agents follow `spec/roles/<role>.md` (see CLAUDE.md "Agent Role").
+  agents follow `spec/roles/<role>.md` (see AGENTS.md "Agent Role").
 - A worker ends its turn with one line `PR <URL>, head <SHA>, checks <state>` and stops (no `/exit`);
   a reviewer posts the review and reports all findings. Completion is the thread's run ending, verified on
   GitHub with `check-task-completion.sh`.
