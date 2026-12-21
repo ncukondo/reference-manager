@@ -89,6 +89,51 @@ describe("deserializeFromYaml", () => {
     expect(item.issued).toEqual({ "date-parts": [[2024]] });
   });
 
+  describe("unquoted dates (#142)", () => {
+    it.each([
+      ["2021-01-02", [[2021, 1, 2]]],
+      ["2021-01", [[2021, 1]]],
+      ["2021", [[2021]]],
+    ])("reads unquoted %s like the quoted one", (date, dateParts) => {
+      const unquoted = deserializeFromYaml(
+        `- id: a\n  type: book\n  issued: ${date}\n  accessed: ${date}`
+      );
+      const quoted = deserializeFromYaml(
+        `- id: a\n  type: book\n  issued: "${date}"\n  accessed: "${date}"`
+      );
+
+      expect(unquoted).toEqual(quoted);
+      expect(unquoted[0]?.issued).toEqual({ "date-parts": dateParts });
+      expect(unquoted[0]?.accessed).toEqual({ "date-parts": dateParts });
+    });
+
+    it("leaves an unquoted number that is not a date as text, for the date check to report", () => {
+      const result = deserializeFromYaml("- id: a\n  type: book\n  issued: 20210102");
+
+      expect(result[0]?.issued).toBe("20210102");
+    });
+
+    it("never makes a Date, in any field", () => {
+      const result = deserializeFromYaml(`- id: a
+  type: book
+  original-date: 2020-05-06
+  note: 2021-01-02T03:04:05Z
+  custom:
+    reviewed: 2022-03-04`);
+      const item = result[0] as Record<string, unknown>;
+
+      expect(item["original-date"]).toBe("2020-05-06");
+      expect(item.note).toBe("2021-01-02T03:04:05Z");
+      expect(item.custom).toEqual({ reviewed: "2022-03-04" });
+    });
+
+    it("keeps an unquoted date with a time as text, for the date check to report", () => {
+      const result = deserializeFromYaml("- id: a\n  type: book\n  issued: 2021-01-02 10:00:00");
+
+      expect(result[0]?.issued).toBe("2021-01-02 10:00:00");
+    });
+  });
+
   it("throws error for invalid YAML", () => {
     const invalidYaml = `- id: Smith-2024
   type: [invalid`;

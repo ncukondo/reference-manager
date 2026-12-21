@@ -88,6 +88,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Unquoted dates in `ref edit` no longer make the library unreadable** (#142): an unquoted
+  `issued: 2021-01-02` was saved as `"2021-01-02T00:00:00.000Z"`, which the library rejects on reading, so
+  every later command failed
+  - `issued` and `accessed` written as `2021-01-02`, `2021-01` or `2021` without quotes are saved like the
+    quoted ones
+  - An unquoted date in any other field (`custom`, `original-date`, ...) is saved as the text that was
+    written, such as `"2020-05-06"`, not as `"2020-05-06T00:00:00.000Z"`
+  - YAML merge keys (`<<`) and the explicit tags outside the YAML core schema (`!!timestamp`, `!!binary`,
+    `!!set`, ...) are no longer understood in the edited text. `<<` is read as an ordinary key, and such a
+    tag is a parse error. Core tags such as `!!str` still work
+  - A save is refused unless the JSON being written passes the same checks as reading it
 - **Backups are now actually created** (#122): `library.json` is backed up before every write from the
   CLI, HTTP server and MCP server. The settings and flags existed, but nothing used them
   - Stored gzip-compressed in `<backup.directory>/<library-name>-<path hash>/`; `~` in
