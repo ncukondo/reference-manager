@@ -14,6 +14,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node-version: [22]
+        include:
+          # The oldest version that `engines` allows
+          - os: ubuntu-latest
+            node-version: 22.13.0
 
     steps:
       - uses: actions/checkout@v4
@@ -39,8 +43,17 @@ jobs:
       - name: Build
         run: npm run build
 
+      # The lock between processes is also tested in a Bun binary
+      - name: Setup Bun
+        id: bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.10" # Same as in release-binary.yml (checked by the test)
+
       - name: E2E Test
         run: npm run test:e2e
+        env:
+          REFERENCE_MANAGER_TEST_BUN: ${{ steps.bun.outputs.bun-path }}
 
   coverage:
     runs-on: ubuntu-latest
