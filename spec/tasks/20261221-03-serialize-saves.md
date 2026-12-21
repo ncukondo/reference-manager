@@ -40,6 +40,15 @@ Two related gaps share the fix:
 - [x] Update specs and CHANGELOG
 - [x] Lint/Type check
 
+### Step 3: Keep a reload from undoing newer changes (review of #129, Minor 1)
+
+- [x] Reproduce on `main`: 3000 references, one `DELETE` every 400-700 ms, default watch settings;
+      1 of 60 deletions came back in each of two runs
+- [x] Write test: a change made while `reload()` reads the file and saved only later (Red)
+- [x] Implement: compare a change counter before replacing memory; load the external change if the
+      save it was held back for fails
+- [x] Test that genuine external changes are still loaded (#117), also when two arrive in a row
+
 ## Manual Verification
 
 - [x] Repeat the 80 rounds against the built server with a temporary config and library:
