@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { serve } from "@hono/node-server";
 import type { Config } from "../../config/schema.js";
 import { startServerWithFileWatcher } from "../../server/index.js";
@@ -8,7 +7,7 @@ import {
   removePortfile,
   writePortfile,
 } from "../../server/portfile.js";
-import { getCliSpawnArgs } from "../spawn-args.js";
+import { spawnServerDaemon, waitForServerStart } from "../server-daemon.js";
 
 export interface ServerStartOptions {
   port?: number;
@@ -17,6 +16,9 @@ export interface ServerStartOptions {
   portfilePath: string;
   config: Config;
 }
+
+/** Upper bound for a background server to load a large library and write its portfile. */
+const DAEMON_START_TIMEOUT_MS = 30000;
 
 export interface ServerInfo {
   port: number;
@@ -50,6 +52,7 @@ export async function serverStart(options: ServerStartOptions): Promise<void> {
 /**
  * Start server in daemon (background) mode.
  * Spawns a new process with --daemon removed.
+ * @throws Error with the server's own message if it does not start
  */
 async function startServerDaemon(options: ServerStartOptions): Promise<void> {
   // Build CLI arguments without --daemon
@@ -58,20 +61,10 @@ async function startServerDaemon(options: ServerStartOptions): Promise<void> {
     cliArgs.push("--port", String(options.port));
   }
 
-  const { command, args } = getCliSpawnArgs(cliArgs);
+  const daemon = spawnServerDaemon(cliArgs, options.portfilePath);
+  await waitForServerStart(options.portfilePath, DAEMON_START_TIMEOUT_MS, daemon);
 
-  // Spawn detached process
-  const child = spawn(command, args, {
-    detached: true,
-    stdio: "ignore",
-  });
-
-  child.unref();
-
-  // Wait briefly for the server to start
-  await new Promise((resolve) => setTimeout(resolve, 500));
-
-  process.stdout.write(`Server started in background (PID: ${child.pid})\n`);
+  process.stdout.write(`Server started in background (PID: ${daemon.pid})\n`);
 }
 
 /**

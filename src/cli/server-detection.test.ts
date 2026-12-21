@@ -1,10 +1,21 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Config } from "../config/schema.js";
 import * as portfile from "../server/portfile.js";
 import { getServerConnection, startServerDaemon, waitForPortfile } from "./server-detection.js";
+import { getCliSpawnArgs } from "./spawn-args.js";
 
 // Mock the portfile module
 vi.mock("../server/portfile.js");
+
+// Stand-in child: the real CLI would read the developer's own config
+const FAILING_CHILD =
+  'console.error("Error: [a-2026] page: expected string"); process.exitCode = 4';
+vi.mock("./spawn-args.js", () => ({
+  getCliSpawnArgs: vi.fn(() => ({ command: process.execPath, args: ["-e", FAILING_CHILD] })),
+}));
 
 describe("server-detection", () => {
   const mockLibraryPath = "/path/to/library.json";
@@ -29,8 +40,16 @@ describe("server-detection", () => {
     },
   };
 
+  let runDir: string;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    runDir = mkdtempSync(join(tmpdir(), "server-detection-test-"));
+    vi.mocked(portfile.getPortfilePath).mockReturnValue(join(runDir, "server.port"));
+  });
+
+  afterEach(() => {
+    rmSync(runDir, { recursive: true, force: true });
   });
 
   describe("getServerConnection", () => {
@@ -122,16 +141,31 @@ describe("server-detection", () => {
         pid: 12345,
       });
     });
+
+    test("should report why the auto-started server failed (#121)", async () => {
+      vi.mocked(portfile.readPortfile).mockResolvedValue(null);
+      vi.mocked(portfile.portfileExists).mockResolvedValue(false);
+
+      await expect(
+        getServerConnection(mockLibraryPath, {
+          ...mockConfig,
+          server: { autoStart: true, autoStopMinutes: 0 },
+        })
+      ).rejects.toThrow("Server failed to start: [a-2026] page: expected string");
+    });
   });
 
   describe("startServerDaemon", () => {
-    test("should spawn server in daemon mode", async () => {
-      // This test verifies the function can be called
-      // The actual spawn call will happen but won't affect the test
-      await startServerDaemon(mockLibraryPath, mockConfig);
+    test("should spawn the server for the library, without --daemon", async () => {
+      const daemon = await startServerDaemon(mockLibraryPath, mockConfig);
 
-      // Function completes without error
-      expect(true).toBe(true);
+      expect(getCliSpawnArgs).toHaveBeenCalledWith([
+        "server",
+        "start",
+        "--library",
+        mockLibraryPath,
+      ]);
+      expect(daemon.pid).toBeGreaterThan(0);
     });
   });
 
