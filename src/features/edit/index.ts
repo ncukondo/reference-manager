@@ -35,6 +35,11 @@ export interface EditOptions {
 export interface EditResult {
   success: boolean;
   editedItems: Record<string, unknown>[];
+  /**
+   * The file with the edited text, after it was read successfully or could not be parsed. The caller
+   * deletes it once the changes are saved, or names it if they are not, so that they are not lost
+   */
+  textFile?: string;
   error?: string;
   aborted?: boolean;
 }
@@ -68,6 +73,8 @@ function serializeWithErrors(
 export async function executeEdit(items: CslItem[], options: EditOptions): Promise<EditResult> {
   const { format, editor } = options;
   let tempFilePath: string | undefined;
+  // Unless the user has edited text that is not saved yet
+  let deleteText = true;
 
   try {
     // 1. Serialize items
@@ -98,9 +105,11 @@ export async function executeEdit(items: CslItem[], options: EditOptions): Promi
         editedItems = deserialize(editedContent, format);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        deleteText = false;
         return {
           success: false,
           editedItems: [],
+          textFile: tempFilePath,
           error: `Parse error: ${message}`,
         };
       }
@@ -110,9 +119,11 @@ export async function executeEdit(items: CslItem[], options: EditOptions): Promi
 
       if (validationResult.valid) {
         // Validation passed - return success
+        deleteText = false;
         return {
           success: true,
           editedItems,
+          textFile: tempFilePath,
         };
       }
 
@@ -149,13 +160,14 @@ export async function executeEdit(items: CslItem[], options: EditOptions): Promi
     }
   } finally {
     // Cleanup
-    if (tempFilePath) {
+    if (tempFilePath && deleteText) {
       deleteTempFile(tempFilePath);
     }
   }
 }
 
 // Re-export utilities for CLI use
+export { deleteTempFile } from "./edit-session.js";
 export { resolveEditor } from "./editor-resolver.js";
 export { deserializeFromJson, serializeToJson } from "./json-serializer.js";
 export { deserializeFromYaml } from "./yaml-deserializer.js";

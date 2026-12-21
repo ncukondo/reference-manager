@@ -3,7 +3,7 @@
  * written, computed with the real serializers (ADR-018, step 3a).
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { Config } from "../../config/schema.js";
@@ -13,7 +13,8 @@ import type * as editSession from "../../features/edit/edit-session.js";
 import { openEditor } from "../../features/edit/edit-session.js";
 import { runValidationPrompt } from "../../features/edit/validation-prompt.js";
 import type { ExecutionContext } from "../execution-context.js";
-import { executeEditCommand } from "./edit.js";
+import { ExitCode } from "../helpers.js";
+import { executeEditCommand, formatEditOutput, getEditExitCode } from "./edit.js";
 import { executeSideEffectAction } from "./search.js";
 
 vi.mock("../../features/edit/edit-session.js", async (importOriginal) => ({
@@ -169,15 +170,110 @@ describe.each(["yaml", "json"] as const)("edit (%s) while the library changes", 
     expect(find("c").custom?.tags).toEqual([]);
   });
 
-  it("lets the later change win if both change the same field", async () => {
+  it("names only what this command changed in the summary", async () => {
     changeElsewhere = (draft) => draft.update("a", { title: "Elsewhere", volume: "9" });
+    edits = [["Title of b", "Edited"]];
+
+    const { results } = await editAll("a", "b");
+
+    expect(find("b")).toMatchObject({ title: "Edited" });
+    expect(results[1]?.oldItem).toMatchObject({ title: "Title of b" });
+  });
+
+  describe("if another command has changed a field that the user has edited", () => {
+    beforeEach(() => {
+      changeElsewhere = (draft) => draft.update("a", { title: "Elsewhere", volume: "9" });
+      edits = [["Title of a", "Edited"]];
+    });
+
+    it("leaves that reference alone, saves the others, and says so", async () => {
+      edits.push(["Title of b", "B edited"]);
+
+      const result = await editAll("a", "b");
+
+      expect(result.results.map(({ id, state }) => [id, state])).toEqual([
+        ["a", "conflict"],
+        ["b", "updated"],
+      ]);
+      expect(result.results[0]?.conflicts).toEqual(["title"]);
+      expect(find("a")).toMatchObject({ title: "Elsewhere", volume: "9" });
+      expect(find("b").title).toBe("B edited");
+      const output = formatEditOutput(result);
+      expect(output).toContain("Updated 1 of 2 references");
+      expect(output).toMatch(/- a \(Not saved: title was changed by another command meanwhile\)/);
+      expect(getEditExitCode(result)).toBe(ExitCode.ERROR);
+      rmSync(result.keptText as string);
+    });
+
+    it("keeps the edited text and prints its path", async () => {
+      const result = await editAll("a");
+
+      expect(result.keptText).toBeDefined();
+      expect(readFileSync(result.keptText as string, "utf-8")).toContain("Edited");
+      expect(formatEditOutput(result)).toContain(`The edited text is kept in ${result.keptText}`);
+      rmSync(result.keptText as string);
+    });
+  });
+
+  it("keeps the edited text if the library cannot be saved", async () => {
+    library.saveError = new Error("disk full");
     edits = [["Title of a", "Edited"]];
+
+    const result = await editAll("a");
+
+    expect(result).toMatchObject({ success: false, error: "disk full" });
+    expect(readFileSync(result.keptText as string, "utf-8")).toContain("Edited");
+    expect(formatEditOutput(result)).toBe(
+      `Error: disk full\nThe edited text is kept in ${result.keptText}`
+    );
+    rmSync(result.keptText as string);
+  });
+
+  it("deletes the edited text when all is saved", async () => {
+    let file = "";
+    edits = [["Title of a", "Edited"]];
+    vi.mocked(openEditor).mockImplementationOnce((_editor, path) => {
+      file = path;
+      writeFileSync(path, readFileSync(path, "utf-8").replace("Title of a", "Edited"));
+      return 0;
+    });
+
+    const result = await editAll("a");
+
+    expect(result.keptText).toBeUndefined();
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("adds to tags and notes that another command has changed", async () => {
+    changeElsewhere = (draft) =>
+      draft.update("a", { note: "2024-01-01\n\nElsewhere", custom: { tags: ["old", "theirs"] } });
+    edits =
+      format === "yaml"
+        ? [
+            ['note: "2024-01-01"', 'note: "2024-01-01\\n\\nOurs"'],
+            ["- old", "- old\n      - ours"],
+          ]
+        : [
+            ['"note": "2024-01-01"', '"note": "2024-01-01\\n\\nOurs"'],
+            ['"old"', '"old", "ours"'],
+          ];
 
     const { results } = await editAll("a");
 
-    expect(find("a")).toMatchObject({ title: "Edited", volume: "9" });
-    // So that the summary names only what this command changed
-    expect(results[0]?.oldItem).toMatchObject({ title: "Elsewhere", volume: "9" });
+    expect(results[0]?.state).toBe("updated");
+    expect(find("a").note).toBe("2024-01-01\n\nElsewhere\n\nOurs");
+    expect(find("a").custom?.tags).toEqual(["old", "theirs", "ours"]);
+  });
+
+  it("shows the id that another command has given the reference meanwhile", async () => {
+    changeElsewhere = (draft) => draft.update("a", { id: "renamed" });
+    edits = [["Title of a", "Edited"]];
+
+    const result = await editAll("a");
+
+    expect(result.results.map(({ id, state }) => [id, state])).toEqual([["renamed", "updated"]]);
+    expect(result.updatedIds).toEqual(["renamed"]);
+    expect(find("renamed").title).toBe("Edited");
   });
 
   it("keeps the other custom fields if one is edited", async () => {

@@ -50,11 +50,11 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 4: Changes of the user (`edit`, `check --fix`)
 
-- [ ] Only the fields that the user changed are written; tags and notes are added as with `tags+=`
-- [ ] A field that no longer has the value that was shown: the reference is left alone, and the command
+- [x] Only the fields that the user changed are written; tags and notes are added as with `tags+=`
+- [x] A field that no longer has the value that was shown: the reference is left alone, and the command
       says so
-- [ ] `edit` keeps the edited text when something was not saved, and prints its path
-- [ ] `edit` shows the id that a reference has now
+- [x] `edit` keeps the edited text when something was not saved, and prints its path
+- [x] `edit` shows the id that a reference has now
 - [ ] `check --fix`: tags and notes from the current reference; a failed write stops and says what was saved
 
 ### Step 5: Acceptance tests with processes (Node and the Bun binary; Linux, Windows, macOS)

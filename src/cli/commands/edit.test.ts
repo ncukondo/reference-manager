@@ -27,7 +27,11 @@ describe("edit command", () => {
         find: mockFind,
         getAll: async () => [],
         write: async (change: (draft: unknown) => unknown) =>
-          change({ update: mockUpdate, getAll: () => [] }),
+          change({
+            update: mockUpdate,
+            getAll: () => [],
+            findAgain: (item: unknown) => ({ item }),
+          }),
       },
     }) as unknown as ExecutionContext;
 

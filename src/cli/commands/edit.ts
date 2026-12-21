@@ -6,12 +6,21 @@
 
 import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { IdentifierType, LibraryDraft, UpdateResult } from "../../core/library-interface.js";
+import type { IdentifierType, LibraryDraft } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
-import { type EditFormat, executeEdit, resolveEditor } from "../../features/edit/index.js";
+import {
+  type EditFormat,
+  deleteTempFile,
+  executeEdit,
+  resolveEditor,
+} from "../../features/edit/index.js";
 import { matchOriginal } from "../../features/edit/match-originals.js";
 import { getUserChanges } from "../../features/edit/user-changes.js";
 import { formatChangeDetails } from "../../features/operations/change-details.js";
+import {
+  type UserChangesResult,
+  applyUserChanges,
+} from "../../features/operations/user-changes.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
@@ -39,16 +48,29 @@ export interface EditCommandOptions {
 /**
  * State of an individual item after edit operation.
  */
-export type EditItemState = "updated" | "unchanged" | "not_found" | "id_collision" | "ambiguous";
+export type EditItemState =
+  | "updated"
+  | "unchanged"
+  | "not_found"
+  | "id_collision"
+  | "ambiguous"
+  | "conflict";
 
 const FAILURE_REASONS: Partial<Record<EditItemState, string>> = {
   not_found: "Not found",
   id_collision: "ID collision",
   ambiguous:
     "Not saved: several references have its uuid, or its id if the library file has no uuid for it",
+  conflict: "Not saved: another command has changed it meanwhile",
 };
 
 const hasFailed = ({ state }: EditItemResult) => state in FAILURE_REASONS;
+
+function describeFailure({ state, conflicts }: EditItemResult): string | undefined {
+  if (state !== "conflict" || !conflicts?.length) return FAILURE_REASONS[state];
+  const verb = conflicts.length === 1 ? "was" : "were";
+  return `Not saved: ${conflicts.join(", ")} ${verb} changed by another command meanwhile`;
+}
 
 /**
  * Result for a single item in the edit operation.
@@ -66,6 +88,8 @@ export interface EditItemResult {
   idChanged?: boolean;
   /** The new ID after collision resolution (only when idChanged=true) */
   newId?: string;
+  /** Fields that another command has changed since the editor was opened (state 'conflict') */
+  conflicts?: string[];
 }
 
 /**
@@ -79,6 +103,8 @@ export interface EditCommandResult {
   results: EditItemResult[];
   error?: string;
   aborted?: boolean;
+  /** The file with the edited text, kept because not everything in it was saved */
+  keptText?: string;
 }
 
 /**
@@ -103,51 +129,33 @@ async function resolveIdentifiers(
 }
 
 /**
- * Convert UpdateResult to EditItemResult
+ * Convert the result of applyUserChanges() to EditItemResult. A reference is named by the id that it
+ * has now: another command may have changed it.
  */
 function toEditItemResult(
   editedId: string,
-  result: UpdateResult,
+  result: UserChangesResult,
   oldItem: CslItem
 ): EditItemResult {
-  // No changes case: item present but not updated
-  if (!result.updated && result.item) {
-    const editResult: EditItemResult = {
-      id: editedId,
-      state: "unchanged",
-      item: result.item,
-      oldItem,
-    };
-    if (result.idChanged && result.newId) {
-      editResult.idChanged = true;
-      editResult.newId = result.newId;
-    }
-    return editResult;
+  if (result.errorType === "conflict") {
+    return { id: result.item.id, state: "conflict", conflicts: result.conflicts, oldItem };
   }
-  // Error case: not updated and no item
-  if (!result.updated) {
-    return {
-      id: editedId,
-      state: result.errorType === "id_collision" ? "id_collision" : "not_found",
-      oldItem,
-    };
+  if (result.errorType || !result.item) {
+    return { id: editedId, state: result.errorType ?? "not_found", oldItem };
   }
-  // Success case: updated with item
-  if (result.item) {
-    const editResult: EditItemResult = {
-      id: editedId,
-      state: "updated",
-      item: result.item,
-      oldItem,
-    };
-    if (result.idChanged && result.newId) {
-      editResult.idChanged = true;
-      editResult.newId = result.newId;
-    }
-    return editResult;
+  // A requested id that was taken is named as requested, with the one it got
+  const idChanged = result.idChanged && result.newId;
+  const editResult: EditItemResult = {
+    id: idChanged ? editedId : result.item.id,
+    state: result.updated ? "updated" : "unchanged",
+    item: result.item,
+    oldItem,
+  };
+  if (idChanged) {
+    editResult.idChanged = true;
+    editResult.newId = result.newId as string;
   }
-  // Fallback: updated but no item (shouldn't happen, but be defensive)
-  return { id: editedId, state: "updated", oldItem };
+  return editResult;
 }
 
 /** An item of the edited text, with what the user changed in it. */
@@ -179,11 +187,9 @@ function applyEdits(edits: Edit[], draft?: LibraryDraft): EditItemResult[] {
     if (!changes || !draft) {
       return { id: editedId, state: "unchanged", item: original, oldItem: original };
     }
-    const result = draft.update(original, changes, { onIdCollision: "suffix" });
-    if (result.errorType === "ambiguous") {
-      return { id: editedId, state: "ambiguous", oldItem: original };
-    }
-    return toEditItemResult(editedId, result, result.oldItem ?? original);
+    const result = applyUserChanges(draft, original, changes, { onIdCollision: "suffix" });
+    const oldItem = "oldItem" in result ? result.oldItem : undefined;
+    return toEditItemResult(editedId, result, oldItem ?? original);
   });
 }
 
@@ -223,31 +229,42 @@ export async function executeEditCommand(
     executeEdit(items, { format, editor })
   );
 
-  if (!editResult.success) {
-    return {
-      success: false,
-      updatedCount: 0,
-      updatedIds: [],
-      results: [],
-      error: editResult.error ?? "Edit failed",
-    };
-  }
+  const { textFile } = editResult;
+  const failure = (error: string): EditCommandResult => ({
+    success: false,
+    updatedCount: 0,
+    updatedIds: [],
+    results: [],
+    error,
+    ...(textFile && { keptText: textFile }),
+  });
+  if (!editResult.success) return failure(editResult.error ?? "Edit failed");
 
   // 4. Update the references in one write, if there is anything to write
   const { editedItems } = editResult;
   const edits = editedItems.map((item) => toEdit(item, editedItems, items, format));
-  const results = edits.some(({ changes }) => changes)
-    ? await context.library.write((draft) => applyEdits(edits, draft))
-    : applyEdits(edits);
+  let results: EditItemResult[];
+  try {
+    results = edits.some(({ changes }) => changes)
+      ? await context.library.write((draft) => applyEdits(edits, draft))
+      : applyEdits(edits);
+  } catch (error) {
+    return failure(error instanceof Error ? error.message : String(error));
+  }
   const updatedIds = results
     .filter(({ state }) => state === "updated")
     .map(({ newId, id }) => newId ?? id);
+
+  // What was not saved is still in the text
+  const isSaved = !results.some(hasFailed);
+  if (textFile && isSaved) deleteTempFile(textFile);
 
   return {
     success: true,
     updatedCount: updatedIds.length,
     updatedIds,
     results,
+    ...(textFile && !isSaved && { keptText: textFile }),
   };
 }
 
@@ -269,7 +286,7 @@ function formatFailedItems(lines: string[], failed: EditItemResult[]): void {
   if (failed.length === 0) return;
   lines.push(`Failed: ${failed.length}`);
   for (const r of failed) {
-    lines.push(`  - ${r.id} (${FAILURE_REASONS[r.state]})`);
+    lines.push(`  - ${r.id} (${describeFailure(r)})`);
   }
 }
 
@@ -310,6 +327,11 @@ function formatUpdatedItems(
  * Format edit result for CLI output.
  */
 export function formatEditOutput(result: EditCommandResult): string {
+  const kept = result.keptText ? `\nThe edited text is kept in ${result.keptText}` : "";
+  return formatEditSummary(result) + kept;
+}
+
+function formatEditSummary(result: EditCommandResult): string {
   if (result.aborted) return "Edit aborted.";
   if (!result.success) return `Error: ${result.error || "Unknown error"}`;
 

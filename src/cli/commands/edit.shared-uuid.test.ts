@@ -4,7 +4,7 @@
  * (ADR-018, section 3).
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
@@ -40,6 +40,9 @@ describe.each(["yaml", "json"] as const)("edit (%s) of references with one uuid"
     const result = await executeEditCommand({ identifiers: ids, format, editor: "editor" }, {
       library,
     } as unknown as ExecutionContext);
+    // The text that was not saved is kept
+    expect(!!result.keptText).toBe(getEditExitCode(result) !== ExitCode.SUCCESS);
+    if (result.keptText) rmSync(result.keptText);
     return { result, states: result.results.map(({ id, state }) => [id, state]) };
   }
 

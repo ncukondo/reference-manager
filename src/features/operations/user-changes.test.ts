@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+import { uuidOf } from "../../../test-fixtures/in-memory-library.js";
+import type { CslItem } from "../../core/csl-json/types.js";
+import { ReferenceCollection } from "../../core/reference-collection.js";
+import { applyUserChanges } from "./user-changes.js";
+
+const shown: CslItem = {
+  id: "a",
+  type: "book",
+  title: "Shown",
+  note: "First",
+  custom: { uuid: uuidOf("a"), tags: ["x", "y"], rating: 1 },
+};
+
+/** The library after another command has changed the reference since it was shown */
+function libraryWith(changes: Partial<CslItem> = {}): ReferenceCollection {
+  const draft = new ReferenceCollection([shown]);
+  draft.update("a", changes);
+  return draft;
+}
+
+const reference = (draft: ReferenceCollection) => draft.getAll()[0] as CslItem;
+
+describe("applyUserChanges", () => {
+  it("writes the changed fields and keeps those another command has changed", () => {
+    const draft = libraryWith({ volume: "2", custom: { rating: 5 } } as Partial<CslItem>);
+
+    const result = applyUserChanges(draft, shown, { title: "Ours" });
+
+    expect(result).toMatchObject({ updated: true, item: { title: "Ours" } });
+    expect(reference(draft)).toMatchObject({ title: "Ours", volume: "2", custom: { rating: 5 } });
+  });
+
+  it.each<[string, Partial<CslItem>, Partial<CslItem>, string[]]>([
+    ["a field", { title: "Theirs" }, { title: "Ours" }, ["title"]],
+    ["a removed field", { title: undefined } as Partial<CslItem>, { title: "Ours" }, ["title"]],
+    [
+      "a field under custom",
+      { custom: { rating: 5 } } as Partial<CslItem>,
+      { custom: { rating: 2 } } as Partial<CslItem>,
+      ["custom.rating"],
+    ],
+    ["the id", { id: "theirs" }, { id: "ours" }, ["id"]],
+    ["the note, if ours is not an addition", { note: "Theirs" }, { note: "Ours" }, ["note"]],
+  ])(
+    "refuses to write %s that no longer has the value that was shown",
+    (_, theirs, ours, fields) => {
+      const draft = libraryWith(theirs);
+      const before = reference(draft);
+
+      const result = applyUserChanges(draft, shown, { ...ours, volume: "9" });
+
+      expect(result).toEqual({
+        updated: false,
+        errorType: "conflict",
+        conflicts: fields,
+        item: before,
+      });
+      expect(reference(draft)).toEqual(before);
+    }
+  );
+
+  it("writes a field whose new value another command has set too", () => {
+    const draft = libraryWith({ title: "Same" });
+
+    expect(applyUserChanges(draft, shown, { title: "Same" })).toMatchObject({ updated: false });
+    expect(draft.isChanged()).toBe(true); // only by libraryWith()
+  });
+
+  it.each<[string, string[], string[], string[]]>([
+    [
+      "adds a tag to the current ones",
+      ["x", "y", "theirs"],
+      ["x", "y", "ours"],
+      ["x", "y", "theirs", "ours"],
+    ],
+    ["removes a tag from the current ones", ["x", "y", "theirs"], ["y"], ["y", "theirs"]],
+    [
+      "keeps a tag that another command has removed removed",
+      ["y"],
+      ["x", "y", "ours"],
+      ["y", "ours"],
+    ],
+  ])("%s", (_, theirs, ours, expected) => {
+    const draft = libraryWith({ custom: { tags: theirs } } as Partial<CslItem>);
+
+    applyUserChanges(draft, shown, { custom: { tags: ours } } as Partial<CslItem>);
+
+    expect(reference(draft).custom?.tags).toEqual(expected);
+  });
+
+  it.each<[string, string | undefined, string | undefined, string]>([
+    ["adds to the current note", "First\n\nTheirs", "First\n\nOurs", "First\n\nTheirs\n\nOurs"],
+    ["adds to a note that was empty when shown", "Theirs", "Ours", "Theirs\n\nOurs"],
+    ["writes the note if it was not changed", "First", "Changed", "Changed"],
+  ])("%s", (_, theirs, ours, expected) => {
+    const original = theirs === "Theirs" ? { ...shown, note: undefined } : shown;
+    const draft = new ReferenceCollection([original]);
+    draft.update("a", { note: theirs });
+
+    expect(applyUserChanges(draft, original, { note: ours })).toMatchObject({ updated: true });
+
+    expect(reference(draft).note).toBe(expected);
+  });
+
+  it.each([
+    ["removed", "not_found"],
+    ["ambiguous", "ambiguous"],
+  ])("tells that the reference is %s", (problem, errorType) => {
+    const draft = libraryWith();
+    if (problem === "removed") draft.remove("a");
+    else draft.add({ ...shown, id: "copy" });
+
+    expect(applyUserChanges(draft, shown, { title: "Ours" })).toEqual({
+      updated: false,
+      errorType,
+    });
+  });
+
+  it("passes the options on", () => {
+    const draft = new ReferenceCollection([shown, { id: "b", type: "book" }]);
+
+    const result = applyUserChanges(draft, shown, { id: "b" }, { onIdCollision: "suffix" });
+
+    expect(result).toMatchObject({ updated: true, idChanged: true, newId: "ba" });
+  });
+});
