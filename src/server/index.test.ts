@@ -212,6 +212,7 @@ describe("startServerWithFileWatcher", () => {
     const blocked = path.join(tempDir, "ファイル");
     await fs.writeFile(blocked, "");
     config.backup.directory = blocked;
+    config.attachments = { directory: path.join(tempDir, "attachments") };
     const result = await startServerWithFileWatcher(libraryPath, config);
 
     try {
@@ -231,6 +232,12 @@ describe("startServerWithFileWatcher", () => {
       }
       const list = await result.app.request("/api/references");
       expect(readWarningsHeader(list.headers)).toEqual([]);
+
+      const removal = await result.app.request("/api/references/id/a", { method: "DELETE" });
+      expect(await removal.json()).toMatchObject({ removed: true, removedItem: { id: "a" } });
+      expect(readWarningsHeader(removal.headers)).toEqual([
+        expect.stringContaining(`Failed to back up ${libraryPath} to ${blocked}`),
+      ]);
     } finally {
       await result.dispose();
       vi.restoreAllMocks();

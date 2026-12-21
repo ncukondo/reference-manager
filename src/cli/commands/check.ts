@@ -1,6 +1,7 @@
 import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
+import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
 import type { CheckFinding, CheckResult } from "../../features/check/types.js";
 import type {
   CheckOperationOptions,
@@ -296,7 +297,12 @@ export async function handleCheckAction(
       const findItem = (id: string): ReturnType<typeof allRefs.find> =>
         allRefs.find((item) => item.id === id);
 
-      const fixResult = await runFixInteraction(result.results, context.library, findItem);
+      const fixResult = await runFixInteraction(
+        result.results,
+        context.library,
+        findItem,
+        getAttachmentLocations(config)
+      );
 
       const removedSuffix =
         fixResult.removed.length > 0 ? `, ${fixResult.removed.length} removed` : "";

@@ -97,6 +97,34 @@ export function formatSource(item: CslItem): string {
   return formatType(item.type);
 }
 
+/** The choices for a selection screen, and a way to get from a reference back to its choice. */
+export interface ReferenceChoices {
+  choices: Choice<CslItem>[];
+  /** The choices of these references, in the given order. Unknown references are left out. */
+  choicesOf: (items: CslItem[]) => Choice<CslItem>[];
+}
+
+/**
+ * Build one choice per reference, identified by its position in the list.
+ *
+ * Neither ids nor uuids will do: a library that was edited or merged by hand can have them twice,
+ * and then marking one reference would mark the other as well.
+ *
+ * @param items - The references. Searches must return these same objects
+ * @param build - Builds the texts to show
+ */
+export function buildReferenceChoices(
+  items: CslItem[],
+  build: (item: CslItem) => Choice<CslItem> = toChoice
+): ReferenceChoices {
+  const choices = items.map((item, index) => ({ ...build(item), id: String(index) }));
+  const byItem = new Map(choices.map((choice) => [choice.value, choice]));
+  return {
+    choices,
+    choicesOf: (found) => found.flatMap((item) => byItem.get(item) ?? []),
+  };
+}
+
 /**
  * Build a Choice object from a CSL item for TUI display.
  *

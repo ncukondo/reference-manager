@@ -1,5 +1,7 @@
+import { mkdir } from "node:fs/promises";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { dirname } from "node:path";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
@@ -96,6 +98,7 @@ describe("applyFixAction", () => {
     update: ReturnType<typeof vi.fn>;
     remove: ReturnType<typeof vi.fn>;
     save: ReturnType<typeof vi.fn>;
+    getAll: ReturnType<typeof vi.fn>;
   };
 
   const baseItem: CslItem = {
@@ -113,6 +116,7 @@ describe("applyFixAction", () => {
       update: vi.fn().mockResolvedValue({ updated: true }),
       remove: vi.fn().mockResolvedValue({ removed: true, removedItem: baseItem }),
       save: vi.fn().mockResolvedValue(undefined),
+      getAll: vi.fn().mockResolvedValue([baseItem]),
     };
   });
 
@@ -276,6 +280,55 @@ describe("applyFixAction", () => {
       expect(result.removed).toBe(true);
       expect(mockLibrary.remove).toHaveBeenCalledWith("test-2024", { idType: "id" });
       expect(mockLibrary.save).toHaveBeenCalled();
+    });
+
+    const finding: CheckFinding = { type: "retracted", message: "Retracted" };
+
+    it("should keep the attachments and tell where they are", async () => {
+      const tempDir = await mkdtemp(join(tmpdir(), "fix-actions-"));
+      try {
+        const file = join(tempDir, "a-1", "x.csv");
+        await mkdir(dirname(file));
+        await writeFile(file, "csv");
+        const files = [{ filename: "x.csv", role: "supplement" }];
+        const item = { ...baseItem, custom: { attachments: { directory: "a-1", files } } };
+        mockLibrary.remove.mockResolvedValueOnce({ removed: true, removedItem: item });
+        mockLibrary.getAll.mockResolvedValueOnce([item]).mockResolvedValueOnce([]);
+
+        const result = await applyFixAction(
+          mockLibrary as never,
+          item as CslItem,
+          finding,
+          "remove_from_library",
+          {
+            attachmentsDirectory: tempDir,
+            libraryPath: join(tempDir, "library", "library.json"),
+            backupDirectory: join(tempDir, "backups"),
+          }
+        );
+
+        expect(result.message).toMatch(/^Removed test-2024\nFiles left in .*a-1:\n {2}x\.csv$/);
+        expect(await readFile(file, "utf-8")).toBe("csv");
+      } finally {
+        await rm(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it("should remove nothing if the id occurs twice", async () => {
+      mockLibrary.getAll.mockResolvedValueOnce([baseItem, { ...baseItem, title: "Twin" }]);
+
+      const result = await applyFixAction(
+        mockLibrary as never,
+        baseItem,
+        finding,
+        "remove_from_library"
+      );
+
+      expect(result).toMatchObject({
+        applied: false,
+        message: expect.stringContaining("Nothing was removed"),
+      });
+      expect(mockLibrary.remove).not.toHaveBeenCalled();
     });
 
     it("should report failure if removal fails", async () => {

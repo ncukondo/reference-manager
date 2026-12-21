@@ -609,8 +609,84 @@ When removing a reference via `remove` command:
 | Condition | Behavior |
 |-----------|----------|
 | No attachments | Normal removal |
-| Has attachments | Warn and prompt for confirmation |
-| With `--force` | Remove reference and delete attachment directory |
+| Has attachments (TTY) | Warn, naming the files, and prompt. The files are kept and their location is reported |
+| Has fulltext (non-TTY) | Refuse with exit code 1 |
+| Has other attachments only (non-TTY) | Remove the reference. The files are kept and their location is reported |
+| With `--force` | Remove the reference, delete the attachments of every role and list them |
+
+The result is the same with and without a running server.
+
+If an id or uuid belongs to more than one reference, nothing is removed (exit code 1, HTTP `409`).
+This comes before any question and before the hint to use `--force`. The message names the titles and
+only what works in that case:
+
+| The references share | Suggested |
+|----------------------|-----------|
+| The id | `ref remove` without an identifier, then select one from the list: exactly that one is removed. Or `--uuid`, if the library file has a uuid |
+| The uuid | Remove one by its id |
+| Both | Correct the library file in a text editor |
+
+uuids are not listed: for a reference without a uuid in the file, every start makes up a new one. The
+MCP tool accepts only an id, so its message, the same one, is meant to be passed on to the user.
+
+Other interfaces:
+
+| Interface | Attachments |
+|-----------|-------------|
+| `ref remove` | Kept and reported; deleted with `--force` |
+| "Remove" in `ref search -t`, "Remove from library" in `ref check --fix` | Kept and reported |
+| MCP `remove` | Kept and reported; deleted with `deleteAttachments: true`. `force` alone never deletes files |
+| HTTP `DELETE` | Never deleted, only reported |
+
+### Which files are deleted
+
+Files are touched only after the removal has been saved to `library.json`. If saving fails, nothing
+is deleted.
+
+`library.json` may be edited by hand or by other tools, so the recorded paths are not trusted. A
+file is deleted only if all of these hold; otherwise it is kept and reported with the reason:
+
+- It is recorded in `attachments.files` under a plain file name (no path, not empty). **Files that
+  are not recorded are never deleted**: the user may have put them there without `attach sync`.
+- `attachments.directory` is a relative path strictly inside the attachments base directory, without
+  `.`, `..` or empty segments. Nested folders are allowed.
+- Neither that folder nor a folder between it and the base is a symbolic link. The base itself may
+  be one.
+- No remaining reference uses the same folder. The real paths of both are compared, and paths that
+  differ only in case count as the same. If this cannot be determined, nothing is deleted.
+- The folder does not hold the library file (nor its temporary files or copies next to it) or the
+  library backups.
+
+A recorded file that is itself a symbolic link is removed without touching its target, unless the
+folder of a remaining reference is that link or is reached through it. The folder is deleted only if
+it is empty afterwards.
+
+The folder is checked again immediately before each file is deleted.
+
+A file that cannot be deleted is reported with the error. A recorded file that is not found or cannot
+be checked, e.g. because the drive of the attachments directory is not connected, is reported as not
+confirmed, with the folder: it may still exist. In both cases the reference is removed and the exit
+code stays `0`.
+
+For a reference without attachment metadata, files in its default folder are reported too: they may
+have been added by hand and never synced.
+
+See: `src/features/attachments/cleanup.ts`
+
+### Known limits
+
+- Node.js cannot delete a file relative to an open folder. If another program replaces the folder by a
+  symbolic link between the last check and the deletion of a file, a moment later, a file of the same
+  name behind the link is deleted.
+- Another reference is noticed by its folder. If its own folder contains a symbolic link to a single
+  file of the removed reference, that link is left dangling.
+- For a reference without attachment metadata, only the folder for its current id and PMID is
+  checked. Files in a folder created under an older id are not reported.
+- Parent folders of a nested folder stay, even if they are empty.
+- If the connection to the server is lost during the removal, the files are kept, but the reference
+  may have been removed without their location being reported.
+- Without a server, processes that write the library at the same time can undo each other's changes
+  (#135). The files of a reference can then be gone although it is still in the library.
 
 ## Limitations
 

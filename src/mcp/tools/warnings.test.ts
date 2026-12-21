@@ -11,6 +11,7 @@ import { registerAllTools } from "./index.js";
 
 describe("backup warnings in MCP tool results", () => {
   let tempDir: string;
+  let attachedFile: string;
   let context: McpContext;
   let client: Client;
 
@@ -18,10 +19,25 @@ describe("backup warnings in MCP tool results", () => {
     vi.spyOn(process.stderr, "write").mockReturnValue(true);
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-warnings-test-"));
     const libraryPath = path.join(tempDir, "references.json");
-    const items = ["a", "b"].map((id) => ({ id, type: "book", title: id }));
+    const attachments = {
+      directory: "a-1",
+      files: [{ filename: "supplement-data.csv", role: "supplement" }],
+    };
+    const items = [
+      { id: "a", type: "book", title: "a", custom: { attachments } },
+      { id: "b", type: "book", title: "b" },
+    ];
+    attachedFile = path.join(tempDir, "attachments", "a-1", "supplement-data.csv");
+    await fs.mkdir(path.dirname(attachedFile), { recursive: true });
+    await fs.writeFile(attachedFile, "csv");
     await fs.writeFile(libraryPath, JSON.stringify(items), "utf-8");
     const configPath = path.join(tempDir, "config.toml");
-    await fs.writeFile(configPath, `library = "${libraryPath.replace(/\\/g, "/")}"\n`, "utf-8");
+    const toToml = (p: string) => JSON.stringify(p.replace(/\\/g, "/"));
+    await fs.writeFile(
+      configPath,
+      `library = ${toToml(libraryPath)}\n[attachments]\ndirectory = ${toToml(path.join(tempDir, "attachments"))}\n`,
+      "utf-8"
+    );
     const directory = path.join(tempDir, "blocked");
     await fs.writeFile(directory, "");
 
@@ -58,11 +74,25 @@ describe("backup warnings in MCP tool results", () => {
     }
   });
 
-  it("keeps the warning when the tool fails", async () => {
+  it("keeps the warning next to the deleted attachments", async () => {
+    const texts = await call("remove", { id: "a", force: true, deleteAttachments: true });
+
+    expect(texts).toEqual([
+      expect.stringMatching(/Deleted attachments in .*\n {2}supplement-data\.csv$/),
+      expect.stringMatching(/^Warning: Failed to back up /),
+    ]);
+    await expect(fs.stat(attachedFile)).rejects.toThrow("ENOENT");
+  });
+
+  it("deletes no attachments, and keeps the warning, when saving fails", async () => {
     vi.spyOn(fileUtils, "writeFileAtomic").mockRejectedValue(new Error("EACCES: no write"));
-    const result = await client.callTool({ name: "remove", arguments: { id: "a", force: true } });
+    const result = await client.callTool({
+      name: "remove",
+      arguments: { id: "a", force: true, deleteAttachments: true },
+    });
 
     expect(result.isError).toBe(true);
+    expect(await fs.readFile(attachedFile, "utf-8")).toBe("csv");
     const texts = (result.content as { text: string }[]).map((block) => block.text);
     expect(texts).toEqual([
       "EACCES: no write",

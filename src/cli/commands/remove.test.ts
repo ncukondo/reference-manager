@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { formatRemoveJsonOutput } from "../../features/operations/json-output.js";
 import type { RemoveResult } from "../../features/operations/remove.js";
-import { formatFulltextWarning, formatRemoveOutput, getFulltextAttachmentTypes } from "./remove.js";
+import { formatAttachmentsWarning, formatRemoveOutput } from "./remove.js";
 
 describe("remove command", () => {
   describe("formatRemoveOutput", () => {
@@ -51,6 +51,32 @@ describe("remove command", () => {
       expect(output).toBe("Reference not found: NonExistent");
     });
 
+    it("should list deleted and remaining attachments", () => {
+      const result: RemoveResult = {
+        removed: true,
+        removedItem: createItem("Smith-2020", "Test Article"),
+        attachments: {
+          directory: "/data/attachments/Smith-2020-aaaaaaaa",
+          deleted: ["fulltext.pdf", "supplement-data.csv"],
+          kept: [{ filename: "my.txt", reason: "not recorded as an attachment" }],
+          unverified: [{ filename: "gone.csv", reason: "not found" }],
+        },
+      };
+
+      expect(formatRemoveOutput(result, "Smith-2020")).toBe(
+        [
+          "Removed: [Smith-2020] Test Article",
+          "Deleted attachments in /data/attachments/Smith-2020-aaaaaaaa:",
+          "  fulltext.pdf",
+          "  supplement-data.csv",
+          "Files left in /data/attachments/Smith-2020-aaaaaaaa:",
+          "  my.txt (not recorded as an attachment)",
+          "Recorded attachments that could not be confirmed in /data/attachments/Smith-2020-aaaaaaaa:",
+          "  gone.csv (not found)",
+        ].join("\n")
+      );
+    });
+
     it("should format removal without item details", () => {
       const result: RemoveResult = {
         removed: true,
@@ -62,111 +88,34 @@ describe("remove command", () => {
     });
   });
 
-  describe("getFulltextAttachmentTypes", () => {
-    it("should return empty array when no fulltext attached", () => {
-      const item: CslItem = {
-        id: "Smith-2024",
-        type: "article",
-        custom: {
-          uuid: "test-uuid",
-          created_at: "2024-01-01T00:00:00.000Z",
-          timestamp: "2024-01-01T00:00:00.000Z",
-        },
-      };
-
-      const types = getFulltextAttachmentTypes(item);
-
-      expect(types).toEqual([]);
+  describe("formatAttachmentsWarning", () => {
+    const createItem = (files: Array<{ filename: string; role: string }>): CslItem => ({
+      id: "Smith-2024",
+      type: "article",
+      custom: {
+        uuid: "test-uuid",
+        created_at: "2024-01-01T00:00:00.000Z",
+        timestamp: "2024-01-01T00:00:00.000Z",
+        attachments: { directory: "test-uuid", files },
+      },
     });
 
-    it("should return pdf when only pdf attached", () => {
-      const item: CslItem = {
-        id: "Smith-2024",
-        type: "article",
-        custom: {
-          uuid: "test-uuid",
-          created_at: "2024-01-01T00:00:00.000Z",
-          timestamp: "2024-01-01T00:00:00.000Z",
-          attachments: {
-            directory: "test-uuid",
-            files: [{ filename: "fulltext.pdf", role: "fulltext" }],
-          },
-        },
-      };
+    it("should name every attached file and what --force does", () => {
+      const warning = formatAttachmentsWarning(
+        createItem([
+          { filename: "fulltext.pdf", role: "fulltext" },
+          { filename: "supplement-data.csv", role: "supplement" },
+        ])
+      );
 
-      const types = getFulltextAttachmentTypes(item);
-
-      expect(types).toEqual(["pdf"]);
-    });
-
-    it("should return markdown when only markdown attached", () => {
-      const item: CslItem = {
-        id: "Smith-2024",
-        type: "article",
-        custom: {
-          uuid: "test-uuid",
-          created_at: "2024-01-01T00:00:00.000Z",
-          timestamp: "2024-01-01T00:00:00.000Z",
-          attachments: {
-            directory: "test-uuid",
-            files: [{ filename: "fulltext.md", role: "fulltext" }],
-          },
-        },
-      };
-
-      const types = getFulltextAttachmentTypes(item);
-
-      expect(types).toEqual(["markdown"]);
-    });
-
-    it("should return both types when both attached", () => {
-      const item: CslItem = {
-        id: "Smith-2024",
-        type: "article",
-        custom: {
-          uuid: "test-uuid",
-          created_at: "2024-01-01T00:00:00.000Z",
-          timestamp: "2024-01-01T00:00:00.000Z",
-          attachments: {
-            directory: "test-uuid",
-            files: [
-              { filename: "fulltext.pdf", role: "fulltext" },
-              { filename: "fulltext.md", role: "fulltext" },
-            ],
-          },
-        },
-      };
-
-      const types = getFulltextAttachmentTypes(item);
-
-      expect(types).toEqual(["pdf", "markdown"]);
-    });
-  });
-
-  describe("formatFulltextWarning", () => {
-    it("should format warning for pdf only", () => {
-      const warning = formatFulltextWarning(["pdf"]);
-
-      expect(warning).toContain("fulltext");
-      expect(warning).toContain("PDF");
+      expect(warning).toContain("fulltext.pdf, supplement-data.csv");
+      expect(warning).toContain("kept");
       expect(warning).toContain("--force");
     });
 
-    it("should format warning for markdown only", () => {
-      const warning = formatFulltextWarning(["markdown"]);
-
-      expect(warning).toContain("fulltext");
-      expect(warning).toContain("Markdown");
-      expect(warning).toContain("--force");
-    });
-
-    it("should format warning for both types", () => {
-      const warning = formatFulltextWarning(["pdf", "markdown"]);
-
-      expect(warning).toContain("fulltext");
-      expect(warning).toContain("PDF");
-      expect(warning).toContain("Markdown");
-      expect(warning).toContain("--force");
+    it("should be undefined when no files are attached", () => {
+      expect(formatAttachmentsWarning(createItem([]))).toBeUndefined();
+      expect(formatAttachmentsWarning({ id: "a", type: "book" })).toBeUndefined();
     });
   });
 
@@ -214,6 +163,22 @@ describe("remove command", () => {
         expect(output.uuid).toBe("uuid-123");
         expect(output.title).toBe("Test Article");
         expect(output.item).toEqual(item);
+      });
+
+      it("should include what became of the attachments", () => {
+        const attachments = {
+          directory: "/data/attachments/x",
+          deleted: ["fulltext.pdf"],
+          kept: [{ filename: "my.txt", reason: "not recorded as an attachment" }],
+          unverified: [{ filename: "gone.csv", reason: "not found" }],
+        };
+        const result: RemoveResult = {
+          removed: true,
+          removedItem: createItem("Smith-2020", "Test Article", "uuid-123"),
+          attachments,
+        };
+
+        expect(formatRemoveJsonOutput(result, "Smith-2020", {}).attachments).toEqual(attachments);
       });
 
       it("should handle item without title", () => {

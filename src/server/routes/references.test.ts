@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
 import { createReferencesRoute } from "./references.js";
@@ -451,6 +452,65 @@ describe("References Route", () => {
       const res = await route.fetch(req);
 
       expect(res.status).toBe(404);
+    });
+  });
+
+  it("DELETE should answer 409 and remove nothing if two references have the id", async () => {
+    const twins = [1, 2].map((n) => ({ id: "a", type: "book", title: `Title ${n}` }));
+    await fs.writeFile(testLibraryPath, JSON.stringify(twins), "utf-8");
+    library = await Library.load(testLibraryPath);
+    route = createReferencesRoute(library);
+
+    const res = await route.fetch(new Request("http://localhost/id/a", { method: "DELETE" }));
+
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain("Nothing was removed");
+    expect(await library.getAll()).toHaveLength(2);
+  });
+
+  describe("DELETE with attachments", () => {
+    let attachmentsDirectory: string;
+
+    beforeEach(async () => {
+      attachmentsDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "route-attachments-"));
+      const config = {
+        library: testLibraryPath,
+        attachments: { directory: attachmentsDirectory },
+        backup: { directory: path.join(attachmentsDirectory, "backups") },
+      } as Config;
+      route = createReferencesRoute(library, config);
+    });
+
+    afterEach(async () => {
+      await fs.rm(attachmentsDirectory, { recursive: true, force: true });
+    });
+
+    it.each(["id", "uuid"] as const)("by %s should keep the files and report them", async (by) => {
+      const folder = path.join(attachmentsDirectory, "a-aaaaaaaa");
+      await fs.mkdir(folder);
+      await fs.writeFile(path.join(folder, "supplement-data.csv"), "csv");
+      const files = [{ filename: "supplement-data.csv", role: "supplement" }];
+      const item = await library.add({
+        id: "a",
+        type: "book",
+        custom: { attachments: { directory: "a-aaaaaaaa", files } },
+      } as CslItem);
+      const key = by === "id" ? item.id : item.custom?.uuid;
+
+      const res = await route.fetch(
+        new Request(`http://localhost/${by}/${key}?deleteAttachments=true`, { method: "DELETE" })
+      );
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        removed: true,
+        attachments: {
+          directory: folder.replace(/\\/g, "/"),
+          deleted: [],
+          kept: [{ filename: "supplement-data.csv" }],
+        },
+      });
+      expect(await fs.readdir(folder)).toEqual(["supplement-data.csv"]);
     });
   });
 

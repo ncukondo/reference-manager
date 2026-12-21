@@ -31,7 +31,7 @@ import type {
   SyncAttachmentOptions,
   SyncAttachmentResult,
 } from "../features/operations/index.js";
-import type { RemoveResult } from "../features/operations/remove.js";
+import { AmbiguousReferenceError, type RemoveResult } from "../features/operations/remove.js";
 import type { UpdateOperationResult } from "../features/operations/update.js";
 import { readWarningsHeader } from "../utils/warnings.js";
 
@@ -225,6 +225,7 @@ export class ServerClient implements ILibraryOperations {
    * @param identifier - The citation ID or UUID of the reference to remove
    * @param options - Remove options (idType to specify identifier type)
    * @returns Remove result with removed status and removedItem
+   * @throws AmbiguousReferenceError if the server finds several references
    */
   async remove(identifier: string, options: RemoveOptions = {}): Promise<ILibraryRemoveResult> {
     const { idType = "id" } = options;
@@ -236,6 +237,10 @@ export class ServerClient implements ILibraryOperations {
       method: "DELETE",
     });
 
+    if (response.status === 409) {
+      const { error } = (await response.json()) as { error: string };
+      throw new AmbiguousReferenceError(error);
+    }
     if (!response.ok && response.status !== 404) {
       throw new Error(await response.text());
     }

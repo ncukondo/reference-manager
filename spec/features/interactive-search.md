@@ -163,7 +163,7 @@ When "Export (choose format)" is selected:
 | Open fulltext | Open fulltext file in system viewer | Single only |
 | Manage attachments | Open attachment directory, then sync | Single only |
 | Edit reference(s) | Open editor with selected items | Single & multi |
-| Remove | Delete with confirmation prompt | Single & multi |
+| Remove | Delete with confirmation prompt. Attached files are kept and their location is reported | Single & multi |
 
 **Other:**
 

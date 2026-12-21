@@ -59,6 +59,12 @@ was reported.
 
 `POST` and `PUT` answer `400` when the resulting reference would not match the CSL-JSON schema.
 
+`DELETE` answers `409` and removes nothing if several references have the given id or uuid; `error`
+tells the user what to do instead. It never deletes attachment files. If there are any, the response
+has an `attachments` field with their location (see `spec/features/json-output.md`). The CLI deletes
+them itself after the server has saved the removal, using its own `attachments.directory`: requests
+cannot make the server delete files, and the result is the same without a server.
+
 Warnings that do not fail a request, such as a failed backup, are returned in the header
 `X-Reference-Manager-Warnings`: a URI-encoded JSON array of strings. See `spec/features/write-safety.md`.
 
