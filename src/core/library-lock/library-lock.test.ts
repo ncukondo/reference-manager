@@ -279,6 +279,50 @@ describe("waiting for the lock", () => {
   });
 });
 
+describe("if SQLite reports that the lock file is busy", () => {
+  /** Let the first statement that matches fail, as another process can cause it on Windows */
+  function stubBusy(isBusy: (statement: string) => boolean): void {
+    const original = process.getBuiltinModule;
+    const check = (statement: string) => {
+      if (!isBusy(statement)) return;
+      throw Object.assign(new Error("database is locked"), { errcode: 5 });
+    };
+    class BusyDatabase extends original("node:sqlite").DatabaseSync {
+      constructor(file: string) {
+        check("open");
+        super(file);
+      }
+      override exec(statement: string): void {
+        check(statement);
+        super.exec(statement);
+      }
+    }
+    vi.spyOn(process, "getBuiltinModule").mockImplementation(((id: string) =>
+      id === "node:sqlite" ? { DatabaseSync: BusyDatabase } : original(id)) as typeof original);
+  }
+
+  it.each(["open", "busy_timeout", "journal_mode", "BEGIN", "user_version"])(
+    "should wait and try again at the step %s",
+    async (step) => {
+      let failures = 0;
+      stubBusy((statement) => statement.includes(step) && failures++ < 2);
+      await acquire(library);
+      expect(failures).toBe(3);
+      vi.mocked(process.getBuiltinModule).mockRestore();
+      const error = await failure(acquire(library, { timeoutMs: 50 }));
+      expect(error).toBeInstanceOf(LibraryLockTimeoutError);
+    }
+  );
+
+  it("should advise another directory if every lock there is busy", async () => {
+    // Some file systems without file locks behave like this
+    stubBusy((statement) => statement.includes("BEGIN"));
+    const error = await failure(acquire(library, { timeoutMs: 50 }));
+    expect(error).toBeInstanceOf(LibraryLockUnavailableError);
+    expect(error.message).toMatch(/does not support file locks.*REFERENCE_MANAGER_LOCK_DIR/);
+  });
+});
+
 describe("interrupting", () => {
   it("should stop waiting and never run the action", async () => {
     const first = await acquire(library);

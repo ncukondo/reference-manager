@@ -4,6 +4,7 @@
  * directory                          print the lock directory (it is not created)
  * once <library>                     take and release the lock. SIGINT is handled as in the CLI
  * hold <library>                     take the lock, lose every reference to it, collect garbage, stay
+ * attempts <library> <count>         try that often to take the lock without waiting, count the results
  * rounds <library> <folder> <count>  after a line on stdin, increment a counter that often
  */
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -48,6 +49,19 @@ async function takeOnce(library: string): Promise<void> {
   await withLibraryLock(library, { signal: controller.signal }, () => print("locked"));
 }
 
+async function runAttempts(library: string, count: number): Promise<void> {
+  const results: Record<string, number> = {};
+  for (let i = 0; i < count; i++) {
+    const result = await withLibraryLock(library, { signal, timeoutMs: 0 }, () => "locked").catch(
+      (error) => `${error.name}`
+    );
+    results[result] = (results[result] ?? 0) + 1;
+    // At the pace of waiting processes. Windows then wakes them up at the same moments
+    await sleep(10 + Math.random() * 20);
+  }
+  print(JSON.stringify(results));
+}
+
 async function runRounds(library: string, folder: string, count: number): Promise<void> {
   const counter = join(folder, "counter");
   const log = join(folder, "log");
@@ -71,6 +85,7 @@ try {
   if (command === "directory") print(getLockDirectory());
   else if (command === "once") await takeOnce(library);
   else if (command === "hold") hold(library);
+  else if (command === "attempts") await runAttempts(library, Number(folder));
   else if (command === "rounds") await runRounds(library, folder, Number(count));
   else throw new Error(`Unknown command: ${command}`);
 } catch (error) {

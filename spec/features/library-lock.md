@@ -52,6 +52,8 @@ answer, taking the lock fails. So does a shell command that takes more than 5 s.
 ## Waiting
 
 - Retry every 10-30 ms
+- "In use" (`SQLITE_BUSY`) from any statement, also from opening the file, means to wait. On Windows, even
+  processes that only try to take the lock can cause it for each other
 - After 2 s, and then every 10 s, say so on stderr, with the last known holder if that process exists
 - After 30 s in which the lock did not change hands, fail with `LibraryLockTimeoutError`. The time starts
   again with each acquisition, also by the same process
@@ -71,8 +73,10 @@ An action that is running is not interrupted.
 `node:sqlite`, a directory or file that cannot be written, or an unknown account home. Reading does not
 touch the lock and keeps working.
 
-Some file systems without file locks report "busy" instead. That ends in the time-out, whose message then
-mentions this possibility, as no holder is recorded.
+Some file systems without file locks report "in use" for every file. So if the wait times out and no running
+process is known as the holder, a temporary file in the same directory is locked as a check. Only if that
+fails, too, does the error advise another directory: while the lock is really in use, following this advice
+for one process would remove the protection.
 
 ## New Library
 

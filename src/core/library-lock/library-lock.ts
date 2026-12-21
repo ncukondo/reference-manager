@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { LOCK_DIR_VARIABLE, getLockDirectory, getLockFileName } from "./lock-place";
-import { type LockDatabase, openLockDatabase, tryLock } from "./sqlite";
+import { type LockDatabase, isBusyError, openLockDatabase, tryLock } from "./sqlite";
 
 /**
  * One lock per library, held by one process at a time during a write (ADR-018, section 2).
@@ -123,22 +123,46 @@ function describeHolder(holder: Holder | undefined): string | undefined {
   return `last known holder: process ${holder.pid}, started ${start}`;
 }
 
-function explainTimeout(lockFile: string, holder: Holder | undefined): string {
-  if ([...heldDatabases.values()].includes(lockFile)) {
-    return "This process holds it itself, which is a bug: a write must not wait for another write";
-  }
+function createNotice(waitedMs: number, holder: Holder | undefined): string {
+  const seconds = Math.floor(waitedMs / 1000);
   const description = describeHolder(holder);
-  return description
-    ? `If the process that holds it hangs, end it and try again (${description})`
-    : `Its holder is unknown. If no other process is writing, that directory may not support file locks: ${CHANGE_DIRECTORY_HINT}`;
+  const details = description ? `${seconds} s; ${description}` : `${seconds} s`;
+  return `Waiting for other writes to the library to finish (${details})...`;
 }
 
-/** Wait until the lock is taken. There is no limit as long as it changes hands. */
-async function waitForLock(
+function createTimeoutError(
+  timeoutMs: number,
   lockFile: string,
-  tryOnce: () => boolean,
+  holder: Holder | undefined
+): Error {
+  const createError = (text: string) => new LibraryLockTimeoutError(timeoutMs, lockFile, text);
+  if ([...heldDatabases.values()].includes(lockFile)) {
+    return createError(
+      "This process holds it itself, which is a bug: a write must not wait for another write"
+    );
+  }
+  const description = describeHolder(holder);
+  if (description) {
+    return createError(`If the process that holds it hangs, end it and try again (${description})`);
+  }
+  const directory = dirname(lockFile);
+  if (!supportsLocks(directory)) {
+    return new LibraryLockUnavailableError("it does not support file locks", directory);
+  }
+  return createError(
+    "Its holder is unknown. Try again when no other process writes to the library"
+  );
+}
+
+/**
+ * Wait until the lock is taken. There is no limit as long as it changes hands.
+ * @param tryOnce - Returns undefined if the lock is in use
+ */
+async function waitForLock<T>(
+  lockFile: string,
+  tryOnce: () => T | undefined,
   options: LibraryLockOptions
-): Promise<void> {
+): Promise<T> {
   const {
     signal,
     timeoutMs = TIMEOUT_MS,
@@ -149,7 +173,10 @@ async function waitForLock(
   let nextNotice = start + FIRST_NOTICE_MS;
   let holder: Holder | undefined;
 
-  while (!tryOnce()) {
+  while (true) {
+    const result = tryOnce();
+    if (result !== undefined) return result;
+
     const now = performance.now();
     const current = readHolder(lockFile);
     if (current && current.acquisition !== holder?.acquisition) {
@@ -157,15 +184,11 @@ async function waitForLock(
       holder = current;
     }
     if (now - lastChange >= timeoutMs) {
-      throw new LibraryLockTimeoutError(timeoutMs, lockFile, explainTimeout(lockFile, holder));
+      throw createTimeoutError(timeoutMs, lockFile, holder);
     }
     if (now >= nextNotice) {
       nextNotice += NOTICE_INTERVAL_MS;
-      const seconds = Math.floor((now - start) / 1000);
-      const description = describeHolder(holder);
-      onWaiting(
-        `Waiting for other writes to the library to finish (${seconds} s${description ? `; ${description}` : ""})...`
-      );
+      onWaiting(createNotice(now - start, holder));
     }
     // Random, so that waiting processes do not keep colliding
     await sleep(RETRY_MIN_MS + Math.random() * (RETRY_MAX_MS - RETRY_MIN_MS));
@@ -179,40 +202,77 @@ function identifyFile(path: string): string | undefined {
   return stats && `${stats.dev}:${stats.ino}`;
 }
 
+/**
+ * Some file systems without file locks report that every file is in use. Only then is another
+ * directory the right advice: for one process alone, it would remove the protection.
+ */
+function supportsLocks(directory: string): boolean {
+  const file = join(directory, `probe-${randomUUID()}.sqlite`);
+  let database: LockDatabase | undefined;
+  try {
+    database = openLockDatabase(file);
+    tryLock(database);
+    return true;
+  } catch (error) {
+    return !isBusyError(error);
+  } finally {
+    database?.close();
+    deleteIfPossible(file);
+  }
+}
+
+function deleteIfPossible(file: string): void {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // For example, a virus scanner has it open
+  }
+}
+
 /** Take the lock. The database is in `heldDatabases` until `releaseLock()`. */
 async function takeLock(
   directory: string,
   lockFile: string,
   options: LibraryLockOptions
 ): Promise<LockDatabase> {
-  /** Errors of the lock itself, but not of waiting for it, mean that it is not usable */
-  const attempt = <T>(step: () => T): T => {
+  let database: LockDatabase | undefined;
+  let openedFile: string | undefined;
+  let replacements = 0;
+
+  /** "In use" can be the answer to any statement and always means to wait */
+  const tryOnce = (): LockDatabase | undefined => {
     try {
-      return step();
+      if (!database) {
+        database = openLockDatabase(lockFile);
+        openedFile = identifyFile(lockFile);
+      }
+      tryLock(database);
+      if (openedFile && openedFile === identifyFile(lockFile)) return database;
+    } catch (error) {
+      if (isBusyError(error)) return undefined;
+      throw new LibraryLockUnavailableError(error, directory);
+    }
+    // A file that was deleted meanwhile excludes nobody any more. Open the new one
+    database.close();
+    database = undefined;
+    if (++replacements < MAX_REPLACEMENTS) return undefined;
+    throw new LibraryLockUnavailableError(`${lockFile} is replaced again and again`, directory);
+  };
+
+  try {
+    try {
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
     } catch (error) {
       throw new LibraryLockUnavailableError(error, directory);
     }
-  };
-
-  attempt(() => mkdirSync(directory, { recursive: true, mode: 0o700 }));
-  for (let i = 0; i < MAX_REPLACEMENTS; i++) {
-    const database = attempt(() => openLockDatabase(lockFile));
-    try {
-      const openedFile = attempt(() => identifyFile(lockFile));
-      await waitForLock(lockFile, () => attempt(() => tryLock(database)), options);
-      // A file that was deleted meanwhile excludes nobody any more
-      if (openedFile && openedFile === attempt(() => identifyFile(lockFile))) {
-        heldDatabases.set(database, lockFile);
-        writeHolder(lockFile);
-        return database;
-      }
-    } catch (error) {
-      database.close();
-      throw error;
-    }
-    database.close();
+    const taken = await waitForLock(lockFile, tryOnce, options);
+    heldDatabases.set(taken, lockFile);
+    writeHolder(lockFile);
+    return taken;
+  } catch (error) {
+    database?.close();
+    throw error;
   }
-  throw new LibraryLockUnavailableError(`${lockFile} is replaced again and again`, directory);
 }
 
 function releaseLock(database: LockDatabase, lockFile: string): void {

@@ -141,6 +141,29 @@ function describeRuntime(getRuntime: () => Runtime) {
     expect(await runTogether(runtimes, ROUNDS)).toEqual(ALL_ROUNDS);
   }, 120000);
 
+  // On Windows, processes that only try to take the lock get in each other's way for a moment
+  it("should never take 'in use' for 'not usable' while many processes wait", async () => {
+    const holder = start(getRuntime(), ["hold", library]);
+    await holder.firstLine;
+    const waiting = Array.from({ length: 10 }, () => start(getRuntime(), ["once", library]));
+    await Promise.all(waiting.map((worker) => worker.firstLine));
+
+    const attempts = Array.from({ length: 5 }, () =>
+      start(getRuntime(), ["attempts", library, "200"])
+    );
+    for (const { closed } of attempts) {
+      const { stdout, stderr } = await closed;
+      expect(stderr).toBe("");
+      expect(JSON.parse(stdout)).toEqual({ LibraryLockTimeoutError: 200 });
+    }
+
+    // Nobody that waited has failed meanwhile
+    await kill(holder.child);
+    for (const { closed } of waiting) {
+      expect(await closed).toMatchObject({ code: 0, stdout: "ready\nlocked\n" });
+    }
+  }, 60000);
+
   it("should hold the lock after garbage collection and free it after SIGKILL", async () => {
     const holder = start(getRuntime(), ["hold", library]);
     expect(await holder.firstLine).toBe("held");
@@ -211,6 +234,20 @@ it.runIf(process.env.CI)("should be tested with the Bun version of the releases"
   const workflow = fs.readFileSync(".github/workflows/release-binary.yml", "utf-8");
   const released = /bun-version: "(.+?)"/.exec(workflow)?.[1];
   expect(execFileSync(BUN ?? "", ["--version"], { encoding: "utf-8" }).trim()).toBe(released);
+});
+
+it("should not advise another directory while an unknown process has the lock", async () => {
+  await start(node, ["hold", library]).firstLine;
+  const locks = getLockDirectory();
+  const lockFile = getLockFileName(fs.realpathSync.native(library));
+  fs.rmSync(path.join(locks, lockFile.replace(".sqlite", ".holder.json")));
+
+  const error = await takeLock(100).catch((caught) => caught);
+  expect(error).toBeInstanceOf(LibraryLockTimeoutError);
+  expect(error.message).toContain("unknown");
+  expect(error.message).not.toContain("REFERENCE_MANAGER_LOCK_DIR");
+  // The check whether locks work here leaves nothing behind
+  expect(fs.readdirSync(locks).filter((name) => name.startsWith("probe-"))).toEqual([]);
 });
 
 describe.skipIf(!BUN)("library lock in the Bun binary", () => {
