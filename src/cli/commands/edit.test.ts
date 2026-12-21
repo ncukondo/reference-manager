@@ -133,8 +133,8 @@ describe("edit command", () => {
       vi.mocked(executeEdit).mockResolvedValue({
         success: true,
         editedItems: [
-          { id: "Smith-2024", _extractedUuid: "550e8400-e29b-41d4-a716-446655440000" },
-          { id: "Doe-2023", _extractedUuid: "660e8400-e29b-41d4-a716-446655440001" },
+          { title: "New", _extractedUuid: "550e8400-e29b-41d4-a716-446655440000" },
+          { title: "New", _extractedUuid: "660e8400-e29b-41d4-a716-446655440001" },
         ],
       });
 
@@ -290,7 +290,7 @@ describe("edit command", () => {
           {
             id: "Smith-2024",
             type: "article-journal",
-            title: "Test Article",
+            title: "Updated Title",
             _extractedUuid: "550e8400-e29b-41d4-a716-446655440000",
           },
         ],
@@ -323,7 +323,7 @@ describe("edit command", () => {
           {
             id: "Smith-2024",
             type: "article-journal",
-            title: "Test Article",
+            title: "Updated Title",
             _extractedUuid: "550e8400-e29b-41d4-a716-446655440000",
           },
         ],
@@ -354,7 +354,7 @@ describe("edit command", () => {
           {
             id: "Smith-2024",
             type: "article-journal",
-            title: "Test Article",
+            title: "Updated Title",
             _extractedUuid: "550e8400-e29b-41d4-a716-446655440000",
           },
         ],

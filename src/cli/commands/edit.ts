@@ -6,19 +6,11 @@
 
 import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import {
-  type IdentifierType,
-  type LibraryDraft,
-  MANAGED_CUSTOM_FIELDS,
-} from "../../core/library-interface.js";
+import type { IdentifierType, LibraryDraft, UpdateResult } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
-import {
-  transformDateFromEdit,
-  transformDateToEdit,
-} from "../../features/edit/field-transformer.js";
 import { type EditFormat, executeEdit, resolveEditor } from "../../features/edit/index.js";
+import { getUserChanges } from "../../features/edit/user-changes.js";
 import { formatChangeDetails } from "../../features/operations/change-details.js";
-import { isEqual } from "../../utils/object.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
@@ -80,54 +72,6 @@ export interface EditCommandResult {
 }
 
 /**
- * Put back the original dates that the user did not edit.
- *
- * The editor shows a date as `YYYY-MM-DD`, which leaves out everything else in it (season, end of
- * a range, keys of other tools). Without this, editing any field would drop those.
- */
-function restoreUneditedDates(original: CslItem, edited: Record<string, unknown>): void {
-  for (const field of ["issued", "accessed"] as const) {
-    const shown = transformDateToEdit(original[field]);
-    if (shown && isEqual(edited[field], transformDateFromEdit(shown))) {
-      edited[field] = original[field];
-    }
-  }
-}
-
-/**
- * Merge edited item with original, preserving protected fields.
- */
-function mergeWithProtectedFields(
-  original: CslItem,
-  edited: Record<string, unknown>
-): Partial<CslItem> {
-  // Create result excluding _extractedUuid
-  const { _extractedUuid, ...rest } = edited;
-  const result: Record<string, unknown> = { ...rest };
-
-  restoreUneditedDates(original, result);
-
-  // Merge custom field, preserving protected fields
-  const originalCustom = original.custom as Record<string, unknown> | undefined;
-  const editedCustom = result.custom as Record<string, unknown> | undefined;
-
-  if (originalCustom) {
-    const mergedCustom: Record<string, unknown> = { ...(editedCustom || {}) };
-
-    // Copy protected fields from original
-    for (const field of MANAGED_CUSTOM_FIELDS) {
-      if (field in originalCustom) {
-        mergedCustom[field] = originalCustom[field];
-      }
-    }
-
-    result.custom = mergedCustom;
-  }
-
-  return result as Partial<CslItem>;
-}
-
-/**
  * Get UUID from custom field of an item.
  */
 function getUuidFromItem(item: CslItem): string | undefined {
@@ -165,7 +109,7 @@ async function resolveIdentifiers(
  */
 function toEditItemResult(
   editedId: string,
-  result: import("../../core/library-interface.js").UpdateResult,
+  result: UpdateResult,
   oldItem: CslItem
 ): EditItemResult {
   // No changes case: item present but not updated
@@ -208,27 +152,38 @@ function toEditItemResult(
   return { id: editedId, state: "updated", oldItem };
 }
 
-/**
- * Update a single edited item.
- */
-function updateEditedItem(
+/** An item of the edited text, with what the user changed in it. */
+interface Edit {
+  editedId: string;
+  /** Undefined if the item does not belong to any of the opened references */
+  original: CslItem | undefined;
+  /** Undefined if the user changed nothing */
+  changes: Partial<CslItem> | undefined;
+}
+
+function toEdit(
   editedItem: Record<string, unknown>,
   items: CslItem[],
   uuidToOriginal: Map<string, CslItem>,
-  draft: LibraryDraft
-): EditItemResult {
+  format: EditFormat
+): Edit {
   const extractedUuid = editedItem._extractedUuid as string | undefined;
   const editedId = editedItem.id as string;
   const original =
     (extractedUuid ? uuidToOriginal.get(extractedUuid) : undefined) ??
     items.find((item) => item.id === editedId);
-  if (!original) {
-    return { id: editedId, state: "not_found" };
-  }
+  const changes = original && getUserChanges(original, editedItem, format);
+  return { editedId, original, changes };
+}
 
-  const updates = mergeWithProtectedFields(original, editedItem);
-  const result = draft.update(original, updates, { onIdCollision: "suffix" });
-  return toEditItemResult(editedId, result, original);
+/** Apply only the changes of the user, as another command can have changed the reference meanwhile. */
+function applyEdit({ editedId, original, changes }: Edit, draft?: LibraryDraft): EditItemResult {
+  if (!original) return { id: editedId, state: "not_found" };
+  if (!changes || !draft) {
+    return { id: editedId, state: "unchanged", item: original, oldItem: original };
+  }
+  const result = draft.update(original, changes, { onIdCollision: "suffix" });
+  return toEditItemResult(editedId, result, result.oldItem ?? original);
 }
 
 /**
@@ -277,11 +232,13 @@ export async function executeEditCommand(
     };
   }
 
-  // 4. Update the references in one write
-  const { editedItems } = editResult;
-  const results = await context.library.write((draft) =>
-    editedItems.map((editedItem) => updateEditedItem(editedItem, items, uuidToOriginal, draft))
+  // 4. Update the references in one write, if there is anything to write
+  const edits = editResult.editedItems.map((editedItem) =>
+    toEdit(editedItem, items, uuidToOriginal, format)
   );
+  const results = edits.some(({ changes }) => changes)
+    ? await context.library.write((draft) => edits.map((edit) => applyEdit(edit, draft)))
+    : edits.map((edit) => applyEdit(edit));
   const updatedIds = results
     .filter(({ state }) => state === "updated")
     .map(({ newId, id }) => newId ?? id);
