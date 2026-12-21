@@ -1,7 +1,10 @@
-import { rmdir, unlink } from "node:fs/promises";
-import { join } from "node:path";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { ILibrary, IdentifierType } from "../../core/library-interface.js";
+import {
+  type AttachmentCleanupResult,
+  type AttachmentLocations,
+  cleanUpAttachments,
+} from "../attachments/cleanup.js";
 import type { FulltextType } from "../fulltext/index.js";
 import { extensionToFormat, findFulltextFiles } from "./fulltext-adapter/index.js";
 
@@ -13,10 +16,10 @@ export interface RemoveOperationOptions {
   identifier: string;
   /** Identifier type: 'id' (default), 'uuid', 'doi', 'pmid', or 'isbn' */
   idType?: IdentifierType;
-  /** Directory containing fulltext files (required if deleteFulltext is true) */
-  fulltextDirectory?: string;
-  /** Whether to delete associated fulltext files */
-  deleteFulltext?: boolean;
+  /** Where the attachments are. Without it, they are neither deleted nor reported */
+  locations?: AttachmentLocations;
+  /** Delete the attached files, whatever their role (default: keep and report them) */
+  deleteAttachments?: boolean;
 }
 
 /**
@@ -27,8 +30,64 @@ export interface RemoveResult {
   removed: boolean;
   /** The removed item (if found and removal succeeded) */
   removedItem?: CslItem;
-  /** Fulltext types that were deleted (only when deleteFulltext=true) */
-  deletedFulltextTypes?: FulltextType[];
+  /** Deleted and remaining attachment files (only if there were any on disk) */
+  attachments?: AttachmentCleanupResult;
+}
+
+/**
+ * More than one reference matches, so it is not certain which one is meant. The message is for the
+ * user, also when it comes from the server or through the MCP tool.
+ */
+export class AmbiguousReferenceError extends Error {
+  override readonly name = "AmbiguousReferenceError";
+}
+
+/**
+ * Tell how to remove one of several matching references, whatever interface the user has.
+ *
+ * Does not list the uuids: the library file may lack them, and then every start makes up new ones.
+ */
+function describeAmbiguity(identifier: string, idType: "id" | "uuid", matches: CslItem[]): string {
+  const allDiffer = (values: (string | undefined)[]) => new Set(values).size === matches.length;
+  let hint =
+    "They also have the same uuid, so correct the library file in a text editor: delete the entry you do not need, or give it another id.";
+  if (idType === "uuid") {
+    hint = allDiffer(matches.map((item) => item.id))
+      ? `Remove one by its id instead: ${matches.map((item) => item.id).join(", ")}.`
+      : "Correct the library file in a text editor: delete the entry you do not need, or its uuid.";
+  } else if (allDiffer(matches.map((item) => item.custom?.uuid))) {
+    hint =
+      "To choose one, run `ref remove` without an identifier in a terminal and select it from the list. If the library file has a uuid for it, `ref remove --uuid <uuid>` works too.";
+  }
+  const titles = matches.map((item) => (item.title ? `"${item.title}"` : "(no title)")).join(", ");
+  return `${matches.length} references have the ${idType} "${identifier}": ${titles}. Nothing was removed. ${hint}`;
+}
+
+/**
+ * Refuse an id or uuid that several references share, as can happen in a hand-edited or merged
+ * library: the library would remove any one of them, and its files with it.
+ * removeReference() does this too; call it earlier to refuse before asking the user anything.
+ * @throws AmbiguousReferenceError
+ */
+export async function assertUnambiguous(
+  library: ILibrary,
+  { identifier, idType = "id" }: Pick<RemoveOperationOptions, "identifier" | "idType">
+): Promise<void> {
+  if (idType !== "id" && idType !== "uuid") return;
+  const matches = (await library.getAll()).filter(
+    (item) => (idType === "uuid" ? item.custom?.uuid : item.id) === identifier
+  );
+  if (matches.length > 1) {
+    throw new AmbiguousReferenceError(describeAmbiguity(identifier, idType, matches));
+  }
+}
+
+/** Options that remove exactly this reference: ids can occur twice, and can be reassigned. */
+export function removalTargetOf(
+  item: CslItem
+): Pick<RemoveOperationOptions, "identifier" | "idType"> {
+  const uuid = item.custom?.uuid;
+  return uuid ? { identifier: uuid, idType: "uuid" } : { identifier: item.id, idType: "id" };
 }
 
 /**
@@ -52,73 +111,41 @@ export function getFulltextAttachmentTypes(item: CslItem): FulltextType[] {
 }
 
 /**
- * Delete fulltext files associated with an item.
- */
-async function deleteFulltextFiles(item: CslItem, fulltextDirectory: string): Promise<void> {
-  const filesToDelete: string[] = [];
-
-  // Check attachments structure
-  const attachments = item.custom?.attachments;
-  if (attachments?.directory) {
-    const fulltextFiles = findFulltextFiles(attachments);
-    for (const file of fulltextFiles) {
-      filesToDelete.push(join(fulltextDirectory, attachments.directory, file.filename));
-    }
-  }
-
-  // Delete individual files
-  for (const filePath of filesToDelete) {
-    try {
-      await unlink(filePath);
-    } catch {
-      // Ignore errors (file might not exist)
-    }
-  }
-
-  // Try to remove the attachments directory if it's now empty
-  if (attachments?.directory) {
-    try {
-      const dirPath = join(fulltextDirectory, attachments.directory);
-      await rmdir(dirPath); // Only removes if empty
-    } catch {
-      // Ignore - directory might not be empty or not exist
-    }
-  }
-}
-
-/**
- * Remove a reference from the library.
+ * Remove a reference from the library, save, and then delete or report its attachments.
+ *
+ * Works on the files itself, so the result is the same whether `library` is local or a client of
+ * the HTTP server (which listens on this machine only).
  *
  * @param library - The library to remove from
  * @param options - Remove options including identifier and lookup method
- * @returns Result indicating success and the removed item
+ * @returns Result indicating success, the removed item and what became of its attachments
+ * @throws AmbiguousReferenceError if several references match; nothing is removed then
  */
 export async function removeReference(
   library: ILibrary,
   options: RemoveOperationOptions
 ): Promise<RemoveResult> {
-  const { identifier, idType = "id", fulltextDirectory, deleteFulltext = false } = options;
+  const { identifier, idType = "id", locations, deleteAttachments = false } = options;
 
-  const result = await library.remove(identifier, { idType });
-
-  if (!result.removed || !result.removedItem) {
+  await assertUnambiguous(library, { identifier, idType });
+  const { removed, removedItem } = await library.remove(identifier, { idType });
+  if (!removed) {
     return { removed: false };
   }
 
-  // Delete fulltext files if requested
-  let deletedFulltextTypes: FulltextType[] | undefined;
-  if (deleteFulltext && fulltextDirectory) {
-    deletedFulltextTypes = getFulltextAttachmentTypes(result.removedItem);
-    if (deletedFulltextTypes.length > 0) {
-      await deleteFulltextFiles(result.removedItem, fulltextDirectory);
-    }
-  }
-
+  // Files cannot be brought back, so they are touched only once the removal is on disk
   await library.save();
 
-  return {
-    removed: true,
-    removedItem: result.removedItem,
-    ...(deletedFulltextTypes && deletedFulltextTypes.length > 0 && { deletedFulltextTypes }),
-  };
+  if (!removedItem) {
+    return { removed: true };
+  }
+  const attachments =
+    locations !== undefined
+      ? await cleanUpAttachments(removedItem, {
+          locations,
+          deleteFiles: deleteAttachments,
+          getOtherItems: () => library.getAll(),
+        })
+      : undefined;
+  return { removed: true, removedItem, ...(attachments && { attachments }) };
 }

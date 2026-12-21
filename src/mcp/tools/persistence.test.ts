@@ -76,6 +76,7 @@ describe("MCP write tools persist to the library file", () => {
     const config = {
       library: libraryPath,
       attachments: { directory: path.join(tempDir, "attachments") },
+      backup: { directory: path.join(tempDir, "backups") },
       fulltext: {},
     } as Config;
 

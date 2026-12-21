@@ -394,24 +394,23 @@ export async function executeSideEffectAction(
     }
     case "remove": {
       const {
+        assertUnambiguous,
         executeRemove,
         confirmRemoveIfNeeded,
-        getFulltextAttachmentTypes,
         formatRemoveOutput,
+        getAttachmentLocations,
+        removalTargetOf,
       } = await import("./remove.js");
       for (const item of items) {
-        const hasFulltext = getFulltextAttachmentTypes(item).length > 0;
-        const confirmed = await confirmRemoveIfNeeded(item, hasFulltext, false);
+        const target = removalTargetOf(item);
+        await assertUnambiguous(context.library, target);
+        const confirmed = await confirmRemoveIfNeeded(item, false);
         if (!confirmed) {
           process.stderr.write("Cancelled.\n");
           continue;
         }
         const result = await executeRemove(
-          {
-            identifier: item.id,
-            fulltextDirectory: config.attachments.directory,
-            deleteFulltext: hasFulltext,
-          },
+          { ...target, locations: getAttachmentLocations(config) },
           context
         );
         process.stderr.write(`${formatRemoveOutput(result, item.id)}\n`);

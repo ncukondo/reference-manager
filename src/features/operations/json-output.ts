@@ -6,6 +6,7 @@
  */
 
 import type { CslItem } from "../../core/csl-json/types.js";
+import type { AttachmentCleanupResult } from "../attachments/cleanup.js";
 import type { DuplicateType } from "../duplicate/types.js";
 import type { FailureReason } from "../import/importer.js";
 import type { AddReferencesResult } from "./add.js";
@@ -63,6 +64,8 @@ export interface RemoveJsonOutput {
   id: string;
   uuid?: string;
   title?: string;
+  /** Deleted and remaining attachment files (only if there were any on disk) */
+  attachments?: AttachmentCleanupResult;
   item?: CslItem;
   error?: string;
 }
@@ -187,6 +190,7 @@ export function formatRemoveJsonOutput(
     id,
     ...(uuid && { uuid }),
     title: typeof result.removedItem.title === "string" ? result.removedItem.title : "",
+    ...(result.attachments && { attachments: result.attachments }),
   };
 
   if (full) {

@@ -1,5 +1,7 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { ILibrary } from "../../core/library-interface.js";
+import { type AttachmentLocations, formatAttachmentCleanup } from "../attachments/cleanup.js";
+import { AmbiguousReferenceError, removeReference } from "../operations/remove.js";
 import type { CheckFinding } from "./types.js";
 
 export type FixActionType =
@@ -245,11 +247,37 @@ async function applyUpdateAllFields(
   return { applied: true, message: `Updated fields: ${updatedFields.join(", ")}` };
 }
 
+/** Remove a reference. Its attachments are kept, and the message tells where they are. */
+async function applyRemoval(
+  library: ILibrary,
+  item: CslItem,
+  locations: AttachmentLocations | undefined
+): Promise<FixActionResult> {
+  try {
+    // By id, as the finding is: an id that occurs twice is refused
+    const result = await removeReference(library, {
+      identifier: item.id,
+      ...(locations && { locations }),
+    });
+    if (!result.removed) {
+      return { applied: false, message: `Failed to remove ${item.id}` };
+    }
+    const attachments = result.attachments
+      ? `\n${formatAttachmentCleanup(result.attachments)}`
+      : "";
+    return { applied: true, message: `Removed ${item.id}${attachments}`, removed: true };
+  } catch (error) {
+    if (!(error instanceof AmbiguousReferenceError)) throw error;
+    return { applied: false, message: error.message };
+  }
+}
+
 export async function applyFixAction(
   library: ILibrary,
   item: CslItem,
   finding: CheckFinding,
-  actionType: FixActionType
+  actionType: FixActionType,
+  locations?: AttachmentLocations
 ): Promise<FixActionResult> {
   switch (actionType) {
     case "add_retracted_tag":
@@ -267,14 +295,8 @@ export async function applyFixAction(
     case "add_version_tag":
       return applyTagAction(library, item, "has-published-version");
 
-    case "remove_from_library": {
-      const removeResult = await library.remove(item.id, { idType: "id" });
-      if (!removeResult.removed) {
-        return { applied: false, message: `Failed to remove ${item.id}` };
-      }
-      await library.save();
-      return { applied: true, message: `Removed ${item.id}`, removed: true };
-    }
+    case "remove_from_library":
+      return applyRemoval(library, item, locations);
 
     case "update_from_published":
       return applyUpdateFromPublished(library, item, finding);

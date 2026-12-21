@@ -127,6 +127,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Removed reference: <id>` but only changed the server's memory, so the reference came back after a
   restart. The file is now saved before success is reported
 
+- **Removing a reference no longer leaves attachment files behind silently** (#134):
+  - `ref remove --force` deletes the attachments of every role, not only the full text, and lists
+    them. Through a running server it used to delete nothing; the result is now the same
+  - MCP `remove` keeps the files and reports where they are. The new `deleteAttachments: true`
+    deletes them
+  - Without `--force`, and in the HTTP `DELETE` response, files that stay are reported. "Remove" in
+    `ref search -t` no longer deletes the full text
+  - Files are deleted only after the removal has been saved, and only if they are recorded, are inside
+    the attachments directory and their folder is not used by another reference. Others are kept and
+    reported with the reason
+  - If recorded files cannot be confirmed, e.g. because their drive is not connected, this is reported
+    with their location
+  - "Remove from library" in `ref check --fix` keeps the files and reports them too
+  - JSON output of `remove` has a new `attachments` field
+  - Selecting a reference in `ref remove` or `ref search -t` removes exactly that one, even if another
+    has the same id. If an id or uuid given to `remove` belongs to several references, nothing is
+    removed, and the message tells how to choose one; previously the last one was removed
+- **The selection screen marks only the selected reference** (#134): if two references had the same id,
+  marking one marked both, and a search in `ref search -t` showed one of them twice. Where only one
+  reference can be selected, a new mark now replaces the previous one; previously the first in the
+  list was used
+
 - **Config loader tests are isolated from the host environment** (#105):
   `src/config/loader.test.ts` read the developer's real
   `~/.config/reference-manager/config.toml`, so default-value assertions

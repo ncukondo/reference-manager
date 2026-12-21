@@ -1150,7 +1150,8 @@ describe("Fulltext Command E2E", () => {
 
       expect(result.exitCode).toBe(0);
       expect(result.stderr).toContain("Removed");
-      expect(result.stderr).toContain("Deleted fulltext");
+      expect(result.stderr).toContain("Deleted attachments");
+      expect(result.stderr).toContain("fulltext.pdf");
 
       // Verify fulltext file was deleted
       const files = await fs.readdir(fulltextDir);

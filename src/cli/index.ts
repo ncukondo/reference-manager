@@ -584,7 +584,7 @@ function registerRemoveCommand(program: Command): void {
     .description("Remove a reference from the library")
     .argument("[identifier]", "Citation key or UUID (interactive selection if omitted)")
     .option("--uuid", "Interpret identifier as UUID")
-    .option("-f, --force", "Skip confirmation prompt")
+    .option("-f, --force", "Skip confirmation and delete attached files")
     .option("-o, --output <format>", "Output format: json|text", "text")
     .option("--full", "Include full CSL-JSON data in JSON output")
     .action(async (identifier: string | undefined, options) => {

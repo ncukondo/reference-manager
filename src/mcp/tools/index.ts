@@ -73,7 +73,7 @@ export function registerAllTools(
   registerCiteTool(server, getLibraryOperations);
   registerCheckTool(server, getLibraryOperations);
   registerAddTool(server, getLibraryOperations);
-  registerRemoveTool(server, getLibraryOperations);
+  registerRemoveTool(server, getLibraryOperations, getConfig);
   registerShowTool(server, getLibraryOperations, getConfig);
   registerFulltextAttachTool(server, getLibraryOperations, getConfig);
   registerFulltextGetTool(server, getLibraryOperations, getConfig);

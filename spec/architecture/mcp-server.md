@@ -58,7 +58,7 @@ reference-manager mcp [--library <path>]
 | `search` | Search references | `query: string`, pagination options |
 | `list` | List all references | `format?`, pagination options |
 | `add` | Add references | `input: string \| string[]` |
-| `remove` | Remove reference | `id: string, force: boolean` |
+| `remove` | Remove reference | `id: string, force: boolean, deleteAttachments?: boolean` |
 | `cite` | Generate citations | `ids: string[], style?: string, format?: "text" \| "html"` |
 | `fulltext_attach` | Attach file | `id: string, path: string` |
 | `fulltext_get` | Get full-text | `id: string` |
@@ -79,6 +79,8 @@ For `list` and `search` tools. See `spec/features/pagination.md` for details.
 
 - Write tools save the library file before they report success; if saving fails, the call returns an error
 - `remove` requires `force: true` to execute (safety)
+- `remove` keeps attached files and reports their location. `deleteAttachments: true` deletes them; it
+  is separate because `force` is needed for every removal. See `spec/features/attachments.md`
 - `add` accepts PMID, DOI, BibTeX, RIS, or CSL-JSON
 - `cite` defaults to APA style, text format
 - `list` and `search` default to limit=20 for token efficiency

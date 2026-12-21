@@ -2,8 +2,20 @@ import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { IdentifierType } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
-import type { FulltextType } from "../../features/fulltext/index.js";
-import { type RemoveResult, getFulltextAttachmentTypes } from "../../features/operations/remove.js";
+import {
+  type AttachmentLocations,
+  formatAttachmentCleanup,
+  getAttachmentLocations,
+  getRecordedFilenames,
+} from "../../features/attachments/cleanup.js";
+import {
+  AmbiguousReferenceError,
+  type RemoveResult,
+  assertUnambiguous,
+  getFulltextAttachmentTypes,
+  removalTargetOf,
+  removeReference,
+} from "../../features/operations/remove.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
@@ -15,7 +27,7 @@ import {
 } from "../helpers.js";
 
 // Re-export for convenience
-export { getFulltextAttachmentTypes };
+export { assertUnambiguous, getAttachmentLocations, removalTargetOf };
 export type { RemoveResult };
 
 /**
@@ -24,10 +36,10 @@ export type { RemoveResult };
 export interface RemoveCommandOptions {
   identifier: string;
   idType?: IdentifierType;
-  /** Directory containing fulltext files */
-  fulltextDirectory?: string;
-  /** Whether to delete associated fulltext files */
-  deleteFulltext?: boolean;
+  /** Where the attachments are */
+  locations: AttachmentLocations;
+  /** Delete the attached files (default: keep and report them) */
+  deleteAttachments?: boolean;
 }
 
 /**
@@ -37,7 +49,9 @@ export type RemoveCommandResult = RemoveResult;
 
 /**
  * Execute remove command.
- * Uses context.library.remove() which works for both local and server modes.
+ *
+ * The CLI deletes the attachments itself, also when the reference is removed by a server: it knows
+ * the directory the user configured, and the result is the same either way.
  *
  * @param options - Remove command options
  * @param context - Execution context
@@ -47,26 +61,7 @@ export async function executeRemove(
   options: RemoveCommandOptions,
   context: ExecutionContext
 ): Promise<RemoveCommandResult> {
-  const { identifier, idType = "id", fulltextDirectory, deleteFulltext = false } = options;
-
-  // For local library, use removeReference which handles fulltext deletion
-  // For server mode, just call remove (fulltext deletion not supported yet)
-  if (context.mode === "local" && deleteFulltext && fulltextDirectory) {
-    // Import dynamically to avoid circular dependency
-    const { removeReference } = await import("../../features/operations/remove.js");
-    return removeReference(context.library, {
-      identifier,
-      idType,
-      fulltextDirectory,
-      deleteFulltext,
-    });
-  }
-
-  const result = await context.library.remove(identifier, { idType });
-  if (result.removed) {
-    await context.library.save();
-  }
-  return result;
+  return removeReference(context.library, options);
 }
 
 /**
@@ -90,25 +85,28 @@ export function formatRemoveOutput(result: RemoveCommandResult, identifier: stri
     output = `Removed reference: ${identifier}`;
   }
 
-  // Append fulltext deletion info if applicable
-  if (result.deletedFulltextTypes && result.deletedFulltextTypes.length > 0) {
-    const typeLabels = result.deletedFulltextTypes.map((t) => (t === "pdf" ? "PDF" : "Markdown"));
-    output += `\nDeleted fulltext files: ${typeLabels.join(" and ")}`;
+  if (result.attachments) {
+    output += `\n${formatAttachmentCleanup(result.attachments)}`;
   }
 
   return output;
 }
 
+/** Names of the attached files, or undefined if there are none. */
+function listAttachments(item: CslItem): string | undefined {
+  return getRecordedFilenames(item).join(", ") || undefined;
+}
+
 /**
- * Format fulltext warning message for remove confirmation.
+ * Format the warning about attachments shown before a removal without --force.
  *
- * @param types - Attached fulltext types
- * @returns Warning message string
+ * @param item - The reference to remove
+ * @returns Warning message, or undefined if no files are attached
  */
-export function formatFulltextWarning(types: FulltextType[]): string {
-  const typeLabels = types.map((t) => (t === "pdf" ? "PDF" : "Markdown"));
-  const fileTypes = typeLabels.join(" and ");
-  return `Warning: This reference has fulltext files attached (${fileTypes}). Use --force to also delete the fulltext files.`;
+export function formatAttachmentsWarning(item: CslItem): string | undefined {
+  const filenames = listAttachments(item);
+  if (!filenames) return undefined;
+  return `Warning: This reference has files attached (${filenames}). They are kept on disk unless you use \`ref remove --force\`, which deletes them.`;
 }
 
 /**
@@ -124,11 +122,7 @@ export interface RemoveActionOptions {
 /**
  * Confirm removal if needed (TTY, not forced).
  */
-export async function confirmRemoveIfNeeded(
-  item: CslItem,
-  hasFulltext: boolean,
-  force: boolean
-): Promise<boolean> {
+export async function confirmRemoveIfNeeded(item: CslItem, force: boolean): Promise<boolean> {
   if (force || !isTTY()) {
     return true;
   }
@@ -137,12 +131,18 @@ export async function confirmRemoveIfNeeded(
     ? item.author.map((a) => `${a.family || ""}, ${a.given?.[0] || ""}.`).join("; ")
     : "(no authors)";
 
-  const fulltextTypes = hasFulltext ? getFulltextAttachmentTypes(item) : [];
-  const warning = hasFulltext ? formatFulltextWarning(fulltextTypes) : "";
+  const warning = formatAttachmentsWarning(item);
   const warningPart = warning ? `\n\n${warning}` : "";
 
   const confirmMsg = `Remove reference [${item.id}]?\nTitle: ${item.title || "(no title)"}\nAuthors: ${authors}${warningPart}\nContinue?`;
   return readConfirmation(confirmMsg);
+}
+
+/** What to remove. */
+interface RemoveTarget extends Pick<RemoveCommandOptions, "identifier" | "idType"> {
+  item: CslItem;
+  /** How the user knows it, for messages */
+  label: string;
 }
 
 /**
@@ -151,7 +151,7 @@ export async function confirmRemoveIfNeeded(
 async function executeInteractiveRemove(
   context: ExecutionContext,
   config: Config
-): Promise<{ identifier: string; item: CslItem }> {
+): Promise<RemoveTarget> {
   const { withAlternateScreen } = await import("../../features/interactive/alternate-screen.js");
   const { selectReferenceItemsOrExit } = await import(
     "../../features/interactive/reference-select.js"
@@ -166,7 +166,7 @@ async function executeInteractiveRemove(
 
   // Type assertion is safe: selectReferenceItemsOrExit guarantees non-empty array
   const selectedItem = selectedItems[0] as CslItem;
-  return { identifier: selectedItem.id, item: selectedItem };
+  return { ...removalTargetOf(selectedItem), item: selectedItem, label: selectedItem.id };
 }
 
 /**
@@ -177,7 +177,7 @@ async function resolveRemoveTarget(
   context: ExecutionContext,
   config: Config,
   useUuid: boolean
-): Promise<{ identifier: string; item: CslItem }> {
+): Promise<RemoveTarget> {
   let identifier: string;
 
   if (identifierArg) {
@@ -196,11 +196,12 @@ async function resolveRemoveTarget(
     identifier = stdinId;
   }
 
-  const item = await context.library.find(identifier, { idType: useUuid ? "uuid" : "id" });
+  const idType = useUuid ? "uuid" : "id";
+  const item = await context.library.find(identifier, { idType });
   if (!item) {
     throw new Error(`Reference not found: ${identifier}`);
   }
-  return { identifier, item };
+  return { identifier, idType, item, label: identifier };
 }
 
 /**
@@ -226,6 +227,9 @@ function outputResult(
   }
 }
 
+/** The command needs to be given differently. */
+class RemovalRefusedError extends Error {}
+
 /**
  * Handle remove error.
  */
@@ -244,7 +248,11 @@ function handleRemoveError(
   }
   // Exit code 1 for "not found" or "No identifier" errors (user input issues)
   // Exit code 4 for other errors (internal/system errors)
-  const isUserError = message.includes("not found") || message.includes("No identifier");
+  const isUserError =
+    error instanceof RemovalRefusedError ||
+    error instanceof AmbiguousReferenceError ||
+    message.includes("not found") ||
+    message.includes("No identifier");
   setExitCode(isUserError ? ExitCode.ERROR : ExitCode.INTERNAL_ERROR);
 }
 
@@ -265,39 +273,34 @@ export async function handleRemoveAction(
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
 
-    const { identifier, item: refToRemove } = await resolveRemoveTarget(
+    const { item, label, ...target } = await resolveRemoveTarget(
       identifierArg,
       context,
       config,
       useUuid
     );
 
-    const fulltextTypes = getFulltextAttachmentTypes(refToRemove);
-    const hasFulltext = fulltextTypes.length > 0;
+    await assertUnambiguous(context.library, target);
 
     // Non-TTY with fulltext requires --force
-    if (hasFulltext && !isTTY() && !force) {
-      process.stderr.write(`Error: ${formatFulltextWarning(fulltextTypes)}\n`);
-      setExitCode(ExitCode.ERROR);
-      return;
+    if (getFulltextAttachmentTypes(item).length > 0 && !isTTY() && !force) {
+      throw new RemovalRefusedError(
+        `[${item.id}] was not removed, because it has fulltext attached and there is no terminal to confirm in. With --force it is removed, and its attached files are deleted too: ${listAttachments(item)}`
+      );
     }
 
-    const confirmed = await confirmRemoveIfNeeded(refToRemove, hasFulltext, force);
+    const confirmed = await confirmRemoveIfNeeded(item, force);
     if (!confirmed) {
       process.stderr.write("Cancelled.\n");
       setExitCode(2);
       return;
     }
 
-    const removeOptions: RemoveCommandOptions = {
-      identifier,
-      idType: useUuid ? "uuid" : "id",
-      fulltextDirectory: config.attachments.directory,
-      deleteFulltext: force && hasFulltext,
-    };
-
-    const result = await executeRemove(removeOptions, context);
-    outputResult(result, identifier, outputFormat, options.full, formatRemoveJsonOutput);
+    const result = await executeRemove(
+      { ...target, locations: getAttachmentLocations(config), deleteAttachments: force },
+      context
+    );
+    outputResult(result, label, outputFormat, options.full, formatRemoveJsonOutput);
     setExitCode(result.removed ? ExitCode.SUCCESS : ExitCode.ERROR);
   } catch (error) {
     handleRemoveError(error, identifierArg, outputFormat);

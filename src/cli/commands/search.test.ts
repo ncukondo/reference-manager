@@ -576,15 +576,17 @@ describe("search command", () => {
       const mockExecuteRemove = vi
         .fn()
         .mockResolvedValue({ removed: true, removedItem: createItem("ref1") });
+      const mockAssertUnambiguous = vi.fn().mockResolvedValue(undefined);
       const mockConfirmRemoveIfNeeded = vi.fn().mockResolvedValue(true);
-      const mockGetFulltextAttachmentTypes = vi.fn().mockReturnValue([]);
       const mockFormatRemoveOutput = vi.fn().mockReturnValue("Removed: [ref1] Test ref1");
 
       vi.doMock("./remove.js", () => ({
         executeRemove: mockExecuteRemove,
         confirmRemoveIfNeeded: mockConfirmRemoveIfNeeded,
-        getFulltextAttachmentTypes: mockGetFulltextAttachmentTypes,
         formatRemoveOutput: mockFormatRemoveOutput,
+        assertUnambiguous: mockAssertUnambiguous,
+        removalTargetOf: (item: CslItem) => ({ identifier: `uuid-of-${item.id}`, idType: "uuid" }),
+        getAttachmentLocations: () => "locations",
       }));
 
       const { executeSideEffectAction: fn } = await import("./search.js");
@@ -594,9 +596,9 @@ describe("search command", () => {
       const config = createConfig();
       await fn("remove", [item], context, config);
 
-      expect(mockConfirmRemoveIfNeeded).toHaveBeenCalledWith(item, false, false);
+      expect(mockConfirmRemoveIfNeeded).toHaveBeenCalledWith(item, false);
       expect(mockExecuteRemove).toHaveBeenCalledWith(
-        { identifier: "ref1", fulltextDirectory: "/tmp/test-attachments", deleteFulltext: false },
+        { identifier: "uuid-of-ref1", idType: "uuid", locations: "locations" },
         context
       );
       expect(stderrSpy).toHaveBeenCalledWith("Removed: [ref1] Test ref1\n");
@@ -606,15 +608,17 @@ describe("search command", () => {
 
     it("should skip removal when confirmation is declined", async () => {
       const mockExecuteRemove = vi.fn();
+      const mockAssertUnambiguous = vi.fn().mockResolvedValue(undefined);
       const mockConfirmRemoveIfNeeded = vi.fn().mockResolvedValue(false);
-      const mockGetFulltextAttachmentTypes = vi.fn().mockReturnValue([]);
       const mockFormatRemoveOutput = vi.fn();
 
       vi.doMock("./remove.js", () => ({
         executeRemove: mockExecuteRemove,
         confirmRemoveIfNeeded: mockConfirmRemoveIfNeeded,
-        getFulltextAttachmentTypes: mockGetFulltextAttachmentTypes,
         formatRemoveOutput: mockFormatRemoveOutput,
+        assertUnambiguous: mockAssertUnambiguous,
+        removalTargetOf: (item: CslItem) => ({ identifier: `uuid-of-${item.id}`, idType: "uuid" }),
+        getAttachmentLocations: () => "locations",
       }));
 
       const { executeSideEffectAction: fn } = await import("./search.js");
@@ -631,6 +635,9 @@ describe("search command", () => {
 
     it("should process multiple items sequentially for remove action", async () => {
       const callOrder: string[] = [];
+      const mockAssertUnambiguous = vi.fn().mockImplementation(async (_library, target) => {
+        callOrder.push(`check-${target.identifier}`);
+      });
       const mockConfirmRemoveIfNeeded = vi.fn().mockImplementation(async (item: CslItem) => {
         callOrder.push(`confirm-${item.id}`);
         return true;
@@ -639,14 +646,15 @@ describe("search command", () => {
         callOrder.push(`remove-${opts.identifier}`);
         return { removed: true, removedItem: createItem(opts.identifier) };
       });
-      const mockGetFulltextAttachmentTypes = vi.fn().mockReturnValue([]);
       const mockFormatRemoveOutput = vi.fn().mockReturnValue("Removed");
 
       vi.doMock("./remove.js", () => ({
         executeRemove: mockExecuteRemove,
         confirmRemoveIfNeeded: mockConfirmRemoveIfNeeded,
-        getFulltextAttachmentTypes: mockGetFulltextAttachmentTypes,
         formatRemoveOutput: mockFormatRemoveOutput,
+        assertUnambiguous: mockAssertUnambiguous,
+        removalTargetOf: (item: CslItem) => ({ identifier: `uuid-of-${item.id}`, idType: "uuid" }),
+        getAttachmentLocations: () => "locations",
       }));
 
       const { executeSideEffectAction: fn } = await import("./search.js");
@@ -655,12 +663,15 @@ describe("search command", () => {
       await fn("remove", items, createContext(), createConfig());
 
       expect(callOrder).toEqual([
+        "check-uuid-of-ref1",
         "confirm-ref1",
-        "remove-ref1",
+        "remove-uuid-of-ref1",
+        "check-uuid-of-ref2",
         "confirm-ref2",
-        "remove-ref2",
+        "remove-uuid-of-ref2",
+        "check-uuid-of-ref3",
         "confirm-ref3",
-        "remove-ref3",
+        "remove-uuid-of-ref3",
       ]);
 
       vi.doUnmock("./remove.js");

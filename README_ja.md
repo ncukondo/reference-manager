@@ -189,7 +189,7 @@ claude mcp add reference-manager --scope project -- npx -y @ncukondo/reference-m
 | `search` | 文献を検索 | `query`: 検索文字列（例: `"author:smith 2024"`） |
 | `list` | すべての文献を一覧表示 | `format?`: `"json"` \| `"bibtex"` \| `"pretty"` |
 | `add` | 新しい文献を追加 | `input`: DOI、PMID、ISBN、BibTeX、RIS、またはCSL-JSON |
-| `remove` | 文献を削除 | `id`: 文献ID、`force`: `true`が必須 |
+| `remove` | 文献を削除 | `id`: 文献ID、`force`: `true`が必須、`deleteAttachments?`: 添付ファイルも削除（既定では残し、場所を伝える） |
 | `cite` | フォーマット済み引用を生成 | `ids`: 文献IDの配列、`style?`: 引用スタイル、`format?`: `"text"` \| `"html"` |
 | `fulltext_attach` | PDF/Markdownを添付 | `id`: 文献ID、`path`: ファイルパス |
 | `fulltext_get` | フルテキストを取得 | `id`: 文献ID |
@@ -301,7 +301,7 @@ echo "ISBN:978-4-00-000000-0" | ref add -i isbn  # 標準入力から（ISBN）
 
 # 文献を削除
 ref remove smith2024
-ref remove smith2024 --force          # 確認をスキップ
+ref remove smith2024 --force          # 確認をスキップし、添付ファイルも削除
 
 # 文献を更新
 ref update smith2024 updates.json              # JSONファイルから
@@ -516,7 +516,7 @@ ref add paper.bib -o json | jq -e '.summary.failed == 0'  # 失敗をチェッ�
 **出力構造：**
 
 - `add`: `{ summary, added[], skipped[], failed[] }` — 件数と詳細を含む
-- `remove`: `{ success, id, uuid?, title?, item?, error? }`
+- `remove`: `{ success, id, uuid?, title?, attachments?, item?, error? }` — `attachments`は削除したファイル、残ったファイル、確認できなかったファイル
 - `update`: `{ success, id, uuid?, title?, idChanged?, previousId?, before?, after?, error? }`
 
 **オプション：**

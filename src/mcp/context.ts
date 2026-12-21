@@ -28,13 +28,13 @@ export async function createMcpContext(options: CreateMcpContextOptions): Promis
   const baseConfig = await loadConfig({
     userConfigPath: options.configPath,
   });
+  // Determine library path (override or from config)
+  const libraryPath = options.libraryPath ?? baseConfig.library;
   const config: Config = {
     ...baseConfig,
+    library: libraryPath,
     backup: { ...baseConfig.backup, ...options.backup },
   };
-
-  // Determine library path (override or from config)
-  const libraryPath = options.libraryPath ?? config.library;
 
   // Load library (kept internally for reload())
   const library = await Library.load(libraryPath, { backup: config.backup });
