@@ -192,16 +192,21 @@ describe("key-parser", () => {
   });
 
   describe("isRemovedConfigKey", () => {
-    it("knows the keys of the removed MCP server", () => {
-      expect(isRemovedConfigKey("mcp.default_limit")).toBe(true);
+    it.each(["mcp.default_limit", "mcp"])("knows %j of the removed MCP server", (key) => {
+      expect(isRemovedConfigKey(key)).toBe(true);
     });
 
-    it.each(["cli.default_limit", "mcp", "mcpx.default_limit", "constructor.name", "no.such", ""])(
-      "is false for %j",
-      (key) => {
-        expect(isRemovedConfigKey(key)).toBe(false);
-      }
-    );
+    it.each([
+      "cli.default_limit",
+      "mcp.",
+      "cli",
+      "mcpx.default_limit",
+      "constructor.name",
+      "no.such",
+      "",
+    ])("is false for %j", (key) => {
+      expect(isRemovedConfigKey(key)).toBe(false);
+    });
 
     it("does not count removed keys as valid ones", () => {
       expect(isValidConfigKey("mcp.default_limit")).toBe(false);

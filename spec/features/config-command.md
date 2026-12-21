@@ -371,7 +371,7 @@ All configuration keys can be read and written via `config get/set`:
 
 - Ignored without an error or a warning, whatever its value. So is `REFERENCE_MANAGER_MCP_DEFAULT_LIMIT`
 - `config set` says that the key was removed and exits with 1
-- `config unset` deletes it from the file
+- `config unset` deletes it from the file; `config unset mcp` deletes the whole section
 - Not in `config show`, `config keys`, the template or shell completion
 
 ### Environment Variable Overrides

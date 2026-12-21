@@ -304,11 +304,12 @@ export function isValidConfigKey(key: string): boolean {
 }
 
 /**
- * Check if a key belonged to a feature that was removed.
+ * Check if a key belonged to a feature that was removed. The section itself counts too, so that
+ * `config unset` can delete all of it.
  */
 export function isRemovedConfigKey(key: string): boolean {
   const [section, ...rest] = parseConfigKey(key);
-  return section !== undefined && REMOVED_SECTIONS.has(section) && rest.length > 0;
+  return section !== undefined && REMOVED_SECTIONS.has(section) && !rest.includes("");
 }
 
 /**
