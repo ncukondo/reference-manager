@@ -82,6 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     server that cannot listen (port in use) exits instead of lingering. `auto_start` now allows a
     slow library 30 s to load
   - `--set field=` and `deprecate --unset` now work through a running server; they had no effect
+  - `--set type=` is refused instead of claiming an update that kept the type
   - `ref update` prints an error once, writes only JSON with `-o json`, and exits 1 on validation
     errors
 

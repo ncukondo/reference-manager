@@ -142,9 +142,10 @@ edited text, a deleted line leaves the field unchanged, and `""` is stored as an
 - `null` is user input. It is a validation error for `id`, `type`, `custom` as a whole, and the
   managed `custom` fields that `--set` refuses (`MANAGED_CUSTOM_FIELDS`: `uuid`, `attachments`,
   `superseded_*`, ...)
-- `undefined` is a removal by the code that manages a field, such as `deprecate --unset`, and is not
-  restricted. `ServerClient` sends it in the separate `remove` list of `PUT`, as JSON has no
-  `undefined`
+- `undefined` is a removal by the code that manages a field, such as `deprecate --unset` or detaching
+  the last attachment. It is refused only for `id`, `type` and `PROTECTED_CUSTOM_FIELDS` (`uuid`,
+  `created_at`, `timestamp`). `ServerClient` sends it in the separate `remove` list of `PUT`, as JSON
+  has no `undefined`; the same checks apply to that list
 - `keyword` also accepts the semicolon-separated string form; an empty string removes it
 - `null` deeper inside a value is not a removal and is validated like any other value
 - A `null` already stored in an unknown field is kept when an update sends it back unchanged

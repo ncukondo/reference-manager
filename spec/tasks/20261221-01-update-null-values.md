@@ -94,6 +94,8 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 - [x] A: `ref add` text output names the entry, field, problem and fix, also for JSON files
 - [x] B: say in the spec that `edit` cannot remove a field
 - [x] C: do not merge the `remove` list into an invalid `custom`
+- [x] D: refuse to remove required and protected fields with `undefined` as well
+- [x] H: isolate `server-start.e2e.test.ts` from the developer's config
 
 ## Manual Verification
 
