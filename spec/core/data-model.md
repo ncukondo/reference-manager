@@ -78,7 +78,8 @@ The `custom` field stores reference-manager-specific metadata:
 
 ### Unknown Fields (Passthrough)
 
-Unknown keys in the `custom` field are preserved:
+Unknown keys are preserved at every level: the item, each `author` / `editor`, `issued` / `accessed`,
+`custom`, `custom.attachments` and its `files`, `custom.check` and its `findings`:
 
 - **Read**: Ignored by reference-manager, but kept in memory
 - **Write**: Preserved as-is in output
@@ -87,6 +88,14 @@ This ensures:
 - Compatibility with external tools (e.g., Zotero)
 - Forward compatibility with future versions
 - User-added custom data is not lost
+
+Known keys are still validated. An unknown key goes away only with the object that holds it: when an
+update replaces the authors, a date is edited, an attached file is overwritten or detached, or a new
+check result is stored.
+
+Exception: for metadata fetched from remote services (Crossref, PubMed, ...), names and dates keep only
+the known keys. The services attach their own to every author (`affiliation`, `sequence`, `ORCID`, ...).
+See: `FetchedCslItemSchema` in `src/core/csl-json/types.ts`
 
 ## Standard Metadata Fields
 
