@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../config/schema.js";
 import { Library } from "../core/library.js";
+import { getLibraryBackupDirectory, listBackups } from "../utils/backup.js";
 import { createServer, startServerWithFileWatcher } from "./index.js";
 
 /**
@@ -175,6 +176,29 @@ describe("startServerWithFileWatcher", () => {
     try {
       expect(result.fileWatcher.isWatching()).toBe(true);
       expect(result.fileWatcher.getPath()).toBe(libraryPath);
+    } finally {
+      await result.dispose();
+    }
+  });
+
+  it("should back up the library before a write through the API", async () => {
+    await fs.writeFile(
+      libraryPath,
+      JSON.stringify([{ id: "a", type: "book", title: "Before" }]),
+      "utf-8"
+    );
+    const result = await startServerWithFileWatcher(libraryPath, config);
+
+    try {
+      const response = await result.app.request("/api/references/id/a", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ updates: { title: "After" } }),
+      });
+      expect(response.status).toBe(200);
+
+      const backupDir = getLibraryBackupDirectory(libraryPath, config.backup.directory);
+      expect(listBackups(backupDir)).toHaveLength(1);
     } finally {
       await result.dispose();
     }

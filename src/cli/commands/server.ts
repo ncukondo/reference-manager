@@ -8,7 +8,7 @@ import {
   removePortfile,
   writePortfile,
 } from "../../server/portfile.js";
-import { getCliSpawnArgs } from "../spawn-args.js";
+import { getCliSpawnArgs, getServerStartArgs } from "../spawn-args.js";
 
 export interface ServerStartOptions {
   port?: number;
@@ -53,10 +53,7 @@ export async function serverStart(options: ServerStartOptions): Promise<void> {
  */
 async function startServerDaemon(options: ServerStartOptions): Promise<void> {
   // Build CLI arguments without --daemon
-  const cliArgs = ["server", "start", "--library", options.library];
-  if (options.port !== undefined) {
-    cliArgs.push("--port", String(options.port));
-  }
+  const cliArgs = getServerStartArgs(options.library, options.config, options.port);
 
   const { command, args } = getCliSpawnArgs(cliArgs);
 

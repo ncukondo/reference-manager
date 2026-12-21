@@ -7,7 +7,7 @@ import {
   readPortfile,
   removePortfile,
 } from "../server/portfile.js";
-import { getCliSpawnArgs } from "./spawn-args.js";
+import { getCliSpawnArgs, getServerStartArgs } from "./spawn-args.js";
 
 /**
  * Server connection information.
@@ -67,10 +67,10 @@ export async function getServerConnection(
  * Start server in daemon mode.
  * Spawns server process directly (without --daemon flag) in background.
  * @param libraryPath - Path to the library file
- * @param _config - Configuration (reserved for future use)
+ * @param config - Configuration, passed on to the server
  */
-export async function startServerDaemon(libraryPath: string, _config: Config): Promise<void> {
-  const { command, args } = getCliSpawnArgs(["server", "start", "--library", libraryPath]);
+export async function startServerDaemon(libraryPath: string, config: Config): Promise<void> {
+  const { command, args } = getCliSpawnArgs(getServerStartArgs(libraryPath, config));
 
   // Spawn server in detached mode (without --daemon to run foreground in child)
   const child = spawn(command, args, {

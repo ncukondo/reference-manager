@@ -49,9 +49,9 @@ Users have no way back when `library.json` is damaged. (Issue #122)
 
 ### Step 3: Wire config and flags into CLI, HTTP server and MCP
 
-- [ ] Isolate tests from the user's config/cache directories (`vitest.config.ts`)
-- [ ] Write test: helpers, execution-context, spawn-args, server, mcp, loader (`~` in `backup.directory`)
-- [ ] Implement
+- [x] Isolate tests from the user's config/cache directories (`vitest.config.ts`)
+- [x] Write test: helpers, execution-context, spawn-args, server, mcp, loader (`~` in `backup.directory`)
+- [x] Implement
 
 ### Step 4: Docs
 

@@ -8,7 +8,7 @@
  */
 
 import type { Config } from "../config/schema.js";
-import type { Library } from "../core/library.js";
+import type { Library, LibraryLoadOptions } from "../core/library.js";
 import type { ILibraryOperations } from "../features/operations/library-operations.js";
 import { OperationsLibrary } from "../features/operations/operations-library.js";
 import { ServerClient } from "./server-client.js";
@@ -52,12 +52,24 @@ export interface ExecutionContext {
  */
 export async function createExecutionContext(
   config: Config,
-  loadLibrary: (path: string) => Promise<Library>
+  loadLibrary: (path: string, options?: LibraryLoadOptions) => Promise<Library>
 ): Promise<ExecutionContext> {
+  // Backup flags apply to this command only, so do not start a long-lived
+  // server for it; without one, the command writes the library itself.
+  const backupFlagsGiven = config.backup.overriddenByCli === true;
+  const connectionConfig = backupFlagsGiven
+    ? { ...config, server: { ...config.server, autoStart: false } }
+    : config;
+
   // Check for server connection first
-  const server = await getServerConnection(config.library, config);
+  const server = await getServerConnection(config.library, connectionConfig);
 
   if (server) {
+    if (backupFlagsGiven) {
+      process.stderr.write(
+        "Warning: --no-backup and --backup-dir have no effect while a server is running for this library; its own backup settings apply. Run `ref server stop` first to use them.\n"
+      );
+    }
     // Server is available - use ServerClient to avoid loading library
     const client = new ServerClient(server.baseUrl);
     return {
@@ -67,7 +79,7 @@ export async function createExecutionContext(
   }
 
   // No server available - load library and wrap with OperationsLibrary
-  const library = await loadLibrary(config.library);
+  const library = await loadLibrary(config.library, { backup: config.backup });
   return {
     mode: "local",
     library: new OperationsLibrary(library, config.citation),

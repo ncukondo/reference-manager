@@ -75,7 +75,7 @@ export async function startServerWithFileWatcher(
   config: Config
 ): Promise<ServerWithFileWatcherResult> {
   // Load library
-  const library = await Library.load(libraryPath);
+  const library = await Library.load(libraryPath, { backup: config.backup });
 
   // Create the Hono app
   const app = createServer(library, config);

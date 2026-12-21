@@ -111,6 +111,20 @@ describe("loadConfigWithOverrides", () => {
     expect(config.backup.directory).toBe("/custom/backup");
   });
 
+  it("should mark backup settings as overridden only when a flag is given", async () => {
+    // Commander sets `backup: true` when --no-backup is absent
+    const none = await loadConfigWithOverrides({ backup: true });
+    expect(none.backup.enabled).toBe(true);
+    expect(none.backup.overriddenByCli).toBe(false);
+
+    const disabled = await loadConfigWithOverrides({ backup: false });
+    expect(disabled.backup.overriddenByCli).toBe(true);
+
+    const directory = await loadConfigWithOverrides({ backup: true, backupDir: "/custom" });
+    expect(directory.backup.enabled).toBe(true);
+    expect(directory.backup.overriddenByCli).toBe(true);
+  });
+
   it("should override attachments directory", async () => {
     const options = { attachmentsDir: "/custom/attachments" };
     const config = await loadConfigWithOverrides(options);

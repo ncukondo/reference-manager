@@ -168,7 +168,7 @@ function fillDefaults(partial: DeepPartialConfig): Config {
     backup: {
       maxGenerations: partial.backup?.maxGenerations ?? defaultConfig.backup.maxGenerations,
       maxAgeDays: partial.backup?.maxAgeDays ?? defaultConfig.backup.maxAgeDays,
-      directory: partial.backup?.directory ?? defaultConfig.backup.directory,
+      directory: expandTilde(partial.backup?.directory ?? defaultConfig.backup.directory),
     },
     watch: fillWatchDefaults(partial.watch),
     server: {
