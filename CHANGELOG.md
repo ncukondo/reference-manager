@@ -121,6 +121,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variable the loader reads is cleared before each test. The two e2e tests
   that build a config from `loadConfig` are isolated the same way
 
+- **Simultaneous updates are no longer missing from `library.json`** (#125): overlapping saves in the
+  HTTP and MCP servers could finish out of order and leave an older state in the file, although
+  every request had answered with success
+  - `Library.save()` now runs one save at a time, in order. A failed save is reported to its own
+    caller and does not block later ones
+  - A reload triggered by the file watcher no longer undoes changes that were already saved, are being
+    saved, or were made while it was reading the file. Changes synced from another machine are still
+    loaded, with one exception: if you save a change here before such a synced version has been loaded,
+    your save overwrites the file and the synced version is lost
+  - Changes made while a save is being written still count as unsaved, so shutdown flushes them
+
 - **Self-Upgrade hardening** (#101):
   - Update-check fetch now aborts after 3s so a hung GitHub API request
     cannot stall the CLI past the user's command

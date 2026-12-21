@@ -118,8 +118,16 @@ export class Library implements ILibrary {
   private filePath: string;
   private references: Reference[] = [];
   private currentHash: string | null = null;
+  // Saves and reloads run one at a time, in the order they were requested. See enqueue().
+  private queue: Promise<unknown> = Promise.resolve();
+  private pendingSaves = 0;
+  // Counts add/update/remove, to notice changes made while a save or reload is awaiting I/O
+  private changeCount = 0;
+  // An external change was not loaded because it would have discarded newer changes in memory
+  private reloadDeferred = false;
   // Tracks whether in-memory state has diverged from the on-disk file.
-  // Mutations (add/update/remove) set this; save() and reload() clear it.
+  // Mutations (add/update/remove) set this; reload() clears it, and so does save()
+  // unless something changed after it was called.
   // Callers like the server's dispose() hook use it to skip a no-op save.
   private dirty = false;
 
@@ -163,7 +171,11 @@ export class Library implements ILibrary {
   }
 
   /**
-   * Save library to file.
+   * Save library to file. When this resolves, the state at the time of the call is on disk.
+   *
+   * Saves are serialized: overlapping ones would write in an arbitrary order and could leave an
+   * older state in the file. Each writes the state at its own call, so no state is skipped. A
+   * failed save rejects for its caller only; the ones behind it still run.
    *
    * currentHash is derived from the in-memory serialized bytes (not from
    * re-reading the file after writing). That closes a race where an
@@ -173,17 +185,50 @@ export class Library implements ILibrary {
    * change as a "self-write".
    */
   async save(): Promise<void> {
-    const items = this.references.map((ref) => ref.getItem());
+    const references = [...this.references];
+    const changeCount = this.changeCount;
+    this.pendingSaves++;
+    await this.enqueue(async () => {
+      try {
+        await this.writeReferences(references);
+      } catch (error) {
+        this.pendingSaves--;
+        await this.loadDeferredChange(changeCount);
+        throw error;
+      }
+      this.pendingSaves--;
+      this.reloadDeferred = false;
+      if (this.changeCount === changeCount) {
+        this.dirty = false;
+      }
+    });
+  }
+
+  /** Everything between the snapshot and the finished write. Call only from the queue. */
+  private async writeReferences(references: Reference[]): Promise<void> {
+    const items = references.map((ref) => ref.getItem());
     validateCslJson(items, { heading: "Refusing to save a library that could not be read back" });
     const content = serializeCslJson(items);
     await writeFileAtomic(this.filePath, content);
     this.currentHash = computeHash(content);
-    this.dirty = false;
+  }
+
+  /** Record a change to the references in memory. */
+  private markChanged(): void {
+    this.changeCount++;
+    this.dirty = true;
+  }
+
+  /** Run a task after all earlier ones have settled, whether or not they succeeded. */
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(task);
+    this.queue = result.catch(() => {});
+    return result;
   }
 
   /**
    * Whether the in-memory state has unsaved changes relative to disk.
-   * Cleared by save() and reload().
+   * Cleared by reload(), and by save() unless something changed after it was called.
    */
   isDirty(): boolean {
     return this.dirty;
@@ -192,9 +237,31 @@ export class Library implements ILibrary {
   /**
    * Reloads the library from file if it was modified externally.
    * Self-writes (detected via hash comparison) are skipped.
-   * @returns true if reload occurred, false if skipped (self-write detected)
+   *
+   * Changes that are waiting to be saved, or were made after this call, are not discarded. Their
+   * save overwrites the external change; only if it fails is the external change loaded.
+   * @returns true if reload occurred, false if skipped (self-write detected) or deferred
    */
   async reload(): Promise<boolean> {
+    const changeCount = this.changeCount;
+    return this.enqueue(() => this.loadExternalChange(changeCount));
+  }
+
+  /** After a failed save: load the external change that was held back for it, if any. */
+  private async loadDeferredChange(changeCount: number): Promise<void> {
+    if (!this.reloadDeferred) return;
+    try {
+      await this.loadExternalChange(changeCount);
+    } catch {
+      // Keep the state in memory; the caller gets the error of the save
+    }
+  }
+
+  /**
+   * Replace memory with the file, unless memory has changed since `changeCount` was taken.
+   * Call only from the queue.
+   */
+  private async loadExternalChange(changeCount: number): Promise<boolean> {
     const newHash = await computeFileHash(this.filePath);
 
     if (newHash === this.currentHash) {
@@ -204,6 +271,10 @@ export class Library implements ILibrary {
 
     // External change detected, reload
     const items = await parseCslJson(this.filePath);
+    if (this.pendingSaves > 0 || this.changeCount !== changeCount) {
+      this.reloadDeferred = true;
+      return false;
+    }
 
     // Clear and rebuild indices
     this.references = [];
@@ -223,6 +294,7 @@ export class Library implements ILibrary {
     // External state is now authoritative; discard any dirty flag that may
     // have been set by pending in-memory mutations.
     this.dirty = false;
+    this.reloadDeferred = false;
 
     return true;
   }
@@ -250,7 +322,7 @@ export class Library implements ILibrary {
     // Add to library
     this.references.push(ref);
     this.addToIndices(ref);
-    this.dirty = true;
+    this.markChanged();
 
     // Return the added item
     return ref.getItem();
@@ -423,7 +495,7 @@ export class Library implements ILibrary {
     }
     this.references.splice(index, 1);
     this.removeFromIndices(ref);
-    this.dirty = true;
+    this.markChanged();
     return true;
   }
 
@@ -480,7 +552,7 @@ export class Library implements ILibrary {
     const newRef = new Reference(updatedItem);
     this.references[index] = newRef;
     this.addToIndices(newRef);
-    this.dirty = true;
+    this.markChanged();
 
     const result: UpdateResult = { updated: true, item: newRef.getItem(), oldItem: existingItem };
     if (idChanged) {
