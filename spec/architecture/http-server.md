@@ -1,5 +1,8 @@
 # HTTP Server
 
+> **Being removed** (ADR-018): no command starts or contacts the server any more. `ref server …` only prints a
+> notice; see `cli.md`. The code goes in step 3b, and with it this document, which describes that code.
+
 > **Internal component** — Used for performance optimization only.
 > External access should use the CLI.
 
@@ -15,7 +18,7 @@ Performance optimization for large CSL files:
 - File watching for external change detection
 - Shared across CLI invocations
 
-This is an internal implementation detail. Users interact via CLI commands, which automatically use the server when available.
+This is an internal implementation detail.
 
 ## Port Management
 
@@ -102,25 +105,3 @@ Server mode enables file watching (via `chokidar`):
 - Automatic reload on external changes
 
 See `spec/features/file-monitoring.md` for details.
-
-## Server Commands
-
-```bash
-reference-manager server start [--port <port>] [--daemon]
-reference-manager server stop
-reference-manager server status
-```
-
-| Option | Description |
-|--------|-------------|
-| `--port` | Specify port number |
-| `--daemon` / `-d` | Run in background |
-
-## Performance
-
-| Library Size | Direct Access | Server API |
-|--------------|---------------|------------|
-| Small (< 100) | ~50ms | ~10ms |
-| Medium (100-1000) | ~200ms | ~15ms |
-| Large (1000-10000) | ~2s | ~20ms |
-| Very Large (> 10000) | ~10s+ | ~30ms |

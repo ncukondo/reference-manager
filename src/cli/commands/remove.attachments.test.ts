@@ -1,6 +1,5 @@
 /**
- * Removing a reference with attachments, without a server and through one (#134).
- * Real files, the real routes, and no network.
+ * Removing a reference with attachments (#134), with real files.
  */
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -9,12 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
+import * as replacing from "../../core/replace-library-file.js";
 import type { AttachmentLocations } from "../../features/attachments/cleanup.js";
 import { OperationsLibrary } from "../../features/operations/operations-library.js";
-import { createServer } from "../../server/index.js";
-import * as fileUtils from "../../utils/file.js";
 import type { ExecutionContext } from "../execution-context.js";
-import { ServerClient } from "../server-client.js";
 import { executeRemove, formatRemoveOutput, handleRemoveAction } from "./remove.js";
 
 const mocks = vi.hoisted(() => ({
@@ -38,7 +35,7 @@ vi.mock("../../features/interactive/reference-select.js", () => ({
   selectReferenceItemsOrExit: async (items: unknown[]) => [mocks.select(items)],
 }));
 
-describe.each(["local", "server"] as const)("remove with attachments (%s)", (mode) => {
+describe("remove with attachments", () => {
   let tempDir: string;
   let libraryPath: string;
   let attachmentsDirectory: string;
@@ -63,15 +60,7 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
         ? { backup: { directory: backupDirectory, maxGenerations: 5, maxAgeDays: 5 } }
         : {}
     );
-    if (mode === "local") {
-      context = { mode, library: new OperationsLibrary(library) };
-      return;
-    }
-    // The server may have been started with another attachments directory
-    const config = createConfig(path.join(tempDir, "other"));
-    const app = createServer(library, config);
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => app.request(url, init));
-    context = { mode, library: new ServerClient("http://localhost") };
+    context = { mode: "local", library: new OperationsLibrary(library) };
   };
 
   beforeEach(async () => {
@@ -105,7 +94,6 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
   });
 
   afterEach(async () => {
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     await fs.rm(tempDir, { recursive: true, force: true });
   });
@@ -139,8 +127,7 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
   });
 
   it("deletes nothing when saving the removal fails", async () => {
-    vi.spyOn(library, "save").mockRejectedValue(new Error("disk full"));
-    vi.spyOn(console, "error").mockImplementation(() => {}); // Hono logs the error
+    vi.spyOn(library, "write").mockRejectedValue(new Error("disk full"));
 
     await expect(
       executeRemove({ identifier: "a", locations, deleteAttachments: true }, context)
@@ -152,7 +139,9 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
 
   it("deletes nothing when another reference uses the folder", async () => {
     const attachments = { directory: "a-aaaaaaaa", files: [] };
-    await library.update("b", { custom: { attachments } } as Partial<CslItem>);
+    await library.write((draft) =>
+      draft.update("b", { custom: { attachments } } as Partial<CslItem>)
+    );
 
     const result = await executeRemove(
       { identifier: "a", locations, deleteAttachments: true },
@@ -180,11 +169,12 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
     });
 
     it("saves, warns, and then deletes the files", async () => {
-      const write = fileUtils.writeFileAtomic;
+      const replace = replacing.replaceLibraryFile;
       const seen: string[][] = [];
-      vi.spyOn(fileUtils, "writeFileAtomic").mockImplementation(async (...args) => {
-        await write(...args);
+      vi.spyOn(replacing, "replaceLibraryFile").mockImplementation(async (...args) => {
+        const replaced = await replace(...args);
         seen.push(await filesOnDisk());
+        return replaced;
       });
 
       const result = await executeRemove(
@@ -200,8 +190,7 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
     });
 
     it("deletes nothing when the save fails too", async () => {
-      vi.spyOn(fileUtils, "writeFileAtomic").mockRejectedValue(new Error("EACCES: no write"));
-      vi.spyOn(console, "error").mockImplementation(() => {}); // Hono logs the error
+      vi.spyOn(replacing, "replaceLibraryFile").mockRejectedValue(new Error("EACCES: no write"));
 
       await expect(
         executeRemove({ identifier: "a", locations, deleteAttachments: true }, context)
@@ -317,11 +306,11 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
       expect(process.exitCode).toBe(1);
     });
 
-    it.runIf(mode === "server")("explains a refusal that only the server saw", async () => {
+    it("explains a refusal that is noticed only when removing", async () => {
       await setUpTwins();
-      // The second reference was added after the CLI had read the list
+      // The second reference was added after the list had been read
       const [alpha] = await context.library.getAll();
-      vi.spyOn(context.library, "getAll").mockResolvedValue([alpha as CslItem]);
+      vi.spyOn(context.library, "getAll").mockResolvedValueOnce([alpha as CslItem]);
 
       await run("a", { force: true });
 

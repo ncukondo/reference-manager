@@ -70,8 +70,8 @@ export async function markGroupDuplicates(
     if (item.custom?.uuid === keeperUuid) continue;
 
     const outcome = await deprecateReference(library, {
-      identifier: item.id,
-      target: keeper.id,
+      identifier: item,
+      target: keeper,
       reason,
     });
 

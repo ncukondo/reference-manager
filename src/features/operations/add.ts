@@ -6,8 +6,8 @@ import type { UrlArchiveFormat, UrlConfig } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { CslValidationError } from "../../core/csl-json/validator.js";
 import { generateId } from "../../core/identifier/generator.js";
-import type { ILibrary } from "../../core/library-interface.js";
-import { detectDuplicate } from "../duplicate/detector.js";
+import type { ILibrary, LibraryDraft } from "../../core/library-interface.js";
+import { DuplicateIndex } from "../duplicate/duplicate-index.js";
 import type { InputFormat } from "../import/detector.js";
 import type { PubmedConfig } from "../import/fetcher.js";
 import {
@@ -90,10 +90,10 @@ export interface AddReferencesResult {
  * Add references to a library from various input sources.
  *
  * This function orchestrates:
- * 1. Import from inputs (files or identifiers)
- * 2. Duplicate detection (unless force=true)
- * 3. ID collision resolution
- * 4. Library save
+ * 1. Import from inputs (files or identifiers), which can take long
+ * 2. In one write, on the current content of the library: duplicate detection (unless
+ *    force=true), ID collision resolution, and adding the references
+ * 3. Attachments of URL imports, each in a write of its own
  *
  * @param inputs - File paths or identifiers (PMID, DOI)
  * @param library - Target library
@@ -105,52 +105,30 @@ export async function addReferences(
   library: ILibrary,
   options: AddReferencesOptions
 ): Promise<AddReferencesResult> {
+  const { results } = await importFromInputs(inputs, buildImportOptions(options));
+
+  // Without anything to add, there is no reason to wait for other processes
+  const processed = results.some((result) => result.success)
+    ? await library.write((draft) => addImported(results, draft, options.force ?? false))
+    : results.map(toFailure);
+
   const added: AddedItem[] = [];
   const failed: FailedItem[] = [];
   const skipped: SkippedItem[] = [];
-
-  // 1. Import from inputs
-  const importOptions = buildImportOptions(options);
-  const importResult = await importFromInputs(inputs, importOptions);
-
-  // Get existing items for duplicate/collision checks (getAll now returns CslItem[] directly)
-  const existingItems = await library.getAll();
-
-  // Track IDs we've added in this batch (for collision detection within batch)
-  const addedIds = new Set<string>();
-
-  // 2. Process each import result
-  for (const result of importResult.results) {
-    const processed = await processImportResult(
-      result,
-      existingItems,
-      addedIds,
-      options.force ?? false,
-      library
-    );
-
-    if (processed.type === "failed") {
-      failed.push(processed.item);
-      continue;
+  for (const [i, outcome] of processed.entries()) {
+    if (outcome.type === "failed") {
+      failed.push(outcome.item);
+    } else if (outcome.type === "skipped") {
+      skipped.push(outcome.item);
+    } else {
+      // URL import data: collect warnings and save attachments (best-effort)
+      const result = results[i];
+      if (result?.success && result.urlData) {
+        await handleUrlData(outcome.item, result.urlData, library, options.attachmentsDirectory);
+      }
+      added.push(outcome.item);
     }
-    if (processed.type === "skipped") {
-      skipped.push(processed.item);
-      continue;
-    }
-
-    // Handle URL import data: collect warnings and save attachments (best-effort)
-    if (result.success && result.urlData) {
-      await handleUrlData(processed.item, result.urlData, library, options.attachmentsDirectory);
-    }
-
-    added.push(processed.item);
   }
-
-  // 3. Save library if any items were added
-  if (added.length > 0) {
-    await library.save();
-  }
-
   return { added, failed, skipped };
 }
 
@@ -170,7 +148,7 @@ async function handleUrlData(
 
   if (attachmentsDirectory) {
     try {
-      await saveUrlData(addedItem.id, urlData, library, attachmentsDirectory);
+      await saveUrlData(addedItem.uuid, urlData, library, attachmentsDirectory);
     } catch (error) {
       const message = `Failed to save URL data for ${addedItem.id}: ${error instanceof Error ? error.message : String(error)}`;
       process.stderr.write(`${message}\n`);
@@ -213,56 +191,67 @@ type ProcessResult =
   | { type: "failed"; item: FailedItem }
   | { type: "skipped"; item: SkippedItem };
 
+function toFailure(result: ImportItemResult): ProcessResult {
+  if (result.success) throw new Error(`Unexpected success: ${result.source}`);
+  const { source, error, reason } = result;
+  return { type: "failed", item: { source, error, reason } };
+}
+
+/**
+ * Add everything that was imported. Runs while other processes wait, so it does not compare each
+ * item with the whole library.
+ */
+function addImported(
+  results: ImportItemResult[],
+  draft: LibraryDraft,
+  force: boolean
+): ProcessResult[] {
+  const existingItems = draft.getAll();
+  // Items of the same batch are not compared with each other
+  const duplicates = force ? undefined : new DuplicateIndex(existingItems);
+  const usedIds = new Set(existingItems.map((item) => item.id));
+  return results.map((result) => addSingleResult(result, draft, duplicates, usedIds));
+}
+
 /**
  * Process a single import result
+ * @param usedIds - The id of an added item is put in
  */
-async function processImportResult(
+function addSingleResult(
   result: ImportItemResult,
-  existingItems: CslItem[],
-  addedIds: Set<string>,
-  force: boolean,
-  library: ILibrary
-): Promise<ProcessResult> {
-  if (!result.success) {
-    return {
-      type: "failed",
-      item: { source: result.source, error: result.error, reason: result.reason },
-    };
-  }
+  draft: LibraryDraft,
+  duplicates: DuplicateIndex | undefined,
+  usedIds: Set<string>
+): ProcessResult {
+  if (!result.success) return toFailure(result);
 
   const item = result.item;
 
-  // Check for duplicates (unless force=true)
-  if (!force) {
-    const duplicateResult = detectDuplicate(item, existingItems);
-    const existingMatch = duplicateResult.matches[0];
-    if (existingMatch) {
-      return {
-        type: "skipped",
-        item: {
-          source: result.source,
-          existingId: existingMatch.existing.id ?? "",
-          duplicateType: existingMatch.type,
-        },
-      };
-    }
+  const duplicate = duplicates?.findFirst(item);
+  if (duplicate) {
+    return {
+      type: "skipped",
+      item: {
+        source: result.source,
+        existingId: duplicate.existing.id ?? "",
+        duplicateType: duplicate.type,
+      },
+    };
   }
 
   // Resolve ID collision
   // Prioritize original ID from source file; generate ID only if not present
-  const allExistingIds = new Set([...existingItems.map((i) => i.id), ...addedIds]);
   const originalId = item.id?.trim() || "";
   const hasOriginalId = originalId.length > 0;
   const baseId = hasOriginalId ? originalId : generateId(item);
-  const { id, changed } = resolveIdCollision(baseId, allExistingIds);
+  const { id, changed } = resolveIdCollision(baseId, usedIds);
 
   const finalItem: CslItem = { ...item, id };
 
-  // Add to library
-  // One invalid item must not abort the batch: the items before it are already in memory
+  // One invalid item must not abort the batch
   let addedToLibrary: CslItem;
   try {
-    addedToLibrary = await library.add(finalItem);
+    addedToLibrary = draft.add(finalItem);
   } catch (error) {
     if (!(error instanceof CslValidationError)) throw error;
     return {
@@ -270,7 +259,7 @@ async function processImportResult(
       item: { source: result.source, error: error.message, reason: "validation_error" },
     };
   }
-  addedIds.add(id);
+  usedIds.add(id);
 
   // Build result (uuid comes from the library-added item which has ensured UUID)
   const uuid = addedToLibrary.custom?.uuid ?? "";
@@ -296,7 +285,7 @@ async function processImportResult(
  * Best-effort: failures are logged and surfaced as warnings, not thrown.
  */
 async function saveUrlData(
-  id: string,
+  uuid: string,
   urlData: UrlImportData,
   library: ILibrary,
   attachmentsDirectory: string
@@ -309,12 +298,12 @@ async function saveUrlData(
       const fulltextPath = join(tempDir, "fulltext.md");
       writeFileSync(fulltextPath, urlData.fulltext, "utf-8");
       await addAttachment(library, {
-        identifier: id,
+        identifier: uuid,
         filePath: fulltextPath,
         role: "fulltext",
         move: true,
         force: true,
-        idType: "id",
+        idType: "uuid",
         attachmentsDirectory,
       });
     } finally {
@@ -332,12 +321,12 @@ async function saveUrlData(
       const archivePath = join(tempDir, `archive.${urlData.archive.extension}`);
       writeFileSync(archivePath, urlData.archive.data, "utf-8");
       await addAttachment(library, {
-        identifier: id,
+        identifier: uuid,
         filePath: archivePath,
         role: "archive",
         move: true,
         force: false,
-        idType: "id",
+        idType: "uuid",
         attachmentsDirectory,
       });
     } finally {

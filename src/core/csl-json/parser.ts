@@ -33,18 +33,23 @@ export function parseKeyword(keyword: unknown): string[] | undefined {
  * @throws Error if file cannot be read or JSON is invalid
  */
 export async function parseCslJson(filePath: string): Promise<CslLibrary> {
-  return (await readCslJson(filePath)).items;
+  return parseLibraryFile(await readFile(filePath), filePath).items;
 }
 
-/**
- * Like parseCslJson(), and also return the hash of exactly the bytes that were parsed.
- */
-export async function readCslJson(filePath: string): Promise<{ items: CslLibrary; hash: string }> {
-  const content = await readFile(filePath);
-  return {
-    items: parseCslJsonContent(content.toString("utf-8"), filePath),
-    hash: computeHash(content),
-  };
+/** The content of a library file. */
+export interface ParsedLibrary {
+  items: CslLibrary;
+  /** Hash of exactly the bytes that were parsed */
+  hash: string;
+  /** Uuids that are not in the file but were made up now, each with the id of its reference */
+  generatedUuids: Map<string, string>;
+}
+
+/** Like parseCslJson(), for content that was already read. */
+export function parseLibraryFile(content: Buffer, filePath: string): ParsedLibrary {
+  const generatedUuids = new Map<string, string>();
+  const items = parseCslJsonContent(content.toString("utf-8"), filePath, generatedUuids);
+  return { items, hash: computeHash(content), generatedUuids };
 }
 
 /** Whether the content of a library file could be loaded. */
@@ -57,7 +62,11 @@ export function isReadableCslJson(content: string): boolean {
   }
 }
 
-function parseCslJsonContent(content: string, filePath: string): CslLibrary {
+function parseCslJsonContent(
+  content: string,
+  filePath: string,
+  generatedUuids = new Map<string, string>()
+): CslLibrary {
   // Parse JSON
   let rawData: unknown;
   try {
@@ -80,6 +89,8 @@ function parseCslJsonContent(content: string, filePath: string): CslLibrary {
   // Ensure all entries have valid UUIDs and timestamps
   const processedLibrary: CslLibrary = library.map((item) => {
     const updatedCustom = ensureCustomMetadata(item.custom);
+    const { uuid } = updatedCustom;
+    if (uuid && uuid !== item.custom?.uuid) generatedUuids.set(uuid, item.id);
 
     return {
       ...item,

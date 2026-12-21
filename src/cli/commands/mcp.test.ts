@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProgram, main } from "../index.js";
+import { stopHandlingInterruptions } from "../interruption.js";
 
 /**
  * MCP clients start `ref mcp` with whatever arguments the user once configured, and read stdout as
@@ -9,8 +10,6 @@ describe("ref mcp (removed)", () => {
   let stdout: string;
   let stderr: string;
   let savedExitCode: typeof process.exitCode;
-  const signals = ["SIGINT", "SIGTERM"] as const;
-  const savedListeners = signals.map((signal) => process.listeners(signal));
 
   beforeEach(() => {
     stdout = "";
@@ -34,12 +33,7 @@ describe("ref mcp (removed)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     process.exitCode = savedExitCode;
-    // main() adds signal handlers
-    for (const [i, signal] of signals.entries()) {
-      for (const listener of process.listeners(signal)) {
-        if (!savedListeners[i]?.includes(listener)) process.off(signal, listener);
-      }
-    }
+    stopHandlingInterruptions();
   });
 
   it.each([

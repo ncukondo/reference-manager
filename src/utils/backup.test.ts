@@ -75,6 +75,16 @@ describe("backup", () => {
         getLibraryBackupDirectory(libraryPath, settings.directory)
       );
     });
+
+    it("stays the same after the library behind a linked folder has disappeared", () => {
+      writeFileSync(libraryPath, "[]");
+      const link = join(testDir, "linked-folder");
+      symlinkSync(testDir, link, "junction");
+      const path = join(link, basename(libraryPath));
+      const dir = getLibraryBackupDirectory(path, settings.directory);
+      rmSync(libraryPath);
+      expect(getLibraryBackupDirectory(path, settings.directory)).toBe(dir);
+    });
   });
 
   describe("backupLibraryFile", () => {

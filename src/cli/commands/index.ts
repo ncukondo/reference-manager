@@ -23,9 +23,6 @@ export type { RemoveCommandOptions, RemoveCommandResult } from "./remove.js";
 export { executeUpdate, formatUpdateOutput } from "./update.js";
 export type { UpdateCommandOptions, UpdateCommandResult } from "./update.js";
 
-export { serverStart, serverStop, serverStatus } from "./server.js";
-export type { ServerStartOptions, ServerInfo } from "./server.js";
-
 export {
   executeCheck,
   formatCheckTextOutput,

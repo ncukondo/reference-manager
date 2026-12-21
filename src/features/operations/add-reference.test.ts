@@ -1,75 +1,38 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+import { InMemoryLibrary } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary } from "../../core/library-interface.js";
+import { CslValidationError } from "../../core/csl-json/validator.js";
 import { addReference } from "./add-reference.js";
 
-function createMockLibrary(): ILibrary & {
-  add: ReturnType<typeof vi.fn>;
-  save: ReturnType<typeof vi.fn>;
-} {
-  return {
-    getAll: vi.fn(),
-    find: vi.fn(),
-    add: vi.fn(),
-    update: vi.fn(),
-    remove: vi.fn(),
-    save: vi.fn().mockResolvedValue(undefined),
-    reload: vi.fn(),
-  } as unknown as ILibrary & {
-    add: ReturnType<typeof vi.fn>;
-    save: ReturnType<typeof vi.fn>;
-  };
-}
-
 describe("addReference", () => {
-  it("should add the item and persist the library", async () => {
-    const library = createMockLibrary();
-    const input: CslItem = {
-      id: "new2025",
-      type: "article-journal",
-      title: "New Article",
-    };
-    const saved: CslItem = {
-      ...input,
-      custom: { uuid: "uuid-1", created_at: "", timestamp: "" },
-    };
-    library.add.mockResolvedValue(saved);
+  const input: CslItem = { id: "new2025", type: "article-journal", title: "New Article" };
 
-    const result = await addReference(library, { item: input });
+  it("should add the item, save the library and return the item with its uuid", async () => {
+    const library = new InMemoryLibrary();
 
-    expect(library.add).toHaveBeenCalledWith(input);
-    expect(library.save).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ item: saved });
+    const { item } = await addReference(library, { item: input });
+
+    expect(item).toMatchObject({ ...input, custom: { uuid: expect.any(String) } });
+    expect(library.items).toEqual([item]);
+    expect(library.saves).toBe(1);
   });
 
-  it("should call library.add before library.save", async () => {
-    const library = createMockLibrary();
-    const order: string[] = [];
-    library.add.mockImplementation(async (item: CslItem) => {
-      order.push("add");
-      return item;
-    });
-    library.save.mockImplementation(async () => {
-      order.push("save");
-    });
-
-    await addReference(library, {
-      item: { id: "x", type: "article-journal", title: "t" },
-    });
-
-    expect(order).toEqual(["add", "save"]);
-  });
-
-  it("should not call save when add throws", async () => {
-    const library = createMockLibrary();
-    library.add.mockRejectedValue(new Error("invalid item"));
+  it("should save nothing if the item is invalid", async () => {
+    const library = new InMemoryLibrary();
 
     await expect(
-      addReference(library, {
-        item: { id: "x", type: "article-journal", title: "t" },
-      })
-    ).rejects.toThrow("invalid item");
+      addReference(library, { item: { ...input, volume: 12 } as unknown as CslItem })
+    ).rejects.toThrow(CslValidationError);
 
-    expect(library.save).not.toHaveBeenCalled();
+    expect(library.saves).toBe(0);
+  });
+
+  it("should add nothing if saving fails", async () => {
+    const library = new InMemoryLibrary();
+    library.saveError = new Error("disk full");
+
+    await expect(addReference(library, { item: input })).rejects.toThrow("disk full");
+
+    expect(library.items).toEqual([]);
   });
 });

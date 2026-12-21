@@ -17,13 +17,13 @@ reference-manager/
 │   │   │   ├── update.ts          # Update
 │   │   │   ├── cite.ts            # Citation generation
 │   │   │   ├── fulltext.ts        # Full-text management (attach/get/detach)
-│   │   │   └── server.ts          # Server management
+│   │   │   └── server-notice.ts   # Notice for the removed `ref server`
 │   │   └── output/                # Output formats
 │   │       ├── json.ts
 │   │       ├── bibtex.ts
 │   │       └── pretty.ts
 │   │
-│   ├── server/                    # HTTP server
+│   ├── server/                    # HTTP server (unused, removed in ADR-018 step 3b)
 │   │   ├── index.ts               # Server entry point
 │   │   ├── routes/                # API routes
 │   │   │   ├── references.ts
@@ -151,7 +151,7 @@ reference-manager/
 
 | Directory | Responsibility |
 |-----------|----------------|
-| `src/cli/` | Command registration, server routing, output formatting |
+| `src/cli/` | Command registration, output formatting |
 | `src/cli/commands/` | Per-command output formatting (thin wrappers) |
 | `src/server/` | HTTP server, routes call operations directly |
 | `src/features/operations/` | Unified operations (add, list, etc.) used by CLI and Server |
@@ -192,7 +192,7 @@ Benefits:
 ```
 ┌─────────────────────────────────────────────────────────┐
 │                    CLI / Server                         │
-│  CLI: routing (server vs direct) + output formatting    │
+│  CLI: routing + output formatting                       │
 │  Server: HTTP handling + call operations                │
 └─────────────────────┬───────────────────────────────────┘
                       │

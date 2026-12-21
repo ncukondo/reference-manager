@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary } from "../../core/library-interface.js";
+import { ReferenceCollection } from "../../core/reference-collection.js";
 import { deprecateReference } from "./deprecate.js";
 
 function item(id: string, uuid: string, custom: Record<string, unknown> = {}): CslItem {
@@ -26,42 +27,19 @@ function mark(uuid: string, reason = "duplicate"): Record<string, unknown> {
 }
 
 describe("deprecateReference", () => {
-  let library: ILibrary;
-  let items: CslItem[];
+  let library: InMemoryLibrary;
 
-  /** Wire a mock library whose find/getAll/update act on `items`. */
-  function useLibrary(initial: CslItem[]): void {
-    items = initial;
-    library = {
-      find: vi.fn(async (identifier: string, options?: { idType?: string }) =>
-        options?.idType === "uuid"
-          ? items.find((i) => i.custom?.uuid === identifier)
-          : items.find((i) => i.id === identifier)
-      ),
-      getAll: vi.fn(async () => items),
-      update: vi.fn(async (id: string, updates: Partial<CslItem>) => {
-        const index = items.findIndex((i) => i.id === id);
-        if (index === -1) return { updated: false };
-        // Mirror Library.buildUpdatedItem: custom is merged, not replaced.
-        const updated: CslItem = {
-          ...items[index],
-          ...updates,
-          custom: { ...items[index]?.custom, ...updates.custom },
-        } as CslItem;
-        items[index] = updated;
-        return { updated: true, item: updated };
-      }),
-      save: vi.fn(async () => undefined),
-    } as unknown as ILibrary;
+  function useLibrary(items: CslItem[]): void {
+    library = new InMemoryLibrary(items);
   }
 
-  beforeEach(() => {
-    vi.clearAllMocks();
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   describe("setting a mark", () => {
     beforeEach(() => {
-      useLibrary([item("A", "uuid-a"), item("B", "uuid-b")]);
+      useLibrary([item("A", uuidOf("a")), item("B", uuidOf("b"))]);
     });
 
     it("points the reference at its successor's uuid", async () => {
@@ -72,10 +50,10 @@ describe("deprecateReference", () => {
       });
 
       expect(result.applied).toBe(true);
-      expect(result.item?.custom?.superseded_by).toBe("uuid-b");
+      expect(result.item?.custom?.superseded_by).toBe(uuidOf("b"));
       expect(result.item?.custom?.superseded_reason).toBe("duplicate");
       expect(result.target?.id).toBe("B");
-      expect(library.save).toHaveBeenCalled();
+      expect(library.saves).toBe(1);
     });
 
     it("stamps superseded_at with an ISO timestamp", async () => {
@@ -94,8 +72,8 @@ describe("deprecateReference", () => {
 
     it("resolves both identifiers as uuids when idType is uuid", async () => {
       const result = await deprecateReference(library, {
-        identifier: "uuid-a",
-        target: "uuid-b",
+        identifier: uuidOf("a"),
+        target: uuidOf("b"),
         idType: "uuid",
       });
 
@@ -105,7 +83,11 @@ describe("deprecateReference", () => {
     });
 
     it("overwrites an existing mark", async () => {
-      useLibrary([item("A", "uuid-a", mark("uuid-b")), item("B", "uuid-b"), item("C", "uuid-c")]);
+      useLibrary([
+        item("A", uuidOf("a"), mark(uuidOf("b"))),
+        item("B", uuidOf("b")),
+        item("C", uuidOf("c")),
+      ]);
 
       const result = await deprecateReference(library, {
         identifier: "A",
@@ -113,30 +95,30 @@ describe("deprecateReference", () => {
         reason: "published_version",
       });
 
-      expect(result.item?.custom?.superseded_by).toBe("uuid-c");
+      expect(result.item?.custom?.superseded_by).toBe(uuidOf("c"));
       expect(result.item?.custom?.superseded_reason).toBe("published_version");
     });
 
     it("preserves unrelated custom fields", async () => {
-      useLibrary([item("A", "uuid-a", { tags: ["keep"] }), item("B", "uuid-b")]);
+      useLibrary([item("A", uuidOf("a"), { tags: ["keep"] }), item("B", uuidOf("b"))]);
 
       const result = await deprecateReference(library, { identifier: "A", target: "B" });
 
       expect(result.item?.custom?.tags).toEqual(["keep"]);
-      expect(result.item?.custom?.uuid).toBe("uuid-a");
+      expect(result.item?.custom?.uuid).toBe(uuidOf("a"));
     });
   });
 
   describe("validation", () => {
     beforeEach(() => {
-      useLibrary([item("A", "uuid-a"), item("B", "uuid-b")]);
+      useLibrary([item("A", uuidOf("a")), item("B", uuidOf("b"))]);
     });
 
     it("rejects an unknown reference", async () => {
       const result = await deprecateReference(library, { identifier: "missing", target: "B" });
 
       expect(result).toEqual({ applied: false, errorType: "not_found" });
-      expect(library.save).not.toHaveBeenCalled();
+      expect(library.saves).toBe(0);
     });
 
     it("rejects an unknown successor", async () => {
@@ -144,7 +126,7 @@ describe("deprecateReference", () => {
 
       expect(result.applied).toBe(false);
       expect(result.errorType).toBe("target_not_found");
-      expect(library.save).not.toHaveBeenCalled();
+      expect(library.saves).toBe(0);
     });
 
     it("rejects a self-reference", async () => {
@@ -152,11 +134,14 @@ describe("deprecateReference", () => {
 
       expect(result.applied).toBe(false);
       expect(result.errorType).toBe("self_reference");
-      expect(library.save).not.toHaveBeenCalled();
+      expect(library.saves).toBe(0);
     });
 
+    // Reading a library gives every reference a uuid, so this cannot happen with a real one
     it("rejects a successor with no uuid", async () => {
-      useLibrary([item("A", "uuid-a"), { id: "B", type: "article-journal" }]);
+      vi.spyOn(ReferenceCollection.prototype, "find").mockImplementation((target) =>
+        target === "A" ? item("A", uuidOf("a")) : { id: "B", type: "article-journal" }
+      );
 
       const result = await deprecateReference(library, { identifier: "A", target: "B" });
 
@@ -166,20 +151,20 @@ describe("deprecateReference", () => {
 
     // B is already superseded by A, so pointing A at B would make the pair unciteable.
     it("rejects a two-record cycle", async () => {
-      useLibrary([item("A", "uuid-a"), item("B", "uuid-b", mark("uuid-a"))]);
+      useLibrary([item("A", uuidOf("a")), item("B", uuidOf("b"), mark(uuidOf("a")))]);
 
       const result = await deprecateReference(library, { identifier: "A", target: "B" });
 
       expect(result.applied).toBe(false);
       expect(result.errorType).toBe("cycle");
-      expect(library.save).not.toHaveBeenCalled();
+      expect(library.saves).toBe(0);
     });
 
     it("rejects a longer cycle", async () => {
       useLibrary([
-        item("A", "uuid-a"),
-        item("B", "uuid-b", mark("uuid-c")),
-        item("C", "uuid-c", mark("uuid-a")),
+        item("A", uuidOf("a")),
+        item("B", uuidOf("b"), mark(uuidOf("c"))),
+        item("C", uuidOf("c"), mark(uuidOf("a"))),
       ]);
 
       const result = await deprecateReference(library, { identifier: "A", target: "B" });
@@ -189,18 +174,50 @@ describe("deprecateReference", () => {
     });
 
     it("allows pointing at a record that is itself superseded by an unrelated one", async () => {
-      useLibrary([item("A", "uuid-a"), item("B", "uuid-b", mark("uuid-c")), item("C", "uuid-c")]);
+      useLibrary([
+        item("A", uuidOf("a")),
+        item("B", uuidOf("b"), mark(uuidOf("c"))),
+        item("C", uuidOf("c")),
+      ]);
 
       const result = await deprecateReference(library, { identifier: "A", target: "B" });
 
       expect(result.applied).toBe(true);
-      expect(result.item?.custom?.superseded_by).toBe("uuid-b");
+      expect(result.item?.custom?.superseded_by).toBe(uuidOf("b"));
     });
+  });
+
+  it("keeps what another process has changed in the same reference", async () => {
+    useLibrary([item("A", uuidOf("a"), { tags: ["old"] }), item("B", uuidOf("b"))]);
+    library.changeExternally((draft) =>
+      draft.update("A", { note: "from elsewhere", custom: { tags: ["new"] } } as Partial<CslItem>)
+    );
+
+    const result = await deprecateReference(library, { identifier: "A", target: "B" });
+
+    expect(result.item).toMatchObject({ note: "from elsewhere", custom: { tags: ["new"] } });
+  });
+
+  // The other process has marked B as superseded by A, so this mark would close a circle
+  it("detects a cycle with a mark that another process has just set", async () => {
+    useLibrary([item("A", uuidOf("a")), item("B", uuidOf("b"))]);
+    const write = library.write.bind(library);
+    vi.spyOn(library, "write").mockImplementation((change) => {
+      library.changeExternally((draft) =>
+        draft.update("B", { custom: mark(uuidOf("a")) } as Partial<CslItem>)
+      );
+      return write(change);
+    });
+
+    const result = await deprecateReference(library, { identifier: "A", target: "B" });
+
+    expect(result.errorType).toBe("cycle");
+    expect(library.saves).toBe(0);
   });
 
   describe("clearing a mark", () => {
     it("removes all three fields", async () => {
-      useLibrary([item("A", "uuid-a", mark("uuid-b")), item("B", "uuid-b")]);
+      useLibrary([item("A", uuidOf("a"), mark(uuidOf("b"))), item("B", uuidOf("b"))]);
 
       const result = await deprecateReference(library, { identifier: "A", unset: true });
 
@@ -208,30 +225,33 @@ describe("deprecateReference", () => {
       expect(result.item?.custom?.superseded_by).toBeUndefined();
       expect(result.item?.custom?.superseded_reason).toBeUndefined();
       expect(result.item?.custom?.superseded_at).toBeUndefined();
-      expect(library.save).toHaveBeenCalled();
+      expect(library.saves).toBe(1);
     });
 
     it("preserves unrelated custom fields", async () => {
-      useLibrary([item("A", "uuid-a", { ...mark("uuid-b"), tags: ["keep"] }), item("B", "uuid-b")]);
+      useLibrary([
+        item("A", uuidOf("a"), { ...mark(uuidOf("b")), tags: ["keep"] }),
+        item("B", uuidOf("b")),
+      ]);
 
       const result = await deprecateReference(library, { identifier: "A", unset: true });
 
       expect(result.item?.custom?.tags).toEqual(["keep"]);
-      expect(result.item?.custom?.uuid).toBe("uuid-a");
+      expect(result.item?.custom?.uuid).toBe(uuidOf("a"));
     });
 
     it("is a no-op on an unmarked reference", async () => {
-      useLibrary([item("A", "uuid-a")]);
+      useLibrary([item("A", uuidOf("a"))]);
 
       const result = await deprecateReference(library, { identifier: "A", unset: true });
 
       expect(result.applied).toBe(false);
       expect(result.noop).toBe(true);
-      expect(library.save).not.toHaveBeenCalled();
+      expect(library.saves).toBe(0);
     });
 
     it("rejects an unknown reference", async () => {
-      useLibrary([item("A", "uuid-a")]);
+      useLibrary([item("A", uuidOf("a"))]);
 
       const result = await deprecateReference(library, { identifier: "missing", unset: true });
 

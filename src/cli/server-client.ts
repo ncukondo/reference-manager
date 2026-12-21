@@ -3,6 +3,7 @@ import { CslValidationError } from "../core/csl-json/validator.js";
 import type {
   FindOptions,
   RemoveResult as ILibraryRemoveResult,
+  LibraryDraft,
   RemoveOptions,
   UpdateOptions,
   UpdateResult,
@@ -150,8 +151,13 @@ export class ServerClient implements ILibraryOperations {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  // ILibrary Write methods
+  // Write methods
   // ─────────────────────────────────────────────────────────────────────────
+
+  /** Nothing uses this class any more, see ILibrary. A change cannot be sent to a server. */
+  async write<T>(_change: (draft: LibraryDraft) => T): Promise<T> {
+    throw new Error("Not supported through a server");
+  }
 
   /**
    * Add new reference to the library.

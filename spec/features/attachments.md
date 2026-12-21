@@ -614,9 +614,7 @@ When removing a reference via `remove` command:
 | Has other attachments only (non-TTY) | Remove the reference. The files are kept and their location is reported |
 | With `--force` | Remove the reference, delete the attachments of every role and list them |
 
-The result is the same with and without a running server.
-
-If an id or uuid belongs to more than one reference, nothing is removed (exit code 1, HTTP `409`).
+If an id or uuid belongs to more than one reference, nothing is removed (exit code 1).
 This comes before any question and before the hint to use `--force`. The message names the titles and
 only what works in that case:
 
@@ -681,10 +679,8 @@ See: `src/features/attachments/cleanup.ts`
 - For a reference without attachment metadata, only the folder for its current id and PMID is
   checked. Files in a folder created under an older id are not reported.
 - Parent folders of a nested folder stay, even if they are empty.
-- If the connection to the server is lost during the removal, the files are kept, but the reference
-  may have been removed without their location being reported.
-- Without a server, processes that write the library at the same time can undo each other's changes
-  (#135). The files of a reference can then be gone although it is still in the library.
+- The files are not protected by the lock of the library. A command that attaches a file while another one removes
+  the reference can leave the file without an entry (ADR-018, step 5).
 
 ## Limitations
 

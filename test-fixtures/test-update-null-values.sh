@@ -20,7 +20,7 @@ mkdir -p "$HOME" "$TMPDIR"
 LIB="$TEST_DIR/lib.json"
 CONFIG="$TEST_DIR/config.toml"
 PATCH="$TEST_DIR/patch.json"
-printf '[backup]\ndirectory = "%s"\n[server]\nauto_start = false\n' "$TEST_DIR/backups" > "$CONFIG"
+printf '[backup]\ndirectory = "%s"\n' "$TEST_DIR/backups" > "$CONFIG"
 
 PASS=0; FAIL=0
 ref() { node "$SCRIPT_DIR/../bin/cli.js" --no-update-check --config "$CONFIG" --library "$LIB" "$@"; }
@@ -60,8 +60,6 @@ check "names id and field" has '[a-2026] page: expected string, received null'
 check "says how to fix it" has 'remove it or replace it with a string'
 check "file is unchanged" cmp -s "$LIB" "$TEST_DIR/before.json"
 echo "$OUT" | sed 's/^/    | /'
-run ref server start
-check "server start gives the same reason" has '[a-2026] page: expected string, received null'
 
 echo ""; echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

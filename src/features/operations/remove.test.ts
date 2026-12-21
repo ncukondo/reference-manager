@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
 import type { AttachmentLocations } from "../attachments/cleanup.js";
@@ -105,96 +106,54 @@ describe("getFulltextAttachmentTypes", () => {
 });
 
 describe("removeReference", () => {
-  let mockLibrary: Library;
-  const mockItem: CslItem = {
+  let library: InMemoryLibrary;
+  const item: CslItem = {
     id: "smith-2023",
     type: "article-journal",
     title: "Test Article",
     author: [{ family: "Smith", given: "John" }],
     issued: { "date-parts": [[2023]] },
-    custom: { uuid: "uuid-1", created_at: "", timestamp: "" },
+    custom: { uuid: uuidOf("1") },
   };
 
   beforeEach(() => {
-    vi.clearAllMocks();
-    mockLibrary = {
-      remove: vi.fn(),
-      getAll: vi.fn().mockResolvedValue([mockItem]),
-      save: vi.fn().mockResolvedValue(undefined),
-    } as unknown as Library;
+    library = new InMemoryLibrary([item, { id: "other", type: "book" }]);
   });
 
-  describe("remove by ID", () => {
-    it("should remove reference by ID successfully", async () => {
-      (mockLibrary.remove as ReturnType<typeof vi.fn>).mockResolvedValue({
-        removed: true,
-        removedItem: mockItem,
-      });
+  it.each<RemoveOperationOptions>([
+    { identifier: "smith-2023", idType: "id" },
+    { identifier: uuidOf("1"), idType: "uuid" },
+    { identifier: "smith-2023" },
+  ])("should remove and save %o", async (options) => {
+    const result = await removeReference(library, options);
 
-      const options: RemoveOperationOptions = { identifier: "smith-2023", idType: "id" };
-      const result = await removeReference(mockLibrary, options);
-
-      expect(result.removed).toBe(true);
-      expect(result.removedItem).toEqual(mockItem);
-      expect(mockLibrary.remove).toHaveBeenCalledWith("smith-2023", { idType: "id" });
-      expect(mockLibrary.save).toHaveBeenCalled();
-    });
-
-    it("should return removed=false when ID not found", async () => {
-      (mockLibrary.remove as ReturnType<typeof vi.fn>).mockResolvedValue({ removed: false });
-
-      const options: RemoveOperationOptions = { identifier: "nonexistent", idType: "id" };
-      const result = await removeReference(mockLibrary, options);
-
-      expect(result.removed).toBe(false);
-      expect(result.removedItem).toBeUndefined();
-      expect(mockLibrary.remove).toHaveBeenCalledWith("nonexistent", { idType: "id" });
-      expect(mockLibrary.save).not.toHaveBeenCalled();
-    });
+    expect(result.removed).toBe(true);
+    expect(result.removedItem).toMatchObject({ id: "smith-2023", title: "Test Article" });
+    expect(library.items.map((left) => left.id)).toEqual(["other"]);
+    expect(library.saves).toBe(1);
   });
 
-  describe("remove by UUID", () => {
-    it("should remove reference by UUID successfully", async () => {
-      (mockLibrary.remove as ReturnType<typeof vi.fn>).mockResolvedValue({
-        removed: true,
-        removedItem: mockItem,
-      });
+  it.each<RemoveOperationOptions>([
+    { identifier: "nonexistent", idType: "id" },
+    { identifier: "nonexistent", idType: "uuid" },
+  ])("should return removed=false when %o is not found", async (options) => {
+    const result = await removeReference(library, options);
 
-      const options: RemoveOperationOptions = { identifier: "uuid-1", idType: "uuid" };
-      const result = await removeReference(mockLibrary, options);
-
-      expect(result.removed).toBe(true);
-      expect(result.removedItem).toEqual(mockItem);
-      expect(mockLibrary.remove).toHaveBeenCalledWith("uuid-1", { idType: "uuid" });
-      expect(mockLibrary.save).toHaveBeenCalled();
-    });
-
-    it("should return removed=false when UUID not found", async () => {
-      (mockLibrary.remove as ReturnType<typeof vi.fn>).mockResolvedValue({ removed: false });
-
-      const options: RemoveOperationOptions = { identifier: "nonexistent-uuid", idType: "uuid" };
-      const result = await removeReference(mockLibrary, options);
-
-      expect(result.removed).toBe(false);
-      expect(result.removedItem).toBeUndefined();
-      expect(mockLibrary.remove).toHaveBeenCalledWith("nonexistent-uuid", { idType: "uuid" });
-      expect(mockLibrary.save).not.toHaveBeenCalled();
-    });
+    expect(result).toEqual({ removed: false });
+    expect(library.saves).toBe(0);
   });
 
-  describe("idType default", () => {
-    it("should use idType='id' by default", async () => {
-      (mockLibrary.remove as ReturnType<typeof vi.fn>).mockResolvedValue({
-        removed: true,
-        removedItem: mockItem,
-      });
-
-      const options: RemoveOperationOptions = { identifier: "smith-2023" };
-      const result = await removeReference(mockLibrary, options);
-
-      expect(result.removed).toBe(true);
-      expect(mockLibrary.remove).toHaveBeenCalledWith("smith-2023", { idType: "id" });
+  it("should refuse an id that another process has just given to a second reference", async () => {
+    const write = library.write.bind(library);
+    vi.spyOn(library, "write").mockImplementation((change) => {
+      library.changeExternally((draft) => draft.add({ ...item, custom: { uuid: uuidOf("2") } }));
+      return write(change);
     });
+
+    const removal = removeReference(library, { identifier: "smith-2023" });
+
+    await expect(removal).rejects.toThrow(AmbiguousReferenceError);
+    expect(library.items).toHaveLength(3);
   });
 });
 
@@ -272,11 +231,12 @@ describe("removeReference with attachments on disk", () => {
   });
 
   it("deletes the files only after the removal is in the file", async () => {
-    const save = library.save.bind(library);
+    const write = library.write.bind(library);
     const seen: string[][] = [];
-    vi.spyOn(library, "save").mockImplementation(async () => {
-      await save();
-      seen.push(await filesOnDisk());
+    vi.spyOn(library, "write").mockImplementation(async (change) => {
+      const result = await write(change);
+      seen.push(await idsInFile(), await filesOnDisk());
+      return result;
     });
 
     await removeReference(library, {
@@ -285,11 +245,11 @@ describe("removeReference with attachments on disk", () => {
       deleteAttachments: true,
     });
 
-    expect(seen).toEqual([["fulltext.pdf", "supplement-data.csv"]]);
+    expect(seen).toEqual([["b"], ["fulltext.pdf", "supplement-data.csv"]]);
   });
 
   it("deletes nothing when saving fails", async () => {
-    vi.spyOn(library, "save").mockRejectedValue(new Error("disk full"));
+    vi.spyOn(library, "write").mockRejectedValue(new Error("disk full"));
 
     await expect(
       removeReference(library, { identifier: "a", locations, deleteAttachments: true })

@@ -46,8 +46,9 @@ export async function updateReference(
 ): Promise<UpdateOperationResult> {
   const { identifier, idType = "id", updates, onIdCollision = "fail" } = options;
 
-  // Update the reference using unified update() method
-  const updateResult = await library.update(identifier, updates, { idType, onIdCollision });
+  const updateResult = await library.write((draft) =>
+    draft.update(identifier, updates, { idType, onIdCollision })
+  );
 
   if (!updateResult.updated) {
     const result: UpdateOperationResult = { updated: false };
@@ -63,9 +64,6 @@ export async function updateReference(
     }
     return result;
   }
-
-  // Save the library
-  await library.save();
 
   // Build result from UpdateResult (item is now included)
   const result: UpdateOperationResult = { updated: true };

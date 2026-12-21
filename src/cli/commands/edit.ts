@@ -6,15 +6,12 @@
 
 import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import { type IdentifierType, MANAGED_CUSTOM_FIELDS } from "../../core/library-interface.js";
+import type { IdentifierType, LibraryDraft, UpdateResult } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
-import {
-  transformDateFromEdit,
-  transformDateToEdit,
-} from "../../features/edit/field-transformer.js";
 import { type EditFormat, executeEdit, resolveEditor } from "../../features/edit/index.js";
+import { matchOriginal } from "../../features/edit/match-originals.js";
+import { getUserChanges } from "../../features/edit/user-changes.js";
 import { formatChangeDetails } from "../../features/operations/change-details.js";
-import { isEqual } from "../../utils/object.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
@@ -23,6 +20,7 @@ import {
   readIdentifiersFromStdin,
   setExitCode,
 } from "../helpers.js";
+import { ignoringKeyboardInterruptions } from "../interruption.js";
 
 /**
  * Options for the edit command.
@@ -41,7 +39,16 @@ export interface EditCommandOptions {
 /**
  * State of an individual item after edit operation.
  */
-export type EditItemState = "updated" | "unchanged" | "not_found" | "id_collision";
+export type EditItemState = "updated" | "unchanged" | "not_found" | "id_collision" | "ambiguous";
+
+const FAILURE_REASONS: Partial<Record<EditItemState, string>> = {
+  not_found: "Not found",
+  id_collision: "ID collision",
+  ambiguous:
+    "Not saved: several references have its uuid, and its id does not tell which one it is",
+};
+
+const hasFailed = ({ state }: EditItemResult) => state in FAILURE_REASONS;
 
 /**
  * Result for a single item in the edit operation.
@@ -75,54 +82,6 @@ export interface EditCommandResult {
 }
 
 /**
- * Put back the original dates that the user did not edit.
- *
- * The editor shows a date as `YYYY-MM-DD`, which leaves out everything else in it (season, end of
- * a range, keys of other tools). Without this, editing any field would drop those.
- */
-function restoreUneditedDates(original: CslItem, edited: Record<string, unknown>): void {
-  for (const field of ["issued", "accessed"] as const) {
-    const shown = transformDateToEdit(original[field]);
-    if (shown && isEqual(edited[field], transformDateFromEdit(shown))) {
-      edited[field] = original[field];
-    }
-  }
-}
-
-/**
- * Merge edited item with original, preserving protected fields.
- */
-function mergeWithProtectedFields(
-  original: CslItem,
-  edited: Record<string, unknown>
-): Partial<CslItem> {
-  // Create result excluding _extractedUuid
-  const { _extractedUuid, ...rest } = edited;
-  const result: Record<string, unknown> = { ...rest };
-
-  restoreUneditedDates(original, result);
-
-  // Merge custom field, preserving protected fields
-  const originalCustom = original.custom as Record<string, unknown> | undefined;
-  const editedCustom = result.custom as Record<string, unknown> | undefined;
-
-  if (originalCustom) {
-    const mergedCustom: Record<string, unknown> = { ...(editedCustom || {}) };
-
-    // Copy protected fields from original
-    for (const field of MANAGED_CUSTOM_FIELDS) {
-      if (field in originalCustom) {
-        mergedCustom[field] = originalCustom[field];
-      }
-    }
-
-    result.custom = mergedCustom;
-  }
-
-  return result as Partial<CslItem>;
-}
-
-/**
  * Get UUID from custom field of an item.
  */
 function getUuidFromItem(item: CslItem): string | undefined {
@@ -136,23 +95,18 @@ async function resolveIdentifiers(
   identifiers: string[],
   idType: IdentifierType,
   context: ExecutionContext
-): Promise<{ items: CslItem[]; uuidToOriginal: Map<string, CslItem>; error?: string }> {
+): Promise<{ items: CslItem[]; error?: string }> {
   const items: CslItem[] = [];
-  const uuidToOriginal = new Map<string, CslItem>();
 
   for (const identifier of identifiers) {
     const item = await context.library.find(identifier, { idType });
     if (!item) {
-      return { items: [], uuidToOriginal, error: `Reference not found: ${identifier}` };
+      return { items: [], error: `Reference not found: ${identifier}` };
     }
     items.push(item);
-    const uuid = getUuidFromItem(item);
-    if (uuid) {
-      uuidToOriginal.set(uuid, item);
-    }
   }
 
-  return { items, uuidToOriginal };
+  return { items };
 }
 
 /**
@@ -160,7 +114,7 @@ async function resolveIdentifiers(
  */
 function toEditItemResult(
   editedId: string,
-  result: import("../../core/library-interface.js").UpdateResult,
+  result: UpdateResult,
   oldItem: CslItem
 ): EditItemResult {
   // No changes case: item present but not updated
@@ -203,51 +157,78 @@ function toEditItemResult(
   return { id: editedId, state: "updated", oldItem };
 }
 
-/**
- * Update a single edited item in the library.
- */
-async function updateEditedItem(
+/** An item of the edited text, with what the user changed in it. */
+interface Edit {
+  editedId: string;
+  /** Undefined if the item does not belong to any of the opened references */
+  original: CslItem | "unclear" | undefined;
+  /** Undefined if the user changed nothing */
+  changes: Partial<CslItem> | undefined;
+}
+
+function toEdit(
   editedItem: Record<string, unknown>,
-  items: CslItem[],
-  uuidToOriginal: Map<string, CslItem>,
-  context: ExecutionContext
-): Promise<EditItemResult> {
-  const extractedUuid = editedItem._extractedUuid as string | undefined;
-  const editedId = editedItem.id as string;
-  const original = extractedUuid ? uuidToOriginal.get(extractedUuid) : undefined;
+  allEditedItems: Record<string, unknown>[],
+  opened: CslItem[],
+  format: EditFormat
+): Edit {
+  const original = matchOriginal(editedItem, allEditedItems, opened);
+  const changes =
+    typeof original === "object" ? getUserChanges(original, editedItem, format) : undefined;
+  return { editedId: editedItem.id as string, original, changes };
+}
 
-  if (original && extractedUuid) {
-    const updates = mergeWithProtectedFields(original, editedItem);
-    const result = await context.library.update(extractedUuid, updates, {
-      idType: "uuid",
-      onIdCollision: "suffix",
-    });
-    return toEditItemResult(editedId, result, original);
-  }
+/**
+ * Whether the current library does not tell which reference is the original one. That takes several
+ * references with its uuid, now or when it was opened; usually the uuid alone identifies it.
+ *
+ * @param sharedUuids - Those that several references had when the editor was opened
+ */
+function findProblem(
+  original: CslItem,
+  current: CslItem[],
+  sharedUuids: ReadonlySet<string>
+): "ambiguous" | "not_found" | undefined {
+  const uuid = getUuidFromItem(original);
+  if (!uuid) return undefined;
+  const sameUuid = current.filter((item) => getUuidFromItem(item) === uuid);
+  const sameId = sameUuid.filter((item) => item.id === original.id);
+  if (sameUuid.length > 1) return sameId.length === 1 ? undefined : "ambiguous";
+  // The only one left is another one
+  return sharedUuids.has(uuid) && sameId.length === 0 ? "not_found" : undefined;
+}
 
-  // Fallback: match by id
-  const matchedOriginal = items.find((item) => item.id === editedId);
-  if (!matchedOriginal) {
-    return { id: editedId, state: "not_found" };
-  }
-
-  const matchedUuid = getUuidFromItem(matchedOriginal);
-  const updates = mergeWithProtectedFields(matchedOriginal, editedItem);
-
-  if (matchedUuid) {
-    const result = await context.library.update(matchedUuid, updates, {
-      idType: "uuid",
-      onIdCollision: "suffix",
-    });
-    return toEditItemResult(editedId, result, matchedOriginal);
-  }
-
-  // Fallback: update by ID (UUID auto-generated by Reference constructor)
-  const result = await context.library.update(editedId, updates, {
-    idType: "id",
-    onIdCollision: "suffix",
+/** Apply only the changes of the user, as another command can have changed the reference meanwhile. */
+function applyEdits(
+  edits: Edit[],
+  sharedUuids: ReadonlySet<string>,
+  draft?: LibraryDraft
+): EditItemResult[] {
+  const current = draft?.getAll() ?? [];
+  return edits.map(({ editedId, original, changes }) => {
+    if (!original) return { id: editedId, state: "not_found" };
+    if (original === "unclear") return { id: editedId, state: "ambiguous" };
+    if (!changes || !draft) {
+      return { id: editedId, state: "unchanged", item: original, oldItem: original };
+    }
+    const problem = findProblem(original, current, sharedUuids);
+    if (problem) return { id: editedId, state: problem, oldItem: original };
+    const result = draft.update(original, changes, { onIdCollision: "suffix" });
+    return toEditItemResult(editedId, result, result.oldItem ?? original);
   });
-  return toEditItemResult(editedId, result, matchedOriginal);
+}
+
+/** Uuids that several references have, as can happen in a hand-edited or merged library. */
+function findSharedUuids(items: CslItem[]): Set<string> {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const item of items) {
+    const uuid = getUuidFromItem(item);
+    if (!uuid) continue;
+    if (seen.has(uuid)) shared.add(uuid);
+    seen.add(uuid);
+  }
+  return shared;
 }
 
 /**
@@ -276,13 +257,16 @@ export async function executeEditCommand(
     };
   }
 
-  const { items, uuidToOriginal } = resolved;
+  const { items } = resolved;
+  const sharedUuids = findSharedUuids(await context.library.getAll());
 
   // 2. Resolve editor
   const editor = customEditor || resolveEditor();
 
   // 3. Execute edit
-  const editResult = await executeEdit(items, { format, editor });
+  const editResult = await ignoringKeyboardInterruptions(() =>
+    executeEdit(items, { format, editor })
+  );
 
   if (!editResult.success) {
     return {
@@ -294,21 +278,15 @@ export async function executeEditCommand(
     };
   }
 
-  // 4. Update references
-  const updatedIds: string[] = [];
-  const results: EditItemResult[] = [];
-  for (const editedItem of editResult.editedItems) {
-    const updateResult = await updateEditedItem(editedItem, items, uuidToOriginal, context);
-    results.push(updateResult);
-    if (updateResult.state === "updated") {
-      updatedIds.push(updateResult.newId ?? updateResult.id);
-    }
-  }
-
-  // 5. Save library
-  if (updatedIds.length > 0) {
-    await context.library.save();
-  }
+  // 4. Update the references in one write, if there is anything to write
+  const { editedItems } = editResult;
+  const edits = editedItems.map((item) => toEdit(item, editedItems, items, format));
+  const results = edits.some(({ changes }) => changes)
+    ? await context.library.write((draft) => applyEdits(edits, sharedUuids, draft))
+    : applyEdits(edits, sharedUuids);
+  const updatedIds = results
+    .filter(({ state }) => state === "updated")
+    .map(({ newId, id }) => newId ?? id);
 
   return {
     success: true,
@@ -336,8 +314,7 @@ function formatFailedItems(lines: string[], failed: EditItemResult[]): void {
   if (failed.length === 0) return;
   lines.push(`Failed: ${failed.length}`);
   for (const r of failed) {
-    const reason = r.state === "id_collision" ? "ID collision" : "Not found";
-    lines.push(`  - ${r.id} (${reason})`);
+    lines.push(`  - ${r.id} (${FAILURE_REASONS[r.state]})`);
   }
 }
 
@@ -393,9 +370,7 @@ export function formatEditOutput(result: EditCommandResult): string {
 
   if (totalCount > 0) {
     const unchanged = result.results.filter((r) => r.state === "unchanged");
-    const failed = result.results.filter(
-      (r) => r.state === "not_found" || r.state === "id_collision"
-    );
+    const failed = result.results.filter(hasFailed);
     formatItemList(
       lines,
       `No changes: ${unchanged.length}`,
@@ -410,6 +385,11 @@ export function formatEditOutput(result: EditCommandResult): string {
   }
 
   return lines.join("\n");
+}
+
+/** An edit that was saved only in part has failed, too. */
+export function getEditExitCode(result: EditCommandResult): number {
+  return result.success && !result.results.some(hasFailed) ? ExitCode.SUCCESS : ExitCode.ERROR;
 }
 
 /**
@@ -473,7 +453,7 @@ export async function handleEditAction(
       const result = await executeInteractiveEdit(options, context, config);
       const output = formatEditOutput(result);
       process.stderr.write(`${output}\n`);
-      setExitCode(result.success ? ExitCode.SUCCESS : ExitCode.ERROR);
+      setExitCode(getEditExitCode(result));
       return; // unreachable, but satisfies TypeScript
     } else {
       // Non-TTY mode: read from stdin (pipeline support)
@@ -509,7 +489,7 @@ export async function handleEditAction(
     const output = formatEditOutput(result);
     process.stderr.write(`${output}\n`);
 
-    setExitCode(result.success ? ExitCode.SUCCESS : ExitCode.ERROR);
+    setExitCode(getEditExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
     setExitCode(ExitCode.INTERNAL_ERROR);

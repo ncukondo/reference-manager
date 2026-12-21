@@ -20,14 +20,10 @@ import {
 } from "./edit-session.js";
 import type { EditValidationError } from "./edit-validator.js";
 import { validateEditedItems } from "./edit-validator.js";
-import {
-  deserializeFromJson,
-  serializeToJson,
-  serializeToJsonWithErrors,
-} from "./json-serializer.js";
+import { serializeToJsonWithErrors } from "./json-serializer.js";
+import { deserialize, serialize } from "./serializer.js";
 import { runValidationPrompt } from "./validation-prompt.js";
-import { deserializeFromYaml } from "./yaml-deserializer.js";
-import { serializeToYaml, serializeToYamlWithErrors } from "./yaml-serializer.js";
+import { serializeToYamlWithErrors } from "./yaml-serializer.js";
 
 export type { EditFormat };
 
@@ -41,20 +37,6 @@ export interface EditResult {
   editedItems: Record<string, unknown>[];
   error?: string;
   aborted?: boolean;
-}
-
-/**
- * Serializes items based on format.
- */
-function serialize(items: CslItem[], format: EditFormat): string {
-  return format === "yaml" ? serializeToYaml(items) : serializeToJson(items);
-}
-
-/**
- * Deserializes content based on format.
- */
-function deserialize(content: string, format: EditFormat): Record<string, unknown>[] {
-  return format === "yaml" ? deserializeFromYaml(content) : deserializeFromJson(content);
 }
 
 /**

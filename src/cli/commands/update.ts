@@ -5,7 +5,8 @@ import { CslValidationError } from "../../core/csl-json/validator.js";
 import { type IdentifierType, MANAGED_CUSTOM_FIELDS } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
 import { formatChangeDetails } from "../../features/operations/change-details.js";
-import type { UpdateOperationResult } from "../../features/operations/update.js";
+import { type UpdateOperationResult, updateReference } from "../../features/operations/update.js";
+import { InputParseError, UserInputError } from "../../utils/errors.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
@@ -307,7 +308,6 @@ export type UpdateCommandResult = UpdateOperationResult;
 
 /**
  * Execute update command.
- * Uses context.library.update() which works for both local and server modes.
  *
  * @param options - Update command options
  * @param context - Execution context
@@ -332,17 +332,12 @@ export async function executeUpdate(
     ) as Partial<CslItem>;
   }
 
-  const result = await context.library.update(identifier, updates, {
+  return updateReference(context.library, {
+    identifier,
     idType,
+    updates,
     onIdCollision: "suffix",
   });
-
-  // Save the library if update was successful
-  if (result.updated) {
-    await context.library.save();
-  }
-
-  return result;
 }
 
 /**
@@ -512,13 +507,9 @@ function handleUpdateError(
     process.stderr.write(`Error: ${message}\n`);
   }
 
-  if (message.includes("Parse error")) {
+  if (error instanceof InputParseError) {
     setExitCode(3);
-  } else if (
-    error instanceof CslValidationError ||
-    message.includes("not found") ||
-    message.includes("validation")
-  ) {
+  } else if (error instanceof CslValidationError || error instanceof UserInputError) {
     setExitCode(ExitCode.ERROR);
   } else {
     setExitCode(ExitCode.INTERNAL_ERROR);

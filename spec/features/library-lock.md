@@ -3,7 +3,7 @@
 One lock per library, so that simultaneous `ref` processes do not remove each other's changes. Reasons,
 limits and alternatives: `spec/decisions/ADR-018-lock-and-reload-on-every-write.md`.
 
-**Status**: the lock exists, but no command uses it yet (ADR-018, step 3a).
+`Library.write()` takes it for every change; see `write-safety.md`.
 
 See: `src/core/library-lock/`
 
@@ -64,8 +64,8 @@ answer, taking the lock fails. So does a shell command that takes more than 5 s.
 ### Interrupting
 
 `signal` is required. Once it is aborted, the action does not start any more, also if the lock is free.
-The CLI's handler for SIGINT only sets the exit code, so a write would otherwise still happen after Ctrl+C.
-An action that is running is not interrupted.
+The CLI aborts it on SIGINT and SIGTERM. An action that is running is not interrupted by the lock itself; what
+`Library.write()` does then is described in `write-safety.md`.
 
 ## Without a Usable Lock
 

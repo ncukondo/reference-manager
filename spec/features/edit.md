@@ -68,7 +68,7 @@ Editor resolution order (same as Git):
    - Re-edit → go to step 4
    - Restore original → go to step 2
    - Abort → go to step 8
-8. **Update**: If all valid, update references in library
+8. **Update**: If all valid, write the fields that the user changed (see Changed Fields)
 9. **Cleanup**: Delete temporary file
 
 ### YAML Format (Default)
@@ -187,6 +187,29 @@ Validation is per-item. If ANY item fails, all items are blocked until errors ar
 
 Note: In JSON format, protected fields are nested under `_protected` key and ignored on save.
 Same field transformations (date, keyword) apply as in YAML format.
+
+### Changed Fields
+
+Only what the user changed is written, to the reference as it is then. Everything else keeps the values that
+other commands may have saved while the editor was open.
+
+- The text is compared with the original after the same conversion to text and back, so what the format
+  cannot show is not taken for a change
+- The unit is a field, or a key directly under `custom`. A list such as `author` or `custom.tags` counts as one
+- A deleted line is not a change: the field stays
+- Without any change, nothing is written, and the lock is not taken
+- If another command has changed the same field meanwhile, the edit wins, without a message (ADR-018, step 4)
+
+See: `src/features/edit/user-changes.ts`
+
+### References That Share a UUID
+
+A hand-edited or merged library can have one uuid several times. Then an item of the text belongs to the
+reference that has its ID, too. If the user changed the ID, it belongs to the one that the text does not name any
+more, if exactly one is left. The reference in the current library must have the same uuid and ID as when it was
+opened. In every other case, the item is not saved and reported as `ambiguous` or `not_found`.
+
+See: `src/features/edit/match-originals.ts`
 
 ### Protected Fields
 
@@ -370,7 +393,7 @@ default_format = "yaml"    # Default format: yaml, json
 ### EditCommandResult
 
 ```typescript
-type EditItemState = 'updated' | 'unchanged' | 'not_found' | 'id_collision';
+type EditItemState = 'updated' | 'unchanged' | 'not_found' | 'id_collision' | 'ambiguous';
 
 interface EditItemResult {
   id: string;
@@ -397,6 +420,7 @@ interface EditCommandResult {
 | `unchanged` | No changes detected | Current item | - | - | - |
 | `not_found` | Reference not found in library | - | - | - | - |
 | `id_collision` | New ID conflicts with existing (fail mode only) | - | Original item | - | - |
+| `ambiguous` | Several references share its uuid and the ID does not decide; not saved | - | Original item | - | - |
 
 ### Change Detection
 
@@ -439,6 +463,7 @@ The resolved ID is shown with `(ID collision resolved: <requested> → <resolved
 |-----------|----------|
 | Non-TTY environment | Error exit (code 1) |
 | Reference not found | Included in results with `state: 'not_found'` |
+| Some references could not be saved | The others are saved. Listed under `Failed:`, exit code 1 |
 | ID collision | Auto-resolved with suffix (e.g., `Smith-2020a`); reported via `idChanged`/`newId` |
 | No editor configured | Use platform fallback |
 | Editor exit non-zero | Prompt: retry, restore, or abort |

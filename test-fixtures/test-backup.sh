@@ -22,18 +22,12 @@ cat > "$CONFIG" <<EOF
 library = "$LIBRARY"
 [backup]
 directory = "$BACKUPS"
-[server]
-auto_start = false
 EOF
 
 ref() { node "$PROJECT_DIR/bin/cli.js" --no-update-check --config "$CONFIG" --library "$LIBRARY" "$@"; }
 count() { find "$1" -name '*.json.gz' 2>/dev/null | wc -l | tr -d ' '; }
 
-cleanup() {
-  ref server stop >/dev/null 2>&1 || true
-  rm -rf "$TEST_DIR"
-}
-trap cleanup EXIT
+trap 'rm -rf "$TEST_DIR"' EXIT
 
 PASS=0; FAIL=0
 check() { # description expected actual
@@ -59,41 +53,19 @@ ref --backup-dir "$TEST_DIR/other" update a --set title=Third >/dev/null
 check "--backup-dir writes there" 1 "$(count "$TEST_DIR/other")"
 check "--backup-dir leaves the default alone" 1 "$(count "$BACKUPS")"
 
-echo "=== HTTP server ==="
-ref server start > "$TEST_DIR/server.log" 2>&1 &
-for _ in $(seq 50); do [ -f "$TMPDIR/reference-manager/server.port" ] && break; sleep 0.1; done
-ref update a --set title=Fourth >/dev/null
-check "write through the server is saved" 1 "$(grep -c 'Fourth' "$LIBRARY")"
-check "write through the server creates a backup" 2 "$(count "$BACKUPS")"
-WARNING=$(ref --no-backup update a --set title=Fifth 2>&1 >/dev/null)
-check "--no-backup warns that the server decides" 1 "$(echo "$WARNING" | grep -c 'Warning: --no-backup')"
-WARNING=$(ref --no-backup list 2>&1 >/dev/null)
-check "--no-backup does not warn when only reading" "" "$WARNING"
-
 echo "=== Unwritable backup directory ==="
-ref server stop >/dev/null 2>&1
 touch "$TEST_DIR/blocked"
 WARNING=$(ref --backup-dir "$TEST_DIR/blocked" update a --set title=Sixth 2>&1 >/dev/null)
 check "warns" 1 "$(echo "$WARNING" | grep -c 'Failed to back up')"
 check "still saves" 1 "$(grep -c 'Sixth' "$LIBRARY")"
 
-echo "=== Unwritable backup directory, auto-started server ==="
-sed -e "s|$BACKUPS|$TEST_DIR/blocked|" -e 's/auto_start = false/auto_start = true/' "$CONFIG" > "$TEST_DIR/auto.toml"
-CONFIG="$TEST_DIR/auto.toml"
-for title in Seventh Eighth; do
-  ref update a --set title=$title -o json > "$TEST_DIR/out.json" 2> "$TEST_DIR/err.txt"
-  check "a server is running" 1 "$(ref server status | grep -c 'Server is running')"
-  check "warns the user ($title)" 1 "$(grep -c 'Failed to back up' "$TEST_DIR/err.txt")"
-  check "stdout is only JSON" ok "$(node -e 'JSON.parse(require("fs").readFileSync(process.argv[1]))' "$TEST_DIR/out.json" && echo ok)"
-done
-ref server stop >/dev/null 2>&1
-sed "s|$TEST_DIR/blocked|$BACKUPS|" "$CONFIG" > "$TEST_DIR/auto-ok.toml"
-CONFIG="$TEST_DIR/auto-ok.toml"
-ref list >/dev/null
+echo "=== Unreadable library ==="
 echo '[{"id": "broken' > "$LIBRARY"
-WARNING=$(ref update a --set title=Ninth 2>&1 >/dev/null)
-check "says where unreadable content was kept" 1 "$(echo "$WARNING" | grep -c 'last-invalid.json')"
-ref server stop >/dev/null 2>&1
+cp "$LIBRARY" "$TEST_DIR/broken.json"
+STATUS=0
+ref update a --set title=Seventh >/dev/null 2>&1 || STATUS=$?
+check "the change is refused" 4 "$STATUS"
+check "the file is unchanged" "" "$(diff "$TEST_DIR/broken.json" "$LIBRARY")"
 
 echo "=== Isolation ==="
 check "nothing in the default cache" 0 "$(count "$XDG_CACHE_HOME")"

@@ -1,14 +1,10 @@
 /**
- * ILibrary - Common interface for library implementations.
+ * ILibrary - what operations can do with a library: read it, and change it with `write()`.
  *
- * Both Library (local file-based) and ServerClient (HTTP-based) implement this interface,
- * allowing operations to work with either implementation interchangeably.
+ * Methods return CslItem directly (not Reference) for simplicity.
  *
- * Design notes:
- * - All methods are async to support HTTP-based implementations (ServerClient)
- * - Methods return CslItem directly (not Reference) for simplicity and HTTP compatibility
- * - Library internally uses Reference for ID generation and indexing, but exposes CslItem via ILibrary
- * - ServerClient naturally returns CslItem from HTTP responses
+ * `Library` is the only implementation in use. `ServerClient` implements the interface too, but
+ * nothing reaches it any more; both go in step 3b of ADR-018.
  */
 
 import type { CslItem } from "./csl-json/types.js";
@@ -106,13 +102,45 @@ export const MANAGED_CUSTOM_FIELDS = new Set([
 ]);
 
 /**
+ * A reference to look up: an identifier, or an item that was read earlier. The item is found again
+ * by its uuid, or by its id if the file has no uuid for it.
+ */
+export type ReferenceTarget = string | CslItem;
+
+/**
+ * The current content of the library, to be changed in `ILibrary.write()`.
+ *
+ * Synchronous, so that a change cannot wait for anything while other processes wait for the lock.
+ * Do not modify the items that it returns; use `update()`.
+ */
+export interface LibraryDraft {
+  /** @param options - Applies to a string only */
+  find(target: ReferenceTarget, options?: FindOptions): CslItem | undefined;
+
+  getAll(): CslItem[];
+
+  /**
+   * Add a reference, with a new id and uuid if it has none.
+   * @returns The added item
+   * @throws CslValidationError if the item does not match the schema
+   */
+  add(item: CslItem): CslItem;
+
+  /**
+   * Update a reference.
+   * @param updates - `null` or `undefined` removes a field, at the top level and directly under
+   *   `custom`. Other fields under `custom` stay
+   * @throws CslValidationError if the updated item would not match the schema
+   */
+  update(target: ReferenceTarget, updates: Partial<CslItem>, options?: UpdateOptions): UpdateResult;
+
+  remove(target: ReferenceTarget, options?: RemoveOptions): RemoveResult;
+}
+
+/**
  * Common interface for library implementations.
  */
 export interface ILibrary {
-  // ─────────────────────────────────────────────────────────────────────────
-  // Query methods
-  // ─────────────────────────────────────────────────────────────────────────
-
   /**
    * Find a reference by citation ID or UUID.
    * @param identifier - The citation ID or UUID of the reference to find
@@ -127,46 +155,16 @@ export interface ILibrary {
    */
   getAll(): Promise<CslItem[]>;
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // Write methods
-  // ─────────────────────────────────────────────────────────────────────────
-
   /**
-   * Add a new reference to the library.
-   * @param item - The CSL item to add
-   * @returns The added CSL item (with generated ID and UUID if not present)
+   * Change the library and save it. The only way to write (ADR-018, section 3).
+   *
+   * When this resolves, the change is in the file. If it rejects, nothing was changed, neither in
+   * the file nor in memory.
+   *
+   * @param change - Gets the current content of the file. It must be synchronous, and it can run
+   *   more than once, so it must compute everything from the draft again and collect its results
+   *   in new variables
+   * @returns What `change` returned
    */
-  add(item: CslItem): Promise<CslItem>;
-
-  /**
-   * Update a reference by citation ID or UUID.
-   * @param identifier - The citation ID or UUID of the reference to update
-   * @param updates - Partial CSL item with fields to update
-   * @param options - Update options (byUuid to use UUID lookup, onIdCollision for collision handling)
-   * @returns Update result indicating success/failure, updated item, and any ID changes
-   */
-  update(
-    identifier: string,
-    updates: Partial<CslItem>,
-    options?: UpdateOptions
-  ): Promise<UpdateResult>;
-
-  /**
-   * Remove a reference by citation ID or UUID.
-   * @param identifier - The citation ID or UUID of the reference to remove
-   * @param options - Remove options (byUuid to use UUID lookup)
-   * @returns Remove result with removed status and optionally the removed item
-   */
-  remove(identifier: string, options?: RemoveOptions): Promise<RemoveResult>;
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // Persistence
-  // ─────────────────────────────────────────────────────────────────────────
-
-  /**
-   * Save the library to persistent storage.
-   * For Library: writes to file
-   * For ServerClient: no-op (HTTP requests are already persisted)
-   */
-  save(): Promise<void>;
+  write<T>(change: (draft: LibraryDraft) => T): Promise<T>;
 }

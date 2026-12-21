@@ -11,7 +11,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { computeHash } from "./hash";
 
@@ -61,11 +61,14 @@ const BACKUP_FILE_PATTERN =
 const TEMPORARY_FILE_PATTERN =
   /^(\d{8}T\d{9}Z-[0-9a-f]{12}\.json\.gz|last-invalid\.json)\.\d+\.tmp$/;
 
+/** The real path, also of a missing file: its backups are looked for when it has disappeared. */
 function resolveLibraryPath(libraryPath: string): string {
   try {
     return realpathSync.native(libraryPath);
   } catch {
-    return resolve(libraryPath);
+    const path = resolve(libraryPath);
+    const directory = dirname(path);
+    return directory === path ? path : join(resolveLibraryPath(directory), basename(path));
   }
 }
 
@@ -219,6 +222,7 @@ function readLibraryFile(libraryPath: string): Buffer | null {
  * Back up the current content of a library file, then remove old backups.
  * Call this right before overwriting the file.
  *
+ * @param options.content - The content of the file, if it has just been read
  * @param options.trustedHash - SHA-256 of content known to be a valid library;
  *   a match skips the check of `isReadable`
  * @param options.isReadable - Whether content can be loaded as a library.
@@ -229,12 +233,13 @@ export function backupLibraryFile(
   libraryPath: string,
   settings: BackupSettings,
   options: {
+    content?: Buffer;
     trustedHash?: string | null;
     isReadable?: (content: string) => boolean;
     now?: number;
   } = {}
 ): BackupResult {
-  const content = readLibraryFile(libraryPath);
+  const content = options.content ?? readLibraryFile(libraryPath);
   if (content === null || isEmptyLibrary(content)) return { status: "skipped" };
 
   const backupDir = getLibraryBackupDirectory(libraryPath, settings.directory);

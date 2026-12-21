@@ -11,7 +11,6 @@ import {
   type FormatAddJsonOptions,
   formatAddJsonOutput,
 } from "../features/operations/json-output.js";
-import { getPortfilePath } from "../server/portfile.js";
 import { maybeStartUpdateCheck } from "../upgrade/notifier.js";
 import {
   autoFetchFulltext,
@@ -52,7 +51,7 @@ import {
 } from "./commands/fulltext.js";
 import { executeInstallSkills, formatInstallSkillsOutput } from "./commands/install/install.js";
 import { type ListCommandOptions, executeList, formatListOutput } from "./commands/list.js";
-import { dropMcpArguments, registerMcpCommand } from "./commands/mcp.js";
+import { MCP_COMMAND, registerMcpCommand } from "./commands/mcp.js";
 import { handleRemoveAction } from "./commands/remove.js";
 import {
   type SearchCommandOptions,
@@ -60,7 +59,7 @@ import {
   executeSearch,
   formatSearchOutput,
 } from "./commands/search.js";
-import { serverStart, serverStatus, serverStop } from "./commands/server.js";
+import { SERVER_COMMAND, registerServerCommand } from "./commands/server-notice.js";
 import { handleShowAction } from "./commands/show.js";
 import { collectSetOption, handleUpdateAction } from "./commands/update.js";
 import { registerUpgradeCommand } from "./commands/upgrade.js";
@@ -79,6 +78,7 @@ import {
   setExitCode,
   writeOutputWithClipboard,
 } from "./helpers.js";
+import { handleInterruptions } from "./interruption.js";
 import { reportSuperseded } from "./superseded-report.js";
 
 /**
@@ -719,94 +719,6 @@ function registerCiteCommand(program: Command): void {
 }
 
 /**
- * Register 'server' command
- */
-function registerServerCommand(program: Command): void {
-  const serverCmd = program.command("server").description("Manage HTTP server for library access");
-
-  serverCmd
-    .command("start")
-    .description("Start HTTP server")
-    .option("--port <port>", "Specify port number")
-    .option("-d, --daemon", "Run in background")
-    .action(async (options) => {
-      try {
-        const globalOpts = program.opts();
-        const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
-
-        const portfilePath = getPortfilePath();
-
-        const startOptions = {
-          library: config.library,
-          portfilePath,
-          daemon: options.daemon,
-          config,
-          ...(options.port && { port: Number.parseInt(options.port, 10) }),
-        };
-
-        await serverStart(startOptions);
-
-        // Only exit if daemon mode (foreground keeps running)
-        if (options.daemon) {
-          setExitCode(ExitCode.SUCCESS);
-        }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (message.includes("already running") || message.includes("conflict")) {
-          process.stderr.write(`Error: ${message}\n`);
-          setExitCode(ExitCode.ERROR);
-        }
-        process.stderr.write(`Error: ${message}\n`);
-        setExitCode(ExitCode.INTERNAL_ERROR);
-      }
-    });
-
-  serverCmd
-    .command("stop")
-    .description("Stop running server")
-    .action(async () => {
-      try {
-        const portfilePath = getPortfilePath();
-        await serverStop(portfilePath);
-
-        process.stderr.write("Server stopped.\n");
-        setExitCode(ExitCode.SUCCESS);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (message.includes("not running")) {
-          process.stderr.write(`Error: ${message}\n`);
-          setExitCode(ExitCode.ERROR);
-        }
-        process.stderr.write(`Error: ${message}\n`);
-        setExitCode(ExitCode.INTERNAL_ERROR);
-      }
-    });
-
-  serverCmd
-    .command("status")
-    .description("Check server status")
-    .action(async () => {
-      try {
-        const portfilePath = getPortfilePath();
-        const status = await serverStatus(portfilePath);
-
-        if (status) {
-          process.stdout.write(
-            `Server is running\nPort: ${status.port}\nPID: ${status.pid}\nLibrary: ${status.library}\n`
-          );
-          setExitCode(ExitCode.SUCCESS);
-        } else {
-          process.stdout.write("Server not running\n");
-          setExitCode(ExitCode.ERROR);
-        }
-      } catch (error) {
-        process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-        setExitCode(ExitCode.INTERNAL_ERROR);
-      }
-    });
-}
-
-/**
  * Register 'attach' command with subcommands
  */
 function registerAttachCommand(program: Command): void {
@@ -1136,6 +1048,16 @@ export function rewriteUpgradeVersionFlag(argv: string[]): string[] {
 }
 
 /**
+ * For a command of which only a notice is left, drop everything but its name, so that the notice
+ * does not depend on what a script or an MCP client was once told to pass: Commander would answer
+ * `--version` and `--help` on stdout, and refuse others.
+ */
+function dropArgumentsOfRemoved(argv: string[], commandName: string): string[] {
+  const isRemoved = commandName === MCP_COMMAND || commandName === SERVER_COMMAND;
+  return isRemoved ? [...argv.slice(0, 2), commandName] : argv;
+}
+
+/**
  * Main CLI entry point
  */
 export async function main(argv: string[]): Promise<void> {
@@ -1147,17 +1069,10 @@ export async function main(argv: string[]): Promise<void> {
     return;
   }
 
-  // Setup signal handlers
-  process.on("SIGINT", () => {
-    setExitCode(ExitCode.SIGINT);
-  });
-
-  process.on("SIGTERM", () => {
-    setExitCode(ExitCode.SUCCESS);
-  });
+  handleInterruptions();
 
   const commandName = extractCommandName(argv, program);
-  const normalizedArgv = dropMcpArguments(rewriteUpgradeVersionFlag(argv), commandName);
+  const normalizedArgv = dropArgumentsOfRemoved(rewriteUpgradeVersionFlag(argv), commandName);
 
   // Kick off async update check before command runs. The notifier registers
   // its own exit listener to print the notice after the user's command.

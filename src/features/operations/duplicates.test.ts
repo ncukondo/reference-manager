@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary } from "../../core/library-interface.js";
 import { findDuplicates, markGroupDuplicates } from "./duplicates.js";
 
 function item(id: string, overrides: Partial<CslItem> = {}): CslItem {
@@ -9,15 +9,13 @@ function item(id: string, overrides: Partial<CslItem> = {}): CslItem {
     id,
     type: "article-journal",
     title: id,
-    custom: { uuid: `uuid-${id}`, created_at: "2026-01-01T00:00:00.000Z", ...custom },
+    custom: { uuid: uuidOf(id), created_at: "2026-01-01T00:00:00.000Z", ...custom },
     ...rest,
   };
 }
 
 describe("findDuplicates", () => {
-  function libraryWith(items: CslItem[]): ILibrary {
-    return { getAll: vi.fn().mockResolvedValue(items) } as unknown as ILibrary;
-  }
+  const libraryWith = (items: CslItem[]) => new InMemoryLibrary(items);
 
   it("reports groups and how many references were examined", async () => {
     const result = await findDuplicates(
@@ -48,64 +46,43 @@ describe("findDuplicates", () => {
 });
 
 describe("markGroupDuplicates", () => {
-  let library: ILibrary;
-  let items: CslItem[];
+  let library: InMemoryLibrary;
 
-  function useLibrary(initial: CslItem[]): void {
-    items = initial;
-    library = {
-      find: vi.fn(async (identifier: string) => items.find((i) => i.id === identifier)),
-      getAll: vi.fn(async () => items),
-      update: vi.fn(async (id: string, updates: Partial<CslItem>) => {
-        const index = items.findIndex((i) => i.id === id);
-        if (index === -1) return { updated: false };
-        const updated = {
-          ...items[index],
-          ...updates,
-          custom: { ...items[index]?.custom, ...updates.custom },
-        } as CslItem;
-        items[index] = updated;
-        return { updated: true, item: updated };
-      }),
-      save: vi.fn(async () => undefined),
-    } as unknown as ILibrary;
+  function useLibrary(items: CslItem[]): void {
+    library = new InMemoryLibrary(items);
   }
 
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
+  /** The reference with this position, as it is now. */
+  const at = (index: number) => library.items[index] as CslItem;
 
   it("points every other member at the keeper", async () => {
     const keeper = item("Keep");
     useLibrary([keeper, item("Old1"), item("Old2")]);
 
-    const result = await markGroupDuplicates(library, keeper, [
-      items[1] as CslItem,
-      items[2] as CslItem,
-    ]);
+    const result = await markGroupDuplicates(library, keeper, [at(1), at(2)]);
 
     expect(result.marked).toEqual(["Old1", "Old2"]);
     expect(result.failed).toEqual([]);
-    expect(items[1]?.custom?.superseded_by).toBe("uuid-Keep");
-    expect(items[2]?.custom?.superseded_by).toBe("uuid-Keep");
+    expect(at(1).custom?.superseded_by).toBe(uuidOf("Keep"));
+    expect(at(2).custom?.superseded_by).toBe(uuidOf("Keep"));
   });
 
   it("defaults the reason to duplicate", async () => {
     const keeper = item("Keep");
     useLibrary([keeper, item("Old")]);
 
-    await markGroupDuplicates(library, keeper, [items[1] as CslItem]);
+    await markGroupDuplicates(library, keeper, [at(1)]);
 
-    expect(items[1]?.custom?.superseded_reason).toBe("duplicate");
+    expect(at(1).custom?.superseded_reason).toBe("duplicate");
   });
 
   it("records the given reason", async () => {
     const keeper = item("Keep");
     useLibrary([keeper, item("Old")]);
 
-    await markGroupDuplicates(library, keeper, [items[1] as CslItem], "published_version");
+    await markGroupDuplicates(library, keeper, [at(1)], "published_version");
 
-    expect(items[1]?.custom?.superseded_reason).toBe("published_version");
+    expect(at(1).custom?.superseded_reason).toBe("published_version");
   });
 
   // The caller may pass the whole group rather than the group minus the keeper.
@@ -113,10 +90,10 @@ describe("markGroupDuplicates", () => {
     const keeper = item("Keep");
     useLibrary([keeper, item("Old")]);
 
-    const result = await markGroupDuplicates(library, keeper, [keeper, items[1] as CslItem]);
+    const result = await markGroupDuplicates(library, keeper, [keeper, at(1)]);
 
     expect(result.marked).toEqual(["Old"]);
-    expect(items[0]?.custom?.superseded_by).toBeUndefined();
+    expect(at(0).custom?.superseded_by).toBeUndefined();
   });
 
   // The group came from a scan of a snapshot; the library may have moved on since.
@@ -133,7 +110,7 @@ describe("markGroupDuplicates", () => {
   // deprecateReference's cycle check still applies — a stale group cannot write a pointer that
   // `ref deprecate` would have refused.
   it("reports a member whose marking would create a cycle", async () => {
-    const keeper = item("Keep", { custom: { uuid: "uuid-Keep", superseded_by: "uuid-Old" } });
+    const keeper = item("Keep", { custom: { uuid: uuidOf("Keep"), superseded_by: uuidOf("Old") } });
     const old = item("Old");
     useLibrary([keeper, old]);
 

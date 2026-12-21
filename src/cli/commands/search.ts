@@ -12,6 +12,7 @@ import {
 } from "../../features/pagination/index.js";
 import { pickDefined } from "../../utils/object.js";
 import type { ExecutionContext } from "../execution-context.js";
+import { ExitCode } from "../helpers.js";
 
 // Valid sort fields for search command (includes "relevance" and aliases)
 const VALID_SEARCH_SORT_FIELDS = new Set([
@@ -382,14 +383,18 @@ export async function executeSideEffectAction(
       break;
     }
     case "edit": {
-      const { executeEditCommand } = await import("./edit.js");
-      await executeEditCommand(
+      const { executeEditCommand, formatEditOutput, getEditExitCode } = await import("./edit.js");
+      const result = await executeEditCommand(
         {
           identifiers: items.map((i) => i.id),
           format: config.cli.edit.defaultFormat,
         },
         context
       );
+      // Otherwise the user would take the edited text for saved
+      if (getEditExitCode(result) !== ExitCode.SUCCESS) {
+        process.stderr.write(`${formatEditOutput(result)}\n`);
+      }
       break;
     }
     case "remove": {

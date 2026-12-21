@@ -1,122 +1,54 @@
-import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
-import { type BackupSettings, backupLibraryFile } from "../utils/backup";
+import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import {
+  type BackupEntry,
+  type BackupSettings,
+  backupLibraryFile,
+  getLibraryBackupDirectory,
+  listBackups,
+} from "../utils/backup";
 import { writeFileAtomic } from "../utils/file";
 import { computeFileHash, computeHash } from "../utils/hash";
-import { isEqual, isPlainObject } from "../utils/object";
 import { reportWarning } from "../utils/warnings";
 import {
   assertReadableCslJson,
   isReadableCslJson,
   parseCslJson,
-  parseKeyword,
-  readCslJson,
+  parseLibraryFile,
 } from "./csl-json/parser";
-import { serializeCslJson, writeCslJson } from "./csl-json/serializer";
+import { serializeCslJson } from "./csl-json/serializer";
 import type { CslItem } from "./csl-json/types";
-import { CslValidationError, assertValidCslItem } from "./csl-json/validator";
-import {
-  type FindOptions,
-  type ILibrary,
-  MANAGED_CUSTOM_FIELDS,
-  PROTECTED_CUSTOM_FIELDS,
-  type RemoveOptions,
-  type RemoveResult,
-  type UpdateOptions,
-  type UpdateResult,
+import type {
+  FindOptions,
+  ILibrary,
+  LibraryDraft,
+  RemoveOptions,
+  RemoveResult,
+  UpdateOptions,
+  UpdateResult,
 } from "./library-interface.js";
-import { Reference } from "./reference";
+import {
+  LibraryPathError,
+  createLibraryFile,
+  reportOldVersionsOnce,
+  withLibraryLock,
+} from "./library-lock";
+import { ReferenceCollection } from "./reference-collection";
+import {
+  LibrarySaveError,
+  deleteStaleTemporaryFiles,
+  replaceLibraryFile,
+} from "./replace-library-file";
 
 // Re-export types from library-interface for backward compatibility
 export type {
   FindOptions,
   IdentifierType,
   ILibrary,
+  LibraryDraft,
   UpdateOptions,
   UpdateResult,
 } from "./library-interface.js";
-
-/** Fields an update may change but not remove. */
-const REQUIRED_FIELDS = ["id", "type"] as const;
-
-/**
- * Turn `null` into `undefined`, i.e. "remove this field".
- *
- * A `null` that is already stored is left alone. The schema lets unknown fields hold `null`, and
- * callers such as `edit` and `check` send back everything they read, so treating it as a removal
- * would drop another tool's data.
- */
-function nullToRemoval(
-  existing: Record<string, unknown>,
-  updates: Record<string, unknown>
-): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(updates).map(([key, value]) => [
-      key,
-      value === null && existing[key] !== null ? undefined : value,
-    ])
-  );
-}
-
-function withoutUndefined<T extends object>(obj: T): T {
-  return Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined)) as T;
-}
-
-function refuseRemoval(itemId: string, field: string, hint = ""): never {
-  const message = `Cannot remove "${field}" of [${itemId}]${hint}`;
-  throw new CslValidationError(message, [{ id: itemId, field, message }]);
-}
-
-/**
- * Refuse to remove a field that cannot be removed.
- *
- * `null` comes from user input, so it is refused for fields that `update --set` refuses too.
- * Code that manages those fields (e.g. `deprecate --unset`, detaching the last attachment) removes
- * them with `undefined`. Required and protected fields are refused either way, instead of being
- * kept without a word.
- * @throws CslValidationError
- */
-function checkRemovals(existingItem: CslItem, raw: Record<string, unknown>): void {
-  for (const field of REQUIRED_FIELDS) {
-    if (field in raw && raw[field] == null) {
-      refuseRemoval(existingItem.id, field, ": it is required");
-    }
-  }
-  if (raw.custom === null) {
-    // It holds the uuid, attachments and superseded pointers
-    refuseRemoval(existingItem.id, "custom", " as a whole. Set the fields inside it to null");
-  }
-  if (!isPlainObject(raw.custom)) return;
-
-  for (const field of MANAGED_CUSTOM_FIELDS) {
-    const removed = PROTECTED_CUSTOM_FIELDS.has(field)
-      ? field in raw.custom && raw.custom[field] == null
-      : raw.custom[field] === null;
-    if (removed) {
-      refuseRemoval(existingItem.id, `custom.${field}`, ": it is managed by reference-manager");
-    }
-  }
-}
-
-/**
- * Interpret `null` in updates as field removal, at the top level and directly under `custom`.
- * @throws CslValidationError if a field that cannot be removed is to be removed
- */
-function resolveRemovals(existingItem: CslItem, updates: Partial<CslItem>): Partial<CslItem> {
-  const raw = updates as Record<string, unknown>;
-  checkRemovals(existingItem, raw);
-
-  const resolved = nullToRemoval(existingItem, raw);
-  if (typeof raw.keyword === "string") {
-    // The form CSL-JSON files use; an empty string means no keywords
-    resolved.keyword = parseKeyword(raw.keyword);
-  }
-  if (isPlainObject(raw.custom)) {
-    resolved.custom = nullToRemoval(existingItem.custom ?? {}, raw.custom);
-  }
-  return resolved as Partial<CslItem>;
-}
 
 /**
  * Options for loading a library.
@@ -124,15 +56,66 @@ function resolveRemovals(existingItem: CslItem, updates: Partial<CslItem>): Part
 export interface LibraryLoadOptions {
   /** Back up the file before each save. No backups are made when omitted. */
   backup?: BackupSettings & { enabled?: boolean };
+  /**
+   * Ends the waiting of `write()`, for example on Ctrl+C: a change that is not being written yet is
+   * not made. Without it, `write()` cannot be interrupted.
+   */
+  signal?: AbortSignal;
+}
+
+/** How often a write starts again because another program has changed the library */
+const MAX_RESTARTS = 5;
+/** How long to wait for a library that cannot be read: a sync client may be replacing it */
+const UNREADABLE_TIMEOUT_MS = 2000;
+const UNREADABLE_RETRY_MS = 100;
+/** Another process is renaming the file at this moment (Windows, and its drives in WSL) */
+const TRANSIENT_READ_ERRORS = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The library file is missing, damaged, or cannot be read, so a change has nothing to start from. */
+class UnreadableLibraryError extends Error {}
+
+/** @returns undefined if there is no file */
+async function readFileIfExists(filePath: string): Promise<Buffer | undefined> {
+  const deadline = performance.now() + UNREADABLE_TIMEOUT_MS;
+  while (true) {
+    try {
+      return await readFile(filePath);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (code === "ENOENT") return undefined;
+      if (!TRANSIENT_READ_ERRORS.has(code) || performance.now() >= deadline) throw error;
+      await sleep(UNREADABLE_RETRY_MS);
+    }
+  }
 }
 
 /**
- * Library manager for CSL-JSON references.
- * Implements ILibrary interface for use with operations layer.
+ * The content of the library file for these items. Checked as written, the way reading the file
+ * checks it: a value such as a Date passes a check of the items, but is written as a text that
+ * reading rejects (#142).
+ * @throws CslValidationError if the content could not be read back from a file
+ */
+function serializeValid(items: CslItem[]): string {
+  const content = serializeCslJson(items);
+  assertReadableCslJson(content, {
+    heading: "Refusing to save a library that could not be read back",
+  });
+  return content;
+}
+
+/**
+ * Library manager for CSL-JSON references. Change it with `write()`.
+ *
+ * `add()`, `update()`, `remove()`, `save()` and `reload()` do not know the lock between processes.
+ * Only the HTTP server and tests still use them; they go together with it (ADR-018, step 3b).
  */
 export class Library implements ILibrary {
   private filePath: string;
-  private references: Reference[] = [];
+  private collection: ReferenceCollection;
   private currentHash: string | null = null;
   // Saves and reloads run one at a time, in the order they were requested. See enqueue().
   private queue: Promise<unknown> = Promise.resolve();
@@ -147,49 +130,211 @@ export class Library implements ILibrary {
   // Callers like the server's dispose() hook use it to skip a no-op save.
   private dirty = false;
   private backupSettings: BackupSettings | null = null;
+  // Known also if no backups are made
+  private backupDirectory: string | undefined;
+  private signal: AbortSignal = new AbortController().signal;
+  // By a write of this object: then nobody can have used it with an older version
+  private isNewFile = false;
+  // By the warning that the library is missing
+  private hasNamedBackup = false;
+  // See ReferenceCollection. Collected over all reads, as callers may still have items of each
+  private generatedUuids = new Map<string, string>();
   // Backup problems already written to stderr; cleared when they are over
   private loggedBackupProblems = new Set<"backup" | "deletion">();
 
-  // Indices for fast lookup
-  private uuidIndex: Map<string, Reference> = new Map();
-  private idIndex: Map<string, Reference> = new Map();
-  private doiIndex: Map<string, Reference> = new Map();
-  private pmidIndex: Map<string, Reference> = new Map();
-  private isbnIndex: Map<string, Reference> = new Map();
-
-  private constructor(filePath: string, items: CslItem[]) {
+  private constructor(filePath: string) {
     this.filePath = filePath;
-
-    // Create references and build indices
-    for (const item of items) {
-      const ref = new Reference(item);
-      this.references.push(ref);
-      this.addToIndices(ref);
-    }
+    this.collection = new ReferenceCollection([]);
   }
 
   /**
-   * Load library from file.
-   * If the file does not exist, creates an empty library file.
+   * Load library from file. Reads only: if there is no file, the library is empty, and the first
+   * `write()` creates the file.
+   *
+   * If there are backups, a warning says that a missing library is not new, and the error for a
+   * damaged one names the newest.
    */
   static async load(filePath: string, options: LibraryLoadOptions = {}): Promise<Library> {
-    // Check if file exists, create empty library if not
-    if (!existsSync(filePath)) {
-      // Create parent directories if needed
-      const dir = dirname(filePath);
-      await mkdir(dir, { recursive: true });
-      // Create empty library file
-      await writeCslJson(filePath, []);
-    }
-
-    // Hash of the bytes that were parsed: the file may already have changed again
-    const { items, hash } = await readCslJson(filePath);
-    const library = new Library(filePath, items);
-    library.currentHash = hash;
-    if (options.backup && options.backup.enabled !== false) {
-      library.backupSettings = options.backup;
-    }
+    const library = new Library(filePath);
+    const { backup, signal } = options;
+    library.backupDirectory = backup?.directory;
+    if (backup && backup.enabled !== false) library.backupSettings = backup;
+    if (signal) library.signal = signal;
+    await library.loadFile();
     return library;
+  }
+
+  private async loadFile(): Promise<void> {
+    try {
+      const content = await readFileIfExists(this.filePath);
+      if (content) this.replaceMemory(content);
+      else this.warnIfNotNew();
+    } catch (error) {
+      const backup = this.describeNewestBackup();
+      // Its type stays, as callers look at it
+      if (backup && error instanceof Error) error.message += `\n${backup}`;
+      throw error;
+    }
+  }
+
+  private warnIfNotNew(): void {
+    const backup = this.describeNewestBackup();
+    if (!backup) return;
+    this.hasNamedBackup = true;
+    reportWarning(
+      `The library ${this.filePath} does not exist, but it has backups. It is treated as empty.\n${backup}`
+    );
+  }
+
+  /** @returns undefined if there is none */
+  private describeNewestBackup(): string | undefined {
+    try {
+      const newest = this.listBackups()[0];
+      if (!newest) return undefined;
+      return `The newest backup of this library, from ${new Date(newest.time).toLocaleString()}: ${newest.path}`;
+    } catch {
+      return undefined; // Reading must not fail because of the backups
+    }
+  }
+
+  /** Take over the content of the file. */
+  private replaceMemory(content: Buffer): void {
+    const { items, hash, generatedUuids } = parseLibraryFile(content, this.filePath);
+    for (const [uuid, id] of generatedUuids) this.generatedUuids.set(uuid, id);
+    this.collection = new ReferenceCollection(items, this.generatedUuids);
+    this.currentHash = hash;
+    this.dirty = false;
+    this.reloadDeferred = false;
+  }
+
+  /**
+   * Change the library and save it, under the lock that all `ref` processes share (ADR-018).
+   *
+   * The change is made to a copy of the current file. Only when that is saved, it becomes the
+   * content in memory. So a failed change leaves no trace, and nobody's saved changes get lost.
+   * Changes made with `add()`, `update()` or `remove()` that were not saved are discarded.
+   *
+   * Writes of this process run one after another. A change must not wait for another write.
+   *
+   * @param change - Synchronous. It can run more than once, see `ILibrary.write()`
+   * @returns What `change` returned
+   * @throws LibraryLockUnavailableError, LibraryLockTimeoutError, LibrarySaveError
+   * @throws whatever `change` throws, and the reason of the `signal` given to `load()`
+   */
+  async write<T>(change: (draft: LibraryDraft) => T): Promise<T> {
+    return this.enqueue(() => this.writeWhenReadable(change));
+  }
+
+  /** A library that cannot be read is tried again without the lock, so that others can go on. */
+  private async writeWhenReadable<T>(change: (draft: LibraryDraft) => T): Promise<T> {
+    let deadline: number | undefined;
+    while (true) {
+      this.signal.throwIfAborted();
+      try {
+        this.createFileIfNew();
+        return await this.writeUnderLock(change);
+      } catch (error) {
+        const isUnreadable =
+          error instanceof UnreadableLibraryError || error instanceof LibraryPathError;
+        if (!isUnreadable) throw error;
+        deadline ??= performance.now() + UNREADABLE_TIMEOUT_MS;
+        if (performance.now() >= deadline) throw this.createUnreadableError(error);
+        await sleep(UNREADABLE_RETRY_MS);
+      }
+    }
+  }
+
+  /** Steps 1 to 8 of ADR-018, section 1. */
+  private async writeUnderLock<T>(change: (draft: LibraryDraft) => T): Promise<T> {
+    const { signal } = this;
+    let directoryOfFirstWrite: string | undefined;
+    const result = await withLibraryLock(
+      this.filePath,
+      { signal },
+      async (realPath, lockDirectory) => {
+        for (let restarts = 0; restarts <= MAX_RESTARTS; restarts++) {
+          signal.throwIfAborted();
+          const { content, hash } = this.readCurrent(realPath);
+
+          const draft = this.collection.copy();
+          const result = change(draft);
+          if (result instanceof Promise) {
+            throw new TypeError("A change to the library must be synchronous");
+          }
+          if (!draft.isChanged()) return result;
+          const newContent = serializeValid(draft.getAll());
+
+          // After validation, so that a refused change leaves the backups alone
+          this.backupBeforeWrite(content);
+          if (await replaceLibraryFile(realPath, newContent, hash, signal)) {
+            this.commit(draft, newContent);
+            deleteStaleTemporaryFiles(realPath);
+            if (!this.isNewFile) directoryOfFirstWrite = lockDirectory;
+            return result;
+          }
+        }
+        throw new LibrarySaveError(
+          this.filePath,
+          "another program changes it again and again. Try again later"
+        );
+      }
+    );
+    if (directoryOfFirstWrite) reportOldVersionsOnce(directoryOfFirstWrite);
+    return result;
+  }
+
+  /** Read the file, and make it the content in memory if it is not. */
+  private readCurrent(realPath: string): { content: Buffer; hash: string } {
+    try {
+      const content = readFileSync(realPath);
+      const hash = computeHash(content);
+      if (hash !== this.currentHash || this.dirty) this.replaceMemory(content);
+      return { content, hash };
+    } catch (error) {
+      throw new UnreadableLibraryError(reasonOf(error), { cause: error });
+    }
+  }
+
+  /** The draft is saved: now it becomes the content in memory. */
+  private commit(draft: ReferenceCollection, content: string): void {
+    this.collection = draft;
+    this.currentHash = computeHash(content);
+    // These are in the file now
+    for (const uuid of this.generatedUuids.keys()) {
+      if (draft.hasUuid(uuid)) this.generatedUuids.delete(uuid);
+    }
+  }
+
+  private createFileIfNew(): void {
+    if (existsSync(this.filePath) || this.isExpectedToExist()) return;
+    try {
+      if (createLibraryFile(this.filePath)) this.isNewFile = true;
+    } catch (error) {
+      throw new LibrarySaveError(this.filePath, error);
+    }
+  }
+
+  /** A missing library is new only if nothing speaks against it. */
+  private isExpectedToExist(): boolean {
+    return this.currentHash !== null || this.listBackups().length > 0;
+  }
+
+  private listBackups(): BackupEntry[] {
+    if (!this.backupDirectory) return [];
+    return listBackups(getLibraryBackupDirectory(this.filePath, this.backupDirectory));
+  }
+
+  private createUnreadableError(error: Error): Error {
+    const lines = [
+      `Cannot write to the library ${this.filePath}, because it cannot be read: ${error.message}`,
+      "Nothing was changed.",
+    ];
+    const backup = this.describeNewestBackup();
+    if (backup && !this.hasNamedBackup) lines.push(backup);
+    if (!existsSync(this.filePath)) {
+      lines.push("To start with an empty library instead, create this file with the content []");
+    }
+    return new Error(lines.join("\n"), { cause: error });
   }
 
   /**
@@ -207,12 +352,12 @@ export class Library implements ILibrary {
    * change as a "self-write".
    */
   async save(): Promise<void> {
-    const references = [...this.references];
+    const items = this.collection.getAll();
     const changeCount = this.changeCount;
     this.pendingSaves++;
     await this.enqueue(async () => {
       try {
-        await this.writeReferences(references);
+        await this.writeItems(items);
       } catch (error) {
         this.pendingSaves--;
         await this.loadDeferredChange(changeCount);
@@ -227,12 +372,8 @@ export class Library implements ILibrary {
   }
 
   /** Everything between the snapshot and the finished write. Call only from the queue. */
-  private async writeReferences(references: Reference[]): Promise<void> {
-    const items = references.map((ref) => ref.getItem());
-    const content = serializeCslJson(items);
-    assertReadableCslJson(content, {
-      heading: "Refusing to save a library that could not be read back",
-    });
+  private async writeItems(items: CslItem[]): Promise<void> {
+    const content = serializeValid(items);
     // After validation, so that a refused save leaves the backups alone
     this.backupBeforeWrite();
     await writeFileAtomic(this.filePath, content);
@@ -259,10 +400,11 @@ export class Library implements ILibrary {
    * A failed backup only warns. The write itself is atomic, and an unwritable backup directory
    * should not make the library read-only.
    */
-  private backupBeforeWrite(): void {
+  private backupBeforeWrite(content?: Buffer): void {
     if (!this.backupSettings) return;
     try {
       const result = backupLibraryFile(this.filePath, this.backupSettings, {
+        ...(content && { content }),
         trustedHash: this.currentHash,
         isReadable: isReadableCslJson,
       });
@@ -349,20 +491,7 @@ export class Library implements ILibrary {
       return false;
     }
 
-    // Clear and rebuild indices
-    this.references = [];
-    this.uuidIndex.clear();
-    this.idIndex.clear();
-    this.doiIndex.clear();
-    this.pmidIndex.clear();
-
-    for (const item of items) {
-      const ref = new Reference(item);
-      this.references.push(ref);
-      this.addToIndices(ref);
-    }
-
-    // Update hash
+    this.collection = new ReferenceCollection(items);
     this.currentHash = newHash;
     // External state is now authoritative; discard any dirty flag that may
     // have been set by pending in-memory mutations.
@@ -379,26 +508,9 @@ export class Library implements ILibrary {
    * @throws CslValidationError if the item does not match the schema
    */
   async add(item: CslItem): Promise<CslItem> {
-    // Check before the item enters memory: a long-running server that accepted an invalid item
-    // could not save anything afterwards. The id may be absent here; it is generated below.
-    assertValidCslItem(
-      { ...item, id: item?.id || "" },
-      { heading: "Cannot add an invalid reference" }
-    );
-
-    // Collect existing IDs for collision check
-    const existingIds = new Set(this.references.map((ref) => ref.getId()));
-
-    // Create reference with collision check
-    const ref = Reference.create(item, { existingIds });
-
-    // Add to library
-    this.references.push(ref);
-    this.addToIndices(ref);
+    const added = this.collection.add(item);
     this.markChanged();
-
-    // Return the added item
-    return ref.getItem();
+    return added;
   }
 
   /**
@@ -408,31 +520,9 @@ export class Library implements ILibrary {
    * @returns Remove result with removed status and the removed item
    */
   async remove(identifier: string, options: RemoveOptions = {}): Promise<RemoveResult> {
-    const { idType = "id" } = options;
-    let ref: Reference | undefined;
-    switch (idType) {
-      case "uuid":
-        ref = this.uuidIndex.get(identifier);
-        break;
-      case "doi":
-        ref = this.doiIndex.get(identifier);
-        break;
-      case "pmid":
-        ref = this.pmidIndex.get(identifier);
-        break;
-      case "isbn":
-        ref = this.isbnIndex.get(identifier);
-        break;
-      default: // "id" or unknown
-        ref = this.idIndex.get(identifier);
-        break;
-    }
-    if (!ref) {
-      return { removed: false };
-    }
-    const removedItem = ref.getItem();
-    const removed = this.removeReference(ref);
-    return { removed, removedItem };
+    const result = this.collection.remove(identifier, options);
+    if (result.removed) this.markChanged();
+    return result;
   }
 
   /**
@@ -449,31 +539,9 @@ export class Library implements ILibrary {
     updates: Partial<CslItem>,
     options: UpdateOptions = {}
   ): Promise<UpdateResult> {
-    const { idType = "id", ...updateOptions } = options;
-    let ref: Reference | undefined;
-    switch (idType) {
-      case "uuid":
-        ref = this.uuidIndex.get(identifier);
-        break;
-      case "doi":
-        ref = this.doiIndex.get(identifier);
-        break;
-      case "pmid":
-        ref = this.pmidIndex.get(identifier);
-        break;
-      case "isbn":
-        ref = this.isbnIndex.get(identifier);
-        break;
-      default: // "id" or unknown
-        ref = this.idIndex.get(identifier);
-        break;
-    }
-
-    if (!ref) {
-      return { updated: false };
-    }
-
-    return this.updateReference(ref, updates, updateOptions);
+    const result = this.collection.update(identifier, updates, options);
+    if (result.updated) this.markChanged();
+    return result;
   }
 
   /**
@@ -483,35 +551,14 @@ export class Library implements ILibrary {
    * @returns The CSL item if found, undefined otherwise
    */
   async find(identifier: string, options: FindOptions = {}): Promise<CslItem | undefined> {
-    const { idType = "id" } = options;
-
-    let ref: Reference | undefined;
-    switch (idType) {
-      case "uuid":
-        ref = this.uuidIndex.get(identifier);
-        break;
-      case "doi":
-        ref = this.doiIndex.get(identifier);
-        break;
-      case "pmid":
-        ref = this.pmidIndex.get(identifier);
-        break;
-      case "isbn":
-        ref = this.isbnIndex.get(identifier);
-        break;
-      default: // "id" or unknown
-        ref = this.idIndex.get(identifier);
-        break;
-    }
-
-    return ref?.getItem();
+    return this.collection.find(identifier, options);
   }
 
   /**
    * Get all references
    */
   async getAll(): Promise<CslItem[]> {
-    return this.references.map((ref) => ref.getItem());
+    return this.collection.getAll();
   }
 
   /**
@@ -527,259 +574,5 @@ export class Library implements ILibrary {
    */
   getCurrentHash(): string | null {
     return this.currentHash;
-  }
-
-  /**
-   * Add reference to all indices
-   */
-  private addToIndices(ref: Reference): void {
-    // UUID index
-    this.uuidIndex.set(ref.getUuid(), ref);
-
-    // ID index
-    this.idIndex.set(ref.getId(), ref);
-
-    // DOI index
-    const doi = ref.getDoi();
-    if (doi) {
-      this.doiIndex.set(doi, ref);
-    }
-
-    // PMID index
-    const pmid = ref.getPmid();
-    if (pmid) {
-      this.pmidIndex.set(pmid, ref);
-    }
-
-    // ISBN index
-    const isbn = ref.getIsbn();
-    if (isbn) {
-      this.isbnIndex.set(isbn, ref);
-    }
-  }
-
-  /**
-   * Remove reference from all indices and array
-   */
-  private removeReference(ref: Reference): boolean {
-    const index = this.references.indexOf(ref);
-    if (index === -1) {
-      return false;
-    }
-    this.references.splice(index, 1);
-    this.removeFromIndices(ref);
-    this.markChanged();
-    return true;
-  }
-
-  /**
-   * Update a reference with partial updates.
-   * Preserves uuid and created_at, updates timestamp.
-   */
-  private updateReference(
-    ref: Reference,
-    requestedUpdates: Partial<CslItem>,
-    options: UpdateOptions = {}
-  ): UpdateResult {
-    const index = this.references.indexOf(ref);
-    if (index === -1) {
-      return { updated: false };
-    }
-
-    const existingItem = ref.getItem();
-    const currentId = ref.getId();
-    const updates = resolveRemovals(existingItem, requestedUpdates);
-    const { newId, idChanged, collision } = this.resolveNewId(
-      updates.id ?? existingItem.id,
-      currentId,
-      options
-    );
-
-    if (collision) {
-      return { updated: false, errorType: "id_collision" };
-    }
-
-    // Check for actual changes (excluding protected fields like uuid, created_at, timestamp)
-    if (!this.hasChanges(existingItem, updates, newId)) {
-      // No changes detected - return the item without updating timestamp
-      // But if collision resolution occurred, report it so the user knows their requested ID was taken
-      const result: UpdateResult = { updated: false, item: existingItem };
-      if (idChanged) {
-        result.idChanged = true;
-        result.newId = newId;
-      }
-      return result;
-    }
-
-    const updatedItem = this.buildUpdatedItem(existingItem, updates, newId);
-    // Check before touching memory; see add()
-    assertValidCslItem(updatedItem, {
-      id: currentId,
-      heading: "Cannot update with an invalid value",
-    });
-
-    // Remove old reference from indices
-    this.removeFromIndices(ref);
-
-    // Create new reference and replace in array
-    const newRef = new Reference(updatedItem);
-    this.references[index] = newRef;
-    this.addToIndices(newRef);
-    this.markChanged();
-
-    const result: UpdateResult = { updated: true, item: newRef.getItem(), oldItem: existingItem };
-    if (idChanged) {
-      result.idChanged = true;
-      result.newId = newId;
-    }
-    return result;
-  }
-
-  /**
-   * Resolve the new ID, handling collisions based on options.
-   */
-  private resolveNewId(
-    requestedId: string,
-    currentId: string,
-    options: UpdateOptions
-  ): { newId: string; idChanged: boolean; collision: boolean } {
-    if (requestedId === currentId) {
-      return { newId: requestedId, idChanged: false, collision: false };
-    }
-
-    const conflictingRef = this.idIndex.get(requestedId);
-    if (!conflictingRef) {
-      // ID changed without collision
-      return { newId: requestedId, idChanged: true, collision: false };
-    }
-
-    const onIdCollision = options.onIdCollision ?? "fail";
-    if (onIdCollision === "fail") {
-      return { newId: requestedId, idChanged: false, collision: true };
-    }
-
-    // onIdCollision === "suffix": resolve by adding suffix
-    const existingIds = new Set(this.references.map((r) => r.getId()));
-    existingIds.delete(currentId);
-    const resolvedId = this.resolveIdCollision(requestedId, existingIds);
-    return { newId: resolvedId, idChanged: true, collision: false };
-  }
-
-  /**
-   * Check if there are actual changes between existing item and updates.
-   * Ignores protected fields (uuid, created_at, timestamp).
-   */
-  private hasChanges(existingItem: CslItem, updates: Partial<CslItem>, newId: string): boolean {
-    if (newId !== existingItem.id) return true;
-
-    for (const [key, value] of Object.entries(updates)) {
-      if (key === "id") continue;
-      if (key === "custom") {
-        if (this.hasCustomFieldChanges(existingItem.custom, value as CslItem["custom"])) {
-          return true;
-        }
-        continue;
-      }
-      if (!isEqual(existingItem[key as keyof CslItem], value)) return true;
-    }
-    return false;
-  }
-
-  /**
-   * Check if custom fields have changes (excluding protected fields).
-   */
-  private hasCustomFieldChanges(existing: CslItem["custom"], updates: CslItem["custom"]): boolean {
-    if (updates === undefined) return false;
-    if (!isPlainObject(updates)) return true; // rejected by validation
-    for (const [key, value] of Object.entries(updates)) {
-      if (PROTECTED_CUSTOM_FIELDS.has(key)) continue;
-      if (!isEqual(existing?.[key], value)) return true;
-    }
-    return false;
-  }
-
-  /**
-   * Build the updated CslItem, preserving uuid and created_at. Removed fields lose their key.
-   */
-  private buildUpdatedItem(
-    existingItem: CslItem,
-    updates: Partial<CslItem>,
-    newId: string
-  ): CslItem {
-    const updated = withoutUndefined({ ...existingItem, ...updates, id: newId });
-    updated.type = updates.type ?? existingItem.type;
-
-    if (updates.custom !== undefined && !isPlainObject(updates.custom)) {
-      return updated; // keep the bad value as is, so that validation reports it
-    }
-
-    updated.custom = withoutUndefined({
-      ...existingItem.custom,
-      ...updates.custom,
-      uuid: existingItem.custom?.uuid || "",
-      created_at: existingItem.custom?.created_at || new Date().toISOString(),
-      timestamp: new Date().toISOString(),
-    });
-    return updated;
-  }
-
-  /**
-   * Remove a reference from all indices.
-   */
-  private removeFromIndices(ref: Reference): void {
-    this.uuidIndex.delete(ref.getUuid());
-    this.idIndex.delete(ref.getId());
-
-    const doi = ref.getDoi();
-    if (doi) {
-      this.doiIndex.delete(doi);
-    }
-
-    const pmid = ref.getPmid();
-    if (pmid) {
-      this.pmidIndex.delete(pmid);
-    }
-
-    const isbn = ref.getIsbn();
-    if (isbn) {
-      this.isbnIndex.delete(isbn);
-    }
-  }
-
-  /**
-   * Generate an alphabetic suffix for ID collision resolution.
-   * 0 -> 'a', 1 -> 'b', ..., 25 -> 'z', 26 -> 'aa', etc.
-   */
-  private generateSuffix(index: number): string {
-    const alphabet = "abcdefghijklmnopqrstuvwxyz";
-    let suffix = "";
-    let n = index;
-
-    do {
-      suffix = alphabet[n % 26] + suffix;
-      n = Math.floor(n / 26) - 1;
-    } while (n >= 0);
-
-    return suffix;
-  }
-
-  /**
-   * Resolve ID collision by appending alphabetic suffix.
-   */
-  private resolveIdCollision(baseId: string, existingIds: Set<string>): string {
-    if (!existingIds.has(baseId)) {
-      return baseId;
-    }
-
-    let index = 0;
-    let newId: string;
-
-    do {
-      const suffix = this.generateSuffix(index);
-      newId = `${baseId}${suffix}`;
-      index++;
-    } while (existingIds.has(newId));
-
-    return newId;
   }
 }

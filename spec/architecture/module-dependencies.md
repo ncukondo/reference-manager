@@ -302,12 +302,12 @@ export function matchReferences(
 **Exports**:
 - `index.ts`: CLI entry point (commander setup)
 - `execution-context.ts`: ExecutionContext type and factory (`createExecutionContext`)
-- `server-client.ts`: HTTP client for server mode communication
-- `server-detection.ts`: Server availability detection
+- `interruption.ts`: SIGINT and SIGTERM
+- `server-client.ts`, `server-detection.ts`, `server-daemon.ts`: unused, removed in ADR-018 step 3b
 - `commands/`: Command implementations
 - `output/`: Output formatters (JSON, BibTeX, pretty)
 
-**Dependencies**: `core/`, `features/`, `server/` (for server commands), `utils/`, `config/`
+**Dependencies**: `core/`, `features/`, `utils/`, `config/`
 
 #### ExecutionContext Pattern
 
@@ -328,10 +328,9 @@ export async function createExecutionContext(config: Config): Promise<ExecutionC
 ```
 
 **Benefits**:
-- In server mode, `ServerClient` makes direct HTTP API calls (efficient)
-- In local mode, `OperationsLibrary` wraps `Library` and delegates to operation functions
+- `OperationsLibrary` wraps `Library` and delegates to operation functions
 - Unified `library` interface eliminates branching logic in commands
-- `mode` field preserved for status/diagnostic commands and future extensibility
+- `mode` is always `"local"`; it goes in ADR-018 step 3b
 
 **Usage in commands**:
 ```typescript

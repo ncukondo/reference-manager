@@ -36,6 +36,17 @@ export class LibraryLockUnavailableError extends Error {
   }
 }
 
+/** The library file is missing or cannot be reached, so it has no lock. */
+export class LibraryPathError extends Error {
+  readonly code: string | undefined;
+
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "LibraryPathError";
+    this.code = (cause as NodeJS.ErrnoException | undefined)?.code;
+  }
+}
+
 /** The lock was not released for too long. */
 export class LibraryLockTimeoutError extends Error {
   constructor(timeoutMs: number, lockFile: string, explanation: string) {
@@ -288,16 +299,26 @@ async function giveOthersATurn(lockFile: string): Promise<void> {
   if (elapsed >= 0 && elapsed < RETRY_MAX_MS) await sleep(RETRY_MAX_MS - elapsed);
 }
 
+function resolvePath(libraryPath: string): string {
+  try {
+    return realpathSync.native(libraryPath);
+  } catch (error) {
+    throw new LibraryPathError(error);
+  }
+}
+
 /**
  * Run an action under the lock of a library, waiting for the lock if necessary.
  *
  * The action gets the real path of the library and must write to that: a symbolic link may change
- * meanwhile. It must not start or wait for another write, which would wait for this one.
+ * meanwhile. It also gets the directory of the lock. It must not start or wait for another write,
+ * which would wait for this one.
  *
  * After `signal` is aborted, the action does not start any more. An action that is running is not
  * interrupted.
  *
  * @param libraryPath - An existing file; see `createLibraryFile()`
+ * @throws {LibraryPathError} if the file is missing
  * @throws {LibraryLockTimeoutError} if the lock is not released for too long
  * @throws {LibraryLockUnavailableError} if locking does not work here
  * @throws the reason of `signal` if it is aborted before the action starts
@@ -305,11 +326,11 @@ async function giveOthersATurn(lockFile: string): Promise<void> {
 export async function withLibraryLock<T>(
   libraryPath: string,
   options: LibraryLockOptions,
-  action: (realPath: string) => T | Promise<T>
+  action: (realPath: string, lockDirectory: string) => T | Promise<T>
 ): Promise<T> {
   const { signal } = options;
   signal.throwIfAborted();
-  const realPath = realpathSync.native(libraryPath);
+  const realPath = resolvePath(libraryPath);
   let directory: string;
   try {
     directory = getLockDirectory();
@@ -325,7 +346,7 @@ export async function withLibraryLock<T>(
     // Ctrl+C during the synchronous steps before is only reported in the next turn
     await new Promise((resolve) => setImmediate(resolve));
     signal.throwIfAborted();
-    return await action(realPath);
+    return await action(realPath, directory);
   } finally {
     releaseLock(database, lockFile);
   }

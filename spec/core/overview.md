@@ -21,7 +21,7 @@ Researchers who use AI and scripts to automate:
 1. **Automation-first**: Every operation available via CLI
 2. **CSL-JSON as single source of truth**: The JSON file is the only persistent store
 3. **Pandoc compatibility**: Citation keys are CSL-JSON `id` values
-4. **Conflict tolerance**: Backup, hashing, and 3-way merge for concurrent access
+4. **Conflict tolerance**: Backup, and a lock with a fresh read for every write
 
 ## Architecture
 
@@ -61,7 +61,6 @@ Researchers who use AI and scripts to automate:
 | Citation generation | Multiple styles (APA, Chicago, etc.) |
 | Full-text management | PDF and Markdown attachments |
 | Duplicate detection | DOI/PMID/ISBN/title+author+year matching |
-| File monitoring | Auto-reload on external changes |
 
 ## Non-Goals
 

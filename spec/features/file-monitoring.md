@@ -1,5 +1,9 @@
 # File Monitoring & Reload
 
+> **Being removed** (ADR-018): only the HTTP server watches the file, and no command can start it any more.
+> The code goes in step 3b. Commands read the file when they start, and again under the lock before each write;
+> see `write-safety.md`.
+
 ## Purpose
 
 File monitoring enables the library to automatically reload when the CSL-JSON file is modified externally:

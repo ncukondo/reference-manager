@@ -22,18 +22,10 @@ export interface AddReferenceResult {
   item: CslItem;
 }
 
-/**
- * Add a reference to the library and persist the change to disk.
- *
- * Mirrors the shape of updateReference/removeReference by bundling the
- * library mutation together with the save(), so callers (e.g. server
- * routes) cannot accidentally skip persistence.
- */
+/** Add a reference to the library and save it. */
 export async function addReference(
   library: ILibrary,
   options: AddReferenceOptions
 ): Promise<AddReferenceResult> {
-  const added = await library.add(options.item);
-  await library.save();
-  return { item: added };
+  return { item: await library.write((draft) => draft.add(options.item)) };
 }

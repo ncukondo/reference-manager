@@ -1,6 +1,7 @@
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { NOTICE_MARKER } from "./src/core/library-lock/old-versions-notice";
 
 /**
  * Tests load the default configuration and spawn the CLI. Point the user
@@ -21,7 +22,11 @@ export const isolatedEnv = {
   REFERENCE_MANAGER_LOCK_DIR: join(isolatedHome, "locks"),
 };
 
-/** Vitest global setup: only cleans up afterwards. */
+/** Vitest global setup */
 export default function setup(): () => void {
+  // Otherwise the first test that writes a library would get the notice about old versions
+  const lockDirectory = isolatedEnv.REFERENCE_MANAGER_LOCK_DIR;
+  mkdirSync(lockDirectory, { recursive: true });
+  writeFileSync(join(lockDirectory, NOTICE_MARKER), "");
   return () => rmSync(isolatedHome, { recursive: true, force: true });
 }

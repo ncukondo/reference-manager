@@ -198,11 +198,11 @@ describe("References Route", () => {
       expect(persisted[0].title).toBe("Persisted Article");
     });
 
-    it("should return 5xx when library.save() fails (not 400)", async () => {
-      // Simulate a disk-side failure (ENOSPC, EACCES, etc.) by making save()
+    it("should return 5xx when saving fails (not 400)", async () => {
+      // Simulate a disk-side failure (ENOSPC, EACCES, etc.) by making write()
       // reject after the body has been successfully parsed and validated.
-      const originalSave = library.save.bind(library);
-      library.save = async () => {
+      const originalWrite = library.write.bind(library);
+      library.write = async () => {
         throw Object.assign(new Error("ENOSPC: no space left on device"), {
           code: "ENOSPC",
         });
@@ -228,7 +228,7 @@ describe("References Route", () => {
         // Must NOT misreport a save failure as "Invalid request body"
         expect(data.error).not.toBe("Invalid request body");
       } finally {
-        library.save = originalSave;
+        library.write = originalWrite;
       }
     });
   });
@@ -246,6 +246,7 @@ describe("References Route", () => {
 
     it.each(["id", "uuid"] as const)("PUT /%s should remove a field given as null", async (by) => {
       const item = await library.add({ id: "a-2026", type: "book", title: "A", page: "1-2" });
+      await library.save();
       const key = by === "id" ? item.id : item.custom?.uuid;
 
       const res = await send("PUT", `/${by}/${key}`, { updates: { page: null } });
@@ -318,6 +319,7 @@ describe("References Route", () => {
       };
 
       await library.add(refItem);
+      await library.save();
 
       // Get the UUID from the added reference
       const addedItem = (await library.getAll())[0];
@@ -373,6 +375,7 @@ describe("References Route", () => {
       };
 
       await library.add(refItem);
+      await library.save();
 
       // Get the ID from the added reference
       const addedItem = (await library.getAll())[0];
@@ -424,6 +427,7 @@ describe("References Route", () => {
       };
 
       await library.add(refItem);
+      await library.save();
 
       // Get the UUID from the added reference
       const addedItem = (await library.getAll())[0];
@@ -495,6 +499,7 @@ describe("References Route", () => {
         type: "book",
         custom: { attachments: { directory: "a-aaaaaaaa", files } },
       } as CslItem);
+      await library.save();
       const key = by === "id" ? item.id : item.custom?.uuid;
 
       const res = await route.fetch(
@@ -523,6 +528,7 @@ describe("References Route", () => {
       };
 
       await library.add(refItem);
+      await library.save();
 
       // Get the ID from the added reference
       const addedItem = (await library.getAll())[0];

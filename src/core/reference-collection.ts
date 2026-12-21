@@ -1,0 +1,501 @@
+import { isEqual, isPlainObject } from "../utils/object";
+import { parseKeyword } from "./csl-json/parser";
+import type { CslItem } from "./csl-json/types";
+import { CslValidationError, assertValidCslItem } from "./csl-json/validator";
+import {
+  type FindOptions,
+  type IdentifierType,
+  type LibraryDraft,
+  MANAGED_CUSTOM_FIELDS,
+  PROTECTED_CUSTOM_FIELDS,
+  type ReferenceTarget,
+  type RemoveOptions,
+  type RemoveResult,
+  type UpdateOptions,
+  type UpdateResult,
+} from "./library-interface.js";
+import { Reference } from "./reference";
+
+/** Fields an update may change but not remove. */
+const REQUIRED_FIELDS = ["id", "type"] as const;
+
+/**
+ * Turn `null` into `undefined`, i.e. "remove this field".
+ *
+ * A `null` that is already stored is left alone. The schema lets unknown fields hold `null`, and
+ * callers such as `check` send back values that they have read, so treating it as a removal
+ * would drop another tool's data.
+ */
+function nullToRemoval(
+  existing: Record<string, unknown>,
+  updates: Record<string, unknown>
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(updates).map(([key, value]) => [
+      key,
+      value === null && existing[key] !== null ? undefined : value,
+    ])
+  );
+}
+
+function withoutUndefined<T extends object>(obj: T): T {
+  return Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined)) as T;
+}
+
+function refuseRemoval(itemId: string, field: string, hint = ""): never {
+  const message = `Cannot remove "${field}" of [${itemId}]${hint}`;
+  throw new CslValidationError(message, [{ id: itemId, field, message }]);
+}
+
+/**
+ * Refuse to remove a field that cannot be removed.
+ *
+ * `null` comes from user input, so it is refused for fields that `update --set` refuses too.
+ * Code that manages those fields (e.g. `deprecate --unset`, detaching the last attachment) removes
+ * them with `undefined`. Required and protected fields are refused either way, instead of being
+ * kept without a word.
+ * @throws CslValidationError
+ */
+function checkRemovals(existingItem: CslItem, raw: Record<string, unknown>): void {
+  for (const field of REQUIRED_FIELDS) {
+    if (field in raw && raw[field] == null) {
+      refuseRemoval(existingItem.id, field, ": it is required");
+    }
+  }
+  if (raw.custom === null) {
+    // It holds the uuid, attachments and superseded pointers
+    refuseRemoval(existingItem.id, "custom", " as a whole. Set the fields inside it to null");
+  }
+  if (!isPlainObject(raw.custom)) return;
+
+  for (const field of MANAGED_CUSTOM_FIELDS) {
+    const removed = PROTECTED_CUSTOM_FIELDS.has(field)
+      ? field in raw.custom && raw.custom[field] == null
+      : raw.custom[field] === null;
+    if (removed) {
+      refuseRemoval(existingItem.id, `custom.${field}`, ": it is managed by reference-manager");
+    }
+  }
+}
+
+/**
+ * Interpret `null` in updates as field removal, at the top level and directly under `custom`.
+ * @throws CslValidationError if a field that cannot be removed is to be removed
+ */
+function resolveRemovals(existingItem: CslItem, updates: Partial<CslItem>): Partial<CslItem> {
+  const raw = updates as Record<string, unknown>;
+  checkRemovals(existingItem, raw);
+
+  const resolved = nullToRemoval(existingItem, raw);
+  if (typeof raw.keyword === "string") {
+    // The form CSL-JSON files use; an empty string means no keywords
+    resolved.keyword = parseKeyword(raw.keyword);
+  }
+  if (isPlainObject(raw.custom)) {
+    resolved.custom = nullToRemoval(existingItem.custom ?? {}, raw.custom);
+  }
+  return resolved as Partial<CslItem>;
+}
+
+/**
+ * The references of a library in memory. Everything is synchronous and touches no file, so that a
+ * change can be made to a copy and dropped if it cannot be saved (`Library.write()`).
+ *
+ * Changing a reference replaces its item, so copies can share the items. Callers must not modify an
+ * item they got from here.
+ */
+export class ReferenceCollection implements LibraryDraft {
+  private references: Reference[] = [];
+  private uuidIndex = new Map<string, Reference>();
+  private idIndex = new Map<string, Reference>();
+  private doiIndex = new Map<string, Reference>();
+  private pmidIndex = new Map<string, Reference>();
+  private isbnIndex = new Map<string, Reference>();
+  /** Uuids that several references have had, as in a hand-edited or merged library */
+  private repeatedUuids = new Set<string>();
+  private changed = false;
+
+  /**
+   * @param generatedUuids - Uuids that are not in the file but were made up when it was read, each
+   *   with the id of its reference. Reading the file again makes up others, see `resolve()`
+   */
+  constructor(
+    items: CslItem[],
+    private readonly generatedUuids: ReadonlyMap<string, string> = new Map()
+  ) {
+    for (const item of items) {
+      const ref = new Reference(item);
+      this.references.push(ref);
+      this.addToIndices(ref);
+    }
+  }
+
+  /** An independent copy, not changed yet. */
+  copy(): ReferenceCollection {
+    const copy = new ReferenceCollection([], this.generatedUuids);
+    copy.references = [...this.references];
+    copy.uuidIndex = new Map(this.uuidIndex);
+    copy.idIndex = new Map(this.idIndex);
+    copy.doiIndex = new Map(this.doiIndex);
+    copy.pmidIndex = new Map(this.pmidIndex);
+    copy.isbnIndex = new Map(this.isbnIndex);
+    copy.repeatedUuids = new Set(this.repeatedUuids);
+    return copy;
+  }
+
+  /** Whether anything was added, updated or removed since this collection was created. */
+  isChanged(): boolean {
+    return this.changed;
+  }
+
+  /** Whether a reference has exactly this uuid. */
+  hasUuid(uuid: string): boolean {
+    return this.uuidIndex.has(uuid);
+  }
+
+  getAll(): CslItem[] {
+    return this.references.map((ref) => ref.getItem());
+  }
+
+  find(target: ReferenceTarget, options: FindOptions = {}): CslItem | undefined {
+    return this.resolve(target, options.idType)?.getItem();
+  }
+
+  /**
+   * Add a reference, with a new id and uuid if it has none.
+   * @throws CslValidationError if the item does not match the schema
+   */
+  add(item: CslItem): CslItem {
+    // Check now, to tell which item is invalid. The id may be absent here; it is generated below.
+    assertValidCslItem(
+      { ...item, id: item?.id || "" },
+      { heading: "Cannot add an invalid reference" }
+    );
+
+    // Collecting the ids takes long in a large library, and only a new id needs them
+    const ref = item.id?.trim()
+      ? Reference.create(item)
+      : Reference.create(item, { existingIds: new Set(this.references.map((r) => r.getId())) });
+    this.references.push(ref);
+    this.addToIndices(ref);
+    this.changed = true;
+    return ref.getItem();
+  }
+
+  /**
+   * Update a reference.
+   * @param updates - `null` or `undefined` removes a field, at the top level and directly under
+   *   `custom`. Other fields under `custom` stay
+   * @throws CslValidationError if the updated item would not match the schema
+   */
+  update(
+    target: ReferenceTarget,
+    updates: Partial<CslItem>,
+    options: UpdateOptions = {}
+  ): UpdateResult {
+    const { idType, ...updateOptions } = options;
+    const ref = this.resolve(target, idType);
+    return ref ? this.updateReference(ref, updates, updateOptions) : { updated: false };
+  }
+
+  remove(target: ReferenceTarget, options: RemoveOptions = {}): RemoveResult {
+    const ref = this.resolve(target, options.idType);
+    if (!ref) return { removed: false };
+    const removedItem = ref.getItem();
+    return { removed: this.removeReference(ref), removedItem };
+  }
+
+  private resolve(target: ReferenceTarget, idType?: IdentifierType): Reference | undefined {
+    if (typeof target !== "string") return this.resolveItem(target);
+    switch (idType) {
+      case "uuid":
+        return this.uuidIndex.get(target) ?? this.resolveGeneratedUuid(target);
+      case "doi":
+        return this.doiIndex.get(target);
+      case "pmid":
+        return this.pmidIndex.get(target);
+      case "isbn":
+        return this.isbnIndex.get(target);
+      default: // "id" or unknown
+        return this.idIndex.get(target);
+    }
+  }
+
+  /** Find a reference again that was read earlier, also if its id has changed meanwhile. */
+  private resolveItem(item: CslItem): Reference | undefined {
+    const uuid = item.custom?.uuid;
+    if (uuid && this.repeatedUuids.has(uuid)) {
+      // Only together with the id. Another one with this uuid would be a guess
+      return this.references.findLast((ref) => ref.getUuid() === uuid && ref.getId() === item.id);
+    }
+    const sameId = this.idIndex.get(item.id);
+    if (!uuid || sameId?.getUuid() === uuid) return sameId;
+    return this.resolve(uuid, "uuid");
+  }
+
+  /**
+   * The file has no uuid for this reference, so only its id identifies it after the file was read
+   * again. Not if the id occurs twice: it would be a guess.
+   */
+  private resolveGeneratedUuid(uuid: string): Reference | undefined {
+    const id = this.generatedUuids.get(uuid);
+    if (id === undefined) return undefined;
+    const matches = this.references.filter((ref) => ref.getId() === id);
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  /**
+   * Add reference to all indices
+   */
+  private addToIndices(ref: Reference): void {
+    // UUID index
+    if (this.uuidIndex.has(ref.getUuid())) this.repeatedUuids.add(ref.getUuid());
+    this.uuidIndex.set(ref.getUuid(), ref);
+
+    // ID index
+    this.idIndex.set(ref.getId(), ref);
+
+    // DOI index
+    const doi = ref.getDoi();
+    if (doi) {
+      this.doiIndex.set(doi, ref);
+    }
+
+    // PMID index
+    const pmid = ref.getPmid();
+    if (pmid) {
+      this.pmidIndex.set(pmid, ref);
+    }
+
+    // ISBN index
+    const isbn = ref.getIsbn();
+    if (isbn) {
+      this.isbnIndex.set(isbn, ref);
+    }
+  }
+
+  /**
+   * Remove reference from all indices and array
+   */
+  private removeReference(ref: Reference): boolean {
+    const index = this.references.indexOf(ref);
+    if (index === -1) {
+      return false;
+    }
+    this.references.splice(index, 1);
+    this.removeFromIndices(ref);
+    this.changed = true;
+    return true;
+  }
+
+  /**
+   * Update a reference with partial updates.
+   * Preserves uuid and created_at, updates timestamp.
+   */
+  private updateReference(
+    ref: Reference,
+    requestedUpdates: Partial<CslItem>,
+    options: UpdateOptions = {}
+  ): UpdateResult {
+    const index = this.references.indexOf(ref);
+    if (index === -1) {
+      return { updated: false };
+    }
+
+    const existingItem = ref.getItem();
+    const currentId = ref.getId();
+    const updates = resolveRemovals(existingItem, requestedUpdates);
+    const { newId, idChanged, collision } = this.resolveNewId(
+      updates.id ?? existingItem.id,
+      currentId,
+      options
+    );
+
+    if (collision) {
+      return { updated: false, errorType: "id_collision" };
+    }
+
+    // Check for actual changes (excluding protected fields like uuid, created_at, timestamp)
+    if (!this.hasChanges(existingItem, updates, newId)) {
+      // No changes detected - return the item without updating timestamp
+      // But if collision resolution occurred, report it so the user knows their requested ID was taken
+      const result: UpdateResult = { updated: false, item: existingItem };
+      if (idChanged) {
+        result.idChanged = true;
+        result.newId = newId;
+      }
+      return result;
+    }
+
+    const updatedItem = this.buildUpdatedItem(existingItem, updates, newId);
+    // Before touching the indices
+    assertValidCslItem(updatedItem, {
+      id: currentId,
+      heading: "Cannot update with an invalid value",
+    });
+
+    // Remove old reference from indices
+    this.removeFromIndices(ref);
+
+    // Create new reference and replace in array
+    const newRef = new Reference(updatedItem);
+    this.references[index] = newRef;
+    this.addToIndices(newRef);
+    this.changed = true;
+
+    const result: UpdateResult = { updated: true, item: newRef.getItem(), oldItem: existingItem };
+    if (idChanged) {
+      result.idChanged = true;
+      result.newId = newId;
+    }
+    return result;
+  }
+
+  /**
+   * Resolve the new ID, handling collisions based on options.
+   */
+  private resolveNewId(
+    requestedId: string,
+    currentId: string,
+    options: UpdateOptions
+  ): { newId: string; idChanged: boolean; collision: boolean } {
+    if (requestedId === currentId) {
+      return { newId: requestedId, idChanged: false, collision: false };
+    }
+
+    const conflictingRef = this.idIndex.get(requestedId);
+    if (!conflictingRef) {
+      // ID changed without collision
+      return { newId: requestedId, idChanged: true, collision: false };
+    }
+
+    const onIdCollision = options.onIdCollision ?? "fail";
+    if (onIdCollision === "fail") {
+      return { newId: requestedId, idChanged: false, collision: true };
+    }
+
+    // onIdCollision === "suffix": resolve by adding suffix
+    const existingIds = new Set(this.references.map((r) => r.getId()));
+    existingIds.delete(currentId);
+    const resolvedId = this.resolveIdCollision(requestedId, existingIds);
+    return { newId: resolvedId, idChanged: true, collision: false };
+  }
+
+  /**
+   * Check if there are actual changes between existing item and updates.
+   * Ignores protected fields (uuid, created_at, timestamp).
+   */
+  private hasChanges(existingItem: CslItem, updates: Partial<CslItem>, newId: string): boolean {
+    if (newId !== existingItem.id) return true;
+
+    for (const [key, value] of Object.entries(updates)) {
+      if (key === "id") continue;
+      if (key === "custom") {
+        if (this.hasCustomFieldChanges(existingItem.custom, value as CslItem["custom"])) {
+          return true;
+        }
+        continue;
+      }
+      if (!isEqual(existingItem[key as keyof CslItem], value)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Check if custom fields have changes (excluding protected fields).
+   */
+  private hasCustomFieldChanges(existing: CslItem["custom"], updates: CslItem["custom"]): boolean {
+    if (updates === undefined) return false;
+    if (!isPlainObject(updates)) return true; // rejected by validation
+    for (const [key, value] of Object.entries(updates)) {
+      if (PROTECTED_CUSTOM_FIELDS.has(key)) continue;
+      if (!isEqual(existing?.[key], value)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Build the updated CslItem, preserving uuid and created_at. Removed fields lose their key.
+   */
+  private buildUpdatedItem(
+    existingItem: CslItem,
+    updates: Partial<CslItem>,
+    newId: string
+  ): CslItem {
+    const updated = withoutUndefined({ ...existingItem, ...updates, id: newId });
+    updated.type = updates.type ?? existingItem.type;
+
+    if (updates.custom !== undefined && !isPlainObject(updates.custom)) {
+      return updated; // keep the bad value as is, so that validation reports it
+    }
+
+    updated.custom = withoutUndefined({
+      ...existingItem.custom,
+      ...updates.custom,
+      uuid: existingItem.custom?.uuid || "",
+      created_at: existingItem.custom?.created_at || new Date().toISOString(),
+      timestamp: new Date().toISOString(),
+    });
+    return updated;
+  }
+
+  /**
+   * Remove a reference from all indices.
+   */
+  private removeFromIndices(ref: Reference): void {
+    this.uuidIndex.delete(ref.getUuid());
+    this.idIndex.delete(ref.getId());
+
+    const doi = ref.getDoi();
+    if (doi) {
+      this.doiIndex.delete(doi);
+    }
+
+    const pmid = ref.getPmid();
+    if (pmid) {
+      this.pmidIndex.delete(pmid);
+    }
+
+    const isbn = ref.getIsbn();
+    if (isbn) {
+      this.isbnIndex.delete(isbn);
+    }
+  }
+
+  /**
+   * Generate an alphabetic suffix for ID collision resolution.
+   * 0 -> 'a', 1 -> 'b', ..., 25 -> 'z', 26 -> 'aa', etc.
+   */
+  private generateSuffix(index: number): string {
+    const alphabet = "abcdefghijklmnopqrstuvwxyz";
+    let suffix = "";
+    let n = index;
+
+    do {
+      suffix = alphabet[n % 26] + suffix;
+      n = Math.floor(n / 26) - 1;
+    } while (n >= 0);
+
+    return suffix;
+  }
+
+  /**
+   * Resolve ID collision by appending alphabetic suffix.
+   */
+  private resolveIdCollision(baseId: string, existingIds: Set<string>): string {
+    if (!existingIds.has(baseId)) {
+      return baseId;
+    }
+
+    let index = 0;
+    let newId: string;
+
+    do {
+      const suffix = this.generateSuffix(index);
+      newId = `${baseId}${suffix}`;
+      index++;
+    } while (existingIds.has(newId));
+
+    return newId;
+  }
+}

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { InMemoryLibrary } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { formatUpdateJsonOutput } from "../../features/operations/json-output.js";
 import type { UpdateOperationResult } from "../../features/operations/update.js";
+import type { ExecutionContext } from "../execution-context.js";
 import {
   type SetOperation,
   applySetOperations,
@@ -744,45 +746,20 @@ describe("update command", () => {
   });
 
   describe("executeUpdate", () => {
-    it("should pass onIdCollision: suffix to library.update", async () => {
-      const mockUpdate = vi.fn();
-      const mockSave = vi.fn().mockResolvedValue(undefined);
-      const mockFind = vi.fn();
-      const context = {
-        mode: "local",
-        library: { update: mockUpdate, save: mockSave, find: mockFind },
-      } as unknown as import("../execution-context.js").ExecutionContext;
-
-      const item: CslItem = {
-        id: "Smith-2020a",
-        type: "article",
-        title: "Test Title",
-        custom: {
-          uuid: "test-uuid",
-          created_at: "2024-01-01T00:00:00.000Z",
-          timestamp: "2024-01-01T00:00:00.000Z",
-        },
-      };
-      mockUpdate.mockResolvedValue({
-        updated: true,
-        item,
-        idChanged: true,
-        newId: "Smith-2020a",
-      });
+    it("should resolve an id collision with a suffix", async () => {
+      const library = new InMemoryLibrary([
+        { id: "Smith-2020", type: "article", title: "First" },
+        { id: "Jones-2020", type: "article", title: "Second" },
+      ]);
+      const context = { mode: "local", library } as unknown as ExecutionContext;
 
       const result = await executeUpdate(
-        { identifier: "Smith-2020", updates: { id: "Smith-2020" } },
+        { identifier: "Jones-2020", updates: { id: "Smith-2020" } },
         context
       );
 
-      expect(mockUpdate).toHaveBeenCalledWith(
-        "Smith-2020",
-        { id: "Smith-2020" },
-        expect.objectContaining({ onIdCollision: "suffix" })
-      );
-      expect(result.updated).toBe(true);
-      expect(result.idChanged).toBe(true);
-      expect(result.newId).toBe("Smith-2020a");
+      expect(result).toMatchObject({ updated: true, idChanged: true, newId: "Smith-2020a" });
+      expect(library.items.map((item) => item.id)).toEqual(["Smith-2020", "Smith-2020a"]);
     });
   });
 

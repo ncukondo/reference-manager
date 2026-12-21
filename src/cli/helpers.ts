@@ -7,6 +7,7 @@ import { stdin, stdout } from "node:process";
 import * as readline from "node:readline";
 import { expandTilde, loadConfig } from "../config/loader.js";
 import type { BackupConfig, Config } from "../config/schema.js";
+import { InputParseError } from "../utils/errors.js";
 
 /**
  * Output format type
@@ -64,13 +65,13 @@ export async function readJsonInput(file?: string): Promise<string> {
  */
 export function parseJsonInput(input: string): unknown {
   if (!input || input.trim() === "") {
-    throw new Error("Parse error: Empty input");
+    throw new InputParseError("Parse error: Empty input");
   }
 
   try {
     return JSON.parse(input);
   } catch (error) {
-    throw new Error(
+    throw new InputParseError(
       `Parse error: Invalid JSON: ${error instanceof Error ? error.message : String(error)}`
     );
   }
@@ -402,14 +403,20 @@ export const ExitCode = {
   INTERNAL_ERROR: 4,
   /** Interrupted by SIGINT */
   SIGINT: 130,
+  /** Ended by SIGTERM */
+  SIGTERM: 143,
 } as const;
 
 /**
  * Set the process exit code without immediately exiting.
  * The process will exit with this code when the event loop completes.
+ *
+ * After an interruption, the code that tells about it stays, unless the command succeeded anyway.
  * @param code - Exit code (0 = success, non-zero = error)
  */
 export function setExitCode(code: number): void {
+  const { SUCCESS, SIGINT, SIGTERM } = ExitCode;
+  if (code !== SUCCESS && (process.exitCode === SIGINT || process.exitCode === SIGTERM)) return;
   process.exitCode = code;
 }
 
