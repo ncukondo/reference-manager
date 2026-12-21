@@ -11,16 +11,6 @@ const mockConfig: Config = {
     maxAgeDays: 365,
     directory: "/test/backups",
   },
-  watch: {
-    debounceMs: 100,
-    pollIntervalMs: 1000,
-    retryIntervalMs: 5000,
-    maxRetries: 3,
-  },
-  server: {
-    autoStart: false,
-    autoStopMinutes: 0,
-  },
   citation: {
     defaultStyle: "apa",
     cslDirectory: ["/test/csl"],
@@ -33,6 +23,7 @@ const mockConfig: Config = {
   },
   fulltext: {
     directory: "/test/fulltext",
+    autoFetchOnAdd: false,
   },
   cli: {
     defaultLimit: 0,
@@ -77,7 +68,7 @@ describe("getConfigValue", () => {
     });
 
     it("gets nested boolean value", () => {
-      const result = getConfigValue(mockConfig, "server.auto_start", {});
+      const result = getConfigValue(mockConfig, "fulltext.auto_fetch_on_add", {});
       expect(result.found).toBe(true);
       expect(result.value).toBe(false);
     });

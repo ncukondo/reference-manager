@@ -80,6 +80,34 @@ describe("unsetConfigValue", () => {
       expect((await readFile(configPath, "utf-8")).trim()).toBe("[cli]\ndefault_limit = 7");
     });
 
+    it.each(["server.auto_start", "watch.debounce_ms"])("deletes %s from the file", async (key) => {
+      await writeFile(
+        configPath,
+        '[server]\nauto_start = "yes"\n\n[watch]\ndebounce_ms = -1\n\n[cli]\ndefault_limit = 7\n'
+      );
+
+      const result = await unsetConfigValue(configPath, key);
+
+      expect(result.success).toBe(true);
+      const content = await readFile(configPath, "utf-8");
+      expect(content).not.toContain(key.split(".")[1]);
+      expect(content).toContain("default_limit = 7");
+    });
+
+    it.each([
+      ["server", '[server]\nauto_start = "yes"\nother = 1\n'],
+      ["server", "server = 3\n"],
+      ["watch", "[watch]\ndebounce_ms = -1\n[watch.nested]\nkey = true\n"],
+      ["watch", 'watch = "no"\n'],
+    ])("deletes the whole %s entry: %j", async (key, entry) => {
+      await writeFile(configPath, `${entry}[cli]\ndefault_limit = 7\n`);
+
+      const result = await unsetConfigValue(configPath, key);
+
+      expect(result.success).toBe(true);
+      expect((await readFile(configPath, "utf-8")).trim()).toBe("[cli]\ndefault_limit = 7");
+    });
+
     it("does not delete the section of a current feature", async () => {
       const content = "[cli]\ndefault_limit = 7\n";
       await writeFile(configPath, content);

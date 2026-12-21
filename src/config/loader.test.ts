@@ -92,12 +92,6 @@ describe("Config Loader", () => {
       expect(config.logLevel).toBe("info");
       expect(config.backup.maxGenerations).toBe(50);
       expect(config.backup.maxAgeDays).toBe(365);
-      expect(config.watch.debounceMs).toBe(500);
-    });
-
-    it("should default watch.usePolling to false", () => {
-      const config = loadTestConfig({ cwd: testDir });
-      expect(config.watch.usePolling).toBe(false);
     });
   });
 
@@ -141,13 +135,6 @@ log_level = "debug"
 [backup]
 max_generations = 100
 max_age_days = 30
-
-[watch]
-debounce_ms = 1000
-poll_interval_ms = 10000
-retry_interval_ms = 500
-max_retries = 5
-use_polling = true
 `
       );
 
@@ -155,11 +142,6 @@ use_polling = true
       expect(config.logLevel).toBe("debug");
       expect(config.backup.maxGenerations).toBe(100);
       expect(config.backup.maxAgeDays).toBe(30);
-      expect(config.watch.debounceMs).toBe(1000);
-      expect(config.watch.pollIntervalMs).toBe(10000);
-      expect(config.watch.retryIntervalMs).toBe(500);
-      expect(config.watch.maxRetries).toBe(5);
-      expect(config.watch.usePolling).toBe(true);
     });
 
     it("should expand ~ in backup.directory", () => {
@@ -172,18 +154,6 @@ directory = "~/my-backups"
 
       const config = loadTestConfig({ cwd: testDir });
       expect(config.backup.directory).toBe(join(homedir(), "my-backups"));
-    });
-
-    it("should accept camelCase watch.usePolling", () => {
-      writeFileSync(
-        join(testDir, ".reference-manager.config.toml"),
-        `[watch]
-usePolling = true
-`
-      );
-
-      const config = loadTestConfig({ cwd: testDir });
-      expect(config.watch.usePolling).toBe(true);
     });
   });
 
@@ -359,20 +329,20 @@ max_age_days = 60
       );
       process.env.REFERENCE_MANAGER_CONFIG = envConfigPath;
 
-      // Current directory config: sets watch
+      // Current directory config: sets cli.default_limit
       const currentConfigPath = join(testDir, ".reference-manager.config.toml");
       writeFileSync(
         currentConfigPath,
         `
-[watch]
-debounce_ms = 1000
+[cli]
+default_limit = 7
 `
       );
 
       const config = loadTestConfig({ cwd: testDir, userConfigPath });
 
-      // Current directory wins for watch
-      expect(config.watch.debounceMs).toBe(1000);
+      // Current directory wins for cli
+      expect(config.cli.defaultLimit).toBe(7);
 
       // Environment wins for log_level and backup.maxAgeDays
       expect(config.logLevel).toBe("silent");
@@ -383,6 +353,53 @@ debounce_ms = 1000
 
       // User config for backup.maxGenerations (not overridden)
       expect(config.backup.maxGenerations).toBe(30);
+    });
+  });
+
+  describe("Settings of the removed HTTP server and file watcher", () => {
+    const oldSettings = [
+      [
+        "valid values",
+        "[server]\nauto_start = true\nauto_stop_minutes = 5\n[watch]\ndebounce_ms = 1\n",
+      ],
+      [
+        "values that used to be refused",
+        '[server]\nauto_start = "yes"\nauto_stop_minutes = -1\n[watch]\ndebounce_ms = -1\npoll_interval_ms = 0\nuse_polling = "on"\n',
+      ],
+      ["camelCase keys", '[server]\nautoStart = "yes"\n[watch]\nusePolling = 3\n'],
+      ["unknown keys", "[server]\nother = -1\n[watch.nested]\nkey = true\n"],
+      ["something that is not a table", 'server = 3\nwatch = "no"\n'],
+    ];
+
+    it.each(oldSettings)("ignores %s in a config file", (_label, settings) => {
+      const configPath = join(testDir, "old.toml");
+      writeFileSync(configPath, settings);
+
+      expect(loadTestConfig({ configPath })).toEqual(defaultConfig);
+    });
+
+    it.each(oldSettings)("ignores %s in every place a config file is read", (_label, settings) => {
+      const userConfigPath = join(testDir, "user.toml");
+      const envConfigPath = join(testDir, "env.toml");
+      writeFileSync(userConfigPath, settings);
+      writeFileSync(envConfigPath, settings);
+      writeFileSync(join(testDir, ".reference-manager.config.toml"), settings);
+      process.env.REFERENCE_MANAGER_CONFIG = envConfigPath;
+
+      expect(loadTestConfig({ userConfigPath })).toEqual(defaultConfig);
+    });
+
+    it("still reads the other settings of such a file", () => {
+      const configPath = join(testDir, "old.toml");
+      writeFileSync(
+        configPath,
+        '[server]\nauto_start = "yes"\n[watch]\ndebounce_ms = -1\n[cli]\ndefault_limit = 7\n'
+      );
+
+      const config = loadTestConfig({ configPath });
+      expect(config.cli.defaultLimit).toBe(7);
+      expect(config).not.toHaveProperty("server");
+      expect(config).not.toHaveProperty("watch");
     });
   });
 

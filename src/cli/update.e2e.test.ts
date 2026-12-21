@@ -251,10 +251,10 @@ describe("Update Command E2E --set option", () => {
   });
 
   describe("null values in a JSON file (#121)", () => {
-    // A config of its own keeps the developer's real config and server out of the test
+    // A config of its own keeps the developer's real config out of the test
     const run = async (updates: unknown, ...extra: string[]) => {
       const configPath = path.join(testDir, "config.toml");
-      await fs.writeFile(configPath, "[server]\nauto_start = false\n", "utf-8");
+      await fs.writeFile(configPath, "", "utf-8");
       const updatesPath = path.join(testDir, "updates.json");
       await fs.writeFile(updatesPath, JSON.stringify(updates), "utf-8");
       const config = ["--config", configPath];

@@ -56,19 +56,19 @@ describe("value-validator", () => {
 
     describe("boolean validation", () => {
       it("accepts true", () => {
-        const result = validateConfigValue("server.auto_start", true);
+        const result = validateConfigValue("fulltext.auto_fetch_on_add", true);
         expect(result.valid).toBe(true);
         expect(result.value).toBe(true);
       });
 
       it("accepts false", () => {
-        const result = validateConfigValue("server.auto_start", false);
+        const result = validateConfigValue("fulltext.auto_fetch_on_add", false);
         expect(result.valid).toBe(true);
         expect(result.value).toBe(false);
       });
 
       it("rejects non-boolean values", () => {
-        const result = validateConfigValue("server.auto_start", "true");
+        const result = validateConfigValue("fulltext.auto_fetch_on_add", "true");
         expect(result.valid).toBe(false);
         expect(result.error).toContain("boolean");
       });
@@ -148,8 +148,8 @@ describe("value-validator", () => {
     });
 
     it("parses boolean values from strings", () => {
-      expect(parseValueForKey("server.auto_start", "true")).toBe(true);
-      expect(parseValueForKey("server.auto_start", "false")).toBe(false);
+      expect(parseValueForKey("fulltext.auto_fetch_on_add", "true")).toBe(true);
+      expect(parseValueForKey("fulltext.auto_fetch_on_add", "false")).toBe(false);
     });
 
     it("parses enum values as strings", () => {

@@ -68,7 +68,6 @@ describe("config edit", () => {
 
       // Should have section headers
       expect(template).toContain("[backup]");
-      expect(template).toContain("[server]");
       expect(template).toContain("[citation]");
       expect(template).toContain("[pubmed]");
       expect(template).toContain("[attachments]");
@@ -76,6 +75,8 @@ describe("config edit", () => {
       expect(template).toContain("[cli.tui]");
       expect(template).toContain("[cli.edit]");
       expect(template).not.toContain("mcp");
+      expect(template).not.toContain("[server]");
+      expect(template).not.toContain("[watch]");
     });
 
     it("should include example values for each section", () => {

@@ -55,8 +55,8 @@ describe("toml-writer", () => {
     });
 
     it("serializes boolean values", () => {
-      const result = serializeToTOML({ server: { auto_start: true } });
-      expect(result).toContain("auto_start = true");
+      const result = serializeToTOML({ fulltext: { auto_fetch_on_add: true } });
+      expect(result).toContain("auto_fetch_on_add = true");
     });
 
     it("serializes arrays", () => {
@@ -134,10 +134,10 @@ describe("toml-writer", () => {
     it("writes boolean values correctly", async () => {
       const filePath = join(testDir, "config.toml");
 
-      await writeTOMLValue(filePath, "server.auto_start", true);
+      await writeTOMLValue(filePath, "fulltext.auto_fetch_on_add", true);
 
       const content = await readFile(filePath, "utf-8");
-      expect(content).toContain("auto_start = true");
+      expect(content).toContain("auto_fetch_on_add = true");
     });
 
     it("writes number values correctly", async () => {
@@ -233,7 +233,6 @@ describe("toml-writer", () => {
       expect(template).toContain("# library =");
       expect(template).toContain("# log_level =");
       expect(template).toContain("[backup]");
-      expect(template).toContain("[server]");
       expect(template).toContain("[citation]");
       expect(template).toContain("[pubmed]");
       expect(template).toContain("[attachments]");
@@ -241,6 +240,8 @@ describe("toml-writer", () => {
       expect(template).toContain("[cli.tui]");
       expect(template).toContain("[cli.edit]");
       expect(template).not.toContain("mcp");
+      expect(template).not.toContain("[server]");
+      expect(template).not.toContain("[watch]");
     });
   });
 });

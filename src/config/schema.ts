@@ -52,32 +52,6 @@ export const backupConfigSchema = z.object({
 });
 
 /**
- * File watching configuration schema
- * Note: File watching is always enabled in server mode (HTTP).
- * CLI mode does not use file watching.
- */
-export const watchConfigSchema = z.object({
-  debounceMs: z.number().int().nonnegative(),
-  pollIntervalMs: z.number().int().positive(),
-  retryIntervalMs: z.number().int().positive(),
-  maxRetries: z.number().int().nonnegative(),
-  /**
-   * Replace native file-system events with polling (fs.watchFile).
-   * Native events plus a stat fallback are the default; turn this on only for
-   * mounts where native watching fails outright.
-   */
-  usePolling: z.boolean(),
-});
-
-/**
- * Server configuration schema
- */
-export const serverConfigSchema = z.object({
-  autoStart: z.boolean(),
-  autoStopMinutes: z.number().int().nonnegative(),
-});
-
-/**
  * Citation format schema
  */
 export const citationFormatSchema = z.enum(["text", "html", "rtf"]);
@@ -188,8 +162,6 @@ export const configSchema = z.object({
   logLevel: logLevelSchema,
   email: z.string().optional(),
   backup: backupConfigSchema,
-  watch: watchConfigSchema,
-  server: serverConfigSchema,
   citation: citationConfigSchema,
   pubmed: pubmedConfigSchema,
   fulltext: fulltextConfigSchema,
@@ -215,28 +187,6 @@ export const partialConfigSchema = z
         maxAgeDays: z.number().int().positive().optional(),
         max_age_days: z.number().int().positive().optional(),
         directory: z.string().min(1).optional(),
-      })
-      .optional(),
-    watch: z
-      .object({
-        debounceMs: z.number().int().nonnegative().optional(),
-        debounce_ms: z.number().int().nonnegative().optional(),
-        pollIntervalMs: z.number().int().positive().optional(),
-        poll_interval_ms: z.number().int().positive().optional(),
-        retryIntervalMs: z.number().int().positive().optional(),
-        retry_interval_ms: z.number().int().positive().optional(),
-        maxRetries: z.number().int().nonnegative().optional(),
-        max_retries: z.number().int().nonnegative().optional(),
-        usePolling: z.boolean().optional(),
-        use_polling: z.boolean().optional(),
-      })
-      .optional(),
-    server: z
-      .object({
-        autoStart: z.boolean().optional(),
-        auto_start: z.boolean().optional(),
-        autoStopMinutes: z.number().int().nonnegative().optional(),
-        auto_stop_minutes: z.number().int().nonnegative().optional(),
       })
       .optional(),
     citation: z
@@ -360,8 +310,6 @@ export type BackupConfig = z.infer<typeof backupConfigSchema> & {
   /** true when --no-backup or --backup-dir is given */
   overriddenByCli?: boolean;
 };
-export type WatchConfig = z.infer<typeof watchConfigSchema>;
-export type ServerConfig = z.infer<typeof serverConfigSchema>;
 export type CitationFormat = z.infer<typeof citationFormatSchema>;
 export type CitationKeyFormat = z.infer<typeof citationKeyFormatSchema>;
 export type CitationConfig = z.infer<typeof citationConfigSchema>;
@@ -378,8 +326,6 @@ export type EditConfig = z.infer<typeof editConfigSchema>;
 export type CliConfig = z.infer<typeof cliConfigSchema>;
 export type Config = Omit<z.infer<typeof configSchema>, "backup"> & {
   backup: BackupConfig;
-  /** File given with --config, passed on to spawned servers */
-  configPath?: string;
 };
 export type PartialConfig = z.infer<typeof partialConfigSchema>;
 
@@ -391,8 +337,6 @@ export type DeepPartialConfig = {
   logLevel?: LogLevel;
   email?: string;
   backup?: Partial<BackupConfig>;
-  watch?: Partial<WatchConfig>;
-  server?: Partial<ServerConfig>;
   citation?: Partial<CitationConfig>;
   pubmed?: Partial<PubmedConfig>;
   fulltext?: Partial<Omit<FulltextConfig, "sources" | "converters">> & {
@@ -433,79 +377,6 @@ function normalizeBackupConfig(
 
   if (backup.directory !== undefined) {
     normalized.directory = backup.directory;
-  }
-
-  return Object.keys(normalized).length > 0 ? normalized : undefined;
-}
-
-/**
- * Normalize watch configuration from snake_case to camelCase
- */
-function normalizeWatchConfig(
-  watch: Partial<{
-    debounceMs?: number;
-    debounce_ms?: number;
-    pollIntervalMs?: number;
-    poll_interval_ms?: number;
-    retryIntervalMs?: number;
-    retry_interval_ms?: number;
-    maxRetries?: number;
-    max_retries?: number;
-    usePolling?: boolean;
-    use_polling?: boolean;
-  }>
-): Partial<WatchConfig> | undefined {
-  const normalized: Partial<WatchConfig> = {};
-
-  const debounceMs = watch.debounceMs ?? watch.debounce_ms;
-  if (debounceMs !== undefined) {
-    normalized.debounceMs = debounceMs;
-  }
-
-  const pollIntervalMs = watch.pollIntervalMs ?? watch.poll_interval_ms;
-  if (pollIntervalMs !== undefined) {
-    normalized.pollIntervalMs = pollIntervalMs;
-  }
-
-  const retryIntervalMs = watch.retryIntervalMs ?? watch.retry_interval_ms;
-  if (retryIntervalMs !== undefined) {
-    normalized.retryIntervalMs = retryIntervalMs;
-  }
-
-  const maxRetries = watch.maxRetries ?? watch.max_retries;
-  if (maxRetries !== undefined) {
-    normalized.maxRetries = maxRetries;
-  }
-
-  const usePolling = watch.usePolling ?? watch.use_polling;
-  if (usePolling !== undefined) {
-    normalized.usePolling = usePolling;
-  }
-
-  return Object.keys(normalized).length > 0 ? normalized : undefined;
-}
-
-/**
- * Normalize server configuration from snake_case to camelCase
- */
-function normalizeServerConfig(
-  server: Partial<{
-    autoStart?: boolean;
-    auto_start?: boolean;
-    autoStopMinutes?: number;
-    auto_stop_minutes?: number;
-  }>
-): Partial<ServerConfig> | undefined {
-  const normalized: Partial<ServerConfig> = {};
-
-  const autoStart = server.autoStart ?? server.auto_start;
-  if (autoStart !== undefined) {
-    normalized.autoStart = autoStart;
-  }
-
-  const autoStopMinutes = server.autoStopMinutes ?? server.auto_stop_minutes;
-  if (autoStopMinutes !== undefined) {
-    normalized.autoStopMinutes = autoStopMinutes;
   }
 
   return Object.keys(normalized).length > 0 ? normalized : undefined;
@@ -766,8 +637,6 @@ function normalizeUrlConfig(
  */
 const sectionNormalizers = {
   backup: normalizeBackupConfig,
-  watch: normalizeWatchConfig,
-  server: normalizeServerConfig,
   citation: normalizeCitationConfig,
   pubmed: normalizePubmedConfig,
   fulltext: normalizeFulltextConfig,

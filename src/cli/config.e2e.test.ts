@@ -205,11 +205,17 @@ describe("Config Command E2E", () => {
     });
 
     it("should handle boolean value correctly", async () => {
-      const result = await runCli(["config", "set", "--local", "server.auto_start", "true"]);
+      const result = await runCli([
+        "config",
+        "set",
+        "--local",
+        "fulltext.auto_fetch_on_add",
+        "true",
+      ]);
       expect(result.exitCode).toBe(0);
 
       const config = await readLocalConfig();
-      expect((config.server as ParsedConfig)?.auto_start).toBe(true);
+      expect((config.fulltext as ParsedConfig)?.auto_fetch_on_add).toBe(true);
     });
 
     it("should handle number value correctly", async () => {

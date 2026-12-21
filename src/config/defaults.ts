@@ -66,17 +66,6 @@ export const defaultConfig: Config = {
     maxAgeDays: 365,
     directory: getDefaultBackupDirectory(),
   },
-  watch: {
-    debounceMs: 500,
-    pollIntervalMs: 5000,
-    retryIntervalMs: 200,
-    maxRetries: 10,
-    usePolling: false,
-  },
-  server: {
-    autoStart: false,
-    autoStopMinutes: 0,
-  },
   citation: {
     defaultStyle: "apa",
     cslDirectory: [getDefaultCslDirectory()],

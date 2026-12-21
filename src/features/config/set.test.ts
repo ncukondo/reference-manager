@@ -58,19 +58,19 @@ describe("setConfigValue", () => {
 
   describe("boolean values", () => {
     it("sets a boolean value to true", async () => {
-      const result = await setConfigValue(configPath, "server.auto_start", true);
+      const result = await setConfigValue(configPath, "fulltext.auto_fetch_on_add", true);
 
       expect(result.success).toBe(true);
       const content = await readFile(configPath, "utf-8");
-      expect(content).toContain("auto_start = true");
+      expect(content).toContain("auto_fetch_on_add = true");
     });
 
     it("sets a boolean value to false", async () => {
-      const result = await setConfigValue(configPath, "server.auto_start", false);
+      const result = await setConfigValue(configPath, "fulltext.auto_fetch_on_add", false);
 
       expect(result.success).toBe(true);
       const content = await readFile(configPath, "utf-8");
-      expect(content).toContain("auto_start = false");
+      expect(content).toContain("auto_fetch_on_add = false");
     });
   });
 
@@ -95,6 +95,23 @@ describe("setConfigValue", () => {
       expect(result.error).toContain("'mcp.default_limit' was removed");
       expect(result.error).not.toContain("Unknown");
       expect(await readFile(configPath, "utf-8")).toBe("[mcp]\ndefault_limit = 20\n");
+    });
+
+    it.each([
+      ["server.auto_start", true],
+      ["server.auto_stop_minutes", 5],
+      ["watch.debounce_ms", -1],
+      ["watch.use_polling", "on"],
+    ])("says that %s was removed (%j)", async (key, value) => {
+      const content = '[server]\nauto_start = "yes"\n\n[watch]\ndebounce_ms = -1\n';
+      await writeFile(configPath, content);
+
+      const result = await setConfigValue(configPath, key, value);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain(`'${key}' was removed`);
+      expect(result.error).not.toContain("Unknown");
+      expect(await readFile(configPath, "utf-8")).toBe(content);
     });
   });
 

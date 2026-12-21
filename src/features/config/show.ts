@@ -31,19 +31,6 @@ function toSnakeCaseConfig(config: Config): Record<string, unknown> {
     directory: config.backup.directory,
   };
 
-  result.watch = {
-    debounce_ms: config.watch.debounceMs,
-    poll_interval_ms: config.watch.pollIntervalMs,
-    retry_interval_ms: config.watch.retryIntervalMs,
-    max_retries: config.watch.maxRetries,
-    use_polling: config.watch.usePolling,
-  };
-
-  result.server = {
-    auto_start: config.server.autoStart,
-    auto_stop_minutes: config.server.autoStopMinutes,
-  };
-
   result.citation = {
     default_style: config.citation.defaultStyle,
     csl_directory: config.citation.cslDirectory,
