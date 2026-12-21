@@ -70,13 +70,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `{"page": null}` printed `(removed)` but stored `null`, which the read-time schema rejects,
   so every later command failed
   - `null` now removes the field, at the top level and directly under `custom`, for the CLI, the
-    HTTP server and `check --fix` alike. `id`, `type` and `custom` as a whole cannot be removed
+    HTTP server and `check --fix` alike. `id`, `type`, `custom` as a whole and managed fields
+    such as `custom.attachments` cannot be removed this way
   - Adding or updating with a value the schema rejects fails before anything changes, and saving
-    refuses to write a library that could not be read back
+    refuses to write a library that could not be read back. In a batch import, only the invalid
+    item fails
   - An invalid library is reported with the file, item `id`, field and how to fix it, instead of a
     raw schema dump with array indices
   - A background server that fails to start reports the actual reason instead of
-    `portfile not created within 5000ms`; `server start --daemon` no longer claims success
+    `portfile not created within 5000ms`; `server start --daemon` no longer claims success, and a
+    server that cannot listen (port in use) exits instead of lingering. `auto_start` now allows a
+    slow library 30 s to load
+  - `--set field=` and `deprecate --unset` now work through a running server; they had no effect
   - `ref update` prints an error once, writes only JSON with `-o json`, and exits 1 on validation
     errors
 

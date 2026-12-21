@@ -135,9 +135,17 @@ interface UpdateResult {
 ### Removing Fields
 
 In an update, `null` (or `undefined`) removes the field together with its key, both at the top level
-and directly under `custom`. This applies to every entry point, since it is done in `Library.update`.
+and directly under `custom`. This is done in `Library.update`, so `update`, the HTTP server and
+`check --fix` behave alike. `edit` validates the edited text first and rejects `null`; delete the
+value there instead.
 
-- `id`, `type` and `custom` as a whole cannot be removed: validation error
+- `null` is user input. It is a validation error for `id`, `type`, `custom` as a whole, and the
+  managed `custom` fields that `--set` refuses (`MANAGED_CUSTOM_FIELDS`: `uuid`, `attachments`,
+  `superseded_*`, ...)
+- `undefined` is a removal by the code that manages a field, such as `deprecate --unset`, and is not
+  restricted. `ServerClient` sends it in the separate `remove` list of `PUT`, as JSON has no
+  `undefined`
+- `keyword` also accepts the semicolon-separated string form; an empty string removes it
 - `null` deeper inside a value is not a removal and is validated like any other value
 - A `null` already stored in an unknown field is kept when an update sends it back unchanged
 

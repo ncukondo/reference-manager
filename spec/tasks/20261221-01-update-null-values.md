@@ -76,6 +76,19 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 
 - [x] Specs, README (en/ja), CHANGELOG
 
+### Step 6: Review follow-up (PR #123)
+
+- [x] 1: report a failed `listen` at once and exit; kill the child on timeout
+- [x] 2: an invalid item in a batch import fails alone
+- [x] 3: accept `keyword` as a string
+- [x] 4: refuse `null` for managed fields
+- [x] 6: say in the spec how `edit` treats `null`
+- [x] 7: do not report a server started by another process as ours
+- [x] 8: readable 400 errors from `ServerClient.add`
+- [x] 9: test `null` through `check --fix`
+- [x] `undefined` removes fields through a running server
+- [x] Isolate the manual script from the user's cache
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-update-null-values.sh` (temporary config and library only)
