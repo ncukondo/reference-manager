@@ -726,6 +726,27 @@ describe("Library", () => {
         expect(library.isDirty()).toBe(false);
       });
 
+      it.each(["id", "type"])("should refuse to remove %s with undefined too", async (field) => {
+        const library = await Library.load(testFilePath);
+
+        await expect(library.update("smith-2023", untyped({ [field]: undefined }))).rejects.toThrow(
+          `Cannot remove "${field}"`
+        );
+        expect(library.isDirty()).toBe(false);
+      });
+
+      it.each(["uuid", "created_at", "timestamp"])(
+        "should refuse to remove custom.%s with undefined too",
+        async (field) => {
+          const library = await Library.load(testFilePath);
+
+          await expect(
+            library.update("smith-2023", untyped({ custom: { [field]: undefined } }))
+          ).rejects.toThrow(`Cannot remove "custom.${field}"`);
+          expect(library.isDirty()).toBe(false);
+        }
+      );
+
       it("should let callers remove a managed field with undefined", async () => {
         const library = await Library.load(testFilePath);
         await library.update("smith-2023", { custom: { superseded_by: "x" } });

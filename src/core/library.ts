@@ -61,22 +61,43 @@ function refuseRemoval(itemId: string, field: string, hint = ""): never {
 }
 
 /**
- * Interpret `null` in updates as field removal, at the top level and directly under `custom`.
+ * Refuse to remove a field that cannot be removed.
  *
  * `null` comes from user input, so it is refused for fields that `update --set` refuses too.
- * Code that manages those fields (e.g. `deprecate --unset`) removes them with `undefined`.
- * @throws CslValidationError if a field that cannot be removed is null
+ * Code that manages those fields (e.g. `deprecate --unset`, detaching the last attachment) removes
+ * them with `undefined`. Required and protected fields are refused either way, instead of being
+ * kept without a word.
+ * @throws CslValidationError
  */
-function resolveRemovals(existingItem: CslItem, updates: Partial<CslItem>): Partial<CslItem> {
-  const raw = updates as Record<string, unknown>;
-
+function checkRemovals(existingItem: CslItem, raw: Record<string, unknown>): void {
   for (const field of REQUIRED_FIELDS) {
-    if (raw[field] === null) refuseRemoval(existingItem.id, field, ": it is required");
+    if (field in raw && raw[field] == null) {
+      refuseRemoval(existingItem.id, field, ": it is required");
+    }
   }
   if (raw.custom === null) {
     // It holds the uuid, attachments and superseded pointers
     refuseRemoval(existingItem.id, "custom", " as a whole. Set the fields inside it to null");
   }
+  if (!isPlainObject(raw.custom)) return;
+
+  for (const field of MANAGED_CUSTOM_FIELDS) {
+    const removed = PROTECTED_CUSTOM_FIELDS.has(field)
+      ? field in raw.custom && raw.custom[field] == null
+      : raw.custom[field] === null;
+    if (removed) {
+      refuseRemoval(existingItem.id, `custom.${field}`, ": it is managed by reference-manager");
+    }
+  }
+}
+
+/**
+ * Interpret `null` in updates as field removal, at the top level and directly under `custom`.
+ * @throws CslValidationError if a field that cannot be removed is to be removed
+ */
+function resolveRemovals(existingItem: CslItem, updates: Partial<CslItem>): Partial<CslItem> {
+  const raw = updates as Record<string, unknown>;
+  checkRemovals(existingItem, raw);
 
   const resolved = nullToRemoval(existingItem, raw);
   if (typeof raw.keyword === "string") {
@@ -84,11 +105,6 @@ function resolveRemovals(existingItem: CslItem, updates: Partial<CslItem>): Part
     resolved.keyword = parseKeyword(raw.keyword);
   }
   if (isPlainObject(raw.custom)) {
-    for (const field of MANAGED_CUSTOM_FIELDS) {
-      if (raw.custom[field] === null) {
-        refuseRemoval(existingItem.id, `custom.${field}`, ": it is managed by reference-manager");
-      }
-    }
     resolved.custom = nullToRemoval(existingItem.custom ?? {}, raw.custom);
   }
   return resolved as Partial<CslItem>;

@@ -74,6 +74,33 @@ describe("ServerClient against the references routes", () => {
     expect((await readItems())[0]?.custom).toHaveProperty("superseded_by");
   });
 
+  it("should let detaching the last file remove the attachments", async () => {
+    await client.update("a", { custom: { attachments: { directory: "d", files: [] } } });
+    expect((await readItems())[0]?.custom).toHaveProperty("attachments");
+
+    await client.update("a", { custom: { attachments: undefined } });
+
+    expect((await readItems())[0]?.custom).not.toHaveProperty("attachments");
+  });
+
+  it.each([
+    ["the required field type", { fields: ["type"], custom: [] }, '"type"'],
+    ["the required field id", { fields: ["id"], custom: [] }, '"id"'],
+    ["custom.uuid", { fields: [], custom: ["uuid"] }, '"custom.uuid"'],
+    ["custom.created_at", { fields: [], custom: ["created_at"] }, '"custom.created_at"'],
+  ])("should answer 400 to a remove list with %s", async (_name, remove, message) => {
+    const before = await readFile(libraryPath, "utf-8");
+
+    const response = await fetch("http://localhost/api/references/id/a", {
+      method: "PUT",
+      body: JSON.stringify({ updates: { title: "New" }, remove }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: string }).error).toContain(message);
+    expect(await readFile(libraryPath, "utf-8")).toBe(before);
+  });
+
   it("should answer 400 to a malformed remove list", async () => {
     const response = await fetch("http://localhost/api/references/id/a", {
       method: "PUT",

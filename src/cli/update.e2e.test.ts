@@ -238,6 +238,13 @@ describe("Update Command E2E --set option", () => {
     });
   });
 
+  it("should refuse to clear a required field instead of claiming an update (#121)", async () => {
+    const result = await runCli(["update", "Smith-2024", "--set", "type="]);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('Cannot remove "type" of [Smith-2024]');
+  });
+
   describe("null values in a JSON file (#121)", () => {
     // A config of its own keeps the developer's real config and server out of the test
     const run = async (updates: unknown, ...extra: string[]) => {
