@@ -59,11 +59,11 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 
 ### Step 3: Entry points
 
-- [ ] Write test: `src/server/routes/references.test.ts` (400, library still usable),
-      `src/cli/commands/update.test.ts` (exit code, message printed once),
-      `src/cli/update.e2e.test.ts` (issue reproduction)
-- [ ] Implement
-- [ ] Verify Green, lint, typecheck
+- [x] Write test: `src/server/routes/references.test.ts` (400, library still usable),
+      `src/cli/server-client.test.ts`,
+      `src/cli/update.e2e.test.ts` (issue reproduction, exit code, message printed once)
+- [x] Implement
+- [x] Verify Green, lint, typecheck
 
 ### Step 4: Server start failures
 

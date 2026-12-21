@@ -237,4 +237,52 @@ describe("Update Command E2E --set option", () => {
       expect(result.stderr).toContain("Reference not found");
     });
   });
+
+  describe("null values in a JSON file (#121)", () => {
+    // A config of its own keeps the developer's real config and server out of the test
+    const run = async (updates: unknown, ...extra: string[]) => {
+      const configPath = path.join(testDir, "config.toml");
+      await fs.writeFile(configPath, "[server]\nauto_start = false\n", "utf-8");
+      const updatesPath = path.join(testDir, "updates.json");
+      await fs.writeFile(updatesPath, JSON.stringify(updates), "utf-8");
+      const config = ["--config", configPath];
+      return {
+        update: await runCli([...config, "update", "Smith-2024", updatesPath, ...extra]),
+        list: () => runCli([...config, "list"]),
+      };
+    };
+
+    it("should remove the field and keep the library readable", async () => {
+      const { update, list } = await run({ abstract: null, custom: { tags: null } });
+
+      expect(update.exitCode).toBe(0);
+      expect(update.stderr).toContain('abstract: "Original abstract" → (removed)');
+      const [item] = await readLibrary();
+      expect(item).not.toHaveProperty("abstract");
+      expect(item.custom).not.toHaveProperty("tags");
+
+      const listed = await list();
+      expect(listed.exitCode).toBe(0);
+      expect(listed.stdout).toContain("Smith-2024");
+    });
+
+    it("should refuse an invalid value once, with exit code 1, and leave the file alone", async () => {
+      const before = await fs.readFile(libraryPath, "utf-8");
+
+      const { update } = await run({ volume: 12 });
+
+      expect(update.exitCode).toBe(1);
+      expect(update.stderr.match(/\[Smith-2024\] volume/g)).toHaveLength(1);
+      expect(update.stderr).toContain('replace it with "12"');
+      expect(await fs.readFile(libraryPath, "utf-8")).toBe(before);
+    });
+
+    it("should report an invalid value as JSON only with -o json", async () => {
+      const { update } = await run({ type: null }, "-o", "json");
+
+      expect(update.exitCode).toBe(1);
+      expect(JSON.parse(update.stdout)).toMatchObject({ success: false, id: "Smith-2024" });
+      expect(update.stderr).toBe("");
+    });
+  });
 });

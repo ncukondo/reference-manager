@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
+import { CslValidationError } from "../../core/csl-json/validator.js";
 import { type IdentifierType, MANAGED_CUSTOM_FIELDS } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
 import { formatChangeDetails } from "../../features/operations/change-details.js";
@@ -496,40 +497,32 @@ function parseUpdateInput(
 }
 
 /**
- * Handle update error.
+ * Report an update error once, in the requested format, and set the matching exit code.
  */
-function handleUpdateError(error: unknown): void {
-  const message = error instanceof Error ? error.message : String(error);
-  if (message.includes("Parse error")) {
-    process.stderr.write(`Error: ${message}\n`);
-    setExitCode(3);
-  }
-  if (message.includes("not found") || message.includes("validation")) {
-    process.stderr.write(`Error: ${message}\n`);
-    setExitCode(ExitCode.ERROR);
-  }
-  process.stderr.write(`Error: ${message}\n`);
-  setExitCode(ExitCode.INTERNAL_ERROR);
-}
-
-/**
- * Handle update error with format support.
- */
-function handleUpdateErrorWithFormat(
+function handleUpdateError(
   error: unknown,
   identifier: string,
   outputFormat: "json" | "text"
 ): void {
   const message = error instanceof Error ? error.message : String(error);
+
   if (outputFormat === "json") {
     process.stdout.write(`${JSON.stringify({ success: false, id: identifier, error: message })}\n`);
-    setExitCode(
-      message.includes("not found") || message.includes("validation")
-        ? ExitCode.ERROR
-        : ExitCode.INTERNAL_ERROR
-    );
+  } else {
+    process.stderr.write(`Error: ${message}\n`);
   }
-  handleUpdateError(error);
+
+  if (message.includes("Parse error")) {
+    setExitCode(3);
+  } else if (
+    error instanceof CslValidationError ||
+    message.includes("not found") ||
+    message.includes("validation")
+  ) {
+    setExitCode(ExitCode.ERROR);
+  } else {
+    setExitCode(ExitCode.INTERNAL_ERROR);
+  }
 }
 
 /**
@@ -574,7 +567,7 @@ export async function handleUpdateAction(
 
     setExitCode(result.updated ? ExitCode.SUCCESS : ExitCode.ERROR);
   } catch (error) {
-    handleUpdateErrorWithFormat(error, identifierArg ?? "", outputFormat);
+    handleUpdateError(error, identifierArg ?? "", outputFormat);
   }
 }
 

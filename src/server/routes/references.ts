@@ -1,5 +1,6 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import type { Config, FulltextSource } from "../../config/schema.js";
+import { CslValidationError } from "../../core/csl-json/validator.js";
 import type { Library } from "../../core/library.js";
 import { addReference } from "../../features/operations/add-reference.js";
 import {
@@ -8,7 +9,26 @@ import {
   fulltextFetch,
 } from "../../features/operations/fulltext/index.js";
 import { removeReference } from "../../features/operations/remove.js";
-import { updateReference } from "../../features/operations/update.js";
+import { type UpdateOperationOptions, updateReference } from "../../features/operations/update.js";
+
+/**
+ * Run an update and map its outcome to an HTTP response.
+ * An update the schema rejects is the client's fault → 400.
+ */
+async function respondToUpdate(c: Context, library: Library, options: UpdateOperationOptions) {
+  try {
+    const result = await updateReference(library, options);
+    if (!result.updated) {
+      return c.json(result, result.errorType === "id_collision" ? 409 : 404);
+    }
+    return c.json(result);
+  } catch (error) {
+    if (error instanceof CslValidationError) {
+      return c.json({ error: error.message }, 400);
+    }
+    throw error;
+  }
+}
 
 /**
  * Create references CRUD route with the given library.
@@ -65,12 +85,15 @@ export function createReferencesRoute(library: Library, config?: Config) {
       );
     }
 
-    // Persist the reference. Failures here (save IO, library invariants)
-    // are server-side faults → 500. Do NOT conflate with parse errors.
+    // Persist the reference. An item the schema rejects is the client's fault → 400.
+    // Other failures (save IO, library invariants) are server-side faults → 500.
     try {
       const result = await addReference(library, { item: body as never });
       return c.json(result.item, 201);
     } catch (error) {
+      if (error instanceof CslValidationError) {
+        return c.json({ error: "Invalid reference", details: error.message }, 400);
+      }
       return c.json(
         {
           error: "Failed to save reference",
@@ -106,21 +129,12 @@ export function createReferencesRoute(library: Library, config?: Config) {
       return c.json({ error: "Request body must contain 'updates' object" }, 400);
     }
 
-    // Use updateReference operation
-    const result = await updateReference(library, {
+    return respondToUpdate(c, library, {
       identifier: uuid,
       idType: "uuid",
       updates,
       onIdCollision: onIdCollision ?? "suffix",
     });
-
-    // Return operation result with appropriate status code
-    if (!result.updated) {
-      const status = result.errorType === "id_collision" ? 409 : 404;
-      return c.json(result, status);
-    }
-
-    return c.json(result);
   });
 
   // PUT /id/:id - Update reference by citation ID
@@ -148,20 +162,11 @@ export function createReferencesRoute(library: Library, config?: Config) {
       return c.json({ error: "Request body must contain 'updates' object" }, 400);
     }
 
-    // Use updateReference operation with idType: 'id'
-    const result = await updateReference(library, {
+    return respondToUpdate(c, library, {
       identifier: id,
       updates,
       onIdCollision: onIdCollision ?? "suffix",
     });
-
-    // Return operation result with appropriate status code
-    if (!result.updated) {
-      const status = result.errorType === "id_collision" ? 409 : 404;
-      return c.json(result, status);
-    }
-
-    return c.json(result);
   });
 
   // DELETE /uuid/:uuid - Delete reference by UUID

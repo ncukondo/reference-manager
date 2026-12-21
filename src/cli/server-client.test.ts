@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { CslItem } from "../core/csl-json/types.js";
+import { CslValidationError } from "../core/csl-json/validator.js";
 import { ServerClient } from "./server-client.js";
 
 // Mock fetch
@@ -244,6 +245,19 @@ describe("ServerClient", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ updates, onIdCollision: undefined }),
       });
+    });
+
+    test("should surface the reason when the server rejects an invalid value", async () => {
+      vi.mocked(fetch).mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: "[Smith-2024] volume: expected string" }),
+      } as Response);
+
+      const error = await client.update("Smith-2024", { volume: "12" }).catch((e) => e);
+
+      expect(error).toBeInstanceOf(CslValidationError);
+      expect(error.message).toBe("[Smith-2024] volume: expected string");
     });
 
     test("should return not found result for 404", async () => {

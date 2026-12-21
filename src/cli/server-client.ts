@@ -1,4 +1,5 @@
 import type { CslItem } from "../core/csl-json/types.js";
+import { CslValidationError } from "../core/csl-json/validator.js";
 import type {
   FindOptions,
   RemoveResult as ILibraryRemoveResult,
@@ -147,6 +148,10 @@ export class ServerClient implements ILibraryOperations {
       body: JSON.stringify({ updates, onIdCollision }),
     });
 
+    if (response.status === 400) {
+      const { error } = (await response.json()) as { error: string };
+      throw new CslValidationError(error, []);
+    }
     if (!response.ok && response.status !== 404 && response.status !== 409) {
       throw new Error(await response.text());
     }
