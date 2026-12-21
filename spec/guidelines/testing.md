@@ -7,6 +7,8 @@
   - Non-watch mode is set in `vitest.config.ts` with `watch: false`
 - Watch mode: `npm run test:watch` (interactive watch mode, for development)
   - Explicitly uses `--watch` flag to override config
+- Run tests through the npm scripts (`npm run test:unit -- <file>`, `npm run test:e2e -- <file>`), not
+  `npx vitest` without `--project` (blocked for Claude Code by `.claude/hooks/validate-vitest.sh`)
 - Projects (`vitest.workspace.ts`): `unit` (`npm test`), `e2e` (`*.e2e.test.ts`, `npm run test:e2e`),
   `remote` (`*.remote.test.ts`, network, `npm run test:remote`); each runs only its own files
   - The projects extend `vitest.config.ts`, and extending joins arrays: keep `include` and `exclude` out of
@@ -42,10 +44,8 @@ All implementations MUST follow the TDD (Red-Green-Refactor) cycle:
 
 ### Step 4: Implement (Green)
 1. Implement the actual logic
-   - **When importing already-implemented files**: Use Serena MCP tools to verify types and signatures
-     - Use `mcp__serena__find_symbol` to check function/class signatures
-     - Use `mcp__serena__get_symbols_overview` to understand module exports
-     - Verify parameter types and return types before usage
+   - **When importing already-implemented files**: verify parameter and return types before usage,
+     with the agent's LSP tool where it has one (hover, go to definition), otherwise by reading the source
 2. Run tests: `npm test -- <test-file>`
 3. Iterate until all tests pass
 
