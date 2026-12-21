@@ -5,20 +5,24 @@ set -euo pipefail
 # Usage: ./test-fixtures/test-update-null-values.sh
 #
 # Run `npm run build` first: this exercises the built CLI, not the sources.
-# Uses a temporary config and library only.
+# Config, data, cache (backups) and temp directories are all isolated from the user's own.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TEST_DIR="$(mktemp -d)"
 trap 'rm -rf "$TEST_DIR"' EXIT
-export TMPDIR="$TEST_DIR" # keeps the portfile of a running server out of the test
+export HOME="$TEST_DIR/home" TMPDIR="$TEST_DIR/tmp" # HOME: macOS ignores the XDG variables
+export XDG_CONFIG_HOME="$TEST_DIR/xdg-config" XDG_DATA_HOME="$TEST_DIR/xdg-data"
+export XDG_CACHE_HOME="$TEST_DIR/xdg-cache"
+unset REFERENCE_MANAGER_LIBRARY REFERENCE_MANAGER_CONFIG
+mkdir -p "$HOME" "$TMPDIR"
 
 LIB="$TEST_DIR/lib.json"
 CONFIG="$TEST_DIR/config.toml"
 PATCH="$TEST_DIR/patch.json"
-printf '[server]\nauto_start = false\n' > "$CONFIG"
+printf '[backup]\ndirectory = "%s"\n[server]\nauto_start = false\n' "$TEST_DIR/backups" > "$CONFIG"
 
 PASS=0; FAIL=0
-ref() { node "$SCRIPT_DIR/../bin/cli.js" --config "$CONFIG" --library "$LIB" "$@"; }
+ref() { node "$SCRIPT_DIR/../bin/cli.js" --no-update-check --config "$CONFIG" --library "$LIB" "$@"; }
 check() {
   local desc="$1"; shift
   if "$@"; then echo "  PASS: $desc"; PASS=$((PASS + 1));
