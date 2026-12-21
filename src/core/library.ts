@@ -126,7 +126,8 @@ export class Library implements ILibrary {
   // An external change was not loaded because it would have discarded newer changes in memory
   private reloadDeferred = false;
   // Tracks whether in-memory state has diverged from the on-disk file.
-  // Mutations (add/update/remove) set this; save() and reload() clear it.
+  // Mutations (add/update/remove) set this; reload() clears it, and so does save()
+  // unless something changed after it was called.
   // Callers like the server's dispose() hook use it to skip a no-op save.
   private dirty = false;
 
@@ -227,7 +228,7 @@ export class Library implements ILibrary {
 
   /**
    * Whether the in-memory state has unsaved changes relative to disk.
-   * Cleared by save() and reload().
+   * Cleared by reload(), and by save() unless something changed after it was called.
    */
   isDirty(): boolean {
     return this.dirty;

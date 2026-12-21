@@ -30,6 +30,8 @@
 - A failed save rejects for its caller only. Later saves still run
 - `reload()` uses the same queue; see `file-monitoring.md`
 - Not covered: several processes, or several `Library` instances, writing the same file
+- No timeout: if reading or writing the file stalls (e.g. on a cloud or network mount), later saves
+  wait until it finishes, including the one at shutdown
 
 ## Conflict Detection
 

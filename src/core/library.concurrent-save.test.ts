@@ -6,6 +6,7 @@ import { createReferencesRoute } from "../server/routes/references";
 import * as fileUtils from "../utils/file";
 import * as parser from "./csl-json/parser";
 import type { CslItem } from "./csl-json/types";
+import { CslValidationError } from "./csl-json/validator";
 import { Library } from "./library";
 
 // writeFileAtomic() creates the directory before it queues the write, so the time mkdir takes
@@ -181,6 +182,30 @@ describe("Library concurrent saves", () => {
       await library.add(book("third"));
       await library.save();
       expect(await idsInFile()).toEqual(["first", "second", "third"]);
+    });
+
+    it("carries on after a save that was refused by validation", async () => {
+      await library.add(book("good"));
+      const invalid = await library.add(book("invalid"));
+      // add() and update() refuse invalid values, so put one in behind their back
+      Object.assign(invalid, { title: 42 });
+      const refusedSave = library.save();
+      await library.remove("invalid");
+      const nextSave = library.save();
+
+      const [refused, next] = await Promise.allSettled([refusedSave, nextSave]);
+      expect(refused).toMatchObject({
+        status: "rejected",
+        reason: expect.any(CslValidationError),
+      });
+      expect(next.status).toBe("fulfilled");
+      expect(fileUtils.writeFileAtomic).toHaveBeenCalledTimes(1);
+      expect(await idsInFile()).toEqual(["good"]);
+      expect(library.isDirty()).toBe(false);
+
+      await library.add(book("later"));
+      await library.save();
+      expect(await idsInFile()).toEqual(["good", "later"]);
     });
 
     it("stays dirty when the failed save was the last one", async () => {
