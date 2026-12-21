@@ -145,6 +145,11 @@ export class ReferenceCollection implements LibraryDraft {
     return this.changed;
   }
 
+  /** Whether a reference has exactly this uuid. */
+  hasUuid(uuid: string): boolean {
+    return this.uuidIndex.has(uuid);
+  }
+
   getAll(): CslItem[] {
     return this.references.map((ref) => ref.getItem());
   }

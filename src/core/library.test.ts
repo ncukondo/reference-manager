@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -145,15 +146,9 @@ describe("Library", () => {
       expect(library.getFilePath()).toBe(nonExistentPath);
     });
 
-    it("should create parent directories when loading non-existent file", async () => {
-      const deepPath = join(testDir, "deep", "nested", "path", "library.json");
-
-      const library = await Library.load(deepPath);
-      expect(await library.getAll()).toHaveLength(0);
-
-      // Verify the file was created
-      const { existsSync } = await import("node:fs");
-      expect(existsSync(deepPath)).toBe(true);
+    it("should not create a file or a directory", async () => {
+      await Library.load(join(testDir, "deep", "library.json"));
+      expect(existsSync(join(testDir, "deep"))).toBe(false);
     });
   });
 

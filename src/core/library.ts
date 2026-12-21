@@ -1,29 +1,47 @@
-import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
-import { type BackupSettings, backupLibraryFile } from "../utils/backup";
+import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import {
+  type BackupEntry,
+  type BackupSettings,
+  backupLibraryFile,
+  getLibraryBackupDirectory,
+  listBackups,
+} from "../utils/backup";
 import { writeFileAtomic } from "../utils/file";
 import { computeFileHash, computeHash } from "../utils/hash";
 import { reportWarning } from "../utils/warnings";
-import { isReadableCslJson, parseCslJson, readCslJson } from "./csl-json/parser";
-import { serializeCslJson, writeCslJson } from "./csl-json/serializer";
+import { isReadableCslJson, parseCslJson, parseLibraryFile } from "./csl-json/parser";
+import { serializeCslJson } from "./csl-json/serializer";
 import type { CslItem } from "./csl-json/types";
 import { validateCslJson } from "./csl-json/validator";
 import type {
   FindOptions,
   ILibrary,
+  LibraryDraft,
   RemoveOptions,
   RemoveResult,
   UpdateOptions,
   UpdateResult,
 } from "./library-interface.js";
+import {
+  LibraryPathError,
+  createLibraryFile,
+  reportOldVersionsOnce,
+  withLibraryLock,
+} from "./library-lock";
 import { ReferenceCollection } from "./reference-collection";
+import {
+  LibrarySaveError,
+  deleteStaleTemporaryFiles,
+  replaceLibraryFile,
+} from "./replace-library-file";
 
 // Re-export types from library-interface for backward compatibility
 export type {
   FindOptions,
   IdentifierType,
   ILibrary,
+  LibraryDraft,
   UpdateOptions,
   UpdateResult,
 } from "./library-interface.js";
@@ -34,11 +52,54 @@ export type {
 export interface LibraryLoadOptions {
   /** Back up the file before each save. No backups are made when omitted. */
   backup?: BackupSettings & { enabled?: boolean };
+  /**
+   * Ends the waiting of `write()`, for example on Ctrl+C: a change that is not being written yet is
+   * not made. Without it, `write()` cannot be interrupted.
+   */
+  signal?: AbortSignal;
+}
+
+/** How often a write starts again because another program has changed the library */
+const MAX_RESTARTS = 5;
+/** How long to wait for a library that cannot be read: a sync client may be replacing it */
+const UNREADABLE_TIMEOUT_MS = 2000;
+const UNREADABLE_RETRY_MS = 100;
+/** Another process is renaming the file at this moment (Windows, and its drives in WSL) */
+const TRANSIENT_READ_ERRORS = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The library file is missing, damaged, or cannot be read, so a change has nothing to start from. */
+class UnreadableLibraryError extends Error {}
+
+/** @returns undefined if there is no file */
+async function readFileIfExists(filePath: string): Promise<Buffer | undefined> {
+  const deadline = performance.now() + UNREADABLE_TIMEOUT_MS;
+  while (true) {
+    try {
+      return await readFile(filePath);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (code === "ENOENT") return undefined;
+      if (!TRANSIENT_READ_ERRORS.has(code) || performance.now() >= deadline) throw error;
+      await sleep(UNREADABLE_RETRY_MS);
+    }
+  }
+}
+
+/** @throws CslValidationError if the items could not be read back from a file */
+function serializeValid(items: CslItem[]): string {
+  validateCslJson(items, { heading: "Refusing to save a library that could not be read back" });
+  return serializeCslJson(items);
 }
 
 /**
- * Library manager for CSL-JSON references.
- * Implements ILibrary interface for use with operations layer.
+ * Library manager for CSL-JSON references. Change it with `write()`.
+ *
+ * `add()`, `update()`, `remove()`, `save()` and `reload()` do not know the lock between processes.
+ * Only the HTTP server and tests still use them; they go together with it (ADR-018, step 3b).
  */
 export class Library implements ILibrary {
   private filePath: string;
@@ -57,36 +118,179 @@ export class Library implements ILibrary {
   // Callers like the server's dispose() hook use it to skip a no-op save.
   private dirty = false;
   private backupSettings: BackupSettings | null = null;
+  // Known also if no backups are made
+  private backupDirectory: string | undefined;
+  private signal: AbortSignal = new AbortController().signal;
+  // By a write of this object: then nobody can have used it with an older version
+  private isNewFile = false;
+  // See ReferenceCollection. Collected over all reads, as callers may still have items of each
+  private generatedUuids = new Map<string, string>();
   // Backup problems already written to stderr; cleared when they are over
   private loggedBackupProblems = new Set<"backup" | "deletion">();
 
-  private constructor(filePath: string, items: CslItem[]) {
+  private constructor(filePath: string) {
     this.filePath = filePath;
-    this.collection = new ReferenceCollection(items);
+    this.collection = new ReferenceCollection([]);
   }
 
   /**
-   * Load library from file.
-   * If the file does not exist, creates an empty library file.
+   * Load library from file. Reads only: if there is no file, the library is empty, and the first
+   * `write()` creates the file.
    */
   static async load(filePath: string, options: LibraryLoadOptions = {}): Promise<Library> {
-    // Check if file exists, create empty library if not
-    if (!existsSync(filePath)) {
-      // Create parent directories if needed
-      const dir = dirname(filePath);
-      await mkdir(dir, { recursive: true });
-      // Create empty library file
-      await writeCslJson(filePath, []);
-    }
+    const library = new Library(filePath);
+    const content = await readFileIfExists(filePath);
+    if (content) library.replaceMemory(content);
 
-    // Hash of the bytes that were parsed: the file may already have changed again
-    const { items, hash } = await readCslJson(filePath);
-    const library = new Library(filePath, items);
-    library.currentHash = hash;
-    if (options.backup && options.backup.enabled !== false) {
-      library.backupSettings = options.backup;
-    }
+    const { backup, signal } = options;
+    library.backupDirectory = backup?.directory;
+    if (backup && backup.enabled !== false) library.backupSettings = backup;
+    if (signal) library.signal = signal;
     return library;
+  }
+
+  /** Take over the content of the file. */
+  private replaceMemory(content: Buffer): void {
+    const { items, hash, generatedUuids } = parseLibraryFile(content, this.filePath);
+    for (const [uuid, id] of generatedUuids) this.generatedUuids.set(uuid, id);
+    this.collection = new ReferenceCollection(items, this.generatedUuids);
+    this.currentHash = hash;
+    this.dirty = false;
+    this.reloadDeferred = false;
+  }
+
+  /**
+   * Change the library and save it, under the lock that all `ref` processes share (ADR-018).
+   *
+   * The change is made to a copy of the current file. Only when that is saved, it becomes the
+   * content in memory. So a failed change leaves no trace, and nobody's saved changes get lost.
+   * Changes made with `add()`, `update()` or `remove()` that were not saved are discarded.
+   *
+   * Writes of this process run one after another. A change must not wait for another write.
+   *
+   * @param change - Synchronous. It can run more than once, see `ILibrary.write()`
+   * @returns What `change` returned
+   * @throws LibraryLockUnavailableError, LibraryLockTimeoutError, LibrarySaveError
+   * @throws whatever `change` throws, and the reason of the `signal` given to `load()`
+   */
+  async write<T>(change: (draft: LibraryDraft) => T): Promise<T> {
+    return this.enqueue(() => this.writeWhenReadable(change));
+  }
+
+  /** A library that cannot be read is tried again without the lock, so that others can go on. */
+  private async writeWhenReadable<T>(change: (draft: LibraryDraft) => T): Promise<T> {
+    let deadline: number | undefined;
+    while (true) {
+      this.signal.throwIfAborted();
+      try {
+        this.createFileIfNew();
+        return await this.writeUnderLock(change);
+      } catch (error) {
+        const isUnreadable =
+          error instanceof UnreadableLibraryError || error instanceof LibraryPathError;
+        if (!isUnreadable) throw error;
+        deadline ??= performance.now() + UNREADABLE_TIMEOUT_MS;
+        if (performance.now() >= deadline) throw this.createUnreadableError(error);
+        await sleep(UNREADABLE_RETRY_MS);
+      }
+    }
+  }
+
+  /** Steps 1 to 8 of ADR-018, section 1. */
+  private async writeUnderLock<T>(change: (draft: LibraryDraft) => T): Promise<T> {
+    const { signal } = this;
+    let directoryOfFirstWrite: string | undefined;
+    const result = await withLibraryLock(
+      this.filePath,
+      { signal },
+      async (realPath, lockDirectory) => {
+        for (let restarts = 0; restarts <= MAX_RESTARTS; restarts++) {
+          signal.throwIfAborted();
+          const { content, hash } = this.readCurrent(realPath);
+
+          const draft = this.collection.copy();
+          const result = change(draft);
+          if (result instanceof Promise) {
+            throw new TypeError("A change to the library must be synchronous");
+          }
+          if (!draft.isChanged()) return result;
+          const newContent = serializeValid(draft.getAll());
+
+          // After validation, so that a refused change leaves the backups alone
+          this.backupBeforeWrite(content);
+          if (await replaceLibraryFile(realPath, newContent, hash, signal)) {
+            this.commit(draft, newContent);
+            deleteStaleTemporaryFiles(realPath);
+            if (!this.isNewFile) directoryOfFirstWrite = lockDirectory;
+            return result;
+          }
+        }
+        throw new LibrarySaveError(
+          this.filePath,
+          "another program changes it again and again. Try again later"
+        );
+      }
+    );
+    if (directoryOfFirstWrite) reportOldVersionsOnce(directoryOfFirstWrite);
+    return result;
+  }
+
+  /** Read the file, and make it the content in memory if it is not. */
+  private readCurrent(realPath: string): { content: Buffer; hash: string } {
+    try {
+      const content = readFileSync(realPath);
+      const hash = computeHash(content);
+      if (hash !== this.currentHash || this.dirty) this.replaceMemory(content);
+      return { content, hash };
+    } catch (error) {
+      throw new UnreadableLibraryError(reasonOf(error), { cause: error });
+    }
+  }
+
+  /** The draft is saved: now it becomes the content in memory. */
+  private commit(draft: ReferenceCollection, content: string): void {
+    this.collection = draft;
+    this.currentHash = computeHash(content);
+    // These are in the file now
+    for (const uuid of this.generatedUuids.keys()) {
+      if (draft.hasUuid(uuid)) this.generatedUuids.delete(uuid);
+    }
+  }
+
+  private createFileIfNew(): void {
+    if (existsSync(this.filePath) || this.isExpectedToExist()) return;
+    try {
+      if (createLibraryFile(this.filePath)) this.isNewFile = true;
+    } catch (error) {
+      throw new LibrarySaveError(this.filePath, error);
+    }
+  }
+
+  /** A missing library is new only if nothing speaks against it. */
+  private isExpectedToExist(): boolean {
+    return this.currentHash !== null || this.listBackups().length > 0;
+  }
+
+  private listBackups(): BackupEntry[] {
+    if (!this.backupDirectory) return [];
+    return listBackups(getLibraryBackupDirectory(this.filePath, this.backupDirectory));
+  }
+
+  private createUnreadableError(error: Error): Error {
+    const lines = [
+      `Cannot write to the library ${this.filePath}, because it cannot be read: ${error.message}`,
+      "Nothing was changed.",
+    ];
+    const newest = this.listBackups()[0];
+    if (newest) {
+      lines.push(
+        `The newest backup, from ${new Date(newest.time).toLocaleString()}: ${newest.path}`
+      );
+    }
+    if (!existsSync(this.filePath)) {
+      lines.push("To start with an empty library instead, create this file with the content []");
+    }
+    return new Error(lines.join("\n"), { cause: error });
   }
 
   /**
@@ -125,8 +329,7 @@ export class Library implements ILibrary {
 
   /** Everything between the snapshot and the finished write. Call only from the queue. */
   private async writeItems(items: CslItem[]): Promise<void> {
-    validateCslJson(items, { heading: "Refusing to save a library that could not be read back" });
-    const content = serializeCslJson(items);
+    const content = serializeValid(items);
     // After validation, so that a refused save leaves the backups alone
     this.backupBeforeWrite();
     await writeFileAtomic(this.filePath, content);
@@ -153,10 +356,11 @@ export class Library implements ILibrary {
    * A failed backup only warns. The write itself is atomic, and an unwritable backup directory
    * should not make the library read-only.
    */
-  private backupBeforeWrite(): void {
+  private backupBeforeWrite(content?: Buffer): void {
     if (!this.backupSettings) return;
     try {
       const result = backupLibraryFile(this.filePath, this.backupSettings, {
+        ...(content && { content }),
         trustedHash: this.currentHash,
         isReadable: isReadableCslJson,
       });
@@ -244,8 +448,6 @@ export class Library implements ILibrary {
     }
 
     this.collection = new ReferenceCollection(items);
-
-    // Update hash
     this.currentHash = newHash;
     // External state is now authoritative; discard any dirty flag that may
     // have been set by pending in-memory mutations.
