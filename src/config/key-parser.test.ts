@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   getAllConfigKeys,
   getConfigKeyInfo,
+  isRemovedConfigKey,
   isValidConfigKey,
   parseConfigKey,
 } from "./key-parser.js";
@@ -187,6 +188,24 @@ describe("key-parser", () => {
       expect(citationKeys).toContain("citation.default_key_format");
       expect(citationKeys).not.toContain("library");
       expect(citationKeys).not.toContain("cli.tui.limit");
+    });
+  });
+
+  describe("isRemovedConfigKey", () => {
+    it("knows the keys of the removed MCP server", () => {
+      expect(isRemovedConfigKey("mcp.default_limit")).toBe(true);
+    });
+
+    it.each(["cli.default_limit", "mcp", "mcpx.default_limit", "constructor.name", "no.such", ""])(
+      "is false for %j",
+      (key) => {
+        expect(isRemovedConfigKey(key)).toBe(false);
+      }
+    );
+
+    it("does not count removed keys as valid ones", () => {
+      expect(isValidConfigKey("mcp.default_limit")).toBe(false);
+      expect(getAllConfigKeys("mcp")).toEqual([]);
     });
   });
 });

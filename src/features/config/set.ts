@@ -3,7 +3,7 @@
  */
 
 import type { EnvOverrideInfo } from "../../config/env-override.js";
-import { isValidConfigKey } from "../../config/key-parser.js";
+import { isRemovedConfigKey, isValidConfigKey } from "../../config/key-parser.js";
 import { writeTOMLValue } from "../../config/toml-writer.js";
 import { validateConfigValue } from "../../config/value-validator.js";
 
@@ -36,6 +36,13 @@ export async function setConfigValue(
   value: unknown,
   options: SetConfigOptions = {}
 ): Promise<SetConfigResult> {
+  if (isRemovedConfigKey(key)) {
+    return {
+      success: false,
+      error: `Configuration key '${key}' was removed and has no effect`,
+    };
+  }
+
   // Validate key
   if (!isValidConfigKey(key)) {
     return { success: false, error: `Unknown configuration key: '${key}'` };

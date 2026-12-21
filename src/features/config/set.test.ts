@@ -85,6 +85,19 @@ describe("setConfigValue", () => {
     });
   });
 
+  describe("removed keys", () => {
+    it.each([50, "many", null])("says that mcp.default_limit was removed (%j)", async (value) => {
+      await writeFile(configPath, "[mcp]\ndefault_limit = 20\n");
+
+      const result = await setConfigValue(configPath, "mcp.default_limit", value);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("'mcp.default_limit' was removed");
+      expect(result.error).not.toContain("Unknown");
+      expect(await readFile(configPath, "utf-8")).toBe("[mcp]\ndefault_limit = 20\n");
+    });
+  });
+
   describe("validation errors", () => {
     it("rejects invalid key", async () => {
       const result = await setConfigValue(configPath, "invalid.key", "value");

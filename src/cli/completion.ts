@@ -50,7 +50,6 @@ const CONFIG_SECTIONS = [
   "citation",
   "cli",
   "fulltext",
-  "mcp",
   "pubmed",
   "server",
   "watch",
@@ -123,10 +122,13 @@ function toCompletionItems(values: readonly string[]): CompletionItem[] {
 }
 
 /**
- * Extract subcommands from Commander program
+ * Extract subcommands from Commander program, without hidden ones
  */
 export function extractSubcommands(program: Command): CompletionItem[] {
-  return program.commands.map((cmd) => ({
+  // visibleCommands() adds Commander's own `help`, which is not offered
+  const visible = new Set(program.createHelp().visibleCommands(program));
+  const commands = program.commands.filter((cmd) => visible.has(cmd));
+  return commands.map((cmd) => ({
     name: cmd.name(),
     description: cmd.description(),
   }));

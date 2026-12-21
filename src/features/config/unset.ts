@@ -2,7 +2,7 @@
  * Config unset subcommand - removes a configuration value
  */
 
-import { isValidConfigKey } from "../../config/key-parser.js";
+import { isRemovedConfigKey, isValidConfigKey } from "../../config/key-parser.js";
 import { removeTOMLKey } from "../../config/toml-writer.js";
 
 /**
@@ -22,8 +22,8 @@ export async function unsetConfigValue(
   configPath: string,
   key: string
 ): Promise<UnsetConfigResult> {
-  // Validate key
-  if (!isValidConfigKey(key)) {
+  // Validate key. Removed keys may still be in the file.
+  if (!isValidConfigKey(key) && !isRemovedConfigKey(key)) {
     return { success: false, error: `Unknown configuration key: '${key}'` };
   }
 

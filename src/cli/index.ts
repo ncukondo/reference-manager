@@ -52,7 +52,7 @@ import {
 } from "./commands/fulltext.js";
 import { executeInstallSkills, formatInstallSkillsOutput } from "./commands/install/install.js";
 import { type ListCommandOptions, executeList, formatListOutput } from "./commands/list.js";
-import { mcpStart } from "./commands/mcp.js";
+import { dropMcpArguments, registerMcpCommand } from "./commands/mcp.js";
 import { handleRemoveAction } from "./commands/remove.js";
 import {
   type SearchCommandOptions,
@@ -73,7 +73,6 @@ import type { CliOptions } from "./helpers.js";
 import {
   ExitCode,
   exitWithError,
-  getBackupOverrides,
   loadConfigWithOverrides,
   readStdinContent,
   resolveClipboardEnabled,
@@ -808,48 +807,6 @@ function registerServerCommand(program: Command): void {
 }
 
 /**
- * Register 'mcp' command - MCP stdio server
- */
-function registerMcpCommand(program: Command): void {
-  program
-    .command("mcp")
-    .description("Start MCP stdio server for AI agent integration")
-    .action(async () => {
-      try {
-        const globalOpts = program.opts();
-
-        const mcpOptions: Parameters<typeof mcpStart>[0] = {
-          // Treat empty string as undefined to use default config path
-          configPath: globalOpts.config || undefined,
-          backup: getBackupOverrides(globalOpts),
-        };
-        if (globalOpts.library !== undefined) {
-          mcpOptions.libraryPath = globalOpts.library;
-        }
-        const result = await mcpStart(mcpOptions);
-
-        // MCP server runs until stdin closes or signal received
-        // The server keeps running and handles requests via stdio
-        // Wait for server to close (happens on stdin close or dispose)
-        await new Promise<void>((resolve) => {
-          process.stdin.on("close", async () => {
-            await result.dispose();
-            resolve();
-          });
-
-          process.stdin.on("end", async () => {
-            await result.dispose();
-            resolve();
-          });
-        });
-      } catch (error) {
-        process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-        setExitCode(ExitCode.ERROR);
-      }
-    });
-}
-
-/**
  * Register 'attach' command with subcommands
  */
 function registerAttachCommand(program: Command): void {
@@ -1198,11 +1155,12 @@ export async function main(argv: string[]): Promise<void> {
     setExitCode(ExitCode.SUCCESS);
   });
 
-  const normalizedArgv = rewriteUpgradeVersionFlag(argv);
+  const commandName = extractCommandName(argv, program);
+  const normalizedArgv = dropMcpArguments(rewriteUpgradeVersionFlag(argv), commandName);
 
   // Kick off async update check before command runs. The notifier registers
   // its own exit listener to print the notice after the user's command.
-  maybeStartUpdateCheck(extractCommandName(normalizedArgv, program), {
+  maybeStartUpdateCheck(commandName, {
     noUpdateCheck: hasNoUpdateCheckFlag(normalizedArgv),
   });
 

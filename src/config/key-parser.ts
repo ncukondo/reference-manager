@@ -200,10 +200,13 @@ const CONFIG_KEY_REGISTRY: ConfigKeyInfo[] = [
     description: "Default edit format",
     enumValues: ["yaml", "json"],
   },
-
-  // mcp section
-  { key: "mcp.default_limit", type: "integer", description: "Default result limit for MCP" },
 ];
+
+/**
+ * Sections of removed features (ADR-018). They may still be in a config file, where they are
+ * ignored like any unknown section.
+ */
+const REMOVED_SECTIONS = new Set(["mcp"]);
 
 /**
  * Dynamic key patterns for record-type config entries (e.g. custom converters).
@@ -298,6 +301,14 @@ export function isValidConfigKey(key: string): boolean {
   }
   const pattern = toDynamicPattern(key);
   return pattern !== null && DYNAMIC_PATTERN_MAP.has(pattern);
+}
+
+/**
+ * Check if a key belonged to a feature that was removed.
+ */
+export function isRemovedConfigKey(key: string): boolean {
+  const [section, ...rest] = parseConfigKey(key);
+  return section !== undefined && REMOVED_SECTIONS.has(section) && rest.length > 0;
 }
 
 /**

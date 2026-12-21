@@ -43,13 +43,6 @@ export const cliConfigSchema = z.object({
 });
 
 /**
- * MCP configuration schema
- */
-export const mcpConfigSchema = z.object({
-  defaultLimit: z.number().int().nonnegative(),
-});
-
-/**
  * Backup configuration schema
  */
 export const backupConfigSchema = z.object({
@@ -60,7 +53,7 @@ export const backupConfigSchema = z.object({
 
 /**
  * File watching configuration schema
- * Note: File watching is always enabled in server mode (HTTP/MCP).
+ * Note: File watching is always enabled in server mode (HTTP).
  * CLI mode does not use file watching.
  */
 export const watchConfigSchema = z.object({
@@ -203,7 +196,6 @@ export const configSchema = z.object({
   attachments: attachmentsConfigSchema,
   url: urlConfigSchema,
   cli: cliConfigSchema,
-  mcp: mcpConfigSchema,
 });
 
 /**
@@ -351,14 +343,8 @@ export const partialConfigSchema = z
           .optional(),
       })
       .optional(),
-    mcp: z
-      .object({
-        defaultLimit: z.number().int().nonnegative().optional(),
-        default_limit: z.number().int().nonnegative().optional(),
-      })
-      .optional(),
   })
-  .passthrough(); // Allow unknown fields in TOML files
+  .passthrough(); // Allow unknown fields in TOML files, also those of removed features
 
 /**
  * Inferred types from schemas
@@ -390,7 +376,6 @@ export type TuiConfig = z.infer<typeof tuiConfigSchema>;
 export type EditConfigFormat = z.infer<typeof editFormatSchema>;
 export type EditConfig = z.infer<typeof editConfigSchema>;
 export type CliConfig = z.infer<typeof cliConfigSchema>;
-export type McpConfig = z.infer<typeof mcpConfigSchema>;
 export type Config = Omit<z.infer<typeof configSchema>, "backup"> & {
   backup: BackupConfig;
   /** File given with --config, passed on to spawned servers */
@@ -420,7 +405,6 @@ export type DeepPartialConfig = {
     tui?: Partial<TuiConfig>;
     edit?: Partial<EditConfig>;
   };
-  mcp?: Partial<McpConfig>;
 };
 
 /**
@@ -790,7 +774,6 @@ const sectionNormalizers = {
   attachments: normalizeAttachmentsConfig,
   url: normalizeUrlConfig,
   cli: normalizeCliConfig,
-  mcp: normalizeMcpConfig,
 } as const;
 
 type SectionKey = keyof typeof sectionNormalizers;
@@ -949,25 +932,6 @@ function normalizeCliConfig(
     if (edit) {
       normalized.edit = edit as EditConfig;
     }
-  }
-
-  return Object.keys(normalized).length > 0 ? normalized : undefined;
-}
-
-/**
- * Normalize MCP configuration from snake_case to camelCase
- */
-function normalizeMcpConfig(
-  mcp: Partial<{
-    defaultLimit?: number;
-    default_limit?: number;
-  }>
-): Partial<McpConfig> | undefined {
-  const normalized: Partial<McpConfig> = {};
-
-  const defaultLimit = mcp.defaultLimit ?? mcp.default_limit;
-  if (defaultLimit !== undefined) {
-    normalized.defaultLimit = defaultLimit;
   }
 
   return Object.keys(normalized).length > 0 ? normalized : undefined;

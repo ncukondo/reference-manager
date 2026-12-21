@@ -55,6 +55,19 @@ describe("unsetConfigValue", () => {
     });
   });
 
+  describe("removed keys", () => {
+    it("deletes mcp.default_limit from the file", async () => {
+      await writeFile(configPath, "[mcp]\ndefault_limit = 20\n\n[cli]\ndefault_limit = 7\n");
+
+      const result = await unsetConfigValue(configPath, "mcp.default_limit");
+
+      expect(result.success).toBe(true);
+      const content = await readFile(configPath, "utf-8");
+      expect(content).not.toContain("mcp");
+      expect(content).toContain("default_limit = 7");
+    });
+  });
+
   describe("no-op scenarios", () => {
     it("succeeds when key does not exist in file", async () => {
       await writeFile(configPath, 'library = "/path/to/lib.json"\n');

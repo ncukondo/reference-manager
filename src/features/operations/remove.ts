@@ -36,7 +36,7 @@ export interface RemoveResult {
 
 /**
  * More than one reference matches, so it is not certain which one is meant. The message is for the
- * user, also when it comes from the server or through the MCP tool.
+ * user, also when it comes from the server.
  */
 export class AmbiguousReferenceError extends Error {
   override readonly name = "AmbiguousReferenceError";

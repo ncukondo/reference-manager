@@ -509,7 +509,7 @@ function formatFiles(heading: string, files: KeptAttachment[]): string[] {
   return [heading, ...lines];
 }
 
-/** Text for the user about deleted and remaining files, shared by the CLI and the MCP server. */
+/** Text for the user about deleted and remaining files. */
 export function formatAttachmentCleanup(result: AttachmentCleanupResult): string {
   const deleted = result.deleted.map((filename) => ({ filename }));
   return [

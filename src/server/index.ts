@@ -74,7 +74,6 @@ export function createServer(library: Library, config: Config) {
 
 /**
  * Start a server with file watcher for automatic library reload.
- * Uses the same pattern as MCP server file monitoring.
  * @param libraryPath - Path to the library file
  * @param config - Configuration for the server
  * @returns Server with file watcher result

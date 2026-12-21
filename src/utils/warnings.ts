@@ -3,14 +3,14 @@ import { AsyncLocalStorage } from "node:async_hooks";
 /** HTTP response header that carries warnings, so that response bodies stay unchanged. */
 export const WARNINGS_HEADER = "X-Reference-Manager-Warnings";
 
-/** Warnings of the operation (HTTP request, MCP tool call) that is currently running. */
+/** Warnings of the operation (HTTP request) that is currently running. */
 const collector = new AsyncLocalStorage<Set<string>>();
 
 /**
  * Tell the user about a problem that does not stop the operation.
  *
  * Written to stderr, and handed to the operation that caused it if one is being collected: the
- * stderr of a background server or an MCP server is not where the user looks.
+ * stderr of a background server is not where the user looks.
  *
  * @param options.log - false to skip stderr, for a problem already logged there
  */

@@ -75,7 +75,7 @@ describe("config edit", () => {
       expect(template).toContain("[cli]");
       expect(template).toContain("[cli.tui]");
       expect(template).toContain("[cli.edit]");
-      expect(template).toContain("[mcp]");
+      expect(template).not.toContain("mcp");
     });
 
     it("should include example values for each section", () => {
