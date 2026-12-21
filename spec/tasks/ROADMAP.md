@@ -310,7 +310,7 @@ Nothing is released from `main` between step 2 and step 5.
   - Task: `spec/tasks/completed/20261221-07-locked-writes.md`
   - Status: Done (PR #141)
 - Step 3b: delete unreachable server code
-  - Status: Pending
+  - Status: In progress
 - Step 4: remaining changes computed under the lock
   - Status: Pending
 - Step 5: attachment files
