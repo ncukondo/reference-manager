@@ -6,7 +6,7 @@ metadata:
     github-path: skills/worktree-flow
     github-ref: refs/heads/main
     github-repo: https://github.com/ncukondo/agent-skills
-    github-tree-sha: d8aeb4eb716053d3adbf76b5499d5ad1b9e7ac26
+    github-tree-sha: 463709354b052ab86819da1574264fd4c51ea67e
 name: worktree-flow
 ---
 # worktree-flow: タスク → PR → レビュー → マージ
@@ -26,9 +26,10 @@ name: worktree-flow
 - **t3-worktree を同じ skills ディレクトリに入れる**（スクリプトは `../t3-worktree/scripts/` を使う）
 
   ```bash
-  gh skill install ncukondo/agent-skills t3-worktree
-  gh skill install ncukondo/agent-skills worktree-flow
+  zsh -c 'source ~/.zsh_aliases && for s in "$@"; do gh skill install ncukondo/agent-skills "$s" || exit 1; done' _ t3-worktree worktree-flow
   ```
+
+  dotfiles の `gh()` ラッパーが、Claude Code・codex・agy のどれからも読める場所に置く。codex と agy のシェルにはラッパーが無いので `zsh -c` から呼ぶ。codex は sandbox の外で実行する
 
 - t3-worktree の前提（`t3`、`t3ctl`、`git`、`jq`）と `gh`
 - 本体の checkout から実行する（指揮役は本体の main で動く）
