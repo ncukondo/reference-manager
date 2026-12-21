@@ -10,7 +10,7 @@ Proposed (issue #135). Once implemented, ADR-005, 008, 009, 010 and 017 become "
 
 Every process keeps its own copy of `library.json` and saves the whole copy, so whoever saves last removes the others' changes: of 8 parallel `ref update` runs that report success, 2 to 8 survive (#135).
 
-Long-running processes also overwrite changes made by editors and sync clients. Some commands build a new value from an old read, so simultaneous `attach add` on one reference can lose entries. A change that could not be saved stays in memory and is written later (#133).
+Changes by editors and sync clients are lost in the same way. Simultaneous `attach add` on one reference can lose entries, because the new list is built from an old read. A change that could not be saved is written later (#133).
 
 The optional HTTP server hides part of this, but MCP does not use it, and it saves only about 0.3 s per command:
 
@@ -23,7 +23,7 @@ The optional HTTP server hides part of this, but MCP does not use it, and it sav
 ## Decision
 
 1. **Every write runs under one short lock per library** and starts from the current file.
-2. **The HTTP server and the MCP server are removed.** Every `ref` process runs one command, works on the file itself, and ends.
+2. **The HTTP server and the MCP server are removed.** Every `ref` process runs one command and ends.
 
 ### 1. The steps of a write
 
@@ -46,9 +46,9 @@ An open `BEGIN IMMEDIATE` transaction on an empty SQLite file, through `node:sql
 |---|---|
 | Place | `<account home>/.reference-manager/locks/`. Other files there may come from old versions and are not touched |
 | Account home | Independent of `HOME`, or two processes could use different locks. Node: `os.userInfo().homedir`. Bun returns `$HOME` there, so on Linux and macOS the binary lets `/bin/sh` expand `~<login name>` (3 ms). Account without a home (some containers): `HOME` |
-| Override | `REFERENCE_MANAGER_LOCK_DIR`, for tests, sandboxes and containers. **Set in only one process, it silently removes the protection** |
+| Override | `REFERENCE_MANAGER_LOCK_DIR`. **Set in only one process, it silently removes the protection** |
 | File | One of 256, chosen by the hash of the library's real path in NFC and lower case. Sharing one only means waiting. Resolved again for each write |
-| New library | Created as `[]`, only if absent, before its path is resolved. Reading never creates it. If a backup for the path exists, warn: the drive may not be connected |
+| New library | Created as `[]`, only if absent, before its path is resolved. Reading never creates it. If the path has backups, warn: the drive may not be connected |
 | Waiting | Retry every 10–30 ms. Say so after 2 s; fail after 30 s with the same holder. Its PID and start time are in a file beside the lock, for messages only, as they can be out of date |
 | Handling | Keep the database object referenced, or garbage collection drops the lock. Never open the file in another way or delete it |
 
@@ -56,7 +56,7 @@ An open `BEGIN IMMEDIATE` transaction on an empty SQLite file, through `node:sql
 
 ### 3. Changes
 
-`Library.write(change)` is the only way to write. `change` gets the draft, which has `add`, `update` and `remove`. It is **synchronous**, so it cannot wait for the network, a prompt or an editor, and it may run more than once.
+`Library.write(change)` is the only way to write. `change` gets the draft, which has `add`, `update` and `remove`. It is **synchronous**, so it cannot wait for anything, and it may run more than once.
 
 | Operation | In `change` |
 |---|---|
@@ -66,7 +66,7 @@ An open `BEGIN IMMEDIATE` transaction on an empty SQLite file, through `node:sql
 | `check` | Set only `custom.check`, for all results in one write |
 | `edit`, `check --fix` | Set only the fields the user changed; tags and notes are added as in `tags+=`. If a field no longer has the value the user was shown, leave that reference alone and say so |
 
-References are found again by UUID, or by id if the file has no UUID for them. A UUID or id that occurs twice is refused, as in #137. Two changes to different fields both stay; for the same field the later command wins, except as above. An update of a removed reference fails; a removal also removes a reference that has changed (it is in the backup).
+References are found again by UUID, or by id if the file has no UUID for them. A UUID or id that occurs twice is refused, as in #137. Two changes to different fields both stay; for the same field the later command wins, except as above. An update of a removed reference fails; a changed reference can still be removed.
 
 **Commands that wait** (search TUI and other prompts, `edit`, `check --fix`, `attach open`, network requests) hold no lock meanwhile. What they show may be old; what they write is computed from the current file, so nothing needs to watch it. Edited text that cannot be saved is kept and its path printed. Writes within a process run one after another. A command with several writes says which were saved.
 
@@ -91,11 +91,11 @@ A crash can leave an extra file, never a reference without its file.
 | HTTP server | `ref server`, `src/server/`, client, detection, daemon, portfile, `hono` |
 | MCP server | `ref mcp`, `src/mcp/`, `manifest.json`, `.mcpbignore`, the `.mcpb` steps in `release.yml`, `@modelcontextprotocol/sdk` |
 | Used only by them | `src/features/file-watcher/`, `chokidar`, the warnings response header |
-| Settings | `server.*`, `watch.*`, `mcp.*`, `REFERENCE_MANAGER_MCP_DEFAULT_LIMIT`. If still present, they are ignored without an error, whatever their value. `ref config set` says that the key was removed; `unset` works |
-| Abstractions | `ILibrary`, `ILibraryOperations`, `ExecutionContext.mode`: one implementation is left. Operations take `Library`. The class `OperationsLibrary` stays as what commands call, so commands and their tests hardly change |
+| Settings | `server.*`, `watch.*`, `mcp.*`, `REFERENCE_MANAGER_MCP_DEFAULT_LIMIT`. Ignored without an error if still present, whatever their value. `ref config set` says that the key was removed; `unset` works |
+| Abstractions | `ILibrary`, `ILibraryOperations`, `ExecutionContext.mode`: one implementation is left. Operations take `Library`. The class `OperationsLibrary` stays, so commands and their tests hardly change |
 | Public API | `FileWatcher`, and `save`, `reload`, `add`, `update`, `remove` of `Library`, which keeps loading, reading and `write()` |
 
-About 13,000 lines including tests; production packages go from 221 to 133. Specs, both READMEs and shell completion follow.
+About 13,000 lines including tests; production packages go from 221 to 133.
 
 **Notice for users**
 
@@ -105,7 +105,7 @@ About 13,000 lines including tests; production packages go from 221 to 133. Spec
 
 ### 6. What is guaranteed
 
-> A change reported as saved is not removed by another `ref` process, if every process that writes the library is newer than 0.36.1, runs under the same user account of the same operating system, and uses the same lock directory. A later command may of course change the same field again or remove the reference.
+> A change reported as saved is not removed by another `ref` process, if every process that writes the library is newer than 0.36.1, runs under the same user account of the same operating system, and uses the same lock directory.
 
 | Outside the guarantee | What happens |
 |---|---|
@@ -122,7 +122,7 @@ About 13,000 lines including tests; production packages go from 221 to 133. Spec
 
 ### 8. Implementation steps
 
-One PR each; every one updates its specs.
+One PR each, with its specs, READMEs and shell completion.
 
 | # | Step | Accepted when |
 |---|---|---|
@@ -138,23 +138,18 @@ One PR each; every one updates its specs.
 
 ## Rationale
 
-1. **Safe without coordination.** Nothing has to be found, started, stopped or asked, and external changes are covered too.
-2. **The price is small**: about 0.3 s per command for those who ran a server. If libraries outgrow this, an index file for reading can follow.
-3. **MCP needs a long-running writer, a watcher and a distribution of its own** for one group: people on Claude Desktop without a terminal (ADR-017).
+1. **Safe without coordination.** No process has to find, start, stop or ask another, and external changes are covered too.
+2. **The price is small**, see Context. If libraries outgrow this, an index file for reading can follow.
+3. **MCP needs a long-running writer, a watcher and its own distribution** for one group: people on Claude Desktop without a terminal (ADR-017).
 
 ### Prototype results
 
-Not committed; it uses the project's parser, validation, backup and duplicate search. Linux, Node 24, 7,700 references (15 MB) unless noted.
+Not committed; details are in the description of PR #138. Linux, 7,700 references (15 MB).
 
-| Test | Result |
-|---|---|
-| 8 processes at once, different references | 48 of 48 kept; 96 of 96 with an earlier order of steps |
-| Three `attach add` at once on one reference, 200 references | All recorded, 10 of 10 (earlier order: 20 of 20) |
-| Lock alone: 8 processes, 150 rounds, Node, Bun and both | Exactly one holder each time |
-| SIGKILL of the lock holder, 1,500 references: 55 killed, 57 confirmed writes | None lost, file always readable |
-| Account home with `HOME` changed or unset: Node, Bun script, Bun binary | Same directory. Without an account, all use `HOME` |
-| Adding 1,000 references, 100 of them duplicates | Lock held 0.29 s, search and ids 0.04 s of it (today's search: 20 s). Same result as today's search for 200 of 200 mixed cases |
-| Another program changes the file during continuous writing (stress test), changes lost | Check, then `write-file-atomic`: 36 of 138. Steps 5–7 without `stat`: 12 of 139. **As specified: 0 of 145** |
+- All writes of 8 parallel processes were kept, and none was lost when lock holders were killed.
+- Changes by another program during continuous writing (stress test), lost: 36 of 138 with "check, then `write-file-atomic`", 12 of 139 without the comparison of inode, size and times in step 6, **0 of 145 as specified**.
+- Adding 1,000 references holds the lock for 0.29 s, with the same duplicates as today's search, which takes 20 s.
+- Node, a Bun script and a Bun binary choose the same directory with `HOME` changed or unset.
 
 | One write, without 0.7 s to start the CLI | Lock held | 1 process | 8 at once |
 |---|---|---|---|
@@ -165,15 +160,12 @@ Not committed; it uses the project's parser, validation, backup and duplicate se
 
 ## Consequences
 
-### Positive
+**Positive**: confirmed changes stay, within the limits of section 6, without any configuration. Less code, fewer dependencies, no background process.
 
-- Confirmed changes stay, within the limits of section 6, without any configuration.
-- Less code, fewer dependencies, no background process.
-
-### Negative
+**Negative**:
 
 - People who use `ref` only through Claude Desktop lose it. Agents with a terminal use the CLI.
-- Commands take about 0.3 s longer without a server, and parallel writes wait for each other.
+- Commands take about 0.3 s longer for those who ran a server. Parallel writes wait for each other.
 - Node 22.0–22.12 and 23.0–23.3 are no longer supported.
 - A sandbox that cannot write to the account's home needs `REFERENCE_MANAGER_LOCK_DIR`.
 
@@ -182,8 +174,8 @@ Not committed; it uses the project's parser, validation, backup and duplicate se
 | Option | Why rejected |
 |---|---|
 | A. One server does all writes (first draft) | Writes from memory, so external changes are lost more easily. Needs discovery, draining and replacement |
-| B. Keep a server for reading | 0.3 s for a life cycle of its own and 310–380 MB of memory |
-| C. Lock file created with `O_EXCL` | Stays after a crash. Guessing whether its owner is alive fails when PIDs are reused, and a suspended owner writes on after a takeover |
+| B. Keep a server for reading | Saves 0.3 s; costs a life cycle and 310–380 MB of memory |
+| C. Lock file created with `O_EXCL` | Stays after a crash. PIDs are reused, and a suspended owner writes on after a takeover |
 | D. Native lock package | A native module in five binaries. `fs-native-extensions` is the fallback if `node:sqlite` proves unusable |
 | E. Lock file beside the library | Would be synced; file locks on network and WSL mounts are unreliable |
 
