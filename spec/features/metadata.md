@@ -55,6 +55,7 @@
   - **Parsing (file → memory)**: Split by semicolon (`;`), trim whitespace from each keyword, remove empty strings
   - **Serialization (memory → file)**: Join array elements with `"; "` (semicolon + space)
 - Empty keyword arrays serialize to undefined (field omitted from CSL-JSON)
+- BibTeX, RIS and NBIB imports use their own separators: see `spec/features/add.md`
 
 ## arXiv ID
 

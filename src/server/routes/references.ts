@@ -1,5 +1,8 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
+import { z } from "zod";
 import type { Config, FulltextSource } from "../../config/schema.js";
+import type { CslItem } from "../../core/csl-json/types.js";
+import { CslValidationError } from "../../core/csl-json/validator.js";
 import type { Library } from "../../core/library.js";
 import { addReference } from "../../features/operations/add-reference.js";
 import {
@@ -8,7 +11,91 @@ import {
   fulltextFetch,
 } from "../../features/operations/fulltext/index.js";
 import { removeReference } from "../../features/operations/remove.js";
-import { updateReference } from "../../features/operations/update.js";
+import { type UpdateOperationOptions, updateReference } from "../../features/operations/update.js";
+import { isPlainObject } from "../../utils/object.js";
+
+const RemoveSchema = z
+  .object({ fields: z.array(z.string()), custom: z.array(z.string()) })
+  .optional();
+
+/**
+ * Add the fields to remove to the updates, as `undefined`.
+ * An invalid `custom` is left as it is, for `Library.update` to reject: merging would turn it into
+ * a valid-looking object.
+ */
+function withRemovals(
+  updates: Partial<CslItem>,
+  remove: z.infer<typeof RemoveSchema>
+): Partial<CslItem> {
+  if (!remove) return updates;
+  if (updates.custom !== undefined && !isPlainObject(updates.custom)) return updates;
+
+  const toUndefined = (keys: string[]) => Object.fromEntries(keys.map((key) => [key, undefined]));
+  return {
+    ...updates,
+    ...toUndefined(remove.fields),
+    ...(remove.custom.length > 0 && {
+      custom: { ...updates.custom, ...toUndefined(remove.custom) },
+    }),
+  };
+}
+
+/**
+ * Handle PUT for one reference.
+ * Request body: {
+ *   updates: Partial<CslItem>,
+ *   onIdCollision?: "fail" | "suffix",
+ *   remove?: { fields: string[], custom: string[] } // removals by our own client, see ServerClient
+ * }
+ * An update the schema rejects is the client's fault → 400.
+ */
+async function handleUpdate(
+  c: Context,
+  library: Library,
+  target: Pick<UpdateOperationOptions, "identifier" | "idType">
+) {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+
+  if (!body || typeof body !== "object") {
+    return c.json({ error: "Request body must be an object" }, 400);
+  }
+
+  const { updates, onIdCollision, remove } = body as {
+    updates?: Partial<CslItem>;
+    onIdCollision?: "fail" | "suffix";
+    remove?: unknown;
+  };
+
+  if (!updates || typeof updates !== "object") {
+    return c.json({ error: "Request body must contain 'updates' object" }, 400);
+  }
+  const removals = RemoveSchema.safeParse(remove);
+  if (!removals.success) {
+    return c.json({ error: "'remove' must contain string arrays 'fields' and 'custom'" }, 400);
+  }
+
+  try {
+    const result = await updateReference(library, {
+      ...target,
+      updates: withRemovals(updates, removals.data),
+      onIdCollision: onIdCollision ?? "suffix",
+    });
+    if (!result.updated) {
+      return c.json(result, result.errorType === "id_collision" ? 409 : 404);
+    }
+    return c.json(result);
+  } catch (error) {
+    if (error instanceof CslValidationError) {
+      return c.json({ error: error.message }, 400);
+    }
+    throw error;
+  }
+}
 
 /**
  * Create references CRUD route with the given library.
@@ -65,12 +152,15 @@ export function createReferencesRoute(library: Library, config?: Config) {
       );
     }
 
-    // Persist the reference. Failures here (save IO, library invariants)
-    // are server-side faults → 500. Do NOT conflate with parse errors.
+    // Persist the reference. An item the schema rejects is the client's fault → 400.
+    // Other failures (save IO, library invariants) are server-side faults → 500.
     try {
       const result = await addReference(library, { item: body as never });
       return c.json(result.item, 201);
     } catch (error) {
+      if (error instanceof CslValidationError) {
+        return c.json({ error: "Invalid reference", details: error.message }, 400);
+      }
       return c.json(
         {
           error: "Failed to save reference",
@@ -82,87 +172,12 @@ export function createReferencesRoute(library: Library, config?: Config) {
   });
 
   // PUT /uuid/:uuid - Update reference by UUID
-  // Request body: { updates: Partial<CslItem>, onIdCollision?: "fail" | "suffix" }
-  route.put("/uuid/:uuid", async (c) => {
-    const uuid = c.req.param("uuid");
-
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "Invalid JSON" }, 400);
-    }
-
-    if (!body || typeof body !== "object") {
-      return c.json({ error: "Request body must be an object" }, 400);
-    }
-
-    const { updates, onIdCollision } = body as {
-      updates?: Partial<import("../../core/csl-json/types.js").CslItem>;
-      onIdCollision?: "fail" | "suffix";
-    };
-
-    if (!updates || typeof updates !== "object") {
-      return c.json({ error: "Request body must contain 'updates' object" }, 400);
-    }
-
-    // Use updateReference operation
-    const result = await updateReference(library, {
-      identifier: uuid,
-      idType: "uuid",
-      updates,
-      onIdCollision: onIdCollision ?? "suffix",
-    });
-
-    // Return operation result with appropriate status code
-    if (!result.updated) {
-      const status = result.errorType === "id_collision" ? 409 : 404;
-      return c.json(result, status);
-    }
-
-    return c.json(result);
-  });
+  route.put("/uuid/:uuid", (c) =>
+    handleUpdate(c, library, { identifier: c.req.param("uuid"), idType: "uuid" })
+  );
 
   // PUT /id/:id - Update reference by citation ID
-  // Request body: { updates: Partial<CslItem>, onIdCollision?: "fail" | "suffix" }
-  route.put("/id/:id", async (c) => {
-    const id = c.req.param("id");
-
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "Invalid JSON" }, 400);
-    }
-
-    if (!body || typeof body !== "object") {
-      return c.json({ error: "Request body must be an object" }, 400);
-    }
-
-    const { updates, onIdCollision } = body as {
-      updates?: Partial<import("../../core/csl-json/types.js").CslItem>;
-      onIdCollision?: "fail" | "suffix";
-    };
-
-    if (!updates || typeof updates !== "object") {
-      return c.json({ error: "Request body must contain 'updates' object" }, 400);
-    }
-
-    // Use updateReference operation with idType: 'id'
-    const result = await updateReference(library, {
-      identifier: id,
-      updates,
-      onIdCollision: onIdCollision ?? "suffix",
-    });
-
-    // Return operation result with appropriate status code
-    if (!result.updated) {
-      const status = result.errorType === "id_collision" ? 409 : 404;
-      return c.json(result, status);
-    }
-
-    return c.json(result);
-  });
+  route.put("/id/:id", (c) => handleUpdate(c, library, { identifier: c.req.param("id") }));
 
   // DELETE /uuid/:uuid - Delete reference by UUID
   route.delete("/uuid/:uuid", async (c) => {

@@ -1,4 +1,5 @@
 import type { CslItem } from "../core/csl-json/types.js";
+import { CslValidationError } from "../core/csl-json/validator.js";
 import type {
   FindOptions,
   RemoveResult as ILibraryRemoveResult,
@@ -46,6 +47,21 @@ export interface CiteOptions {
   cslFile?: string;
   locale?: string;
   format?: "text" | "html";
+}
+
+/**
+ * List the fields that `updates` removes by setting them to `undefined`.
+ * JSON has no `undefined`, and `null` would not do: the server treats it as user input and
+ * refuses it for managed fields.
+ */
+function listRemovals(
+  updates: Partial<CslItem>
+): { fields: string[]; custom: string[] } | undefined {
+  const undefinedKeys = (obj: object) =>
+    Object.entries(obj).flatMap(([key, value]) => (value === undefined ? [key] : []));
+  const fields = undefinedKeys(updates);
+  const custom = undefinedKeys(updates.custom ?? {});
+  return fields.length + custom.length > 0 ? { fields, custom } : undefined;
 }
 
 /**
@@ -115,6 +131,10 @@ export class ServerClient implements ILibraryOperations {
       body: JSON.stringify(item),
     });
 
+    if (response.status === 400) {
+      const { error, details } = (await response.json()) as { error: string; details?: string };
+      throw new CslValidationError(details ?? error, []);
+    }
     if (!response.ok) {
       throw new Error(await response.text());
     }
@@ -144,9 +164,13 @@ export class ServerClient implements ILibraryOperations {
     const response = await fetch(url, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ updates, onIdCollision }),
+      body: JSON.stringify({ updates, onIdCollision, remove: listRemovals(updates) }),
     });
 
+    if (response.status === 400) {
+      const { error } = (await response.json()) as { error: string };
+      throw new CslValidationError(error, []);
+    }
     if (!response.ok && response.status !== 404 && response.status !== 409) {
       throw new Error(await response.text());
     }

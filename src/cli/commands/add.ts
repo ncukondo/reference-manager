@@ -118,6 +118,17 @@ function formatAddedItem(item: AddedItem): string {
  */
 function formatFailedItem(item: FailedItem, verbose: boolean): string {
   let error = item.error;
+  if (item.reason === "validation_error") {
+    // The heading alone does not say which entry of a file is wrong, so list every problem. Other
+    // validation errors may hold a raw schema dump, which has no such lines.
+    const [heading, ...rest] = error.split("\n");
+    const problems = rest.filter((line) => /^ {2}(- |\.\.\. )/.test(line));
+    if (problems.length > 0) {
+      return [`  - ${item.source}: ${heading}`, ...problems.map((line) => `    ${line}`)].join(
+        "\n"
+      );
+    }
+  }
   if (!verbose && error.length > MAX_ERROR_LENGTH) {
     error = `${error.substring(0, MAX_ERROR_LENGTH - 3)}...`;
   }

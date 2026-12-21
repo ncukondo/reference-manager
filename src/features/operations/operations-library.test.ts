@@ -130,6 +130,18 @@ describe("OperationsLibrary", () => {
       expect(result).toBe(removeResult);
     });
 
+    it("should not save in add(), update() or remove(): callers save once", async () => {
+      const { OperationsLibrary } = await import("./operations-library.js");
+      const mockLibrary = createMockLibrary();
+
+      const ops = new OperationsLibrary(mockLibrary);
+      await ops.add(mockItem);
+      await ops.update("smith2023", { title: "New Title" });
+      await ops.remove("smith2023");
+
+      expect(mockLibrary.save).not.toHaveBeenCalled();
+    });
+
     it("should delegate save() to underlying library", async () => {
       const { OperationsLibrary } = await import("./operations-library.js");
       const mockLibrary = createMockLibrary();

@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { serve } from "@hono/node-server";
 import type { Config } from "../../config/schema.js";
 import { startServerWithFileWatcher } from "../../server/index.js";
@@ -8,7 +7,11 @@ import {
   removePortfile,
   writePortfile,
 } from "../../server/portfile.js";
-import { getCliSpawnArgs } from "../spawn-args.js";
+import {
+  SERVER_START_TIMEOUT_MS,
+  spawnServerDaemon,
+  waitForServerStart,
+} from "../server-daemon.js";
 
 export interface ServerStartOptions {
   port?: number;
@@ -50,6 +53,7 @@ export async function serverStart(options: ServerStartOptions): Promise<void> {
 /**
  * Start server in daemon (background) mode.
  * Spawns a new process with --daemon removed.
+ * @throws Error with the server's own message if it does not start
  */
 async function startServerDaemon(options: ServerStartOptions): Promise<void> {
   // Build CLI arguments without --daemon
@@ -58,20 +62,16 @@ async function startServerDaemon(options: ServerStartOptions): Promise<void> {
     cliArgs.push("--port", String(options.port));
   }
 
-  const { command, args } = getCliSpawnArgs(cliArgs);
+  const daemon = spawnServerDaemon(cliArgs, options.portfilePath);
+  await waitForServerStart(options.portfilePath, SERVER_START_TIMEOUT_MS, daemon);
 
-  // Spawn detached process
-  const child = spawn(command, args, {
-    detached: true,
-    stdio: "ignore",
-  });
+  // Another process may have started a server first; ours then exits by itself
+  const running = await readPortfile(options.portfilePath);
+  if (running && running.pid !== daemon.pid) {
+    throw new Error(`Server is already running (PID: ${running.pid})`);
+  }
 
-  child.unref();
-
-  // Wait briefly for the server to start
-  await new Promise((resolve) => setTimeout(resolve, 500));
-
-  process.stdout.write(`Server started in background (PID: ${child.pid})\n`);
+  process.stdout.write(`Server started in background (PID: ${daemon.pid})\n`);
 }
 
 /**
@@ -148,6 +148,10 @@ async function startServerForeground(options: ServerStartOptions): Promise<void>
     server.on("error", (err) => {
       reject(err);
     });
+  }).catch(async (error) => {
+    // The file watcher would keep the process alive
+    await dispose();
+    throw error;
   });
 
   // Write portfile
