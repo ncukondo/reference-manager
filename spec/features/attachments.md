@@ -609,8 +609,47 @@ When removing a reference via `remove` command:
 | Condition | Behavior |
 |-----------|----------|
 | No attachments | Normal removal |
-| Has attachments | Warn and prompt for confirmation |
-| With `--force` | Remove reference and delete attachment directory |
+| Has attachments (TTY) | Warn, naming the files, and prompt. The files are kept and their location is reported |
+| Has fulltext (non-TTY) | Refuse with exit code 1 |
+| Has other attachments only (non-TTY) | Remove the reference. The files are kept and their location is reported |
+| With `--force` | Remove the reference, delete the attachments of every role and list them |
+
+The result is the same with and without a running server. Other interfaces:
+
+| Interface | Attachments |
+|-----------|-------------|
+| `ref remove` | Kept and reported; deleted with `--force` |
+| "Remove" in `ref search -t` | Kept and reported |
+| MCP `remove` | Kept and reported; deleted with `deleteAttachments: true`. `force` alone never deletes files |
+| HTTP `DELETE` | Never deleted, only reported |
+
+### Which files are deleted
+
+Files are touched only after the removal has been saved to `library.json`. If saving fails, nothing
+is deleted.
+
+`library.json` may be edited by hand or by other tools, so the recorded paths are not trusted. A
+file is deleted only if all of these hold; otherwise it is kept and reported with the reason:
+
+- It is recorded in `attachments.files` under a plain file name (no path, not empty). **Files that
+  are not recorded are never deleted**: the user may have put them there without `attach sync`.
+- `attachments.directory` is a relative path strictly inside the attachments base directory, without
+  `.`, `..` or empty segments. Nested folders are allowed.
+- Neither that folder nor a folder between it and the base is a symbolic link. The base itself may
+  be one.
+- No remaining reference uses the same folder. Paths that differ only in case count as the same. If
+  this cannot be determined, nothing is deleted.
+
+A recorded file that is itself a symbolic link is removed without touching its target. The folder is
+deleted only if it is empty afterwards.
+
+A file that cannot be deleted is reported with the error. The reference is removed nevertheless, and
+the exit code stays `0`.
+
+For a reference without attachment metadata, files in its default folder are reported too: they may
+have been added by hand and never synced.
+
+See: `src/features/attachments/cleanup.ts`
 
 ## Limitations
 

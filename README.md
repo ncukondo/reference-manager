@@ -251,7 +251,7 @@ With a custom library:
 | `search` | Search references by query | `query`: Search string (e.g., `"author:smith 2024"`) |
 | `list` | List all references (superseded ones omitted) | `format?`: `"json"` \| `"bibtex"` \| `"pretty"`, `includeSuperseded?`: Include deprecated records |
 | `add` | Add new reference(s) | `input`: DOI, PMID, ISBN, BibTeX, RIS, or CSL-JSON |
-| `remove` | Remove a reference | `id`: Reference ID, `force`: must be `true` |
+| `remove` | Remove a reference | `id`: Reference ID, `force`: must be `true`, `deleteAttachments?`: Also delete attached files (default: keep them and report where they are) |
 | `cite` | Generate formatted citation | `ids`: Array of reference IDs, `style?`: Citation style, `format?`: `"text"` \| `"html"` |
 | `fulltext_attach` | Attach PDF/Markdown to reference | `id`: Reference ID, `path`: File path |
 | `fulltext_get` | Get full-text content | `id`: Reference ID |
@@ -362,7 +362,7 @@ echo "ISBN:978-4-00-000000-0" | ref add -i isbn  # From stdin (ISBN)
 
 # Remove a reference
 ref remove smith2024
-ref remove smith2024 --force          # Skip confirmation
+ref remove smith2024 --force          # Skip confirmation and delete attached files
 
 # Update a reference
 ref update smith2024 updates.json              # From JSON file
@@ -667,7 +667,7 @@ ref add paper.bib -o json | jq -e '.summary.failed == 0'  # Check for failures
 **Output structure:**
 
 - `add`: Returns `{ summary, added[], skipped[], failed[] }` with counts and details
-- `remove`: Returns `{ success, id, uuid?, title?, item?, error? }`
+- `remove`: Returns `{ success, id, uuid?, title?, attachments?, item?, error? }`; `attachments` lists deleted and remaining files
 - `update`: Returns `{ success, id, uuid?, title?, idChanged?, previousId?, before?, after?, error? }`
 
 **Options:**

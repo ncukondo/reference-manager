@@ -112,6 +112,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Removed reference: <id>` but only changed the server's memory, so the reference came back after a
   restart. The file is now saved before success is reported
 
+- **Removing a reference no longer leaves attachment files behind silently** (#134):
+  - `ref remove --force` deletes the attachments of every role, not only the full text, and lists
+    them. Through a running server it used to delete nothing; the result is now the same
+  - MCP `remove` keeps the files and reports where they are. The new `deleteAttachments: true`
+    deletes them
+  - Without `--force`, and in the HTTP `DELETE` response, files that stay are reported. "Remove" in
+    `ref search -t` no longer deletes the full text
+  - Files are deleted only after the removal has been saved, and only if they are recorded, are inside
+    the attachments directory and their folder is not used by another reference. Others are kept and
+    reported with the reason
+  - JSON output of `remove` has a new `attachments` field
+
 - **Config loader tests are isolated from the host environment** (#105):
   `src/config/loader.test.ts` read the developer's real
   `~/.config/reference-manager/config.toml`, so default-value assertions

@@ -201,11 +201,12 @@ ref remove [identifier] [options]
 | Flag | Short | Description |
 |------|-------|-------------|
 | `--uuid` | | Interpret identifier as UUID |
-| `--force` | `-f` | Skip confirmation prompt |
+| `--force` | `-f` | Skip confirmation prompt and delete attached files |
 | `--output <format>` | `-o` | Output format: json\|text (default: text) |
 | `--full` | | Include full CSL-JSON data in JSON output |
 
-Interactive selection if identifier omitted.
+Interactive selection if identifier omitted. Without `--force`, attached files are kept and their
+location is reported. See `spec/features/attachments.md`.
 
 ### update
 

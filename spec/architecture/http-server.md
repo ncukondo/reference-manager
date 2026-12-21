@@ -59,6 +59,11 @@ was reported.
 
 `POST` and `PUT` answer `400` when the resulting reference would not match the CSL-JSON schema.
 
+`DELETE` never deletes attachment files. If some stay on disk, the response has an `attachments`
+field with their location (see `spec/features/json-output.md`). The CLI deletes them itself after the
+server has saved the removal, using its own `attachments.directory`: requests cannot make the server
+delete files, and the result is the same without a server.
+
 **Note:** Internal API — no public stability guarantee.
 
 ### Pagination Query Parameters

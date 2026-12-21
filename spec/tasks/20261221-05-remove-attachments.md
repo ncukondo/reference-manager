@@ -32,44 +32,44 @@ the user (#134). Decided by the maintainer:
 
 ### Step 1: Delete or report attachments safely
 
-- [ ] Write test: `src/features/attachments/cleanup.test.ts` (real files in a temp directory)
-- [ ] Verify Red
-- [ ] Implement `src/features/attachments/cleanup.ts`
-- [ ] Verify Green, lint, typecheck
+- [x] Write test: `src/features/attachments/cleanup.test.ts` (real files in a temp directory)
+- [x] Verify Red
+- [x] Implement `src/features/attachments/cleanup.ts`
+- [x] Verify Green, lint, typecheck
 
 ### Step 2: `removeReference()`
 
-- [ ] Write test: `src/features/operations/remove.test.ts` (save first; nothing deleted if it fails)
-- [ ] Implement, verify Green
+- [x] Write test: `src/features/operations/remove.test.ts` (save first; nothing deleted if it fails)
+- [x] Implement, verify Green
 
 ### Step 3: CLI, JSON output, TUI action
 
-- [ ] Write test: full text + supplement, with and without a server, same result and output
-- [ ] Implement, verify Green
+- [x] Write test: full text + supplement, with and without a server, same result and output
+- [x] Implement, verify Green
 
 ### Step 4: MCP and HTTP
 
-- [ ] Write test: kept by default and reported; `deleteAttachments: true` deletes; HTTP reports
-- [ ] Implement, verify Green
+- [x] Write test: kept by default and reported; `deleteAttachments: true` deletes; HTTP reports
+- [x] Implement, verify Green
 
 ### Step 5: Documentation
 
-- [ ] Specs, README (en/ja), CHANGELOG
+- [x] Specs, README (en/ja), CHANGELOG
 
 ## Manual Verification
 
 **Script**: `test-fixtures/test-remove-attachments.sh` (everything in a temp directory)
 
-- [ ] `--force` with and without a server: same files deleted, same output
-- [ ] MCP: kept by default, deleted with `deleteAttachments`
+- [x] `--force` with and without a server: same files deleted, same output
+- [x] MCP: kept by default, deleted with `deleteAttachments`
 
 ## Completion Checklist
 
-- [ ] Related tests pass (the full suite runs in CI)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] Manual verification
-- [ ] CHANGELOG.md updated
-- [ ] Close linked issue (include `Closes #134` in PR description)
+- [x] Related tests pass (the full suite runs in CI)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] Manual verification
+- [x] CHANGELOG.md updated
+- [x] Close linked issue (include `Closes #134` in PR description)
 - [ ] Move this file to `spec/tasks/completed/` (on main after merge)
