@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getOpenerCommand, isWSL, openWithSystemApp } from "./opener.js";
 
 vi.mock("node:child_process", () => ({
@@ -73,6 +73,42 @@ describe("opener", () => {
   });
 
   describe("openWithSystemApp", () => {
+    // The test environment sets REFERENCE_MANAGER_NO_OPEN=1 (vitest.isolation.ts)
+    beforeEach(() => {
+      vi.stubEnv("REFERENCE_MANAGER_NO_OPEN", "");
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("does not spawn anything when REFERENCE_MANAGER_NO_OPEN=1", async () => {
+      vi.stubEnv("REFERENCE_MANAGER_NO_OPEN", "1");
+
+      await expect(openWithSystemApp("/path/to/file.pdf", "linux")).resolves.toBeUndefined();
+      await expect(openWithSystemApp("https://example.com", "win32")).resolves.toBeUndefined();
+
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it("opens as usual when REFERENCE_MANAGER_NO_OPEN is another value", async () => {
+      vi.stubEnv("REFERENCE_MANAGER_NO_OPEN", "0");
+      const mockProcess = {
+        on: vi.fn((event, callback) => {
+          if (event === "close") {
+            callback(0);
+          }
+          return mockProcess;
+        }),
+        unref: vi.fn(),
+      };
+      vi.mocked(spawn).mockReturnValue(mockProcess as never);
+
+      await openWithSystemApp("/path/to/file.pdf", "darwin");
+
+      expect(spawn).toHaveBeenCalledWith("open", ["/path/to/file.pdf"], expect.anything());
+    });
+
     it("spawns opener with file path on macOS", async () => {
       const mockProcess = {
         on: vi.fn((event, callback) => {

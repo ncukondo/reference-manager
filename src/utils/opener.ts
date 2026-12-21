@@ -41,7 +41,16 @@ export function getOpenerCommand(platform: string, wsl: boolean = isWSL()): stri
 }
 
 /**
+ * Whether opening with the system's application is turned off (REFERENCE_MANAGER_NO_OPEN=1).
+ * The tests set it, so that no application starts on the developer's machine.
+ */
+function isOpenDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.REFERENCE_MANAGER_NO_OPEN === "1";
+}
+
+/**
  * Open a file with the system's default application.
+ * Does nothing, successfully, when REFERENCE_MANAGER_NO_OPEN=1.
  * @param filePath - The path to the file to open
  * @param platform - The platform (defaults to process.platform)
  */
@@ -49,6 +58,8 @@ export async function openWithSystemApp(
   filePath: string,
   platform: string = process.platform
 ): Promise<void> {
+  if (isOpenDisabled()) return;
+
   const wsl = isWSL();
   const commandParts = getOpenerCommand(platform, wsl);
   const [command, ...baseArgs] = commandParts;
