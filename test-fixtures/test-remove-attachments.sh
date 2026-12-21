@@ -69,17 +69,22 @@ setup() {
 JSON
 }
 
+start_server() {
+  rm -f "$TMPDIR/reference-manager/server.port"
+  # exec: $! must be node itself, or stop_server would leave the server running
+  (exec node "$SCRIPT_DIR/../bin/cli.js" --no-update-check --config "$CONFIG" --library "$LIB" \
+    server start > "$TEST_DIR/server.log" 2>&1) &
+  SERVER_PID=$!
+  for _ in $(seq 100); do [ -e "$TMPDIR/reference-manager/server.port" ] && break; sleep 0.1; done
+}
+
 phase_cli() { # local|server
   isolate "$1"
   echo "=== CLI: $1 ==="
   setup
   if [ "$1" = server ]; then
     trap stop_server EXIT
-    # exec: $! must be node itself, or stop_server would leave the server running
-    (exec node "$SCRIPT_DIR/../bin/cli.js" --no-update-check --config "$CONFIG" --library "$LIB" \
-      server start > "$TEST_DIR/server.log" 2>&1) &
-    SERVER_PID=$!
-    for _ in $(seq 50); do [ -e "$TMPDIR/reference-manager/server.port" ] && break; sleep 0.2; done
+    start_server
     run ref server status; check "own server is running" has "$LIB"
   fi
 
@@ -114,6 +119,20 @@ phase_cli() { # local|server
   check "  reported" has "x.pdf (the folder is also used by [e])"
   run ref remove e --force
   check "last user of the folder: folder deleted" absent "$FILES/d-1"
+
+  stop_server
+  echo '[{"id":"t","type":"book","title":"T1"},{"id":"t","type":"book","title":"T2"},
+    {"id":"u","type":"book","title":"U","custom":{"attachments":{"directory":"u-1","files":[
+     {"filename":"x.pdf","role":"supplement"}]}}}]' > "$LIB"
+  [ "$1" = local ] || start_server
+  run ref remove t --force
+  check "two references with the same id: refused" [ "$STATUS" -eq 1 ]
+  check "  nothing removed" ids_are "t,t,u"
+  mv "$FILES" "$FILES-unplugged"
+  run ref remove u --force
+  check "attachments directory unavailable: reported" \
+    has "could not be confirmed in $FILES/u-1:"
+  check "  names the file" has "x.pdf (the attachments directory cannot be reached)"
   stop_server
 }
 

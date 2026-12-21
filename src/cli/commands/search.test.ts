@@ -583,6 +583,8 @@ describe("search command", () => {
         executeRemove: mockExecuteRemove,
         confirmRemoveIfNeeded: mockConfirmRemoveIfNeeded,
         formatRemoveOutput: mockFormatRemoveOutput,
+        removalTargetOf: (item: CslItem) => ({ identifier: `uuid-of-${item.id}`, idType: "uuid" }),
+        getAttachmentLocations: () => "locations",
       }));
 
       const { executeSideEffectAction: fn } = await import("./search.js");
@@ -594,7 +596,7 @@ describe("search command", () => {
 
       expect(mockConfirmRemoveIfNeeded).toHaveBeenCalledWith(item, false);
       expect(mockExecuteRemove).toHaveBeenCalledWith(
-        { identifier: "ref1", attachmentsDirectory: "/tmp/test-attachments" },
+        { identifier: "uuid-of-ref1", idType: "uuid", locations: "locations" },
         context
       );
       expect(stderrSpy).toHaveBeenCalledWith("Removed: [ref1] Test ref1\n");
@@ -611,6 +613,8 @@ describe("search command", () => {
         executeRemove: mockExecuteRemove,
         confirmRemoveIfNeeded: mockConfirmRemoveIfNeeded,
         formatRemoveOutput: mockFormatRemoveOutput,
+        removalTargetOf: (item: CslItem) => ({ identifier: `uuid-of-${item.id}`, idType: "uuid" }),
+        getAttachmentLocations: () => "locations",
       }));
 
       const { executeSideEffectAction: fn } = await import("./search.js");
@@ -641,6 +645,8 @@ describe("search command", () => {
         executeRemove: mockExecuteRemove,
         confirmRemoveIfNeeded: mockConfirmRemoveIfNeeded,
         formatRemoveOutput: mockFormatRemoveOutput,
+        removalTargetOf: (item: CslItem) => ({ identifier: `uuid-of-${item.id}`, idType: "uuid" }),
+        getAttachmentLocations: () => "locations",
       }));
 
       const { executeSideEffectAction: fn } = await import("./search.js");
@@ -650,11 +656,11 @@ describe("search command", () => {
 
       expect(callOrder).toEqual([
         "confirm-ref1",
-        "remove-ref1",
+        "remove-uuid-of-ref1",
         "confirm-ref2",
-        "remove-ref2",
+        "remove-uuid-of-ref2",
         "confirm-ref3",
-        "remove-ref3",
+        "remove-uuid-of-ref3",
       ]);
 
       vi.doUnmock("./remove.js");

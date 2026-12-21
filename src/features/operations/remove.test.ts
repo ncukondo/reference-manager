@@ -4,7 +4,9 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
+import type { AttachmentLocations } from "../attachments/cleanup.js";
 import {
+  AmbiguousReferenceError,
   type RemoveOperationOptions,
   getFulltextAttachmentTypes,
   removeReference,
@@ -110,6 +112,7 @@ describe("removeReference", () => {
     vi.clearAllMocks();
     mockLibrary = {
       remove: vi.fn(),
+      getAll: vi.fn().mockResolvedValue([mockItem]),
       save: vi.fn().mockResolvedValue(undefined),
     } as unknown as Library;
   });
@@ -192,6 +195,7 @@ describe("removeReference with attachments on disk", () => {
   let tempDir: string;
   let libraryPath: string;
   let attachmentsDirectory: string;
+  let locations: AttachmentLocations;
   let folder: string;
   let library: Library;
 
@@ -199,6 +203,11 @@ describe("removeReference with attachments on disk", () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "remove-reference-"));
     libraryPath = path.join(tempDir, "library.json");
     attachmentsDirectory = path.join(tempDir, "attachments");
+    locations = {
+      attachmentsDirectory,
+      libraryPath,
+      backupDirectory: path.join(tempDir, "backups"),
+    };
     folder = path.join(attachmentsDirectory, "a-aaaaaaaa");
     await fs.mkdir(folder, { recursive: true });
     await fs.writeFile(path.join(folder, "fulltext.pdf"), "pdf");
@@ -231,7 +240,7 @@ describe("removeReference with attachments on disk", () => {
   it("deletes the files of every role when asked to", async () => {
     const result = await removeReference(library, {
       identifier: "a",
-      attachmentsDirectory,
+      locations,
       deleteAttachments: true,
     });
 
@@ -244,12 +253,13 @@ describe("removeReference with attachments on disk", () => {
   });
 
   it("keeps the files by default and reports where they are", async () => {
-    const result = await removeReference(library, { identifier: "a", attachmentsDirectory });
+    const result = await removeReference(library, { identifier: "a", locations });
 
     expect(result.attachments).toEqual({
       directory: folder.replace(/\\/g, "/"),
       deleted: [],
       kept: [{ filename: "fulltext.pdf" }, { filename: "supplement-data.csv" }],
+      unverified: [],
     });
     expect(await filesOnDisk()).toEqual(["fulltext.pdf", "supplement-data.csv"]);
   });
@@ -264,7 +274,7 @@ describe("removeReference with attachments on disk", () => {
 
     await removeReference(library, {
       identifier: "a",
-      attachmentsDirectory,
+      locations,
       deleteAttachments: true,
     });
 
@@ -275,7 +285,7 @@ describe("removeReference with attachments on disk", () => {
     vi.spyOn(library, "save").mockRejectedValue(new Error("disk full"));
 
     await expect(
-      removeReference(library, { identifier: "a", attachmentsDirectory, deleteAttachments: true })
+      removeReference(library, { identifier: "a", locations, deleteAttachments: true })
     ).rejects.toThrow("disk full");
 
     expect(await filesOnDisk()).toEqual(["fulltext.pdf", "supplement-data.csv"]);
@@ -285,7 +295,7 @@ describe("removeReference with attachments on disk", () => {
   it("deletes nothing when the reference is not found", async () => {
     const result = await removeReference(library, {
       identifier: "unknown",
-      attachmentsDirectory,
+      locations,
       deleteAttachments: true,
     });
 
@@ -296,11 +306,48 @@ describe("removeReference with attachments on disk", () => {
   it("says nothing about attachments when there are none", async () => {
     const result = await removeReference(library, {
       identifier: "b",
-      attachmentsDirectory,
+      locations,
       deleteAttachments: true,
     });
 
     expect(result.removed).toBe(true);
     expect(result).not.toHaveProperty("attachments");
   });
+
+  it.each(["id", "uuid"] as const)(
+    "removes nothing when two references have the same %s, and says so",
+    async (idType) => {
+      const uuids = [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+      ];
+      const attachments = { directory: "a-aaaaaaaa", files: [] };
+      const items = [0, 1].map((i) => ({
+        id: idType === "id" ? "a" : `a${i}`,
+        type: "book",
+        title: `Title ${i}`,
+        custom: { uuid: idType === "uuid" ? uuids[0] : uuids[i], attachments },
+      }));
+      await fs.writeFile(libraryPath, JSON.stringify(items));
+      const before = await fs.readFile(libraryPath, "utf-8");
+      const identifier = idType === "id" ? "a" : (uuids[0] as string);
+
+      const removal = removeReference(await Library.load(libraryPath), {
+        identifier,
+        idType,
+        locations,
+        deleteAttachments: true,
+      });
+
+      await expect(removal).rejects.toThrow(AmbiguousReferenceError);
+      await expect(removal).rejects.toThrow(
+        `2 references have the ${idType} "${identifier}". Nothing was removed.`
+      );
+      if (idType === "id") {
+        await expect(removal).rejects.toThrow(`${uuids[0]} (Title 0), ${uuids[1]} (Title 1)`);
+      }
+      expect(await fs.readFile(libraryPath, "utf-8")).toBe(before);
+      expect(await filesOnDisk()).toEqual(["fulltext.pdf", "supplement-data.csv"]);
+    }
+  );
 });

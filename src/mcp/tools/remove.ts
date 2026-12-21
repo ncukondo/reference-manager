@@ -1,7 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Config } from "../../config/schema.js";
-import { formatAttachmentCleanup } from "../../features/attachments/cleanup.js";
+import {
+  formatAttachmentCleanup,
+  getAttachmentLocations,
+} from "../../features/attachments/cleanup.js";
 import type { ILibraryOperations } from "../../features/operations/library-operations.js";
 import { removeReference } from "../../features/operations/remove.js";
 
@@ -62,7 +65,7 @@ export function registerRemoveTool(
       // libraryOps.remove() only changes memory; removeReference() also saves
       const result = await removeReference(libraryOps, {
         identifier: args.id,
-        attachmentsDirectory: getConfig().attachments.directory,
+        locations: getAttachmentLocations(getConfig()),
         deleteAttachments: args.deleteAttachments ?? false,
       });
 

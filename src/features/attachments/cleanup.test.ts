@@ -5,16 +5,28 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
-import { cleanUpAttachments } from "./cleanup.js";
+import { type AttachmentLocations, cleanUpAttachments } from "./cleanup.js";
 
 const FOLDER = "a-aaaaaaaa";
+
+/** Runs after each deleted file, to change something in between */
+const afterUnlink = vi.hoisted(() => ({ current: undefined as (() => Promise<void>) | undefined }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs/promises")>();
+  const unlink = async (file: string) => {
+    await original.unlink(file);
+    await afterUnlink.current?.();
+  };
+  return { ...original, unlink };
+});
 
 describe("cleanUpAttachments", () => {
   let tempDir: string;
   let base: string;
   let outside: string;
+  let locations: AttachmentLocations;
 
   beforeEach(async () => {
     tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "attachment-cleanup-")));
@@ -22,6 +34,11 @@ describe("cleanUpAttachments", () => {
     outside = path.join(tempDir, "outside");
     await fs.mkdir(base);
     await fs.mkdir(outside);
+    locations = {
+      attachmentsDirectory: base,
+      libraryPath: path.join(tempDir, "library", "library.json"),
+      backupDirectory: path.join(tempDir, "backups"),
+    };
   });
 
   afterEach(async () => {
@@ -63,7 +80,7 @@ describe("cleanUpAttachments", () => {
 
   const cleanUp = (item: CslItem, others: CslItem[] = [], deleteFiles = true) =>
     cleanUpAttachments(item, {
-      attachmentsDirectory: base,
+      locations,
       deleteFiles,
       getOtherItems: async () => others,
     });
@@ -85,6 +102,7 @@ describe("cleanUpAttachments", () => {
         directory: inOutput(path.join(base, FOLDER)),
         deleted: ["fulltext.pdf", "supplement-data.csv"],
         kept: [],
+        unverified: [],
       });
       expect(await fs.readdir(base)).toEqual([]);
     });
@@ -134,16 +152,20 @@ describe("cleanUpAttachments", () => {
         directory: inOutput(path.join(base, FOLDER)),
         deleted: [],
         kept: [{ filename: "unsynced.pdf", reason: "not recorded as an attachment" }],
+        unverified: [],
       });
       expect(await exists(file)).toBe(true);
     });
 
-    it("does not claim to have deleted a file that was already gone", async () => {
+    it("reports a recorded file that is not there instead of claiming to have deleted it", async () => {
       await write(base, FOLDER, "fulltext.pdf");
       const item = createItem("a", { directory: FOLDER, files: ["fulltext.pdf", "gone.csv"] });
 
-      expect(await cleanUp(item)).toMatchObject({ deleted: ["fulltext.pdf"], kept: [] });
-      expect(await cleanUp(item)).toBeUndefined();
+      expect(await cleanUp(item)).toMatchObject({
+        deleted: ["fulltext.pdf"],
+        kept: [],
+        unverified: [{ filename: "gone.csv", reason: "not found" }],
+      });
     });
 
     it("deletes a recorded symbolic link but not its target", async () => {
@@ -164,7 +186,7 @@ describe("cleanUpAttachments", () => {
 
       expect(result).toMatchObject({
         deleted: [],
-        kept: [{ filename: "sub/", reason: "a folder" }],
+        kept: [{ filename: "sub/", reason: "a folder, not a file" }],
       });
       expect(await exists(path.join(base, FOLDER, "sub", "x.txt"))).toBe(true);
     });
@@ -356,7 +378,7 @@ describe("cleanUpAttachments", () => {
       const result = await cleanUpAttachments(
         createItem("a", { directory: FOLDER, files: ["fulltext.pdf"] }),
         {
-          attachmentsDirectory: base,
+          locations,
           deleteFiles: true,
           getOtherItems: () => Promise.reject(new Error("server gone")),
         }
@@ -364,7 +386,10 @@ describe("cleanUpAttachments", () => {
 
       expect(await exists(file)).toBe(true);
       expect(result?.kept).toEqual([
-        { filename: "fulltext.pdf", reason: expect.stringContaining("server gone") },
+        {
+          filename: "fulltext.pdf",
+          reason: "could not check whether other references use the folder: server gone",
+        },
       ]);
     });
   });
@@ -387,6 +412,7 @@ describe("cleanUpAttachments", () => {
           { filename: "extra.txt", reason: "not recorded as an attachment" },
           { filename: "fulltext.pdf" },
         ],
+        unverified: [],
       });
       expect((await fs.readdir(path.join(base, FOLDER))).sort()).toEqual([
         "extra.txt",
@@ -396,13 +422,257 @@ describe("cleanUpAttachments", () => {
 
     it.each([
       ["no folder", createItem("a")],
-      [
-        "a recorded folder that does not exist",
-        createItem("a", { directory: FOLDER, files: ["x"] }),
-      ],
+      ["a recorded folder without files", createItem("a", { directory: FOLDER, files: [] })],
       ["no uuid", { id: "a", type: "book" } as CslItem],
     ])("reports nothing for %s", async (_name, item) => {
       expect(await cleanUp(item, [], false)).toBeUndefined();
     });
+  });
+
+  describe("files that cannot be confirmed", () => {
+    const item = () => createItem("a", { directory: FOLDER, files: ["fulltext.pdf", "data.csv"] });
+
+    it.each([true, false])(
+      "tells when attachments.directory cannot be reached (deleteFiles: %s)",
+      async (deleteFiles) => {
+        await fs.rename(base, path.join(tempDir, "unplugged"));
+
+        const reason = "the attachments directory cannot be reached";
+        expect(await cleanUp(item(), [], deleteFiles)).toEqual({
+          directory: inOutput(path.join(base, FOLDER)),
+          deleted: [],
+          kept: [],
+          unverified: [
+            { filename: "fulltext.pdf", reason },
+            { filename: "data.csv", reason },
+          ],
+        });
+      }
+    );
+
+    it.each([true, false])(
+      "tells when the folder is missing (deleteFiles: %s)",
+      async (deleteFiles) => {
+        expect(await cleanUp(item(), [], deleteFiles)).toMatchObject({
+          kept: [],
+          unverified: [
+            { filename: "fulltext.pdf", reason: "not found" },
+            { filename: "data.csv", reason: "not found" },
+          ],
+        });
+      }
+    );
+
+    it("tells which file is missing when keeping the others", async () => {
+      await write(base, FOLDER, "fulltext.pdf");
+
+      expect(await cleanUp(item(), [], false)).toMatchObject({
+        kept: [{ filename: "fulltext.pdf" }],
+        unverified: [{ filename: "data.csv", reason: "not found" }],
+      });
+    });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "tells when the folder cannot be checked",
+      async () => {
+        await write(base, FOLDER, "fulltext.pdf");
+        await fs.chmod(base, 0o000);
+        try {
+          const result = await cleanUp(item());
+          expect(result).toMatchObject({ deleted: [], kept: [] });
+          expect(result?.unverified[0]).toEqual({
+            filename: "fulltext.pdf",
+            reason: expect.stringContaining("EACCES"),
+          });
+        } finally {
+          await fs.chmod(base, 0o755);
+        }
+      }
+    );
+  });
+
+  describe("attachments.directory is a symbolic link", () => {
+    let store: string;
+
+    beforeEach(async () => {
+      store = path.join(tempDir, "elsewhere", "store");
+      await fs.mkdir(path.dirname(store));
+      await fs.rename(base, store);
+      await fs.symlink(store, base);
+    });
+
+    it.each([
+      ["a folder with ..", `../attachments/${FOLDER}`, "x.pdf"],
+      ["a file name with ..", "b-1", `../../attachments/${FOLDER}/x.pdf`],
+      ["the plain name", FOLDER, "x.pdf"],
+    ])("notices another user recorded as %s", async (_name, directory, filename) => {
+      const file = await write(store, FOLDER, "x.pdf");
+      const other = createItem("b", { directory, files: [filename] });
+
+      const result = await cleanUp(createItem("a", { directory: FOLDER, files: ["x.pdf"] }), [
+        other,
+      ]);
+
+      expect(await exists(file)).toBe(true);
+      expect(result?.kept).toEqual([
+        { filename: "x.pdf", reason: "the folder is also used by [b]" },
+      ]);
+    });
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "deletes nothing when it cannot be determined where another reference has its files",
+    async () => {
+      const file = await write(base, FOLDER, "x.pdf");
+      const closed = path.join(base, "closed");
+      await fs.mkdir(closed, { mode: 0o000 });
+      const other = createItem("b", { directory: "closed/b-1", files: ["x.pdf"] });
+
+      const result = await cleanUp(createItem("a", { directory: FOLDER, files: ["x.pdf"] }), [
+        other,
+      ]);
+      await fs.chmod(closed, 0o755);
+
+      expect(await exists(file)).toBe(true);
+      expect(result?.kept[0]?.reason).toMatch(
+        /^could not check whether \[b\] uses the folder: EACCES/
+      );
+    }
+  );
+
+  describe("changes while the files are being deleted", () => {
+    const swapFolder = async () => {
+      await fs.rename(path.join(base, FOLDER), path.join(tempDir, "moved"));
+      await fs.symlink(outside, path.join(base, FOLDER));
+    };
+    const item = () => createItem("a", { directory: FOLDER, files: ["1.pdf", "2.pdf"] });
+
+    beforeEach(async () => {
+      for (const name of ["1.pdf", "2.pdf"]) {
+        await write(base, FOLDER, name);
+        await write(outside, name);
+      }
+    });
+
+    it("deletes nothing if the folder is replaced while the references are read", async () => {
+      const result = await cleanUpAttachments(item(), {
+        locations,
+        deleteFiles: true,
+        getOtherItems: async () => {
+          await swapFolder();
+          return [];
+        },
+      });
+
+      expect((await fs.readdir(outside)).sort()).toEqual(["1.pdf", "2.pdf"]);
+      expect(result?.deleted).toEqual([]);
+    });
+
+    it("stops if the folder is replaced between two files", async () => {
+      afterUnlink.current = async () => {
+        afterUnlink.current = undefined;
+        await swapFolder();
+      };
+
+      const result = await cleanUp(item());
+
+      expect((await fs.readdir(outside)).sort()).toEqual(["1.pdf", "2.pdf"]);
+      expect(result?.deleted).toEqual(["1.pdf"]);
+      expect(result?.kept).toEqual([
+        { filename: "2.pdf", reason: "the folder was replaced during the deletion" },
+      ]);
+    });
+  });
+
+  it("treats a link that differs from its target only in case as a link", async (context) => {
+    const file = await write(base, "a-1", "x.pdf");
+    if (await exists(path.join(base, "A-1"))) return context.skip(); // file system ignores case
+    await fs.symlink("a-1", path.join(base, "A-1"));
+
+    const result = await cleanUp(createItem("a", { directory: "A-1", files: ["x.pdf"] }));
+
+    expect(await exists(file)).toBe(true);
+    expect(result?.kept[0]?.reason).toContain("symbolic link");
+  });
+
+  describe("the library's own files", () => {
+    it("deletes nothing in the folder of the library file", async () => {
+      locations.libraryPath = await write(base, FOLDER, "library.json");
+      const temporary = await write(base, FOLDER, "library.json.123");
+
+      const result = await cleanUp(
+        createItem("a", { directory: FOLDER, files: ["library.json", "library.json.123"] })
+      );
+
+      expect(await exists(locations.libraryPath)).toBe(true);
+      expect(await exists(temporary)).toBe(true);
+      expect(result?.kept[0]).toEqual({
+        filename: "library.json",
+        reason: "the folder holds the library file",
+      });
+    });
+
+    it("follows a library path that is a symbolic link", async () => {
+      const real = await write(base, FOLDER, "library.json");
+      await fs.symlink(real, path.join(tempDir, "link.json"));
+      locations.libraryPath = path.join(tempDir, "link.json");
+
+      await cleanUp(createItem("a", { directory: FOLDER, files: ["library.json"] }));
+
+      expect(await exists(real)).toBe(true);
+    });
+
+    it.each([[["backups"]], [["backups", "library-123"]]])(
+      "deletes nothing in the backup directory (%j)",
+      async (segments) => {
+        locations.backupDirectory = path.join(base, "backups");
+        const file = await write(base, ...segments, "1.json.gz");
+
+        const result = await cleanUp(
+          createItem("a", { directory: segments.join("/"), files: ["1.json.gz"] })
+        );
+
+        expect(await exists(file)).toBe(true);
+        expect(result?.kept[0]?.reason).toBe("the folder holds the library backups");
+      }
+    );
+  });
+
+  it("says who uses a folder nested in the removed one", async () => {
+    await write(base, FOLDER, "b-1", "x.pdf");
+    await write(base, FOLDER, "x.pdf");
+
+    const result = await cleanUp(createItem("a", { directory: FOLDER, files: ["x.pdf"] }), [
+      createItem("b", { directory: `${FOLDER}/b-1`, files: ["x.pdf"] }),
+    ]);
+
+    expect(result?.kept).toEqual([{ filename: "b-1/", reason: "used by [b]" }]);
+  });
+
+  it.each([
+    ["no files", { directory: FOLDER }],
+    ["files that are not objects", { directory: FOLDER, files: [null, 1] }],
+    ["a folder that is not a string", { directory: 1, files: [] }],
+  ])("does not throw for malformed metadata: %s", async (_name, attachments) => {
+    const file = await write(base, FOLDER, "x.pdf");
+    const item = { id: "a", type: "book", custom: { uuid: "u", attachments } };
+
+    await cleanUp(item as unknown as CslItem);
+
+    expect(await exists(file)).toBe(true);
+  });
+
+  it("explains an unusable answer about the other references", async () => {
+    const file = await write(base, FOLDER, "x.pdf");
+
+    const result = await cleanUpAttachments(
+      createItem("a", { directory: FOLDER, files: ["x.pdf"] }),
+      { locations, deleteFiles: true, getOtherItems: async () => ({ error: "x" }) as never }
+    );
+
+    expect(await exists(file)).toBe(true);
+    expect(result?.kept[0]?.reason).toBe(
+      "could not check whether other references use the folder: unexpected answer"
+    );
   });
 });

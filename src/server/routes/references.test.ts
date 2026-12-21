@@ -455,12 +455,29 @@ describe("References Route", () => {
     });
   });
 
+  it("DELETE should answer 409 and remove nothing if two references have the id", async () => {
+    const twins = [1, 2].map((n) => ({ id: "a", type: "book", title: `Title ${n}` }));
+    await fs.writeFile(testLibraryPath, JSON.stringify(twins), "utf-8");
+    library = await Library.load(testLibraryPath);
+    route = createReferencesRoute(library);
+
+    const res = await route.fetch(new Request("http://localhost/id/a", { method: "DELETE" }));
+
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain("Nothing was removed");
+    expect(await library.getAll()).toHaveLength(2);
+  });
+
   describe("DELETE with attachments", () => {
     let attachmentsDirectory: string;
 
     beforeEach(async () => {
       attachmentsDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "route-attachments-"));
-      const config = { attachments: { directory: attachmentsDirectory } } as Config;
+      const config = {
+        library: testLibraryPath,
+        attachments: { directory: attachmentsDirectory },
+        backup: { directory: path.join(attachmentsDirectory, "backups") },
+      } as Config;
       route = createReferencesRoute(library, config);
     });
 

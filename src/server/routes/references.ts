@@ -4,13 +4,18 @@ import type { Config, FulltextSource } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { CslValidationError } from "../../core/csl-json/validator.js";
 import type { Library } from "../../core/library.js";
+import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
 import { addReference } from "../../features/operations/add-reference.js";
 import {
   fulltextConvert,
   fulltextDiscover,
   fulltextFetch,
 } from "../../features/operations/fulltext/index.js";
-import { type RemoveOperationOptions, removeReference } from "../../features/operations/remove.js";
+import {
+  AmbiguousReferenceError,
+  type RemoveOperationOptions,
+  removeReference,
+} from "../../features/operations/remove.js";
 import { type UpdateOperationOptions, updateReference } from "../../features/operations/update.js";
 import { isPlainObject } from "../../utils/object.js";
 
@@ -108,11 +113,18 @@ async function handleRemove(
   target: Pick<RemoveOperationOptions, "identifier" | "idType">,
   config?: Config
 ) {
-  const result = await removeReference(library, {
-    ...target,
-    ...(config && { attachmentsDirectory: config.attachments.directory }),
-  });
-  return c.json(result, result.removed ? 200 : 404);
+  try {
+    const result = await removeReference(library, {
+      ...target,
+      ...(config && { locations: getAttachmentLocations(config) }),
+    });
+    return c.json(result, result.removed ? 200 : 404);
+  } catch (error) {
+    if (error instanceof AmbiguousReferenceError) {
+      return c.json({ error: error.message }, 409);
+    }
+    throw error;
+  }
 }
 
 /**

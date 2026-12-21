@@ -393,9 +393,13 @@ export async function executeSideEffectAction(
       break;
     }
     case "remove": {
-      const { executeRemove, confirmRemoveIfNeeded, formatRemoveOutput } = await import(
-        "./remove.js"
-      );
+      const {
+        executeRemove,
+        confirmRemoveIfNeeded,
+        formatRemoveOutput,
+        getAttachmentLocations,
+        removalTargetOf,
+      } = await import("./remove.js");
       for (const item of items) {
         const confirmed = await confirmRemoveIfNeeded(item, false);
         if (!confirmed) {
@@ -403,10 +407,7 @@ export async function executeSideEffectAction(
           continue;
         }
         const result = await executeRemove(
-          {
-            identifier: item.id,
-            attachmentsDirectory: config.attachments.directory,
-          },
+          { ...removalTargetOf(item), locations: getAttachmentLocations(config) },
           context
         );
         process.stderr.write(`${formatRemoveOutput(result, item.id)}\n`);

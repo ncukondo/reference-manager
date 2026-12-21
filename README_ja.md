@@ -516,7 +516,7 @@ ref add paper.bib -o json | jq -e '.summary.failed == 0'  # 失敗をチェッ�
 **出力構造：**
 
 - `add`: `{ summary, added[], skipped[], failed[] }` — 件数と詳細を含む
-- `remove`: `{ success, id, uuid?, title?, attachments?, item?, error? }` — `attachments`は削除したファイルと残ったファイル
+- `remove`: `{ success, id, uuid?, title?, attachments?, item?, error? }` — `attachments`は削除したファイル、残ったファイル、確認できなかったファイル
 - `update`: `{ success, id, uuid?, title?, idChanged?, previousId?, before?, after?, error? }`
 
 **オプション：**

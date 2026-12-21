@@ -137,7 +137,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Files are deleted only after the removal has been saved, and only if they are recorded, are inside
     the attachments directory and their folder is not used by another reference. Others are kept and
     reported with the reason
+  - If recorded files cannot be confirmed, e.g. because their drive is not connected, this is reported
+    with their location
+  - "Remove from library" in `ref check --fix` keeps the files and reports them too
   - JSON output of `remove` has a new `attachments` field
+  - Selecting a reference in `ref remove` or `ref search -t` removes exactly that one, even if another
+    has the same id. If an id or uuid given to `remove` belongs to several references, nothing is
+    removed; previously the last one was
 
 - **Config loader tests are isolated from the host environment** (#105):
   `src/config/loader.test.ts` read the developer's real

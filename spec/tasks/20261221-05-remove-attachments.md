@@ -56,6 +56,15 @@ the user (#134). Decided by the maintainer:
 
 - [x] Specs, README (en/ja), CHANGELOG
 
+### Step 6: Review of PR #137
+
+- [x] Remove exactly the selected reference; refuse an id or uuid that several references have
+- [x] Compare real paths on both sides when `attachments.directory` is a symbolic link
+- [x] Report recorded files that cannot be confirmed
+- [x] Check the folder again before each deletion; treat links that differ only in case as links
+- [x] Never delete the library file, its neighbours or backups
+- [x] `ref check --fix`: report the files that stay; clearer reasons and refusal text; known limits
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-remove-attachments.sh` (everything in a temp directory)

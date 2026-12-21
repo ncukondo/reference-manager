@@ -13,7 +13,11 @@ describe("MCP remove tool", () => {
   let libraryPath: string;
   let libraryOperations: ILibraryOperations;
   const getConfig = () =>
-    ({ attachments: { directory: path.join(tempDir, "attachments") } }) as Config;
+    ({
+      library: libraryPath,
+      attachments: { directory: path.join(tempDir, "attachments") },
+      backup: { directory: path.join(tempDir, "backups") },
+    }) as Config;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-remove-test-"));
@@ -207,6 +211,16 @@ describe("MCP remove tool", () => {
         `Removed reference: a\nTitle: A\nDeleted attachments in ${reported()}:\n  fulltext.pdf\n  supplement-data.csv`
       );
       await expect(fs.stat(folder)).rejects.toThrow("ENOENT");
+    });
+
+    it("tells when the attachments cannot be reached", async () => {
+      await fs.rename(path.join(tempDir, "attachments"), path.join(tempDir, "unplugged"));
+
+      const text = await remove({ id: "a", force: true, deleteAttachments: true });
+
+      expect(text).toContain(
+        `could not be confirmed in ${reported()}:\n  fulltext.pdf (the attachments directory cannot be reached)`
+      );
     });
 
     it("does nothing with deleteAttachments but without force", async () => {

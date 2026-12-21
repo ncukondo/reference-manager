@@ -18,7 +18,7 @@
 |-------|------|---------|----------|
 | `-i` | `--input` | Input format | `add` |
 | `-o` | `--output` | Output format | all |
-| `-f` | `--force` | Skip confirmation/duplicate check | `add`, `remove`, `fulltext` |
+| `-f` | `--force` | Skip confirmation/duplicate check. `remove`: also delete attached files | `add`, `remove`, `fulltext` |
 | `-t` | `--tui` | TUI (interactive) mode | `search` |
 | `-n` | `--limit` | Result limit | `list`, `search` |
 

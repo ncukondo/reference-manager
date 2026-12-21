@@ -2,6 +2,7 @@ import { render } from "ink";
 import { createElement } from "react";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { ILibrary } from "../../core/library-interface.js";
+import type { AttachmentLocations } from "../attachments/cleanup.js";
 import { restoreStdinAfterInk } from "../interactive/alternate-screen.js";
 import { Select } from "../interactive/components/index.js";
 import type { SelectOption } from "../interactive/components/index.js";
@@ -76,7 +77,8 @@ async function processFinding(
   library: ILibrary,
   item: CslItem,
   resultId: string,
-  finding: CheckFinding
+  finding: CheckFinding,
+  locations: AttachmentLocations | undefined
 ): Promise<void> {
   result.totalFindings++;
   const options = buildSelectOptions(finding);
@@ -91,7 +93,7 @@ async function processFinding(
     return;
   }
 
-  const actionResult = await applyFixAction(library, item, finding, selectedAction);
+  const actionResult = await applyFixAction(library, item, finding, selectedAction, locations);
 
   if (!actionResult.applied) {
     process.stderr.write(`  Error: ${actionResult.message}\n`);
@@ -112,7 +114,8 @@ async function processFinding(
 export async function runFixInteraction(
   results: CheckResult[],
   library: ILibrary,
-  findItem: (id: string) => CslItem | undefined
+  findItem: (id: string) => CslItem | undefined,
+  locations?: AttachmentLocations
 ): Promise<FixInteractionResult> {
   const interactionResult: FixInteractionResult = {
     totalFindings: 0,
@@ -128,7 +131,7 @@ export async function runFixInteraction(
     if (!item) continue;
 
     for (const finding of checkResult.findings) {
-      await processFinding(interactionResult, library, item, checkResult.id, finding);
+      await processFinding(interactionResult, library, item, checkResult.id, finding, locations);
     }
   }
 

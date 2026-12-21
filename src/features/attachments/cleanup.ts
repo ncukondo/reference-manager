@@ -8,14 +8,18 @@
 
 import { lstat, readdir, realpath, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
+import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { normalizePathForOutput } from "../../utils/path.js";
 import { generateDirectoryName } from "./directory.js";
 
 const NOT_RECORDED = "not recorded as an attachment";
 const NOT_PLAIN = "not a plain file name";
+const NOT_FOUND = "not found";
 const NOT_INSIDE = "the recorded folder is not a folder inside the attachments directory";
 const SYMLINK = "the folder is reached through a symbolic link";
+const REPLACED = "the folder was replaced during the deletion";
+const UNREACHABLE = "the attachments directory cannot be reached";
 
 /** A file (or, with a trailing slash, a folder) that is still on disk. */
 export interface KeptAttachment {
@@ -23,6 +27,12 @@ export interface KeptAttachment {
   filename: string;
   /** Why it stays. Absent if deleting it was simply not requested */
   reason?: string;
+}
+
+/** A recorded file that was not found or could not be checked. It may still exist. */
+export interface UnverifiedAttachment {
+  filename: string;
+  reason: string;
 }
 
 /** What became of the attachments of a removed reference. */
@@ -33,15 +43,32 @@ export interface AttachmentCleanupResult {
   deleted: string[];
   /** What is left in the folder */
   kept: KeptAttachment[];
+  /** Recorded files that were neither deleted nor seen, e.g. because a drive is not connected */
+  unverified: UnverifiedAttachment[];
+}
+
+/** Where the attachments are, and the library's own files, which are never deleted. */
+export interface AttachmentLocations {
+  /** Base directory (`attachments.directory` in the config) */
+  attachmentsDirectory: string;
+  libraryPath: string;
+  backupDirectory: string;
 }
 
 export interface AttachmentCleanupOptions {
-  /** Base directory (`attachments.directory` in the config) */
-  attachmentsDirectory: string;
+  locations: AttachmentLocations;
   /** Delete the files; otherwise only report them */
   deleteFiles: boolean;
   /** The references that remain in the library */
   getOtherItems: () => Promise<CslItem[]>;
+}
+
+export function getAttachmentLocations(config: Config): AttachmentLocations {
+  return {
+    attachmentsDirectory: config.attachments.directory,
+    libraryPath: config.library,
+    backupDirectory: config.backup.directory,
+  };
 }
 
 /** Folder of a reference relative to the base: the recorded one, or else the default one. */
@@ -51,8 +78,12 @@ function folderNameOf(item: CslItem): string | undefined {
   return item.custom?.uuid ? generateDirectoryName(item) : undefined;
 }
 
+/** Recorded file names. A server's reply is not validated, so nothing is assumed about them. */
 function fileNamesOf(item: CslItem): string[] {
-  return item.custom?.attachments?.files.map((file) => file.filename) ?? [];
+  const files: unknown = item.custom?.attachments?.files;
+  if (!Array.isArray(files)) return [];
+  const names = files.map((file) => file?.filename).filter((name) => typeof name === "string");
+  return [...new Set<string>(names)];
 }
 
 /** Nested folders are fine: an id such as `10.1000/xyz` creates one. */
@@ -75,136 +106,186 @@ function comparable(p: string): string {
   return path.resolve(p).normalize("NFC").toLowerCase();
 }
 
-function errorCode(error: unknown): string | undefined {
-  return (error as NodeJS.ErrnoException).code;
+function isInside(folder: string, parent: string): boolean {
+  return comparable(folder).startsWith(comparable(parent) + path.sep);
+}
+
+function isSame(a: string, b: string): boolean {
+  return comparable(a) === comparable(b);
 }
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Whether something other than a folder is there, or may be: if in doubt, it is reported. */
-async function isFilePresent(file: string): Promise<boolean> {
+/** Whether the error means that nothing can be at the path, as opposed to "could not check". */
+function meansAbsent(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code ?? "";
+  return ["ENOENT", "ENOTDIR", "ENAMETOOLONG", "ERR_INVALID_ARG_VALUE"].includes(code);
+}
+
+type Checked = "file" | "folder" | UnverifiedAttachment;
+
+async function checkFile(directory: string, filename: string): Promise<Checked> {
   try {
-    return !(await lstat(file)).isDirectory();
+    const stats = await lstat(path.join(directory, filename));
+    return stats.isDirectory() ? "folder" : "file";
   } catch (error) {
-    const absent = ["ENOENT", "ENOTDIR", "ENAMETOOLONG", "ERR_INVALID_ARG_VALUE"];
-    return !absent.includes(errorCode(error) ?? "");
+    return {
+      filename,
+      reason: meansAbsent(error) ? NOT_FOUND : `could not be checked: ${messageOf(error)}`,
+    };
   }
 }
 
-async function keepPresent(
-  directory: string,
+/** Report recorded files that are not to be deleted. */
+async function reportRecorded(
+  result: AttachmentCleanupResult,
   filenames: string[],
   reason: string
-): Promise<KeptAttachment[]> {
-  const kept: KeptAttachment[] = [];
+): Promise<void> {
   for (const filename of filenames) {
-    if (await isFilePresent(path.join(directory, filename))) kept.push({ filename, reason });
+    const checked = await checkFile(result.directory, filename);
+    if (checked === "file") {
+      result.kept.push({ filename, reason });
+    } else if (checked !== "folder") {
+      result.unverified.push(checked);
+    }
   }
-  return kept;
+}
+
+/** Real path of a folder below `base`, or undefined if a symbolic link leads to it. */
+async function resolveWithoutLinks(base: string, folderName: string): Promise<string | undefined> {
+  const realBase = await realpath(base);
+  let current = realBase;
+  for (const segment of folderName.split(/[\\/]/)) {
+    current = path.join(current, segment);
+    // Comparing paths is not enough: a link may differ from its target only in case
+    if ((await lstat(current)).isSymbolicLink()) return undefined;
+  }
+  const real = await realpath(path.join(base, folderName));
+  return isSame(real, path.join(realBase, folderName)) ? real : undefined;
+}
+
+interface UsedFolder {
+  item: CslItem;
+  /** Real path */
+  folder: string;
 }
 
 /**
- * Find a remaining reference whose files are in `folder` (a real path).
+ * Where the remaining references have their files.
  *
- * Paths are resolved on disk only where a symbolic link can be involved. Doing so for every
- * reference would take one round trip each on a network drive.
+ * Paths are resolved on disk only if they can lead somewhere else than their name says. Doing so
+ * for every reference would take one round trip each on a network drive.
+ * @throws if the folder of a reference cannot be determined
  */
-async function findOtherUser(
-  folder: string,
-  base: string,
-  others: CslItem[]
-): Promise<CslItem | undefined> {
-  const target = comparable(folder);
+async function findUsedFolders(base: string, others: CslItem[]): Promise<UsedFolder[]> {
+  const realBase = await realpath(base);
   const links = new Set(
-    (await readdir(base, { withFileTypes: true }))
+    (await readdir(realBase, { withFileTypes: true }))
       .filter((entry) => entry.isSymbolicLink())
-      .map((entry) => comparable(path.join(base, entry.name)))
+      .map((entry) => comparable(path.join(realBase, entry.name)))
   );
+  const isOwnName = (name: string) =>
+    isPlainFileName(name) &&
+    !links.has(comparable(path.join(realBase, name))) &&
+    // Windows ignores trailing dots and spaces, and gives long names a short form such as LONG~1
+    !/[. ]$|~\d/.test(name);
 
-  const isTarget = async (location: string): Promise<boolean> => {
-    if (comparable(location) === target) return true;
-    if (path.dirname(location) === base && !links.has(comparable(location))) return false;
-    return realpath(location).then(
-      (real) => comparable(real) === target,
-      () => false
-    );
-  };
-
+  const used: UsedFolder[] = [];
   for (const item of others) {
     const name = folderNameOf(item);
     if (name === undefined) continue;
-    const locations = [
-      name,
-      ...fileNamesOf(item)
-        .filter((filename) => !isPlainFileName(filename))
-        .map((filename) => path.dirname(path.join(name, filename))),
-    ];
-    for (const location of locations) {
-      if (await isTarget(path.resolve(path.join(base, location)))) return item;
-    }
-  }
-  return undefined;
-}
-
-/**
- * Why nothing in the folder may be deleted, or undefined if its own files may be.
- * @param real - Real path of the folder
- */
-async function findObstacle(
-  real: string,
-  base: string,
-  folderName: string,
-  getOtherItems: () => Promise<CslItem[]>
-): Promise<string | undefined> {
-  const realBase = await realpath(base);
-  if (comparable(real) !== comparable(path.join(realBase, folderName))) return SYMLINK;
-
-  const other = await findOtherUser(real, realBase, await getOtherItems());
-  return other && `the folder is also used by [${other.id}]`;
-}
-
-async function deleteFiles(
-  directory: string,
-  filenames: string[]
-): Promise<{ deleted: string[]; failures: Map<string, string> }> {
-  const deleted: string[] = [];
-  const failures = new Map<string, string>();
-  for (const filename of filenames) {
-    const file = path.join(directory, filename);
-    try {
-      if ((await lstat(file)).isDirectory()) {
-        failures.set(filename, "a folder");
+    const elsewhere = fileNamesOf(item)
+      .filter((filename) => !isPlainFileName(filename))
+      .map((filename) => path.dirname(path.join(name, filename)));
+    for (const location of [name, ...elsewhere]) {
+      if (isOwnName(location)) {
+        used.push({ item, folder: path.join(realBase, location) });
         continue;
       }
-      // For a symbolic link this removes the link, never the file it points to
-      await unlink(file);
-      deleted.push(filename);
-    } catch (error) {
-      if (errorCode(error) !== "ENOENT") failures.set(filename, messageOf(error));
+      try {
+        // From the configured base, as the other commands do: `..` leads elsewhere from the real one
+        used.push({ item, folder: await realpath(path.join(base, location)) });
+      } catch (error) {
+        if (meansAbsent(error)) continue;
+        throw new Error(
+          `could not check whether [${item.id}] uses the folder: ${messageOf(error)}`
+        );
+      }
     }
   }
-  return { deleted, failures };
+  return used;
+}
+
+async function realpathIfPossible(p: string): Promise<string> {
+  return realpath(p).catch(() => path.resolve(p));
+}
+
+/** Files next to the library file (temporary files, copies) and backups are not attachments. */
+async function findLibraryFiles(
+  folder: string,
+  { libraryPath, backupDirectory }: AttachmentLocations
+): Promise<string | undefined> {
+  for (const file of [libraryPath, await realpathIfPossible(libraryPath)]) {
+    if (isSame(folder, await realpathIfPossible(path.dirname(file)))) {
+      return "the folder holds the library file";
+    }
+  }
+  const backups = await realpathIfPossible(backupDirectory);
+  return isSame(folder, backups) || isInside(folder, backups)
+    ? "the folder holds the library backups"
+    : undefined;
+}
+
+/** Delete recorded files, checking the folder again before each one. */
+async function deleteFiles(
+  folder: string,
+  filenames: string[],
+  isUnchanged: () => Promise<boolean>,
+  result: AttachmentCleanupResult
+): Promise<Map<string, string>> {
+  const failures = new Map<string, string>();
+  for (const filename of filenames) {
+    const checked = await checkFile(folder, filename);
+    if (checked === "folder") {
+      failures.set(filename, "a folder, not a file");
+      continue;
+    }
+    if (checked !== "file") {
+      result.unverified.push(checked);
+      continue;
+    }
+    if (!(await isUnchanged())) {
+      failures.set(filename, REPLACED);
+      continue;
+    }
+    try {
+      // For a symbolic link this removes the link, never the file it points to
+      await unlink(path.join(folder, filename));
+      result.deleted.push(filename);
+    } catch (error) {
+      failures.set(filename, `could not be deleted: ${messageOf(error)}`);
+    }
+  }
+  return failures;
 }
 
 /** List what is in the folder, with the reason why it is still there. */
 async function listKept(
-  directory: string,
+  folder: string,
   recorded: string[],
-  failures: Map<string, string>
+  failures: Map<string, string>,
+  used: UsedFolder[]
 ): Promise<KeptAttachment[]> {
-  let entries: Awaited<ReturnType<typeof readFolder>>;
-  try {
-    entries = await readFolder(directory);
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") return [];
-    // The folder cannot be listed: report at least the recorded files
-    return keepPresent(directory, recorded, messageOf(error));
-  }
+  const entries = await readdir(folder, { withFileTypes: true });
   return entries
     .map((entry) => {
-      const reason = recorded.includes(entry.name) ? failures.get(entry.name) : NOT_RECORDED;
+      const entryPath = path.join(folder, entry.name);
+      const user = used.find((u) => isSame(u.folder, entryPath) || isInside(u.folder, entryPath));
+      const ownReason = recorded.includes(entry.name) ? failures.get(entry.name) : NOT_RECORDED;
+      const reason = user ? `used by [${user.item.id}]` : ownReason;
       return {
         filename: entry.isDirectory() ? `${entry.name}/` : entry.name,
         ...(reason !== undefined && { reason }),
@@ -213,8 +294,107 @@ async function listKept(
     .sort((a, b) => (a.filename < b.filename ? -1 : 1));
 }
 
-function readFolder(directory: string) {
-  return readdir(directory, { withFileTypes: true });
+/** Read the remaining references and find out where they have their files. */
+async function readUsedFolders(options: AttachmentCleanupOptions): Promise<UsedFolder[]> {
+  let others: unknown;
+  try {
+    others = await options.getOtherItems();
+    if (!Array.isArray(others)) throw new Error("unexpected answer");
+  } catch (error) {
+    throw new Error(`could not check whether other references use the folder: ${messageOf(error)}`);
+  }
+  return findUsedFolders(options.locations.attachmentsDirectory, others);
+}
+
+/** The folder that may be cleaned up, or the reason why nothing in it may be deleted. */
+async function findOwnFolder(
+  folderName: string,
+  options: AttachmentCleanupOptions
+): Promise<{ folder: string; used: UsedFolder[] } | { obstacle: string }> {
+  try {
+    // Reading the references can take a while, so the folder is examined after it
+    const used = await readUsedFolders(options);
+    const folder = await resolveWithoutLinks(options.locations.attachmentsDirectory, folderName);
+    if (folder === undefined) return { obstacle: SYMLINK };
+
+    const user = used.find((u) => isSame(u.folder, folder));
+    if (user) return { obstacle: `the folder is also used by [${user.item.id}]` };
+
+    const libraryFiles = await findLibraryFiles(folder, options.locations);
+    return libraryFiles ? { obstacle: libraryFiles } : { folder, used };
+  } catch (error) {
+    return { obstacle: messageOf(error) };
+  }
+}
+
+/** Why the folder cannot be examined at all, or undefined if it is there. */
+async function findAccessProblem(base: string, directory: string): Promise<string | undefined> {
+  try {
+    await realpath(base);
+  } catch (error) {
+    return meansAbsent(error) ? UNREACHABLE : `${UNREACHABLE}: ${messageOf(error)}`;
+  }
+  try {
+    await realpath(directory);
+    return undefined;
+  } catch (error) {
+    return meansAbsent(error) ? NOT_FOUND : `could not be checked: ${messageOf(error)}`;
+  }
+}
+
+async function cleanUpFolder(
+  folderName: string,
+  recorded: string[],
+  options: AttachmentCleanupOptions,
+  result: AttachmentCleanupResult
+): Promise<void> {
+  const base = options.locations.attachmentsDirectory;
+  if (!isPlainFolderPath(folderName)) {
+    return reportRecorded(result, recorded, NOT_INSIDE);
+  }
+  const problem = await findAccessProblem(base, result.directory);
+  if (problem !== undefined) {
+    result.unverified.push(...recorded.map((filename) => ({ filename, reason: problem })));
+    return;
+  }
+  const own = await findOwnFolder(folderName, options);
+  if ("obstacle" in own) {
+    // The folder may hold files of others, so only the recorded ones are listed
+    return reportRecorded(result, recorded, own.obstacle);
+  }
+
+  const { folder, used } = own;
+  const isUnchanged = () =>
+    resolveWithoutLinks(base, folderName).then(
+      (now) => now === folder,
+      () => false
+    );
+  const plain = recorded.filter(isPlainFileName);
+  let failures = new Map<string, string>();
+  if (options.deleteFiles) {
+    failures = await deleteFiles(folder, plain, isUnchanged, result);
+    // Succeeds only for an empty folder; what is left in it is reported below
+    if (await isUnchanged()) await rmdir(folder).catch(() => {});
+  }
+
+  const rest = plain.filter((filename) => !result.deleted.includes(filename));
+  if ([...failures.values()].includes(REPLACED)) {
+    result.kept.push(...rest.map((filename) => ({ filename, reason: REPLACED })));
+    return;
+  }
+  try {
+    result.kept.push(...(await listKept(folder, plain, failures, used)));
+  } catch (error) {
+    if (!meansAbsent(error)) {
+      await reportRecorded(result, rest, `the folder cannot be listed: ${messageOf(error)}`);
+    }
+  }
+  if (!options.deleteFiles) {
+    const checks = await Promise.all(rest.map((filename) => checkFile(folder, filename)));
+    result.unverified.push(...checks.filter((checked) => typeof checked === "object"));
+  }
+  const notPlain = recorded.filter((filename) => !isPlainFileName(filename));
+  await reportRecorded(result, notPlain, NOT_PLAIN);
 }
 
 /**
@@ -222,73 +402,59 @@ function readFolder(directory: string) {
  * Call only after the removal has been saved.
  *
  * Never throws: the reference is gone by now, so a problem with its files is reported as files that
- * were kept, not as a failed removal.
- * @returns undefined if there was nothing on disk
+ * were kept or not confirmed, not as a failed removal.
+ * @returns undefined if there is nothing to report
  */
 export async function cleanUpAttachments(
   item: CslItem,
   options: AttachmentCleanupOptions
 ): Promise<AttachmentCleanupResult | undefined> {
-  const folderName = folderNameOf(item);
-  if (folderName === undefined) return undefined;
-
-  const base = path.resolve(options.attachmentsDirectory);
-  const directory = path.join(base, folderName);
-  const recorded = [...new Set(fileNamesOf(item))];
-
-  const resultOf = (deleted: string[], kept: KeptAttachment[]) =>
-    deleted.length + kept.length > 0
-      ? { directory: normalizePathForOutput(directory), deleted, kept }
-      : undefined;
-
-  let obstacle: string | undefined = NOT_INSIDE;
-  if (isPlainFolderPath(folderName)) {
-    try {
-      const real = await realpath(directory).catch((error) => {
-        if (errorCode(error) === "ENOENT") return undefined;
-        throw error;
-      });
-      if (real === undefined) return undefined;
-      obstacle = await findObstacle(real, base, folderName, options.getOtherItems);
-    } catch (error) {
-      obstacle = messageOf(error);
-    }
+  const base = path.resolve(options.locations.attachmentsDirectory);
+  const result: AttachmentCleanupResult = {
+    directory: base,
+    deleted: [],
+    kept: [],
+    unverified: [],
+  };
+  const recorded = fileNamesOf(item);
+  try {
+    const folderName = folderNameOf(item);
+    if (folderName === undefined) return undefined;
+    result.directory = path.join(base, folderName);
+    await cleanUpFolder(folderName, recorded, options, result);
+  } catch (error) {
+    const reported = new Set([
+      ...result.deleted,
+      ...[...result.kept, ...result.unverified].map((file) => file.filename),
+    ]);
+    const reason = `could not be checked: ${messageOf(error)}`;
+    result.unverified.push(
+      ...recorded.filter((name) => !reported.has(name)).map((filename) => ({ filename, reason }))
+    );
   }
-  if (obstacle !== undefined) {
-    // The folder may hold files of others, so only the recorded ones are listed
-    return resultOf([], await keepPresent(directory, recorded, obstacle));
+  if (result.deleted.length + result.kept.length + result.unverified.length === 0) {
+    return undefined;
   }
+  return { ...result, directory: normalizePathForOutput(result.directory) };
+}
 
-  const plain = recorded.filter(isPlainFileName);
-  const { deleted, failures } = options.deleteFiles
-    ? await deleteFiles(directory, plain)
-    : { deleted: [], failures: new Map<string, string>() };
-  if (options.deleteFiles) {
-    // Succeeds only for an empty folder; what is left in it is reported below
-    await rmdir(directory).catch(() => {});
-  }
-
-  const notPlain = recorded.filter((filename) => !isPlainFileName(filename));
-  return resultOf(deleted, [
-    ...(await listKept(directory, plain, failures)),
-    ...(await keepPresent(directory, notPlain, NOT_PLAIN)),
-  ]);
+function formatFiles(heading: string, files: KeptAttachment[]): string[] {
+  if (files.length === 0) return [];
+  const lines = files.map(({ filename, reason }) =>
+    reason ? `  ${filename} (${reason})` : `  ${filename}`
+  );
+  return [heading, ...lines];
 }
 
 /** Text for the user about deleted and remaining files, shared by the CLI and the MCP server. */
 export function formatAttachmentCleanup(result: AttachmentCleanupResult): string {
-  const lines: string[] = [];
-  if (result.deleted.length > 0) {
-    lines.push(`Deleted attachments in ${result.directory}:`);
-    lines.push(...result.deleted.map((filename) => `  ${filename}`));
-  }
-  if (result.kept.length > 0) {
-    lines.push(`Files left in ${result.directory}:`);
-    lines.push(
-      ...result.kept.map(({ filename, reason }) =>
-        reason ? `  ${filename} (${reason})` : `  ${filename}`
-      )
-    );
-  }
-  return lines.join("\n");
+  const deleted = result.deleted.map((filename) => ({ filename }));
+  return [
+    ...formatFiles(`Deleted attachments in ${result.directory}:`, deleted),
+    ...formatFiles(`Files left in ${result.directory}:`, result.kept),
+    ...formatFiles(
+      `Recorded attachments that could not be confirmed in ${result.directory}:`,
+      result.unverified
+    ),
+  ].join("\n");
 }

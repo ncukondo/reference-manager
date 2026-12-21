@@ -667,7 +667,7 @@ ref add paper.bib -o json | jq -e '.summary.failed == 0'  # Check for failures
 **Output structure:**
 
 - `add`: Returns `{ summary, added[], skipped[], failed[] }` with counts and details
-- `remove`: Returns `{ success, id, uuid?, title?, attachments?, item?, error? }`; `attachments` lists deleted and remaining files
+- `remove`: Returns `{ success, id, uuid?, title?, attachments?, item?, error? }`; `attachments` lists deleted, remaining and unconfirmed files
 - `update`: Returns `{ success, id, uuid?, title?, idChanged?, previousId?, before?, after?, error? }`
 
 **Options:**

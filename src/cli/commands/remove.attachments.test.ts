@@ -9,20 +9,49 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
+import type { AttachmentLocations } from "../../features/attachments/cleanup.js";
 import { OperationsLibrary } from "../../features/operations/operations-library.js";
 import { createServer } from "../../server/index.js";
 import * as fileUtils from "../../utils/file.js";
 import type { ExecutionContext } from "../execution-context.js";
 import { ServerClient } from "../server-client.js";
-import { executeRemove, formatRemoveOutput } from "./remove.js";
+import { executeRemove, formatRemoveOutput, handleRemoveAction } from "./remove.js";
+
+const mocks = vi.hoisted(() => ({
+  context: undefined as unknown,
+  config: undefined as unknown,
+  isTTY: true,
+  select: undefined as unknown as (items: unknown[]) => unknown,
+}));
+vi.mock("../execution-context.js", () => ({ createExecutionContext: async () => mocks.context }));
+vi.mock("../helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../helpers.js")>()),
+  isTTY: () => mocks.isTTY,
+  loadConfigWithOverrides: async () => mocks.config,
+}));
+vi.mock("../../features/interactive/alternate-screen.js", () => ({
+  withAlternateScreen: (run: () => unknown) => run(),
+}));
+vi.mock("../../features/interactive/reference-select.js", () => ({
+  selectReferenceItemsOrExit: async (items: unknown[]) => [mocks.select(items)],
+}));
 
 describe.each(["local", "server"] as const)("remove with attachments (%s)", (mode) => {
   let tempDir: string;
   let libraryPath: string;
   let attachmentsDirectory: string;
+  let locations: AttachmentLocations;
   let folder: string;
   let library: Library;
   let context: ExecutionContext;
+
+  const createConfig = (directory: string) =>
+    ({
+      library: libraryPath,
+      attachments: { directory },
+      backup: { directory: path.join(tempDir, "backups") },
+      cli: { tui: {} },
+    }) as Config;
 
   /** With a backup directory that is a file, every backup fails. */
   const connect = async (backupDirectory?: string) => {
@@ -37,7 +66,7 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
       return;
     }
     // The server may have been started with another attachments directory
-    const config = { attachments: { directory: path.join(tempDir, "other") } } as Config;
+    const config = createConfig(path.join(tempDir, "other"));
     const app = createServer(library, config);
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => app.request(url, init));
     context = { mode, library: new ServerClient("http://localhost") };
@@ -47,6 +76,11 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "cli-remove-attachments-"));
     libraryPath = path.join(tempDir, "library.json");
     attachmentsDirectory = path.join(tempDir, "attachments");
+    locations = {
+      attachmentsDirectory,
+      libraryPath,
+      backupDirectory: path.join(tempDir, "backups"),
+    };
     folder = path.join(attachmentsDirectory, "a-aaaaaaaa");
     await fs.mkdir(folder, { recursive: true });
     await fs.writeFile(path.join(folder, "fulltext.pdf"), "pdf");
@@ -81,7 +115,7 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
 
   it("deletes files of every role and lists them (--force)", async () => {
     const result = await executeRemove(
-      { identifier: "a", attachmentsDirectory, deleteAttachments: true },
+      { identifier: "a", locations, deleteAttachments: true },
       context
     );
 
@@ -93,7 +127,7 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
   });
 
   it("keeps the files and tells where they are (without --force)", async () => {
-    const result = await executeRemove({ identifier: "a", attachmentsDirectory }, context);
+    const result = await executeRemove({ identifier: "a", locations }, context);
 
     expect(formatRemoveOutput(result, "a")).toBe(
       `Removed: [a] A\nFiles left in ${reported()}:\n  fulltext.pdf\n  supplement-data.csv`
@@ -107,7 +141,7 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
     vi.spyOn(console, "error").mockImplementation(() => {}); // Hono logs the error
 
     await expect(
-      executeRemove({ identifier: "a", attachmentsDirectory, deleteAttachments: true }, context)
+      executeRemove({ identifier: "a", locations, deleteAttachments: true }, context)
     ).rejects.toThrow();
 
     expect(await filesOnDisk()).toEqual(["fulltext.pdf", "supplement-data.csv"]);
@@ -119,7 +153,7 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
     await library.update("b", { custom: { attachments } } as Partial<CslItem>);
 
     const result = await executeRemove(
-      { identifier: "a", attachmentsDirectory, deleteAttachments: true },
+      { identifier: "a", locations, deleteAttachments: true },
       context
     );
 
@@ -152,7 +186,7 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
       });
 
       const result = await executeRemove(
-        { identifier: "a", attachmentsDirectory, deleteAttachments: true },
+        { identifier: "a", locations, deleteAttachments: true },
         context
       );
 
@@ -168,12 +202,133 @@ describe.each(["local", "server"] as const)("remove with attachments (%s)", (mod
       vi.spyOn(console, "error").mockImplementation(() => {}); // Hono logs the error
 
       await expect(
-        executeRemove({ identifier: "a", attachmentsDirectory, deleteAttachments: true }, context)
+        executeRemove({ identifier: "a", locations, deleteAttachments: true }, context)
       ).rejects.toThrow();
 
       expect(await filesOnDisk()).toEqual(["fulltext.pdf", "supplement-data.csv"]);
       expect(await idsInFile()).toEqual(["a", "b"]);
       expect(stderr.join("")).toContain("Warning: Failed to back up");
+    });
+  });
+
+  describe("command", () => {
+    const ALPHA = "11111111-1111-4111-8111-111111111111";
+    const BETA = "22222222-2222-4222-8222-222222222222";
+    let stdout: string;
+    let stderr: string;
+
+    /** Two references with the id "a", each with its own full text. */
+    const setUpTwins = async (betaUuid = BETA) => {
+      const items = [
+        { title: "Alpha", uuid: ALPHA, directory: "alpha-1" },
+        { title: "Beta", uuid: betaUuid, directory: "beta-1" },
+      ].map(({ title, uuid, directory }) => ({
+        id: "a",
+        type: "book",
+        title,
+        custom: {
+          uuid,
+          attachments: { directory, files: [{ filename: "fulltext.pdf", role: "fulltext" }] },
+        },
+      }));
+      for (const { custom } of items) {
+        const own = path.join(attachmentsDirectory, custom.attachments.directory);
+        await fs.mkdir(own);
+        await fs.writeFile(path.join(own, "fulltext.pdf"), "pdf");
+      }
+      await fs.writeFile(libraryPath, JSON.stringify(items));
+      await connect();
+    };
+    const titlesInFile = async () =>
+      JSON.parse(await fs.readFile(libraryPath, "utf-8")).map((item: CslItem) => item.title);
+    const folders = async () => (await fs.readdir(attachmentsDirectory)).sort();
+
+    const run = async (identifier: string | undefined, options = {}) => {
+      mocks.context = context;
+      mocks.config = createConfig(attachmentsDirectory);
+      await handleRemoveAction(identifier, options, {});
+    };
+
+    beforeEach(() => {
+      stdout = "";
+      stderr = "";
+      mocks.isTTY = true;
+      vi.spyOn(process.stdout, "write").mockImplementation((text) => {
+        stdout += text;
+        return true;
+      });
+      vi.spyOn(process.stderr, "write").mockImplementation((text) => {
+        stderr += text;
+        return true;
+      });
+    });
+
+    afterEach(() => {
+      process.exitCode = undefined;
+    });
+
+    it.each([
+      ["Alpha", "Beta", ["a-aaaaaaaa", "beta-1"]],
+      ["Beta", "Alpha", ["a-aaaaaaaa", "alpha-1"]],
+    ])("removes the selected one of two with the same id: %s", async (selected, other, left) => {
+      await setUpTwins();
+      mocks.select = (items) => (items as CslItem[]).find((item) => item.title === selected);
+
+      await run(undefined, { force: true });
+
+      expect(stderr).toContain(`Removed: [a] ${selected}`);
+      expect(await titlesInFile()).toEqual([other]);
+      expect(await folders()).toEqual(left);
+    });
+
+    it.each([
+      ["a typed id that occurs twice", "a", BETA],
+      ["a selected one whose uuid occurs twice", undefined, ALPHA],
+    ])("removes nothing for %s", async (_name, identifier, betaUuid) => {
+      await setUpTwins(betaUuid);
+      mocks.select = (items) => items[0];
+
+      await run(identifier, { force: true, output: "json" });
+
+      expect(JSON.parse(stdout)).toMatchObject({
+        success: false,
+        error: expect.stringContaining("Nothing was removed"),
+      });
+      expect(process.exitCode).toBe(1);
+      expect(await titlesInFile()).toEqual(["Alpha", "Beta"]);
+      expect(await folders()).toEqual(["a-aaaaaaaa", "alpha-1", "beta-1"]);
+    });
+
+    it("tells when the attachments cannot be reached, also in JSON", async () => {
+      await fs.rename(attachmentsDirectory, path.join(tempDir, "unplugged"));
+
+      await run("a", { force: true, output: "json" });
+
+      const reason = "the attachments directory cannot be reached";
+      expect(JSON.parse(stdout)).toMatchObject({
+        success: true,
+        attachments: {
+          directory: reported(),
+          deleted: [],
+          kept: [],
+          unverified: [
+            { filename: "fulltext.pdf", reason },
+            { filename: "supplement-data.csv", reason },
+          ],
+        },
+      });
+    });
+
+    it("explains the refusal outside a terminal", async () => {
+      mocks.isTTY = false;
+
+      await run("a");
+
+      expect(stderr).toContain("[a] was not removed");
+      expect(stderr).toContain("fulltext.pdf, supplement-data.csv");
+      expect(stderr).not.toContain("kept");
+      expect(process.exitCode).toBe(1);
+      expect(await idsInFile()).toEqual(["a", "b"]);
     });
   });
 });

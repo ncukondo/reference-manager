@@ -1,6 +1,10 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { ILibrary, IdentifierType } from "../../core/library-interface.js";
-import { type AttachmentCleanupResult, cleanUpAttachments } from "../attachments/cleanup.js";
+import {
+  type AttachmentCleanupResult,
+  type AttachmentLocations,
+  cleanUpAttachments,
+} from "../attachments/cleanup.js";
 import type { FulltextType } from "../fulltext/index.js";
 import { extensionToFormat, findFulltextFiles } from "./fulltext-adapter/index.js";
 
@@ -12,8 +16,8 @@ export interface RemoveOperationOptions {
   identifier: string;
   /** Identifier type: 'id' (default), 'uuid', 'doi', 'pmid', or 'isbn' */
   idType?: IdentifierType;
-  /** Base directory for attachments. Without it, attachments are neither deleted nor reported */
-  attachmentsDirectory?: string;
+  /** Where the attachments are. Without it, they are neither deleted nor reported */
+  locations?: AttachmentLocations;
   /** Delete the attached files, whatever their role (default: keep and report them) */
   deleteAttachments?: boolean;
 }
@@ -28,6 +32,47 @@ export interface RemoveResult {
   removedItem?: CslItem;
   /** Deleted and remaining attachment files (only if there were any on disk) */
   attachments?: AttachmentCleanupResult;
+}
+
+/** More than one reference matches, so it is not certain which one is meant. */
+export class AmbiguousReferenceError extends Error {
+  constructor(identifier: string, idType: IdentifierType, matches: CslItem[]) {
+    const list = matches.map(({ title, custom }) => `${custom?.uuid} (${title || "no title"})`);
+    const hint =
+      idType === "uuid"
+        ? "Give them different uuids in the library file first."
+        : `Remove one by its uuid instead (ref remove --uuid): ${list.join(", ")}`;
+    super(
+      `${matches.length} references have the ${idType} "${identifier}". Nothing was removed. ${hint}`
+    );
+    this.name = "AmbiguousReferenceError";
+  }
+}
+
+/**
+ * Refuse an id or uuid that several references share, as can happen in a hand-edited or merged
+ * library: the library would remove any one of them, and its files with it.
+ */
+async function assertUnambiguous(
+  library: ILibrary,
+  identifier: string,
+  idType: IdentifierType
+): Promise<void> {
+  if (idType !== "id" && idType !== "uuid") return;
+  const matches = (await library.getAll()).filter(
+    (item) => (idType === "uuid" ? item.custom?.uuid : item.id) === identifier
+  );
+  if (matches.length > 1) {
+    throw new AmbiguousReferenceError(identifier, idType, matches);
+  }
+}
+
+/** Options that remove exactly this reference: ids can occur twice, and can be reassigned. */
+export function removalTargetOf(
+  item: CslItem
+): Pick<RemoveOperationOptions, "identifier" | "idType"> {
+  const uuid = item.custom?.uuid;
+  return uuid ? { identifier: uuid, idType: "uuid" } : { identifier: item.id, idType: "id" };
 }
 
 /**
@@ -59,13 +104,15 @@ export function getFulltextAttachmentTypes(item: CslItem): FulltextType[] {
  * @param library - The library to remove from
  * @param options - Remove options including identifier and lookup method
  * @returns Result indicating success, the removed item and what became of its attachments
+ * @throws AmbiguousReferenceError if several references match; nothing is removed then
  */
 export async function removeReference(
   library: ILibrary,
   options: RemoveOperationOptions
 ): Promise<RemoveResult> {
-  const { identifier, idType = "id", attachmentsDirectory, deleteAttachments = false } = options;
+  const { identifier, idType = "id", locations, deleteAttachments = false } = options;
 
+  await assertUnambiguous(library, identifier, idType);
   const { removed, removedItem } = await library.remove(identifier, { idType });
   if (!removed) {
     return { removed: false };
@@ -78,9 +125,9 @@ export async function removeReference(
     return { removed: true };
   }
   const attachments =
-    attachmentsDirectory !== undefined
+    locations !== undefined
       ? await cleanUpAttachments(removedItem, {
-          attachmentsDirectory,
+          locations,
           deleteFiles: deleteAttachments,
           getOtherItems: () => library.getAll(),
         })

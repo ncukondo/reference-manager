@@ -137,12 +137,16 @@ interface RemoveJsonOutput {
   id: string;          // Specified ID
   uuid?: string;       // Removed item's UUID (success only)
   title?: string;      // Removed item's title (success only)
-  attachments?: {      // Only if the reference had files on disk
+  attachments?: {      // Only if there is something to report
     directory: string; // Absolute path of its folder
     deleted: string[]; // Names of the deleted files (--force)
     kept: Array<{      // What is left in the folder
       filename: string;
       reason?: string; // Why it was not deleted; absent if that was not requested
+    }>;
+    unverified: Array<{ // Recorded files not found or not checkable; they may still exist
+      filename: string;
+      reason: string;
     }>;
   };
   item?: CslItem;      // Full CSL-JSON (--full only, success only)
@@ -176,7 +180,7 @@ interface RemoveJsonOutput {
 | Code | Condition |
 |------|-----------|
 | `0` | Successfully removed, even if attachments were kept |
-| `1` | Not found, or fulltext attached and no `--force` outside a TTY |
+| `1` | Not found, several references match, or fulltext attached and no `--force` outside a TTY |
 
 ### update
 

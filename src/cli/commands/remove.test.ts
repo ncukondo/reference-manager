@@ -59,6 +59,7 @@ describe("remove command", () => {
           directory: "/data/attachments/Smith-2020-aaaaaaaa",
           deleted: ["fulltext.pdf", "supplement-data.csv"],
           kept: [{ filename: "my.txt", reason: "not recorded as an attachment" }],
+          unverified: [{ filename: "gone.csv", reason: "not found" }],
         },
       };
 
@@ -70,6 +71,8 @@ describe("remove command", () => {
           "  supplement-data.csv",
           "Files left in /data/attachments/Smith-2020-aaaaaaaa:",
           "  my.txt (not recorded as an attachment)",
+          "Recorded attachments that could not be confirmed in /data/attachments/Smith-2020-aaaaaaaa:",
+          "  gone.csv (not found)",
         ].join("\n")
       );
     });
@@ -167,6 +170,7 @@ describe("remove command", () => {
           directory: "/data/attachments/x",
           deleted: ["fulltext.pdf"],
           kept: [{ filename: "my.txt", reason: "not recorded as an attachment" }],
+          unverified: [{ filename: "gone.csv", reason: "not found" }],
         };
         const result: RemoveResult = {
           removed: true,

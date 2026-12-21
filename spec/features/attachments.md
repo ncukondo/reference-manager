@@ -614,12 +614,14 @@ When removing a reference via `remove` command:
 | Has other attachments only (non-TTY) | Remove the reference. The files are kept and their location is reported |
 | With `--force` | Remove the reference, delete the attachments of every role and list them |
 
-The result is the same with and without a running server. Other interfaces:
+The result is the same with and without a running server. A reference selected interactively is
+removed by its uuid. If an id or uuid belongs to more than one reference, nothing is removed and the
+matching references are named (exit code 1, HTTP `409`). Other interfaces:
 
 | Interface | Attachments |
 |-----------|-------------|
 | `ref remove` | Kept and reported; deleted with `--force` |
-| "Remove" in `ref search -t` | Kept and reported |
+| "Remove" in `ref search -t`, "Remove from library" in `ref check --fix` | Kept and reported |
 | MCP `remove` | Kept and reported; deleted with `deleteAttachments: true`. `force` alone never deletes files |
 | HTTP `DELETE` | Never deleted, only reported |
 
@@ -637,19 +639,40 @@ file is deleted only if all of these hold; otherwise it is kept and reported wit
   `.`, `..` or empty segments. Nested folders are allowed.
 - Neither that folder nor a folder between it and the base is a symbolic link. The base itself may
   be one.
-- No remaining reference uses the same folder. Paths that differ only in case count as the same. If
-  this cannot be determined, nothing is deleted.
+- No remaining reference uses the same folder. The real paths of both are compared, and paths that
+  differ only in case count as the same. If this cannot be determined, nothing is deleted.
+- The folder does not hold the library file (nor its temporary files or copies next to it) or the
+  library backups.
 
 A recorded file that is itself a symbolic link is removed without touching its target. The folder is
 deleted only if it is empty afterwards.
 
-A file that cannot be deleted is reported with the error. The reference is removed nevertheless, and
-the exit code stays `0`.
+The folder is checked again immediately before each file is deleted.
+
+A file that cannot be deleted is reported with the error. A recorded file that is not found or cannot
+be checked, e.g. because the drive of the attachments directory is not connected, is reported as not
+confirmed, with the folder: it may still exist. In both cases the reference is removed and the exit
+code stays `0`.
 
 For a reference without attachment metadata, files in its default folder are reported too: they may
 have been added by hand and never synced.
 
 See: `src/features/attachments/cleanup.ts`
+
+### Known limits
+
+- Node.js cannot delete a file relative to an open folder. If another program replaces the folder by a
+  symbolic link between the last check and the deletion of a file, a moment later, a file of the same
+  name behind the link is deleted.
+- Another reference is noticed by its folder. If its own folder contains a symbolic link to a single
+  file of the removed reference, that link is left dangling.
+- For a reference without attachment metadata, only the folder for its current id and PMID is
+  checked. Files in a folder created under an older id are not reported.
+- Parent folders of a nested folder stay, even if they are empty.
+- If the connection to the server is lost during the removal, the files are kept, but the reference
+  may have been removed without their location being reported.
+- Without a server, processes that write the library at the same time can undo each other's changes
+  (#135). The files of a reference can then be gone although it is still in the library.
 
 ## Limitations
 
