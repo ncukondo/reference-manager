@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isProcessRunning } from "../server/portfile.js";
 import { spawnServerDaemon, waitForServerStart } from "./server-daemon.js";
 import { getCliSpawnArgs } from "./spawn-args.js";
 
@@ -87,14 +88,18 @@ describe("server-daemon", () => {
     await expect(waitForServerStart(portfilePath, 10000, daemon)).resolves.toBeUndefined();
   });
 
-  it("should include the child's output and the log path on timeout", async () => {
-    useScript('console.error("still busy"); setTimeout(() => {}, 4000)');
+  it("should stop the child on timeout and include its output and the log path", async () => {
+    // Like the real CLI while it loads the library, this child ignores SIGTERM
+    useScript(
+      'process.on("SIGTERM", () => {}); console.error("still busy"); setTimeout(() => {}, 20000)'
+    );
 
     const daemon = spawnServerDaemon(["server", "start"], portfilePath);
     const error = await waitForServerStart(portfilePath, 1500, daemon).catch((e) => e);
 
     expect(error.message).toContain("portfile not created within 1500ms");
     expect(error.message).toContain("still busy");
+    expect(isProcessRunning(daemon.pid as number)).toBe(false);
     expect(error.message).toContain(path.join(path.dirname(portfilePath), "server.log"));
   });
 });

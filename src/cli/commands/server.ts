@@ -7,7 +7,11 @@ import {
   removePortfile,
   writePortfile,
 } from "../../server/portfile.js";
-import { spawnServerDaemon, waitForServerStart } from "../server-daemon.js";
+import {
+  SERVER_START_TIMEOUT_MS,
+  spawnServerDaemon,
+  waitForServerStart,
+} from "../server-daemon.js";
 
 export interface ServerStartOptions {
   port?: number;
@@ -16,9 +20,6 @@ export interface ServerStartOptions {
   portfilePath: string;
   config: Config;
 }
-
-/** Upper bound for a background server to load a large library and write its portfile. */
-const DAEMON_START_TIMEOUT_MS = 30000;
 
 export interface ServerInfo {
   port: number;
@@ -62,7 +63,13 @@ async function startServerDaemon(options: ServerStartOptions): Promise<void> {
   }
 
   const daemon = spawnServerDaemon(cliArgs, options.portfilePath);
-  await waitForServerStart(options.portfilePath, DAEMON_START_TIMEOUT_MS, daemon);
+  await waitForServerStart(options.portfilePath, SERVER_START_TIMEOUT_MS, daemon);
+
+  // Another process may have started a server first; ours then exits by itself
+  const running = await readPortfile(options.portfilePath);
+  if (running && running.pid !== daemon.pid) {
+    throw new Error(`Server is already running (PID: ${running.pid})`);
+  }
 
   process.stdout.write(`Server started in background (PID: ${daemon.pid})\n`);
 }
@@ -141,6 +148,10 @@ async function startServerForeground(options: ServerStartOptions): Promise<void>
     server.on("error", (err) => {
       reject(err);
     });
+  }).catch(async (error) => {
+    // The file watcher would keep the process alive
+    await dispose();
+    throw error;
   });
 
   // Write portfile

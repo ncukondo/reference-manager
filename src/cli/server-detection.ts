@@ -5,7 +5,12 @@ import {
   readPortfile,
   removePortfile,
 } from "../server/portfile.js";
-import { type ServerDaemon, spawnServerDaemon, waitForServerStart } from "./server-daemon.js";
+import {
+  SERVER_START_TIMEOUT_MS,
+  type ServerDaemon,
+  spawnServerDaemon,
+  waitForServerStart,
+} from "./server-daemon.js";
 
 /**
  * Server connection information.
@@ -34,7 +39,7 @@ export async function getServerConnection(
     if (config.server.autoStart) {
       // Auto-start server
       const daemon = await startServerDaemon(libraryPath, config);
-      await waitForPortfile(5000, daemon); // 5 second timeout
+      await waitForPortfile(SERVER_START_TIMEOUT_MS, daemon);
       // Retry connection
       return await getServerConnection(libraryPath, config);
     }

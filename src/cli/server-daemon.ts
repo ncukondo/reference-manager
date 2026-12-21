@@ -4,7 +4,14 @@ import * as path from "node:path";
 import { portfileExists } from "../server/portfile.js";
 import { getCliSpawnArgs } from "./spawn-args.js";
 
+/**
+ * Upper bound for a background server to load a large library and write its portfile.
+ * A failure ends the wait at once, so this only matters for a slow or hanging start.
+ */
+export const SERVER_START_TIMEOUT_MS = 30000;
+
 const POLL_INTERVAL_MS = 50;
+const STOP_TIMEOUT_MS = 2000;
 const MAX_LOG_CHARS = 4000;
 
 /** A server process running in the background, observed until it has started. */
@@ -14,6 +21,8 @@ export interface ServerDaemon {
   logPath: string | undefined;
   /** Why the process is gone, or null while it is running */
   getExitReason(): string | null;
+  /** Kill the process and wait until it is gone */
+  stop(): Promise<void>;
 }
 
 /**
@@ -72,11 +81,22 @@ export function spawnServerDaemon(cliArgs: string[], portfilePath: string): Serv
   });
   child.unref(); // Allow parent to exit
 
-  return { pid: child.pid, logPath: log?.logPath, getExitReason: () => exitReason };
+  const stop = async (): Promise<void> => {
+    // SIGKILL, because the CLI does not exit on SIGTERM until the server is listening. Nothing is
+    // lost: without a portfile, no client has reached this server.
+    child.kill("SIGKILL");
+    const deadline = Date.now() + STOP_TIMEOUT_MS;
+    while (exitReason === null && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+    }
+  };
+
+  return { pid: child.pid, logPath: log?.logPath, getExitReason: () => exitReason, stop };
 }
 
 /**
- * Wait until the server has written its portfile.
+ * Wait until the server has written its portfile. A server that takes too long is stopped, so
+ * that it cannot come up after its failure was reported.
  * @param portfilePath - Path to the portfile
  * @param timeoutMs - Timeout in milliseconds
  * @param daemon - The process being started; if it exits first, waiting ends with its error
@@ -102,6 +122,7 @@ export async function waitForServerStart(
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
   }
 
+  await daemon?.stop();
   const output = readLog(daemon?.logPath);
   throw new Error(
     [
