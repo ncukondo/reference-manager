@@ -41,7 +41,10 @@ function mergeNote(shown: unknown, ours: unknown, current: unknown): string | un
   if (typeof ours !== "string" || !ours.startsWith(before) || ours === before) return undefined;
   if (typeof current !== "string" || current === "") return ours;
   const addition = ours.slice(before.length);
-  return before === "" ? `${current}\n\n${addition}` : current + addition;
+  if (before === "") return `${current}\n\n${addition}`;
+  // The shown note ended a line, the current one may not
+  const separator = current.endsWith("\n") || addition.startsWith("\n") ? "" : "\n";
+  return current + separator + addition;
 }
 
 /**

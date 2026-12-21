@@ -89,12 +89,25 @@ describe("applyUserChanges", () => {
     expect(reference(draft).custom?.tags).toEqual(expected);
   });
 
-  it.each<[string, string | undefined, string | undefined, string]>([
-    ["adds to the current note", "First\n\nTheirs", "First\n\nOurs", "First\n\nTheirs\n\nOurs"],
-    ["adds to a note that was empty when shown", "Theirs", "Ours", "Theirs\n\nOurs"],
-    ["writes the note if it was not changed", "First", "Changed", "Changed"],
-  ])("%s", (_, theirs, ours, expected) => {
-    const original = theirs === "Theirs" ? { ...shown, note: undefined } : shown;
+  it.each<[string, string | undefined, string, string, string]>([
+    [
+      "adds to the current note",
+      "First",
+      "First\n\nTheirs",
+      "First\n\nOurs",
+      "First\n\nTheirs\n\nOurs",
+    ],
+    ["adds to a note that was empty when shown", undefined, "Theirs", "Ours", "Theirs\n\nOurs"],
+    ["writes the note if it was not changed", "First", "First", "Changed", "Changed"],
+    [
+      "starts the addition on a new line if the current note does not end with one",
+      "First\nsecond\n",
+      "First\nsecond\n\nTheirs",
+      "First\nsecond\nthird\n",
+      "First\nsecond\n\nTheirs\nthird\n",
+    ],
+  ])("%s", (_, note, theirs, ours, expected) => {
+    const original = { ...shown, note };
     const draft = new ReferenceCollection([original]);
     draft.update("a", { note: theirs });
 
