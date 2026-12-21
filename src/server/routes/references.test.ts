@@ -232,6 +232,82 @@ describe("References Route", () => {
     });
   });
 
+  describe("null values and invalid items (#121)", () => {
+    const send = (method: string, url: string, body: unknown) =>
+      route.fetch(
+        new Request(`http://localhost${url}`, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      );
+    const readFileItems = async () => JSON.parse(await fs.readFile(testLibraryPath, "utf-8"));
+
+    it.each(["id", "uuid"] as const)("PUT /%s should remove a field given as null", async (by) => {
+      const item = await library.add({ id: "a-2026", type: "book", title: "A", page: "1-2" });
+      const key = by === "id" ? item.id : item.custom?.uuid;
+
+      const res = await send("PUT", `/${by}/${key}`, { updates: { page: null } });
+
+      expect(res.status).toBe(200);
+      expect((await readFileItems())[0]).not.toHaveProperty("page");
+      expect(await (await Library.load(testLibraryPath)).getAll()).toHaveLength(1);
+    });
+
+    it.each(["id", "uuid"] as const)(
+      "PUT /%s should return 400 for an invalid value and keep serving",
+      async (by) => {
+        const item = await library.add({ id: "a-2026", type: "book", title: "A" });
+        await library.save();
+        const before = await readFileItems();
+        const key = by === "id" ? item.id : item.custom?.uuid;
+
+        const res = await send("PUT", `/${by}/${key}`, { updates: { volume: 12 } });
+
+        expect(res.status).toBe(400);
+        expect(((await res.json()) as { error: string }).error).toContain("[a-2026] volume");
+        expect(await readFileItems()).toEqual(before);
+
+        const next = await send("PUT", `/${by}/${key}`, { updates: { volume: "12" } });
+        expect(next.status).toBe(200);
+        expect((await readFileItems())[0].volume).toBe("12");
+      }
+    );
+
+    it.each([
+      ["a string", "abc"],
+      ["an array", ["x"]],
+      ["a number", 5],
+      ["null", null],
+    ])("PUT should reject custom given as %s even with a remove list", async (_name, custom) => {
+      await library.add({ id: "a-2026", type: "book", custom: { tags: ["t"], note: "n" } });
+      await library.save();
+      const before = await readFileItems();
+
+      for (const fields of [[], ["custom"]]) {
+        const res = await send("PUT", "/id/a-2026", {
+          updates: { custom },
+          remove: { fields, custom: ["tags"] },
+        });
+
+        expect(res.status).toBe(400);
+        expect(((await res.json()) as { error: string }).error).toContain("custom");
+      }
+      expect(await readFileItems()).toEqual(before);
+      expect(library.isDirty()).toBe(false);
+    });
+
+    it("POST / should return 400 for an invalid item and keep serving", async () => {
+      const res = await send("POST", "/", { type: "book", title: "A", page: null });
+
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { details: string }).details).toContain("page");
+      expect(await readFileItems()).toEqual([]);
+
+      expect((await send("POST", "/", { type: "book", title: "A" })).status).toBe(201);
+    });
+  });
+
   describe("PUT /uuid/:uuid", () => {
     it("should update existing reference by UUID", async () => {
       const refItem = {

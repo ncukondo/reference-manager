@@ -1,5 +1,9 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
+import { Library } from "../../core/library.js";
 import { applyFixAction, getFixActionsForFinding } from "./fix-actions.js";
 import type { CheckFinding } from "./types.js";
 
@@ -500,6 +504,46 @@ describe("applyFixAction", () => {
       expect(actions).toHaveLength(2);
       expect(actions.map((a) => a.type)).toEqual(["update_all_fields", "skip"]);
     });
+  });
+
+  describe("null in remote metadata (#121)", () => {
+    it.each(["update_all_fields", "update_from_published"] as const)(
+      "%s should remove the field and keep the library readable",
+      async (action) => {
+        const dir = await mkdtemp(join(tmpdir(), "fix-actions-test-"));
+        try {
+          const libraryPath = join(dir, "library.json");
+          const stored = { id: "a", type: "book", DOI: "10.1/a", page: "1-2", language: "en" };
+          await writeFile(libraryPath, JSON.stringify([stored]), "utf-8");
+          const library = await Library.load(libraryPath);
+          const item = (await library.find("a")) as CslItem;
+          const { fetchDoi } = await import("../import/fetcher.js");
+          vi.mocked(fetchDoi).mockResolvedValueOnce({
+            success: true,
+            item: { id: "r", type: "book", page: null, language: null } as unknown as CslItem,
+          });
+
+          const result = await applyFixAction(
+            library,
+            item,
+            {
+              type: "metadata_mismatch",
+              message: "",
+              details: { updatedFields: ["page", "language"], newDoi: "10.1/b" },
+            },
+            action
+          );
+
+          expect(result.applied).toBe(true);
+          const [saved] = JSON.parse(await readFile(libraryPath, "utf-8"));
+          expect(saved).not.toHaveProperty("page");
+          expect(saved).not.toHaveProperty("language");
+          expect(await (await Library.load(libraryPath)).getAll()).toHaveLength(1);
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      }
+    );
   });
 
   describe("update_all_fields", () => {

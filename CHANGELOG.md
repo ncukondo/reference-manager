@@ -66,6 +66,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`null` in an update no longer makes the library unreadable** (#121): `ref update <id> file.json`
+  with `{"page": null}` printed `(removed)` but stored `null`, which the read-time schema rejects,
+  so every later command failed
+  - `null` now removes the field, at the top level and directly under `custom`, for the CLI, the
+    HTTP server and `check --fix` alike. `id`, `type`, `custom` as a whole and managed fields
+    such as `custom.attachments` cannot be removed this way
+  - Adding or updating with a value the schema rejects fails before anything changes, and saving
+    refuses to write a library that could not be read back. In a batch import, only the invalid
+    item fails, and `ref add` lists its id, fields, problems and fixes
+  - An invalid library is reported with the file, item `id`, field and how to fix it, instead of a
+    raw schema dump with array indices
+  - A background server that fails to start reports the actual reason instead of
+    `portfile not created within 5000ms`; `server start --daemon` no longer claims success, and a
+    server that cannot listen (port in use) exits instead of lingering. `auto_start` now allows a
+    slow library 30 s to load
+  - `--set field=` and `deprecate --unset` now work through a running server; they had no effect
+  - `--set type=` is refused instead of claiming an update that kept the type
+  - `ref update` prints an error once, writes only JSON with `-o json`, and exits 1 on validation
+    errors
+
 - **Server/MCP mode now notices `library.json` changes synced from another machine**:
   the file watcher relied on native file-system events only, which are never delivered
   for changes made on the Windows side of a WSL drvfs (9p) mount or, on some mounts,
@@ -78,6 +98,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - New `watch.use_polling` config key (default `false`) switches chokidar to its own
     polling mode for mounts where native watching fails outright
   - `watch.poll_interval_ms` is now honoured by the MCP server too (it was dropped)
+
+- **MCP `remove` now deletes the reference from `library.json`** (#126): it answered
+  `Removed reference: <id>` but only changed the server's memory, so the reference came back after a
+  restart. The file is now saved before success is reported
 
 - **Config loader tests are isolated from the host environment** (#105):
   `src/config/loader.test.ts` read the developer's real
@@ -105,6 +129,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `rm` + `rename` sequence left a crash window with no binary installed
   - Update notification only fires when the latest release is semver-newer
     than the running version (no more notices when the local build is ahead)
+
+- **BibTeX, RIS and NBIB records with keywords can be added again** (#127): `ref add` always failed
+  with `keywords.join is not a function`. Keywords are split by each format's own separators, and a
+  comma inside a keyword (`Diabetes Mellitus, Type 2`) is kept
 
 ### Added
 

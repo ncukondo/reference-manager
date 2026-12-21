@@ -52,6 +52,18 @@ NBIB is the tagged MEDLINE format exported from PubMed's "Send to: Citation mana
 
 **Note**: NBIB and RIS share similar tagged structure. Some MEDLINE-specific fields may not be fully preserved during conversion to CSL-JSON.
 
+### Keywords (BibTeX, RIS, NBIB)
+
+Keywords are converted to the in-memory `keyword` array on import (see `spec/features/metadata.md`).
+
+| Format | Separator | Commas inside a keyword |
+|--------|-----------|-------------------------|
+| BibTeX `keywords` | `,`; or `;` if the value has a `;` outside braces | Kept inside braces, and everywhere in a `;` list |
+| RIS `KW` | One keyword per `KW` line, or per line of a multi-line `KW` value (EndNote) | Kept |
+| NBIB `MH`, `OT` | One keyword per tag | Kept |
+
+`;` separates in every format, because the library file joins keywords with it.
+
 ### DOI Input Patterns
 
 All recognized as DOI:

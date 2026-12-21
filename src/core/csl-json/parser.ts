@@ -1,13 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { ensureCustomMetadata } from "../identifier/uuid";
-import { type CslLibrary, CslLibrarySchema } from "./types";
+import type { CslLibrary } from "./types";
+import { validateCslJson } from "./validator";
 
 /**
  * Convert keyword field from semicolon-separated string to array
  * @param keyword - Semicolon-separated string or undefined
  * @returns Array of keywords or undefined
  */
-function parseKeyword(keyword: unknown): string[] | undefined {
+export function parseKeyword(keyword: unknown): string[] | undefined {
   if (typeof keyword !== "string") {
     return undefined;
   }
@@ -58,14 +59,12 @@ export async function parseCslJson(filePath: string): Promise<CslLibrary> {
     });
   }
 
-  // Validate with zod
-  const parseResult = CslLibrarySchema.safeParse(rawData);
-
-  if (!parseResult.success) {
-    throw new Error(`Invalid CSL-JSON structure: ${parseResult.error.message}`);
-  }
-
-  const library = parseResult.data;
+  // Validate strictly. An invalid item is reported, never skipped or repaired: the next save
+  // rewrites the whole file, so anything dropped here would be lost for good.
+  const library = validateCslJson(rawData, {
+    heading: `Invalid CSL-JSON structure in ${filePath}`,
+    footer: "Correct the file in a text editor, then run the command again.",
+  });
 
   // Ensure all entries have valid UUIDs and timestamps
   const processedLibrary: CslLibrary = library.map((item) => {
