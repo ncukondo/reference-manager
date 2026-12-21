@@ -571,6 +571,16 @@ WSL is detected by:
 - If not installed, error message suggests: `sudo apt install wslu`
 - Paths are automatically handled by wslview
 
+### Turning Opening Off
+
+With `REFERENCE_MANAGER_NO_OPEN=1`, nothing is opened with a system application: `attach open`,
+`fulltext open`, `url --open` and the TUI actions resolve the path or URL, report it as usual
+(`Opened pdf: <path>`, exit 0), and start no process. Other values, or none, open as usual.
+
+The tests use it: `vitest.isolation.ts` sets it for every vitest project, so the CLI processes the
+e2e tests start inherit it, and every `test-fixtures/*.sh` exports it (checked by
+`src/test-isolation.test.ts`). A test must never start the developer's PDF viewer or browser.
+
 ## Configuration
 
 ```toml

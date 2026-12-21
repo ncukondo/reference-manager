@@ -103,6 +103,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Tests no longer open files with the system's applications** (#145): two e2e tests ran
+  `ref fulltext open` with the real opener, so on WSL a fake PDF reached Windows and Acrobat showed an
+  error. `REFERENCE_MANAGER_NO_OPEN=1` now turns opening off (the path is still resolved and reported);
+  vitest and the `test-fixtures` scripts always set it
 - **Simultaneous `ref` commands no longer remove each other's changes** (#135): each command saved its own copy
   of the whole library, so some of several simultaneous updates were missing afterwards, although all were
   reported as saved. Now each change is made to the current file, under a lock that all `ref` processes of the

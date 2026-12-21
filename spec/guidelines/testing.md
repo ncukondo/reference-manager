@@ -156,6 +156,9 @@ echo ""; echo "Results: $PASS passed, $FAIL failed"
 - **`--library <path>`** flag isolates tests from the user's real library
 - **`REFERENCE_MANAGER_LOCK_DIR`** must point to a temporary directory: the default lock directory is the
   real one whatever `HOME` is. `vitest.isolation.ts` sets it for vitest; a unit test checks the scripts
+- **`REFERENCE_MANAGER_NO_OPEN=1`** must be exported, so that `fulltext open`, `attach open`,
+  `url --open` and the like start no application (on WSL, `wslview` hands files to Windows).
+  `vitest.isolation.ts` sets it for vitest; the same unit test checks the scripts
 - **`REFERENCE_MANAGER_LIBRARY` env var** is an alternative to `--library`
 - Scripts live in `test-fixtures/` and are not gitignored
 - Dummy data generator: `node test-fixtures/generate-dummy-library.mjs [path] [count]`
