@@ -48,6 +48,15 @@ command uses it yet**; step 3a does.
 
 - [x] Specs, README (en/ja), CHANGELOG
 
+### Step 7: Review of PR #139
+
+- [x] A lock file that can only be read is refused instead of giving a lock without protection
+- [x] The time limit counts from the last acquisition, also by the same process; repeated message
+- [x] `createLibraryFile()` never leaves an empty file, and refuses a link to a missing file
+- [x] Waiting can be interrupted; only `withLibraryLock()` is exported
+- [x] Messages: last known holder, own process, failed shell command; time limit for the shell
+- [x] A lock file deleted during the wait is noticed; the remaining case is in the spec
+
 ## Completion Checklist
 
 - [x] Unit tests pass (the full suite runs in CI)

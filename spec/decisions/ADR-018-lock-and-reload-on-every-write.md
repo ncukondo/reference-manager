@@ -45,14 +45,14 @@ An open `BEGIN IMMEDIATE` transaction on an empty SQLite file, through `node:sql
 | Topic | Rule |
 |---|---|
 | Place | `<account home>/.reference-manager/locks/`. Other files there may come from old versions and are not touched |
-| Account home | Independent of `HOME`, or two processes could use different locks. Node: `os.userInfo().homedir`. Bun takes both name and home from the environment, so on Linux and macOS the binary asks the system (4 ms), see below |
+| Account home | Independent of `HOME`, or two processes could use different locks. Node: `os.userInfo().homedir`. Bun takes both name and home from the environment, so the binary asks the system (4 ms), see below |
 | Override | `REFERENCE_MANAGER_LOCK_DIR`. **Set in only one process, it silently removes the protection** |
 | File | One of 256, chosen by the hash of the library's real path in NFC and lower case. Sharing one only means waiting. Resolved again for each write |
-| New library | Created as `[]`, only if absent, before its path is resolved. Reading never creates it |
-| Waiting | Retry every 10–30 ms. Say so after 2 s; fail after 30 s with the same holder. Its PID and start time are in a file beside the lock, for messages only, as they can be out of date |
-| Handling | Keep the database object referenced, or garbage collection drops the lock. Never open the file in another way or delete it |
+| New library | Created as `[]`, only if absent, before its path is resolved: written to a temporary file and hard-linked to its name, so that it is never seen empty. Without hard links, it is created directly. A symbolic link to a missing file is refused. Reading never creates it |
+| Waiting | Retry every 10–30 ms. Say so after 2 s and then every 10 s; fail after 30 s in which the lock did not change hands. PID, start time and a value that is new for each acquisition are in a file beside the lock. The PID is for messages only, as it can be out of date. A process pauses for up to 30 ms before it takes the same lock again, so that others get a turn. An interruption (Ctrl+C) ends the waiting, and the change is not made |
+| Handling | Once taken, change something in the transaction (never committed): SQLite opens a file that can only be read without an error, and then excludes nobody. Keep the database object referenced, or garbage collection drops the lock. Never open the file in another way or delete it |
 
-**Account home in the binary**: `/bin/sh`, started with a fixed `PATH` and nothing else in its environment, runs `id -un` (the name that belongs to the user id, never `USER`) and expands `~<name>`. The name must match `[A-Za-z_][A-Za-z0-9_.@-]*`, as it is not quoted, and the result must be an absolute path. `HOME` is used only if the user id has no account, as in some containers; Node does the same when `os.userInfo()` finds none. In every other case, writing fails and names `REFERENCE_MANAGER_LOCK_DIR`: a silent fallback would mean two different locks.
+**Account home in the binary**: `/bin/sh`, started with a fixed `PATH` and nothing else in its environment, runs `id -un` (the name that belongs to the user id, never `USER`) and expands `~<name>`. The name must match `[A-Za-z_][A-Za-z0-9_.@-]*`, as it is not quoted, and the result must be an absolute path. `HOME` is used only if the user id has no account, as in some containers; Node does the same when `os.userInfo()` finds none. In every other case, writing fails and names `REFERENCE_MANAGER_LOCK_DIR`: a silent fallback would mean two different locks. On Windows, the binary calls `GetUserProfileDirectoryW` through `bun:ffi`, as Node does, because Bun believes `USERPROFILE`.
 
 **Node versions**: `>=22.13 <23 || >=23.4`, which have `node:sqlite` without a flag. Its experimental warning is suppressed. Without a usable lock (module missing, directory not writable, no file locks there), reading works, and writing fails with the directory and the variable in the message.
 

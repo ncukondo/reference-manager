@@ -52,6 +52,7 @@ reference-manager/
 │   │   │   └── types.ts           # Identifier type definitions
 │   │   ├── library-lock/          # Lock between processes
 │   │   │   ├── library-lock.ts    # Taking and releasing the lock
+│   │   │   ├── library-file.ts    # Creating a new library file
 │   │   │   ├── lock-place.ts      # Lock directory and file name
 │   │   │   ├── account-home.ts    # Home directory, independent of the environment
 │   │   │   └── sqlite.ts          # Built-in SQLite of Node or Bun
