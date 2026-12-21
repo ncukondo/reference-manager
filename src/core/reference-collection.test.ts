@@ -97,6 +97,20 @@ describe("ReferenceCollection", () => {
       expect(current.find(item("a", UUIDS[0]))?.id).toBe("a");
       expect(current.find(item("b", UUIDS[0]))?.id).toBe("b");
     });
+
+    it("should not take another one with the same uuid for it if the uuid occurs twice", () => {
+      const current = new ReferenceCollection([
+        item("a", UUIDS[0]),
+        item("a", UUIDS[1]),
+        item("b", UUIDS[0]),
+      ]);
+      expect(current.find(item("gone", UUIDS[0]))).toBeUndefined();
+      const copy = current.copy();
+      copy.update(item("a", UUIDS[0]), { title: "changed" });
+      expect(copy.getAll().map(({ title }) => title)).toEqual(["changed", "a", "b"]);
+      copy.update(item("b", UUIDS[0]), { title: "changed" });
+      expect(copy.getAll().map(({ title }) => title)).toEqual(["changed", "a", "changed"]);
+    });
   });
 
   // Every time such a file is read, other uuids are made up

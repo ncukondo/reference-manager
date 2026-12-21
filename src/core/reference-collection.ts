@@ -111,6 +111,8 @@ export class ReferenceCollection implements LibraryDraft {
   private doiIndex = new Map<string, Reference>();
   private pmidIndex = new Map<string, Reference>();
   private isbnIndex = new Map<string, Reference>();
+  /** Uuids that several references have had, as in a hand-edited or merged library */
+  private repeatedUuids = new Set<string>();
   private changed = false;
 
   /**
@@ -137,6 +139,7 @@ export class ReferenceCollection implements LibraryDraft {
     copy.doiIndex = new Map(this.doiIndex);
     copy.pmidIndex = new Map(this.pmidIndex);
     copy.isbnIndex = new Map(this.isbnIndex);
+    copy.repeatedUuids = new Set(this.repeatedUuids);
     return copy;
   }
 
@@ -220,9 +223,12 @@ export class ReferenceCollection implements LibraryDraft {
 
   /** Find a reference again that was read earlier, also if its id has changed meanwhile. */
   private resolveItem(item: CslItem): Reference | undefined {
-    const sameId = this.idIndex.get(item.id);
     const uuid = item.custom?.uuid;
-    // A hand-edited library can have the same uuid twice, so the id counts first if both match
+    if (uuid && this.repeatedUuids.has(uuid)) {
+      // Only together with the id. Another one with this uuid would be a guess
+      return this.references.findLast((ref) => ref.getUuid() === uuid && ref.getId() === item.id);
+    }
+    const sameId = this.idIndex.get(item.id);
     if (!uuid || sameId?.getUuid() === uuid) return sameId;
     return this.resolve(uuid, "uuid");
   }
@@ -243,6 +249,7 @@ export class ReferenceCollection implements LibraryDraft {
    */
   private addToIndices(ref: Reference): void {
     // UUID index
+    if (this.uuidIndex.has(ref.getUuid())) this.repeatedUuids.add(ref.getUuid());
     this.uuidIndex.set(ref.getUuid(), ref);
 
     // ID index

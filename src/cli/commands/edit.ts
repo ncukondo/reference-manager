@@ -9,6 +9,7 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import type { IdentifierType, LibraryDraft, UpdateResult } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
 import { type EditFormat, executeEdit, resolveEditor } from "../../features/edit/index.js";
+import { matchOriginal } from "../../features/edit/match-originals.js";
 import { getUserChanges } from "../../features/edit/user-changes.js";
 import { formatChangeDetails } from "../../features/operations/change-details.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
@@ -38,7 +39,16 @@ export interface EditCommandOptions {
 /**
  * State of an individual item after edit operation.
  */
-export type EditItemState = "updated" | "unchanged" | "not_found" | "id_collision";
+export type EditItemState = "updated" | "unchanged" | "not_found" | "id_collision" | "ambiguous";
+
+const FAILURE_REASONS: Partial<Record<EditItemState, string>> = {
+  not_found: "Not found",
+  id_collision: "ID collision",
+  ambiguous:
+    "Not saved: several references have its uuid, and its id does not tell which one it is",
+};
+
+const hasFailed = ({ state }: EditItemResult) => state in FAILURE_REASONS;
 
 /**
  * Result for a single item in the edit operation.
@@ -85,23 +95,18 @@ async function resolveIdentifiers(
   identifiers: string[],
   idType: IdentifierType,
   context: ExecutionContext
-): Promise<{ items: CslItem[]; uuidToOriginal: Map<string, CslItem>; error?: string }> {
+): Promise<{ items: CslItem[]; error?: string }> {
   const items: CslItem[] = [];
-  const uuidToOriginal = new Map<string, CslItem>();
 
   for (const identifier of identifiers) {
     const item = await context.library.find(identifier, { idType });
     if (!item) {
-      return { items: [], uuidToOriginal, error: `Reference not found: ${identifier}` };
+      return { items: [], error: `Reference not found: ${identifier}` };
     }
     items.push(item);
-    const uuid = getUuidFromItem(item);
-    if (uuid) {
-      uuidToOriginal.set(uuid, item);
-    }
   }
 
-  return { items, uuidToOriginal };
+  return { items };
 }
 
 /**
@@ -156,34 +161,74 @@ function toEditItemResult(
 interface Edit {
   editedId: string;
   /** Undefined if the item does not belong to any of the opened references */
-  original: CslItem | undefined;
+  original: CslItem | "unclear" | undefined;
   /** Undefined if the user changed nothing */
   changes: Partial<CslItem> | undefined;
 }
 
 function toEdit(
   editedItem: Record<string, unknown>,
-  items: CslItem[],
-  uuidToOriginal: Map<string, CslItem>,
+  allEditedItems: Record<string, unknown>[],
+  opened: CslItem[],
   format: EditFormat
 ): Edit {
-  const extractedUuid = editedItem._extractedUuid as string | undefined;
-  const editedId = editedItem.id as string;
-  const original =
-    (extractedUuid ? uuidToOriginal.get(extractedUuid) : undefined) ??
-    items.find((item) => item.id === editedId);
-  const changes = original && getUserChanges(original, editedItem, format);
-  return { editedId, original, changes };
+  const original = matchOriginal(editedItem, allEditedItems, opened);
+  const changes =
+    typeof original === "object" ? getUserChanges(original, editedItem, format) : undefined;
+  return { editedId: editedItem.id as string, original, changes };
+}
+
+/**
+ * Whether the current library does not tell which reference is the original one. That takes several
+ * references with its uuid, now or when it was opened; usually the uuid alone identifies it.
+ *
+ * @param sharedUuids - Those that several references had when the editor was opened
+ */
+function findProblem(
+  original: CslItem,
+  current: CslItem[],
+  sharedUuids: ReadonlySet<string>
+): "ambiguous" | "not_found" | undefined {
+  const uuid = getUuidFromItem(original);
+  if (!uuid) return undefined;
+  const sameUuid = current.filter((item) => getUuidFromItem(item) === uuid);
+  const sameId = sameUuid.filter((item) => item.id === original.id);
+  if (sameUuid.length > 1) return sameId.length === 1 ? undefined : "ambiguous";
+  // The only one left is another one
+  return sharedUuids.has(uuid) && sameId.length === 0 ? "not_found" : undefined;
 }
 
 /** Apply only the changes of the user, as another command can have changed the reference meanwhile. */
-function applyEdit({ editedId, original, changes }: Edit, draft?: LibraryDraft): EditItemResult {
-  if (!original) return { id: editedId, state: "not_found" };
-  if (!changes || !draft) {
-    return { id: editedId, state: "unchanged", item: original, oldItem: original };
+function applyEdits(
+  edits: Edit[],
+  sharedUuids: ReadonlySet<string>,
+  draft?: LibraryDraft
+): EditItemResult[] {
+  const current = draft?.getAll() ?? [];
+  return edits.map(({ editedId, original, changes }) => {
+    if (!original) return { id: editedId, state: "not_found" };
+    if (original === "unclear") return { id: editedId, state: "ambiguous" };
+    if (!changes || !draft) {
+      return { id: editedId, state: "unchanged", item: original, oldItem: original };
+    }
+    const problem = findProblem(original, current, sharedUuids);
+    if (problem) return { id: editedId, state: problem, oldItem: original };
+    const result = draft.update(original, changes, { onIdCollision: "suffix" });
+    return toEditItemResult(editedId, result, result.oldItem ?? original);
+  });
+}
+
+/** Uuids that several references have, as can happen in a hand-edited or merged library. */
+function findSharedUuids(items: CslItem[]): Set<string> {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const item of items) {
+    const uuid = getUuidFromItem(item);
+    if (!uuid) continue;
+    if (seen.has(uuid)) shared.add(uuid);
+    seen.add(uuid);
   }
-  const result = draft.update(original, changes, { onIdCollision: "suffix" });
-  return toEditItemResult(editedId, result, result.oldItem ?? original);
+  return shared;
 }
 
 /**
@@ -212,7 +257,8 @@ export async function executeEditCommand(
     };
   }
 
-  const { items, uuidToOriginal } = resolved;
+  const { items } = resolved;
+  const sharedUuids = findSharedUuids(await context.library.getAll());
 
   // 2. Resolve editor
   const editor = customEditor || resolveEditor();
@@ -233,12 +279,11 @@ export async function executeEditCommand(
   }
 
   // 4. Update the references in one write, if there is anything to write
-  const edits = editResult.editedItems.map((editedItem) =>
-    toEdit(editedItem, items, uuidToOriginal, format)
-  );
+  const { editedItems } = editResult;
+  const edits = editedItems.map((item) => toEdit(item, editedItems, items, format));
   const results = edits.some(({ changes }) => changes)
-    ? await context.library.write((draft) => edits.map((edit) => applyEdit(edit, draft)))
-    : edits.map((edit) => applyEdit(edit));
+    ? await context.library.write((draft) => applyEdits(edits, sharedUuids, draft))
+    : applyEdits(edits, sharedUuids);
   const updatedIds = results
     .filter(({ state }) => state === "updated")
     .map(({ newId, id }) => newId ?? id);
@@ -269,8 +314,7 @@ function formatFailedItems(lines: string[], failed: EditItemResult[]): void {
   if (failed.length === 0) return;
   lines.push(`Failed: ${failed.length}`);
   for (const r of failed) {
-    const reason = r.state === "id_collision" ? "ID collision" : "Not found";
-    lines.push(`  - ${r.id} (${reason})`);
+    lines.push(`  - ${r.id} (${FAILURE_REASONS[r.state]})`);
   }
 }
 
@@ -326,9 +370,7 @@ export function formatEditOutput(result: EditCommandResult): string {
 
   if (totalCount > 0) {
     const unchanged = result.results.filter((r) => r.state === "unchanged");
-    const failed = result.results.filter(
-      (r) => r.state === "not_found" || r.state === "id_collision"
-    );
+    const failed = result.results.filter(hasFailed);
     formatItemList(
       lines,
       `No changes: ${unchanged.length}`,
@@ -343,6 +385,11 @@ export function formatEditOutput(result: EditCommandResult): string {
   }
 
   return lines.join("\n");
+}
+
+/** An edit that was saved only in part has failed, too. */
+export function getEditExitCode(result: EditCommandResult): number {
+  return result.success && !result.results.some(hasFailed) ? ExitCode.SUCCESS : ExitCode.ERROR;
 }
 
 /**
@@ -406,7 +453,7 @@ export async function handleEditAction(
       const result = await executeInteractiveEdit(options, context, config);
       const output = formatEditOutput(result);
       process.stderr.write(`${output}\n`);
-      setExitCode(result.success ? ExitCode.SUCCESS : ExitCode.ERROR);
+      setExitCode(getEditExitCode(result));
       return; // unreachable, but satisfies TypeScript
     } else {
       // Non-TTY mode: read from stdin (pipeline support)
@@ -442,7 +489,7 @@ export async function handleEditAction(
     const output = formatEditOutput(result);
     process.stderr.write(`${output}\n`);
 
-    setExitCode(result.success ? ExitCode.SUCCESS : ExitCode.ERROR);
+    setExitCode(getEditExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
     setExitCode(ExitCode.INTERNAL_ERROR);

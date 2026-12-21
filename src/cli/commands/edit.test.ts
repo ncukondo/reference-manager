@@ -26,7 +26,9 @@ describe("edit command", () => {
       mode: "local",
       library: {
         find: mockFind,
-        write: async (change: (draft: unknown) => unknown) => change({ update: mockUpdate }),
+        getAll: async () => [],
+        write: async (change: (draft: unknown) => unknown) =>
+          change({ update: mockUpdate, getAll: () => [] }),
       },
     }) as unknown as ExecutionContext;
 

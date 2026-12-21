@@ -186,6 +186,15 @@ other commands may have saved while the editor was open.
 
 See: `src/features/edit/user-changes.ts`
 
+### References That Share a UUID
+
+A hand-edited or merged library can have one uuid several times. Then an item of the text belongs to the
+reference that has its ID, too. If the user changed the ID, it belongs to the one that the text does not name any
+more, if exactly one is left. The reference in the current library must have the same uuid and ID as when it was
+opened. In every other case, the item is not saved and reported as `ambiguous` or `not_found`.
+
+See: `src/features/edit/match-originals.ts`
+
 ### Protected Fields
 
 The following fields are managed internally and cannot be edited:
@@ -368,7 +377,7 @@ default_format = "yaml"    # Default format: yaml, json
 ### EditCommandResult
 
 ```typescript
-type EditItemState = 'updated' | 'unchanged' | 'not_found' | 'id_collision';
+type EditItemState = 'updated' | 'unchanged' | 'not_found' | 'id_collision' | 'ambiguous';
 
 interface EditItemResult {
   id: string;
@@ -395,6 +404,7 @@ interface EditCommandResult {
 | `unchanged` | No changes detected | Current item | - | - | - |
 | `not_found` | Reference not found in library | - | - | - | - |
 | `id_collision` | New ID conflicts with existing (fail mode only) | - | Original item | - | - |
+| `ambiguous` | Several references share its uuid and the ID does not decide; not saved | - | Original item | - | - |
 
 ### Change Detection
 
@@ -437,6 +447,7 @@ The resolved ID is shown with `(ID collision resolved: <requested> → <resolved
 |-----------|----------|
 | Non-TTY environment | Error exit (code 1) |
 | Reference not found | Included in results with `state: 'not_found'` |
+| Some references could not be saved | The others are saved. Listed under `Failed:`, exit code 1 |
 | ID collision | Auto-resolved with suffix (e.g., `Smith-2020a`); reported via `idChanged`/`newId` |
 | No editor configured | Use platform fallback |
 | Editor exit non-zero | Prompt: retry, restore, or abort |

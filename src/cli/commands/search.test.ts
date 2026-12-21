@@ -551,10 +551,12 @@ describe("search command", () => {
     });
 
     it("should call executeEditCommand for edit action", async () => {
-      const mockExecuteEditCommand = vi.fn().mockResolvedValue(undefined);
+      const mockExecuteEditCommand = vi.fn().mockResolvedValue({ success: false });
 
       vi.doMock("./edit.js", () => ({
         executeEditCommand: mockExecuteEditCommand,
+        getEditExitCode: ({ success }: { success: boolean }) => (success ? 0 : 1),
+        formatEditOutput: () => "Failed: 1",
       }));
 
       const { executeSideEffectAction: fn } = await import("./search.js");
@@ -568,6 +570,7 @@ describe("search command", () => {
         { identifiers: ["ref1", "ref2"], format: "yaml" },
         context
       );
+      expect(stderrSpy).toHaveBeenCalledWith("Failed: 1\n");
 
       vi.doUnmock("./edit.js");
     });
