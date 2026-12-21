@@ -33,8 +33,8 @@ describe("listConfigKeys", () => {
       // cli.default_limit is an integer
       expect(result).toMatch(/cli\.default_limit\s+integer/);
 
-      // server.auto_start is a boolean
-      expect(result).toMatch(/server\.auto_start\s+boolean/);
+      // fulltext.auto_fetch_on_add is a boolean
+      expect(result).toMatch(/fulltext\.auto_fetch_on_add\s+boolean/);
 
       // citation.csl_directory is a string array
       expect(result).toMatch(/citation\.csl_directory\s+string\[\]/);
@@ -66,7 +66,7 @@ describe("listConfigKeys", () => {
       expect(result).not.toContain("library ");
       expect(result).not.toContain("log_level ");
       expect(result).not.toContain("cli.default_limit");
-      expect(result).not.toContain("server.auto_start");
+      expect(result).not.toContain("fulltext.auto_fetch_on_add");
 
       // Should have exactly 5 citation keys
       expect(lines.length).toBe(5);

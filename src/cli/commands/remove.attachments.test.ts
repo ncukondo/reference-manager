@@ -60,7 +60,7 @@ describe("remove with attachments", () => {
         ? { backup: { directory: backupDirectory, maxGenerations: 5, maxAgeDays: 5 } }
         : {}
     );
-    context = { mode: "local", library: new OperationsLibrary(library) };
+    context = { library: new OperationsLibrary(library) };
   };
 
   beforeEach(async () => {

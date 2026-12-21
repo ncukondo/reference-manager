@@ -1,5 +1,5 @@
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary } from "../../core/library-interface.js";
+import type { LibraryAccess } from "../../core/library-interface.js";
 import {
   type PaginationOptions,
   type SearchSortField,
@@ -52,7 +52,7 @@ export interface SearchResult {
  * @returns Raw CslItem[] with pagination metadata
  */
 export async function searchReferences(
-  library: ILibrary,
+  library: LibraryAccess,
   options: SearchOperationOptions
 ): Promise<SearchResult> {
   const query = options.query;

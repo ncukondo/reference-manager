@@ -29,8 +29,8 @@ export function buildBinary(entry: string, directory: string, name: string): Run
 }
 
 /**
- * An environment in which `ref` sees nothing of the user: neither files nor the portfile of a
- * running server. The lock directory is that of all tests.
+ * An environment in which `ref` sees nothing of the user's files, nor the portfile that a server of
+ * an older version may have left. The lock directory is that of all tests.
  */
 export function isolateFrom(directory: string): NodeJS.ProcessEnv {
   const { REFERENCE_MANAGER_CONFIG, REFERENCE_MANAGER_LIBRARY, ...env } = process.env;

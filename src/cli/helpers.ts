@@ -123,10 +123,6 @@ export async function loadConfigWithOverrides(options: CliOptions): Promise<Conf
   // Backup settings
   overrides.backup = { ...config.backup, ...getBackupOverrides(options) };
 
-  if (options.config) {
-    overrides.configPath = options.config;
-  }
-
   // Attachments directory
   if (options.attachmentsDir) {
     overrides.attachments = {

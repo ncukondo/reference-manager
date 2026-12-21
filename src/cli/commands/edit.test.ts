@@ -23,7 +23,6 @@ describe("edit command", () => {
 
   const createContext = (): ExecutionContext =>
     ({
-      mode: "local",
       library: {
         find: mockFind,
         getAll: async () => [],
@@ -508,7 +507,6 @@ describe("edit command", () => {
     });
 
     const result = await executeEditCommand({ identifiers: ["Item-0", "Item-1"], format: "yaml" }, {
-      mode: "local",
       library,
     } as unknown as ExecutionContext);
 

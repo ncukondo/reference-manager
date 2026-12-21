@@ -3,8 +3,7 @@
  *
  * In-memory cache with TTL to avoid redundant API calls.
  * - Per ADR-001: No persistent cache files on disk
- * - Cache is warm during interactive sessions (server mode)
- * - CLI invocations start fresh
+ * - Each CLI invocation starts fresh
  */
 
 import type { CslItem } from "../../core/csl-json/types.js";

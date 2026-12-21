@@ -15,7 +15,6 @@ describe("check command", () => {
 
     const createContext = (): ExecutionContext =>
       ({
-        mode: "local",
         type: "local",
         library: {
           check: mockCheck,

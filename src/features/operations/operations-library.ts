@@ -1,16 +1,15 @@
 /**
  * OperationsLibrary class
  *
- * Wraps an ILibrary instance and provides ILibraryOperations interface.
- * Delegates ILibrary methods to the underlying library and implements
- * high-level operations (search, list, cite, import) using operation functions.
- *
- * See: spec/decisions/ADR-009-ilibrary-operations-pattern.md
+ * What CLI commands work with: wraps a `Library`, passes on its methods, and implements high-level
+ * operations (search, list, cite, import) using operation functions.
  */
 
 import type { CitationConfig } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { FindOptions, ILibrary, LibraryDraft } from "../../core/library-interface.js";
+import type { FindOptions, LibraryDraft } from "../../core/library-interface.js";
+import type { Library } from "../../core/library.js";
+import type { AddReferencesOptions, AddReferencesResult } from "./add.js";
 import type {
   AddAttachmentOptions,
   AddAttachmentResult,
@@ -27,21 +26,25 @@ import type {
 } from "./attachments/index.js";
 import type { CheckOperationOptions, CheckOperationResult } from "./check.js";
 import type { CiteOperationOptions, CiteResult } from "./cite.js";
-import type { ILibraryOperations, ImportOptions, ImportResult } from "./library-operations.js";
 import type { ListOptions, ListResult } from "./list.js";
 import type { SearchOperationOptions, SearchResult } from "./search.js";
 
+/** Options for import operation: the same as for add */
+export type ImportOptions = AddReferencesOptions;
+
+/** Result of import operation */
+export type ImportResult = AddReferencesResult;
+
 /**
- * OperationsLibrary wraps an ILibrary and implements ILibraryOperations, which is what CLI commands
- * work with.
+ * OperationsLibrary wraps a `Library`. CLI commands work with it.
  */
-export class OperationsLibrary implements ILibraryOperations {
+export class OperationsLibrary {
   constructor(
-    private readonly library: ILibrary,
+    private readonly library: Library,
     private readonly citationConfig?: CitationConfig
   ) {}
 
-  // ILibrary delegation
+  // Library delegation
 
   find(identifier: string, options?: FindOptions): Promise<CslItem | undefined> {
     return this.library.find(identifier, options);

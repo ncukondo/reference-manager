@@ -54,6 +54,21 @@ describe("ref without a server", () => {
     expect(fs.existsSync(portfile)).toBe(false);
   });
 
+  it("works with old server and watch settings, whatever their value", async () => {
+    // Values that version 0.37 refused: then every command failed
+    fs.writeFileSync(
+      config,
+      '[server]\nauto_start = "yes"\nauto_stop_minutes = -1\n[watch]\ndebounce_ms = -1\nuse_polling = 3\n'
+    );
+
+    await useLibrary();
+
+    // Writes to the user config in the isolated directory, if anywhere
+    const set = await runCommand("config", "set", "server.auto_start", "true");
+    expect(set).toMatchObject({ code: 1 });
+    expect(set.stderr).toContain("'server.auto_start' was removed");
+  });
+
   it("does not contact one that an older version has started, and tells about it", async () => {
     let requests = 0;
     const server = createServer((_, response) => {

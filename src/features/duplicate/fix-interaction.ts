@@ -9,7 +9,7 @@
 import { render } from "ink";
 import { createElement } from "react";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary } from "../../core/library-interface.js";
+import type { LibraryAccess } from "../../core/library-interface.js";
 import { restoreStdinAfterInk } from "../interactive/alternate-screen.js";
 import { Select } from "../interactive/components/index.js";
 import type { SelectOption } from "../interactive/components/index.js";
@@ -100,7 +100,7 @@ function buildOptions(group: DuplicateGroup, suggested: CslItem): SelectOption<s
  */
 export async function runDuplicateFixInteraction(
   groups: DuplicateGroup[],
-  library: ILibrary
+  library: LibraryAccess
 ): Promise<DuplicateFixResult> {
   const result: DuplicateFixResult = {
     groups: groups.length,

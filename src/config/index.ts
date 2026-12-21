@@ -9,7 +9,6 @@ export type {
   Config,
   LogLevel,
   BackupConfig,
-  WatchConfig,
   PartialConfig,
   DeepPartialConfig,
 } from "./schema.js";
@@ -18,7 +17,6 @@ export {
   configSchema,
   logLevelSchema,
   backupConfigSchema,
-  watchConfigSchema,
   partialConfigSchema,
   normalizePartialConfig,
 } from "./schema.js";

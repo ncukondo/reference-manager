@@ -86,7 +86,6 @@ describe("addReferences", () => {
         expect((await library.getAll()).map((i) => i.id)).toEqual(ids);
         const saved = JSON.parse(await readFile(libraryPath, "utf-8")) as CslItem[];
         expect(saved.map((i) => i.id)).toEqual(ids);
-        expect(library.isDirty()).toBe(false);
       } finally {
         await rm(dir, { recursive: true, force: true });
       }

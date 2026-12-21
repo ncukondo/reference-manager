@@ -2,7 +2,6 @@
  * JSON output formatters for add/remove/update commands
  *
  * This module provides machine-readable JSON output for external tool integration.
- * The formatters are placed in the features layer to enable reuse by the CLI and the HTTP server.
  */
 
 import type { CslItem } from "../../core/csl-json/types.js";

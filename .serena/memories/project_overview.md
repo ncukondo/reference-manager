@@ -9,7 +9,7 @@ Reference-manager is a local reference management CLI tool using CSL-JSON as the
 - **Build**: Vite + tsc
 - **Test**: Vitest
 - **Lint/Format**: Biome
-- **Framework**: Commander (CLI), Hono (HTTP server)
+- **Framework**: Commander (CLI)
 - **Schema Validation**: Zod
 
 ## Package Name
@@ -17,7 +17,6 @@ Reference-manager is a local reference management CLI tool using CSL-JSON as the
 
 ## Entry Points
 - CLI: `bin/reference-manager.js` (commands: `ref`, `reference-manager`)
-- HTTP Server: `server --config <path>`
 
 ## Source Structure
 ```
@@ -25,7 +24,6 @@ src/
 ├── cli/       # CLI commands
 ├── core/      # Core library logic
 ├── features/  # Feature implementations (import, citation, fulltext, etc.)
-├── server/    # HTTP server
 ├── config/    # Configuration handling
 └── utils/     # Utilities
 ```

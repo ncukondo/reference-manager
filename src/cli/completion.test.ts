@@ -66,9 +66,12 @@ describe("completion", () => {
       expect(names).not.toContain("help");
     });
 
-    it("does not offer the settings section of the removed MCP server", () => {
-      expect(OPTION_VALUES["--section"]).not.toContain("mcp");
-    });
+    it.each(["mcp", "server", "watch"])(
+      "does not offer the removed settings section %s",
+      (section) => {
+        expect(OPTION_VALUES["--section"]).not.toContain(section);
+      }
+    );
   });
 
   describe("extractGlobalOptions", () => {

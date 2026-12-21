@@ -52,7 +52,7 @@ describe.each(["yaml", "json"] as const)("edit (%s) while the library changes", 
   let library: InMemoryLibrary;
   let edits: [from: string, to: string][];
   let changeElsewhere: (draft: LibraryDraft) => void;
-  const context = () => ({ mode: "local", library }) as unknown as ExecutionContext;
+  const context = () => ({ library }) as unknown as ExecutionContext;
 
   const editAll = (...identifiers: string[]) =>
     executeEditCommand({ identifiers, format, editor: "editor" }, context());

@@ -42,29 +42,6 @@ const CONFIG_KEY_REGISTRY: ConfigKeyInfo[] = [
   { key: "backup.max_age_days", type: "integer", description: "Maximum backup age in days" },
   { key: "backup.directory", type: "string", description: "Backup directory path" },
 
-  // watch section
-  { key: "watch.debounce_ms", type: "integer", description: "File watch debounce delay (ms)" },
-  { key: "watch.poll_interval_ms", type: "integer", description: "File watch poll interval (ms)" },
-  {
-    key: "watch.retry_interval_ms",
-    type: "integer",
-    description: "File watch retry interval (ms)",
-  },
-  { key: "watch.max_retries", type: "integer", description: "Maximum file watch retries" },
-  {
-    key: "watch.use_polling",
-    type: "boolean",
-    description: "Poll instead of native file events (for mounts where native watching fails)",
-  },
-
-  // server section
-  { key: "server.auto_start", type: "boolean", description: "Auto-start server on CLI commands" },
-  {
-    key: "server.auto_stop_minutes",
-    type: "integer",
-    description: "Auto-stop server after idle minutes (0 = never)",
-  },
-
   // citation section
   { key: "citation.default_style", type: "string", description: "Default citation style" },
   { key: "citation.csl_directory", type: "string[]", description: "CSL style file directories" },
@@ -206,7 +183,7 @@ const CONFIG_KEY_REGISTRY: ConfigKeyInfo[] = [
  * Sections of removed features (ADR-018). They may still be in a config file, where they are
  * ignored like any unknown section.
  */
-const REMOVED_SECTIONS = new Set(["mcp"]);
+const REMOVED_SECTIONS = new Set(["mcp", "server", "watch"]);
 
 /**
  * Dynamic key patterns for record-type config entries (e.g. custom converters).

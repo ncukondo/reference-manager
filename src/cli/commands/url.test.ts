@@ -56,7 +56,6 @@ function makeItem(id: string, overrides: Partial<CslItem> = {}): CslItem {
  */
 function createMockContext(items: CslItem[]) {
   return {
-    mode: "local" as const,
     library: {
       find: vi.fn(async (identifier: string, options?: { idType?: string }) => {
         if (options?.idType === "uuid") {

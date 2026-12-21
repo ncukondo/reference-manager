@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../../core/csl-json/types.js";
-import type { ILibrary } from "../../../core/library-interface.js";
+import type { LibraryAccess } from "../../../core/library-interface.js";
 import { type GetAttachmentOptions, getAttachment } from "./get.js";
 
 // Helper to normalize paths (output uses forward slashes)
@@ -16,7 +16,7 @@ const normalizePath = (p: string) => p.replace(/\\/g, "/");
 describe("getAttachment", () => {
   let tempDir: string;
   let attachmentsBaseDir: string;
-  let mockLibrary: ILibrary;
+  let mockLibrary: LibraryAccess;
 
   const baseReference: CslItem = {
     id: "Smith-2024",
@@ -56,7 +56,7 @@ describe("getAttachment", () => {
       reload: vi.fn(),
       getReferences: vi.fn(),
       getOptions: vi.fn(),
-    } as unknown as ILibrary;
+    } as unknown as LibraryAccess;
   });
 
   afterEach(async () => {

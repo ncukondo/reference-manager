@@ -15,4 +15,3 @@ export * as Config from "./config/index.js";
 export * as Search from "./features/search/index.js";
 export * as Duplicate from "./features/duplicate/index.js";
 export * as Merge from "./features/merge/index.js";
-export { FileWatcher, type FileWatcherOptions } from "./features/file-watcher/index.js";

@@ -148,10 +148,6 @@ export function createConfigTemplate(): string {
 # max_age_days = 365
 # directory = "~/.cache/reference-manager/backups"
 
-[server]
-# auto_start = false
-# auto_stop_minutes = 0
-
 [citation]
 # default_style = "apa"
 # default_locale = "en-US"

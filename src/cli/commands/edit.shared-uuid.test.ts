@@ -37,7 +37,6 @@ describe.each(["yaml", "json"] as const)("edit (%s) of references with one uuid"
       return 0;
     });
     const result = await executeEditCommand({ identifiers: ids, format, editor: "editor" }, {
-      mode: "local",
       library,
     } as unknown as ExecutionContext);
     return { result, states: result.results.map(({ id, state }) => [id, state]) };

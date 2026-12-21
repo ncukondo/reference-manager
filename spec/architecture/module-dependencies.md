@@ -10,11 +10,6 @@ Module dependency rules and architecture layers.
 │  (User interface)                               │
 └────────────────────┬────────────────────────────┘
                      │
-┌────────────────────▼────────────────────────────┐
-│                 server/                         │
-│  (HTTP API)                                     │
-└────────────────────┬────────────────────────────┘
-                     │
                      ├──────────────────────────┐
                      │                          │
 ┌────────────────────▼────────────┐  ┌──────────▼─────────┐
@@ -23,7 +18,6 @@ Module dependency rules and architecture layers.
 │  - search/                      │  └────────────────────┘
 │  - duplicate/                   │
 │  - merge/                       │
-│  - file-watcher/                │
 │  - operations/                  │
 │  - import/                      │
 └────────────────────┬────────────┘
@@ -54,9 +48,9 @@ Module dependency rules and architecture layers.
 **Strict hierarchy**:
 - `utils/` cannot import from any other layer
 - `config/` cannot import from any other layer (except utils)
-- `core/` cannot import from `features/`, `server/`, or `cli/`
-- `features/` cannot import from `server/` or `cli/`
-- `server/` and `cli/` can import from any lower layer
+- `core/` cannot import from `features/` or `cli/`
+- `features/` cannot import from `cli/`
+- `cli/` can import from any lower layer
 
 ### Rule 2: Horizontal Dependencies Within Same Layer
 
@@ -150,7 +144,7 @@ export async function loadConfig(path: string): Promise<Config> {
 
 **Dependencies**: `utils/`, `config/`
 
-**Cannot import from**: `features/`, `server/`, `cli/`
+**Cannot import from**: `features/`, `cli/`
 
 **Example**:
 ```typescript
@@ -172,13 +166,12 @@ export class Library {
 - `search/`: Search functionality (tokenize, match, sort)
 - `duplicate/`: Duplicate detection
 - `merge/`: 3-way merge conflict resolution
-- `file-watcher/`: File monitoring and reload
 - `import/`: Multi-format import (BibTeX, RIS, PMID, DOI)
 - `operations/`: Unified library operations (add, remove, list, etc.)
 
 **Dependencies**: `core/`, `utils/`, `config/`
 
-**Cannot import from**: `server/`, `cli/`
+**Cannot import from**: `cli/`
 
 #### Dependency Rule for operations/
 
@@ -214,7 +207,7 @@ import { addReferences } from '../operations/add.js';  // NOT ALLOWED
 
 #### Integration Functions Pattern
 
-`operations/` exposes **integration functions** that provide a unified interface for both CLI and Server:
+`operations/` exposes **integration functions** that hold the business logic of the commands:
 
 ```typescript
 // features/operations/add.ts
@@ -229,44 +222,26 @@ export async function addReferences(
 ```
 
 **Benefits**:
-- CLI and Server share the same business logic
 - CLI only handles: output formatting, exit codes
-- Server only handles: HTTP request/response
 - Easy to test domain logic in isolation
 
-#### ILibraryOperations Pattern
+#### OperationsLibrary
 
-See: `spec/decisions/ADR-009-ilibrary-operations-pattern.md`
-
-`operations/` also provides `ILibraryOperations` interface that extends `ILibrary` with high-level operations:
-
-```typescript
-// features/operations/library-operations.ts
-interface ILibraryOperations extends ILibrary {
-  search(options): Promise<SearchResult>;
-  list(options): Promise<ListResult>;
-  cite(options): Promise<CiteResult>;
-  import(inputs, options?): Promise<ImportResult>;
-}
-```
-
-And `OperationsLibrary` class that implements it by wrapping `Library`:
+`OperationsLibrary` wraps a `Library` and adds high-level operations; CLI commands work with it:
 
 ```typescript
 // features/operations/operations-library.ts
-class OperationsLibrary implements ILibraryOperations {
-  constructor(private library: ILibrary) {}
+class OperationsLibrary {
+  constructor(private library: Library) {}
 
-  // Delegates ILibrary methods to wrapped library
+  // Passes on find(), getAll() and write() of the library
   // Implements high-level methods using operation functions
   search(options) { return searchReferences(this.library, options); }
 }
 ```
 
-**Dependency direction**:
-- `ILibraryOperations` extends `ILibrary` (features → core) OK
-- `OperationsLibrary` uses operation functions (same layer) OK
-- `cli/ServerClient` implements `ILibraryOperations` (cli → features) OK
+Operation functions take `LibraryAccess` (`core/library-interface.ts`), the methods of `Library` that they use,
+so that commands can pass them `OperationsLibrary` as well.
 
 **Example**:
 ```typescript
@@ -282,19 +257,6 @@ export function matchReferences(
 }
 ```
 
-### server/
-
-**Purpose**: HTTP API server
-
-**Exports**:
-- `index.ts`: Server startup and lifecycle
-- `routes/`: API route handlers
-- `portfile.ts`: Port file management
-
-**Dependencies**: `core/`, `features/`, `utils/`, `config/`
-
-**Cannot import from**: `cli/`
-
 ### cli/
 
 **Purpose**: Command-line interface
@@ -303,7 +265,6 @@ export function matchReferences(
 - `index.ts`: CLI entry point (commander setup)
 - `execution-context.ts`: ExecutionContext type and factory (`createExecutionContext`)
 - `interruption.ts`: SIGINT and SIGTERM
-- `server-client.ts`, `server-detection.ts`, `server-daemon.ts`: unused, removed in ADR-018 step 3b
 - `commands/`: Command implementations
 - `output/`: Output formatters (JSON, BibTeX, pretty)
 
@@ -311,26 +272,16 @@ export function matchReferences(
 
 #### ExecutionContext Pattern
 
-See: `spec/decisions/ADR-009-ilibrary-operations-pattern.md`
-
-The `ExecutionContext` provides a unified `ILibraryOperations` interface for CLI commands:
+The `ExecutionContext` gives CLI commands the library they work with:
 
 ```typescript
 // cli/execution-context.ts
-export type ExecutionMode = "local" | "server";
-
 export interface ExecutionContext {
-  mode: ExecutionMode;
-  library: ILibraryOperations;
+  library: OperationsLibrary;
 }
 
-export async function createExecutionContext(config: Config): Promise<ExecutionContext>
+export async function createExecutionContext(config: Config, loadLibrary): Promise<ExecutionContext>
 ```
-
-**Benefits**:
-- `OperationsLibrary` wraps `Library` and delegates to operation functions
-- Unified `library` interface eliminates branching logic in commands
-- `mode` is always `"local"`; it goes in ADR-018 step 3b
 
 **Usage in commands**:
 ```typescript
@@ -339,7 +290,6 @@ export async function executeList(
   options: ListOptions,
   context: ExecutionContext
 ): Promise<ListResult> {
-  // No branching needed - same interface for both modes
   return context.library.list(options);
 }
 ```
@@ -458,6 +408,6 @@ Future: Consider tools like `dependency-cruiser` or `eslint-plugin-import` to en
 1. ✅ Import from same or lower layers only
 2. ✅ Core is foundation, depends on nothing (except utils/config)
 3. ✅ Features build on core
-4. ✅ CLI and Server are top layers
+4. ✅ CLI is the top layer
 5. ✅ Avoid circular dependencies
 6. ✅ Type-only imports are allowed

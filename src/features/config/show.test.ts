@@ -11,17 +11,6 @@ const mockConfig: Config = {
     maxAgeDays: 365,
     directory: "/test/backups",
   },
-  watch: {
-    debounceMs: 100,
-    pollIntervalMs: 1000,
-    retryIntervalMs: 5000,
-    maxRetries: 3,
-    usePolling: false,
-  },
-  server: {
-    autoStart: false,
-    autoStopMinutes: 0,
-  },
   citation: {
     defaultStyle: "apa",
     cslDirectory: ["/test/csl"],
@@ -62,9 +51,6 @@ describe("showConfig", () => {
       const result = showConfig(mockConfig, {});
 
       expect(result).toContain("[backup]");
-      expect(result).toContain("[watch]");
-      expect(result).toContain("use_polling = false");
-      expect(result).toContain("[server]");
       expect(result).toContain("[citation]");
       expect(result).toContain("[pubmed]");
       expect(result).toContain("[attachments]");
@@ -72,6 +58,8 @@ describe("showConfig", () => {
       expect(result).toContain("[cli.tui]");
       expect(result).toContain("[cli.edit]");
       expect(result).not.toContain("mcp");
+      expect(result).not.toContain("[watch]");
+      expect(result).not.toContain("[server]");
     });
 
     it("outputs nested values correctly", () => {
@@ -109,7 +97,7 @@ describe("showConfig", () => {
       expect(result).toContain("[citation]");
       expect(result).toContain('default_style = "apa"');
       expect(result).not.toContain("[backup]");
-      expect(result).not.toContain("[server]");
+      expect(result).not.toContain("[pubmed]");
     });
 
     it("filters to cli section including nested", () => {

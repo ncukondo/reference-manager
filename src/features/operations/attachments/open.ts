@@ -6,7 +6,7 @@
 
 import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import { openWithSystemApp } from "../../../utils/opener.js";
 import { normalizePathForOutput } from "../../../utils/path.js";
 import { ensureDirectory } from "../../attachments/directory-manager.js";
@@ -150,7 +150,7 @@ async function resolveTargetPath(
  * Open attachment directory or file
  */
 export async function openAttachment(
-  library: ILibrary,
+  library: LibraryAccess,
   options: OpenAttachmentOptions
 ): Promise<OpenAttachmentResult> {
   const {

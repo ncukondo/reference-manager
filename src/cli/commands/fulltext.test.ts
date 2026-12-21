@@ -133,7 +133,6 @@ describe("fulltext command", () => {
 
   function useLibrary(...items: CslItem[]): void {
     localContext = {
-      mode: "local",
       library: new InMemoryLibrary(items),
     } as unknown as ExecutionContext;
   }

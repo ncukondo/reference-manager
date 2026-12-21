@@ -78,7 +78,7 @@ function folderNameOf(item: CslItem): string | undefined {
   return item.custom?.uuid ? generateDirectoryName(item) : undefined;
 }
 
-/** Recorded file names. A server's reply is not validated, so nothing is assumed about them. */
+/** Recorded file names. Nothing is assumed about them. */
 export function getRecordedFilenames(item: CslItem): string[] {
   const files: unknown = item.custom?.attachments?.files;
   if (!Array.isArray(files)) return [];
@@ -128,7 +128,6 @@ const SYSTEM_ERRORS: Record<string, string> = {
 /** The problem in words for the user. Messages of Node.js name system calls and code instead. */
 function describeProblem(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
-  if (error.message === "fetch failed") return "the server does not answer";
   if (error instanceof TypeError || error instanceof SyntaxError) return "unexpected data";
   const { code } = error as NodeJS.ErrnoException;
   return code === undefined ? error.message : (SYSTEM_ERRORS[code] ?? `system error ${code}`);
@@ -352,7 +351,7 @@ async function readUsedFolders(options: AttachmentCleanupOptions): Promise<UsedF
   let others: CslItem[];
   try {
     others = await options.getOtherItems();
-    // A server's reply is not validated
+    // Not assumed to be valid
     if (!Array.isArray(others) || others.some((item) => !(item instanceof Object))) {
       throw new TypeError("not a list of references");
     }

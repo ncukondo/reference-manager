@@ -1,19 +1,10 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as fileUtils from "../utils/file";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CslItem } from "./csl-json/types";
 import { CslValidationError } from "./csl-json/validator";
 import { Library } from "./library";
-
-vi.mock("../utils/file", async () => {
-  const actual = await vi.importActual<typeof import("../utils/file")>("../utils/file");
-  return {
-    ...actual,
-    writeFileAtomic: vi.fn(actual.writeFileAtomic),
-  };
-});
 
 describe("Library", () => {
   const testDir = join(process.cwd(), "tests", "temp");
@@ -152,123 +143,6 @@ describe("Library", () => {
     });
   });
 
-  describe("save", () => {
-    it("should save library to file", async () => {
-      // Create library and add items
-      await writeFile(testFilePath, JSON.stringify([], null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      const newItem: CslItem = {
-        id: "wilson-2021",
-        type: "book",
-        title: "Introduction to Data Science",
-        author: [{ family: "Wilson", given: "Robert" }],
-        issued: { "date-parts": [[2021]] },
-      };
-
-      await library.add(newItem);
-      await library.save();
-
-      // Reload and verify
-      const reloadedLibrary = await Library.load(testFilePath);
-      expect(await reloadedLibrary.getAll()).toHaveLength(1);
-      expect(await reloadedLibrary.find("wilson-2021")).toBeDefined();
-    });
-
-    it("should preserve UUIDs when saving", async () => {
-      await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      const originalUuid = (await library.find("smith-2023"))?.custom?.uuid;
-      await library.save();
-
-      const reloadedLibrary = await Library.load(testFilePath);
-      const reloadedUuid = (await reloadedLibrary.find("smith-2023"))?.custom?.uuid;
-      expect(reloadedUuid).toBe(originalUuid);
-    });
-  });
-
-  describe("isDirty", () => {
-    // The dirty flag lets callers (e.g. the HTTP server's dispose() hook)
-    // skip a no-op save on shutdown when the in-memory state already
-    // matches what is on disk. Mutations set it; save()/reload() clear it.
-
-    it("should be false after load", async () => {
-      await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-      expect(library.isDirty()).toBe(false);
-    });
-
-    it("should become true after add()", async () => {
-      await writeFile(testFilePath, JSON.stringify([], null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      await library.add({ id: "new-2024", type: "article-journal", title: "t" });
-      expect(library.isDirty()).toBe(true);
-    });
-
-    it("should become true after a successful update()", async () => {
-      await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      await library.update("smith-2023", { title: "New Title" });
-      expect(library.isDirty()).toBe(true);
-    });
-
-    it("should stay false when update() is a no-op (identifier not found)", async () => {
-      await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      const result = await library.update("does-not-exist", { title: "x" });
-      expect(result.updated).toBe(false);
-      expect(library.isDirty()).toBe(false);
-    });
-
-    it("should become true after a successful remove()", async () => {
-      await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      await library.remove("smith-2023");
-      expect(library.isDirty()).toBe(true);
-    });
-
-    it("should stay false when remove() is a no-op (identifier not found)", async () => {
-      await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      const result = await library.remove("does-not-exist");
-      expect(result.removed).toBe(false);
-      expect(library.isDirty()).toBe(false);
-    });
-
-    it("should be cleared by save()", async () => {
-      await writeFile(testFilePath, JSON.stringify([], null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      await library.add({ id: "new-2024", type: "article-journal", title: "t" });
-      expect(library.isDirty()).toBe(true);
-
-      await library.save();
-      expect(library.isDirty()).toBe(false);
-    });
-
-    it("should be cleared by reload() (disk is the new authority)", async () => {
-      await writeFile(testFilePath, JSON.stringify([], null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      await library.add({ id: "pending-2024", type: "article-journal", title: "t" });
-      expect(library.isDirty()).toBe(true);
-
-      // External writer replaces the file — reload() picks up that state,
-      // so our in-memory pending add is effectively discarded along with
-      // the dirty flag.
-      await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
-      const reloaded = await library.reload();
-      expect(reloaded).toBe(true);
-      expect(library.isDirty()).toBe(false);
-    });
-  });
-
   describe("add", () => {
     it("should add new reference to library", async () => {
       await writeFile(testFilePath, JSON.stringify([], null, 2), "utf-8");
@@ -280,7 +154,7 @@ describe("Library", () => {
         title: "Test Article",
       };
 
-      await library.add(newItem);
+      await library.write((draft) => draft.add(newItem));
       expect(await library.getAll()).toHaveLength(1);
       expect(await library.find("test-2024")).toBeDefined();
     });
@@ -296,7 +170,7 @@ describe("Library", () => {
         issued: { "date-parts": [[2024]] },
       };
 
-      await library.add(newItem);
+      await library.write((draft) => draft.add(newItem));
       const items = await library.getAll();
       expect(items).toHaveLength(1);
       expect(items[0].id).toMatch(/test-2024/);
@@ -320,8 +194,8 @@ describe("Library", () => {
         issued: { "date-parts": [[2023]] },
       };
 
-      await library.add(item1);
-      await library.add(item2);
+      await library.write((draft) => draft.add(item1));
+      await library.write((draft) => draft.add(item2));
 
       const items = await library.getAll();
       expect(items).toHaveLength(2);
@@ -340,7 +214,7 @@ describe("Library", () => {
         PMID: "98765432",
       };
 
-      await library.add(newItem);
+      await library.write((draft) => draft.add(newItem));
 
       expect(await library.find("test-2024")).toBeDefined();
       expect(await library.find("10.1234/test.2024", { idType: "doi" })).toBeDefined();
@@ -357,7 +231,7 @@ describe("Library", () => {
       const library = await Library.load(testFilePath);
       const uuid = "550e8400-e29b-41d4-a716-446655440001";
 
-      await library.remove(uuid, { idType: "uuid" });
+      await library.write((draft) => draft.remove(uuid, { idType: "uuid" }));
       expect(await library.getAll()).toHaveLength(2);
       expect(await library.find(uuid, { idType: "uuid" })).toBeUndefined();
     });
@@ -365,7 +239,7 @@ describe("Library", () => {
     it("should remove reference by ID", async () => {
       const library = await Library.load(testFilePath);
 
-      await library.remove("smith-2023");
+      await library.write((draft) => draft.remove("smith-2023"));
       expect(await library.getAll()).toHaveLength(2);
       expect(await library.find("smith-2023")).toBeUndefined();
     });
@@ -373,7 +247,7 @@ describe("Library", () => {
     it("should update all indices when removing", async () => {
       const library = await Library.load(testFilePath);
 
-      await library.remove("smith-2023");
+      await library.write((draft) => draft.remove("smith-2023"));
 
       expect(
         await library.find("550e8400-e29b-41d4-a716-446655440001", { idType: "uuid" })
@@ -385,7 +259,7 @@ describe("Library", () => {
     it("should return removed=false when removing non-existent reference", async () => {
       const library = await Library.load(testFilePath);
 
-      const result = await library.remove("non-existent");
+      const result = await library.write((draft) => draft.remove("non-existent"));
       expect(result.removed).toBe(false);
       expect(await library.getAll()).toHaveLength(3);
     });
@@ -393,7 +267,7 @@ describe("Library", () => {
     it("should return removed=true when successfully removing reference", async () => {
       const library = await Library.load(testFilePath);
 
-      const result = await library.remove("smith-2023");
+      const result = await library.write((draft) => draft.remove("smith-2023"));
       expect(result.removed).toBe(true);
       expect(await library.getAll()).toHaveLength(2);
     });
@@ -401,7 +275,7 @@ describe("Library", () => {
     it("should return removedItem when successfully removing reference", async () => {
       const library = await Library.load(testFilePath);
 
-      const result = await library.remove("smith-2023");
+      const result = await library.write((draft) => draft.remove("smith-2023"));
       expect(result.removed).toBe(true);
       expect(result.removedItem).toBeDefined();
       expect(result.removedItem?.id).toBe("smith-2023");
@@ -417,7 +291,9 @@ describe("Library", () => {
     it("should update reference by ID (default)", async () => {
       const library = await Library.load(testFilePath);
 
-      const result = await library.update("smith-2023", { title: "Updated Title" });
+      const result = await library.write((draft) =>
+        draft.update("smith-2023", { title: "Updated Title" })
+      );
 
       expect(result.updated).toBe(true);
       expect(result.item).toBeDefined();
@@ -429,7 +305,9 @@ describe("Library", () => {
       const library = await Library.load(testFilePath);
       const uuid = "550e8400-e29b-41d4-a716-446655440001";
 
-      const result = await library.update(uuid, { title: "Updated Title" }, { idType: "uuid" });
+      const result = await library.write((draft) =>
+        draft.update(uuid, { title: "Updated Title" }, { idType: "uuid" })
+      );
 
       expect(result.updated).toBe(true);
       expect(result.item).toBeDefined();
@@ -440,7 +318,9 @@ describe("Library", () => {
     it("should return item in UpdateResult", async () => {
       const library = await Library.load(testFilePath);
 
-      const result = await library.update("smith-2023", { title: "Updated Title" });
+      const result = await library.write((draft) =>
+        draft.update("smith-2023", { title: "Updated Title" })
+      );
 
       expect(result.item).toBeDefined();
       expect(result.item?.title).toBe("Updated Title");
@@ -454,7 +334,9 @@ describe("Library", () => {
       const originalUuid = originalItem?.custom?.uuid;
       const originalCreatedAt = originalItem?.custom?.created_at;
 
-      const result = await library.update("smith-2023", { title: "Updated Title" });
+      const result = await library.write((draft) =>
+        draft.update("smith-2023", { title: "Updated Title" })
+      );
 
       expect(result.item?.custom?.uuid).toBe(originalUuid);
       expect(result.item?.custom?.created_at).toBe(originalCreatedAt);
@@ -468,7 +350,9 @@ describe("Library", () => {
       // Wait a bit to ensure timestamp changes
       await new Promise((resolve) => setTimeout(resolve, 10));
 
-      const result = await library.update("smith-2023", { title: "Updated Title" });
+      const result = await library.write((draft) =>
+        draft.update("smith-2023", { title: "Updated Title" })
+      );
 
       expect(result.item?.custom?.timestamp).not.toBe(originalTimestamp);
     });
@@ -477,7 +361,9 @@ describe("Library", () => {
       const library = await Library.load(testFilePath);
       const uuid = "550e8400-e29b-41d4-a716-446655440001";
 
-      const result = await library.update("smith-2023", { id: "smith-2023-updated" });
+      const result = await library.write((draft) =>
+        draft.update("smith-2023", { id: "smith-2023-updated" })
+      );
 
       expect(result.updated).toBe(true);
       expect(result.item?.id).toBe("smith-2023-updated");
@@ -489,7 +375,9 @@ describe("Library", () => {
     it("should return updated=false when updating non-existent ID", async () => {
       const library = await Library.load(testFilePath);
 
-      const result = await library.update("non-existent", { title: "Updated" });
+      const result = await library.write((draft) =>
+        draft.update("non-existent", { title: "Updated" })
+      );
 
       expect(result.updated).toBe(false);
       expect(result.item).toBeUndefined();
@@ -499,10 +387,12 @@ describe("Library", () => {
     it("should return updated=false when updating non-existent UUID", async () => {
       const library = await Library.load(testFilePath);
 
-      const result = await library.update(
-        "00000000-0000-0000-0000-000000000000",
-        { title: "Updated" },
-        { idType: "uuid" }
+      const result = await library.write((draft) =>
+        draft.update(
+          "00000000-0000-0000-0000-000000000000",
+          { title: "Updated" },
+          { idType: "uuid" }
+        )
       );
 
       expect(result.updated).toBe(false);
@@ -515,7 +405,9 @@ describe("Library", () => {
         const library = await Library.load(testFilePath);
 
         // Try to change smith-2023's ID to tanaka-2022 (which already exists)
-        const result = await library.update("smith-2023", { id: "tanaka-2022" });
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", { id: "tanaka-2022" })
+        );
 
         expect(result.updated).toBe(false);
         expect(result.errorType).toBe("id_collision");
@@ -530,10 +422,8 @@ describe("Library", () => {
       it("should add suffix when onIdCollision is 'suffix'", async () => {
         const library = await Library.load(testFilePath);
 
-        const result = await library.update(
-          "smith-2023",
-          { id: "tanaka-2022" },
-          { onIdCollision: "suffix" }
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", { id: "tanaka-2022" }, { onIdCollision: "suffix" })
         );
 
         expect(result.updated).toBe(true);
@@ -549,7 +439,9 @@ describe("Library", () => {
       it("should allow same ID (no change) without collision", async () => {
         const library = await Library.load(testFilePath);
 
-        const result = await library.update("smith-2023", { id: "smith-2023", title: "Updated" });
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", { id: "smith-2023", title: "Updated" })
+        );
 
         expect(result.updated).toBe(true);
         expect(result.errorType).toBeUndefined();
@@ -560,10 +452,8 @@ describe("Library", () => {
         const library = await Library.load(testFilePath);
         const uuid = "550e8400-e29b-41d4-a716-446655440001";
 
-        const result = await library.update(
-          uuid,
-          { id: "tanaka-2022" },
-          { idType: "uuid", onIdCollision: "suffix" }
+        const result = await library.write((draft) =>
+          draft.update(uuid, { id: "tanaka-2022" }, { idType: "uuid", onIdCollision: "suffix" })
         );
 
         expect(result.updated).toBe(true);
@@ -579,7 +469,9 @@ describe("Library", () => {
         const original = await library.find("smith-2023");
 
         // Update with same title (no actual change)
-        const result = await library.update("smith-2023", { title: original?.title });
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", { title: original?.title })
+        );
 
         expect(result.updated).toBe(false);
         expect(result.errorType).toBeUndefined();
@@ -591,7 +483,9 @@ describe("Library", () => {
         const library = await Library.load(testFilePath);
 
         // Update only with same ID
-        const result = await library.update("smith-2023", { id: "smith-2023" });
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", { id: "smith-2023" })
+        );
 
         expect(result.updated).toBe(false);
         expect(result.errorType).toBeUndefined();
@@ -601,7 +495,9 @@ describe("Library", () => {
       it("should return updated=true when actual changes detected", async () => {
         const library = await Library.load(testFilePath);
 
-        const result = await library.update("smith-2023", { title: "New Title" });
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", { title: "New Title" })
+        );
 
         expect(result.updated).toBe(true);
         expect(result.item?.title).toBe("New Title");
@@ -610,7 +506,7 @@ describe("Library", () => {
       it("should return updated=false for empty updates object", async () => {
         const library = await Library.load(testFilePath);
 
-        const result = await library.update("smith-2023", {});
+        const result = await library.write((draft) => draft.update("smith-2023", {}));
 
         expect(result.updated).toBe(false);
         expect(result.errorType).toBeUndefined();
@@ -620,9 +516,11 @@ describe("Library", () => {
       it("should detect changes in nested custom fields", async () => {
         const library = await Library.load(testFilePath);
 
-        const result = await library.update("smith-2023", {
-          custom: { my_field: "new value" },
-        });
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", {
+            custom: { my_field: "new value" },
+          })
+        );
 
         expect(result.updated).toBe(true);
         expect(result.item?.custom?.my_field).toBe("new value");
@@ -636,7 +534,9 @@ describe("Library", () => {
         // Wait a bit to ensure timestamp would be different if updated
         await new Promise((resolve) => setTimeout(resolve, 10));
 
-        const result = await library.update("smith-2023", { title: original?.title });
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", { title: original?.title })
+        );
 
         expect(result.updated).toBe(false);
         expect(result.item?.custom?.timestamp).toBe(originalTimestamp);
@@ -659,8 +559,9 @@ describe("Library", () => {
       it("should remove a top-level field and keep the library readable", async () => {
         const library = await Library.load(testFilePath);
 
-        const result = await library.update("smith-2023", untyped({ title: null, DOI: null }));
-        await library.save();
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", untyped({ title: null, DOI: null }))
+        );
 
         expect(result.updated).toBe(true);
         expect(result.item).not.toHaveProperty("title");
@@ -675,7 +576,7 @@ describe("Library", () => {
       it("should drop a removed identifier from the index", async () => {
         const library = await Library.load(testFilePath);
 
-        await library.update("smith-2023", untyped({ DOI: null }));
+        await library.write((draft) => draft.update("smith-2023", untyped({ DOI: null })));
 
         expect(await library.find("10.1234/jmi.2023.0045", { idType: "doi" })).toBeUndefined();
       });
@@ -683,7 +584,9 @@ describe("Library", () => {
       it("should drop the key for undefined as well", async () => {
         const library = await Library.load(testFilePath);
 
-        const result = await library.update("smith-2023", untyped({ title: undefined }));
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", untyped({ title: undefined }))
+        );
 
         expect(result.updated).toBe(true);
         expect(result.item).not.toHaveProperty("title");
@@ -691,9 +594,13 @@ describe("Library", () => {
 
       it("should remove a custom field and keep the others", async () => {
         const library = await Library.load(testFilePath);
-        await library.update("smith-2023", { custom: { tags: ["a"], my_field: "x" } });
+        await library.write((draft) =>
+          draft.update("smith-2023", { custom: { tags: ["a"], my_field: "x" } })
+        );
 
-        const result = await library.update("smith-2023", untyped({ custom: { tags: null } }));
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", untyped({ custom: { tags: null } }))
+        );
 
         expect(result.updated).toBe(true);
         expect(result.item?.custom).not.toHaveProperty("tags");
@@ -713,21 +620,21 @@ describe("Library", () => {
         const library = await Library.load(testFilePath);
 
         const error = await library
-          .update("smith-2023", untyped({ title: "New", custom: { [field]: null } }))
+          .write((draft) =>
+            draft.update("smith-2023", untyped({ title: "New", custom: { [field]: null } }))
+          )
           .catch((e) => e);
 
         expect(error).toBeInstanceOf(CslValidationError);
         expect(error.message).toContain(`"custom.${field}"`);
-        expect(library.isDirty()).toBe(false);
       });
 
       it.each(["id", "type"])("should refuse to remove %s with undefined too", async (field) => {
         const library = await Library.load(testFilePath);
 
-        await expect(library.update("smith-2023", untyped({ [field]: undefined }))).rejects.toThrow(
-          `Cannot remove "${field}"`
-        );
-        expect(library.isDirty()).toBe(false);
+        await expect(
+          library.write((draft) => draft.update("smith-2023", untyped({ [field]: undefined })))
+        ).rejects.toThrow(`Cannot remove "${field}"`);
       });
 
       it.each(["uuid", "created_at", "timestamp"])(
@@ -736,19 +643,24 @@ describe("Library", () => {
           const library = await Library.load(testFilePath);
 
           await expect(
-            library.update("smith-2023", untyped({ custom: { [field]: undefined } }))
+            library.write((draft) =>
+              draft.update("smith-2023", untyped({ custom: { [field]: undefined } }))
+            )
           ).rejects.toThrow(`Cannot remove "custom.${field}"`);
-          expect(library.isDirty()).toBe(false);
         }
       );
 
       it("should let callers remove a managed field with undefined", async () => {
         const library = await Library.load(testFilePath);
-        await library.update("smith-2023", { custom: { superseded_by: "x" } });
+        await library.write((draft) =>
+          draft.update("smith-2023", { custom: { superseded_by: "x" } })
+        );
 
-        const result = await library.update("smith-2023", {
-          custom: { superseded_by: undefined },
-        });
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", {
+            custom: { superseded_by: undefined },
+          })
+        );
 
         expect(result.updated).toBe(true);
         expect(result.item?.custom).not.toHaveProperty("superseded_by");
@@ -757,13 +669,19 @@ describe("Library", () => {
       it("should accept keyword in its CSL-JSON string form, where empty removes it", async () => {
         const library = await Library.load(testFilePath);
 
-        const set = await library.update("smith-2023", untyped({ keyword: "a; b" }));
+        const set = await library.write((draft) =>
+          draft.update("smith-2023", untyped({ keyword: "a; b" }))
+        );
         expect(set.item?.keyword).toEqual(["a", "b"]);
 
-        const same = await library.update("smith-2023", untyped({ keyword: "a; b" }));
+        const same = await library.write((draft) =>
+          draft.update("smith-2023", untyped({ keyword: "a; b" }))
+        );
         expect(same.updated).toBe(false);
 
-        const cleared = await library.update("smith-2023", untyped({ keyword: "" }));
+        const cleared = await library.write((draft) =>
+          draft.update("smith-2023", untyped({ keyword: "" }))
+        );
         expect(cleared.updated).toBe(true);
         expect(cleared.item).not.toHaveProperty("keyword");
       });
@@ -771,13 +689,11 @@ describe("Library", () => {
       it("should report no change when the field is already absent", async () => {
         const library = await Library.load(testFilePath);
 
-        const result = await library.update(
-          "smith-2023",
-          untyped({ page: null, custom: { tags: null } })
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", untyped({ page: null, custom: { tags: null } }))
         );
 
         expect(result.updated).toBe(false);
-        expect(library.isDirty()).toBe(false);
       });
 
       it("should keep a null already stored in an unknown field when it is sent back", async () => {
@@ -789,12 +705,16 @@ describe("Library", () => {
         const library = await Library.load(testFilePath);
         const item = (await library.find("smith-2023")) as CslItem;
 
-        expect((await library.update("smith-2023", item)).updated).toBe(false);
+        expect((await library.write((draft) => draft.update("smith-2023", item))).updated).toBe(
+          false
+        );
 
-        const result = await library.update("smith-2023", {
-          ...item,
-          custom: { ...item.custom, tags: ["t"] },
-        });
+        const result = await library.write((draft) =>
+          draft.update("smith-2023", {
+            ...item,
+            custom: { ...item.custom, tags: ["t"] },
+          })
+        );
         expect(result.item).toHaveProperty("x-foreign", null);
         expect(result.item?.custom).toHaveProperty("zotero", null);
       });
@@ -802,10 +722,9 @@ describe("Library", () => {
       it.each(["id", "type", "custom"])("should refuse to remove %s", async (field) => {
         const library = await Library.load(testFilePath);
 
-        await expect(library.update("smith-2023", untyped({ [field]: null }))).rejects.toThrow(
-          new RegExp(`Cannot remove .*"${field}"`)
-        );
-        expect(library.isDirty()).toBe(false);
+        await expect(
+          library.write((draft) => draft.update("smith-2023", untyped({ [field]: null })))
+        ).rejects.toThrow(new RegExp(`Cannot remove .*"${field}"`));
       });
     });
 
@@ -820,16 +739,16 @@ describe("Library", () => {
         const library = await Library.load(testFilePath);
         const before = structuredClone(await library.getAll());
 
-        const error = await library.update("smith-2023", untyped(updates)).catch((e) => e);
+        const error = await library
+          .write((draft) => draft.update("smith-2023", untyped(updates)))
+          .catch((e) => e);
 
         expect(error).toBeInstanceOf(CslValidationError);
         expect(error.message).toContain(`[smith-2023] ${field}`);
         expect(await library.getAll()).toEqual(before);
-        expect(library.isDirty()).toBe(false);
 
         // The library must still accept and save later changes
-        await library.update("smith-2023", { title: "Still works" });
-        await library.save();
+        await library.write((draft) => draft.update("smith-2023", { title: "Still works" }));
         expect((await readItems())[0].title).toBe("Still works");
       });
 
@@ -841,40 +760,12 @@ describe("Library", () => {
       ])("should reject %s in add()", async (_name, item) => {
         const library = await Library.load(testFilePath);
 
-        await expect(library.add(untyped(item))).rejects.toThrow(CslValidationError);
+        await expect(library.write((draft) => draft.add(untyped(item)))).rejects.toThrow(
+          CslValidationError
+        );
 
         expect(await library.getAll()).toHaveLength(3);
-        expect(library.isDirty()).toBe(false);
       });
-    });
-
-    it("should refuse to save content it could not read back", async () => {
-      const library = await Library.load(testFilePath);
-      const before = await readFile(testFilePath, "utf-8");
-      // Bypass update(): items are handed out by reference
-      const item = (await library.find("tanaka-2022")) as CslItem;
-      item.page = untyped(null);
-
-      const error = await library.save().catch((e) => e);
-
-      expect(error).toBeInstanceOf(CslValidationError);
-      expect(error.message).toContain("[tanaka-2022] page");
-      expect(await readFile(testFilePath, "utf-8")).toBe(before);
-    });
-
-    it("should refuse to save a value that would be read back as something else (#142)", async () => {
-      const library = await Library.load(testFilePath);
-      const before = await readFile(testFilePath, "utf-8");
-      // A Date passes the schema in memory, but is written as a text that reading rejects
-      const item = (await library.find("tanaka-2022")) as CslItem;
-      item.issued = untyped(new Date("2021-01-02"));
-
-      const error = await library.save().catch((e) => e);
-
-      expect(error).toBeInstanceOf(CslValidationError);
-      expect(error.message).toContain("Refusing to save a library that could not be read back");
-      expect(error.message).toContain("[tanaka-2022] issued");
-      expect(await readFile(testFilePath, "utf-8")).toBe(before);
     });
   });
 
@@ -1055,7 +946,7 @@ describe("Library", () => {
     it("should remove by ID (default)", async () => {
       const library = await Library.load(testFilePath);
 
-      const result = await library.remove("smith-2023");
+      const result = await library.write((draft) => draft.remove("smith-2023"));
 
       expect(result.removed).toBe(true);
       expect(result.removedItem).toBeDefined();
@@ -1067,7 +958,7 @@ describe("Library", () => {
     it("should remove by ID when idType='id'", async () => {
       const library = await Library.load(testFilePath);
 
-      const result = await library.remove("tanaka-2022", { idType: "id" });
+      const result = await library.write((draft) => draft.remove("tanaka-2022", { idType: "id" }));
 
       expect(result.removed).toBe(true);
       expect(result.removedItem).toBeDefined();
@@ -1080,7 +971,7 @@ describe("Library", () => {
       const library = await Library.load(testFilePath);
       const uuid = "550e8400-e29b-41d4-a716-446655440001";
 
-      const result = await library.remove(uuid, { idType: "uuid" });
+      const result = await library.write((draft) => draft.remove(uuid, { idType: "uuid" }));
 
       expect(result.removed).toBe(true);
       expect(result.removedItem).toBeDefined();
@@ -1093,7 +984,7 @@ describe("Library", () => {
     it("should return removed=false for non-existent ID", async () => {
       const library = await Library.load(testFilePath);
 
-      const result = await library.remove("non-existent");
+      const result = await library.write((draft) => draft.remove("non-existent"));
 
       expect(result.removed).toBe(false);
       expect(result.removedItem).toBeUndefined();
@@ -1103,9 +994,11 @@ describe("Library", () => {
     it("should return removed=false for non-existent UUID", async () => {
       const library = await Library.load(testFilePath);
 
-      const result = await library.remove("00000000-0000-0000-0000-000000000000", {
-        idType: "uuid",
-      });
+      const result = await library.write((draft) =>
+        draft.remove("00000000-0000-0000-0000-000000000000", {
+          idType: "uuid",
+        })
+      );
 
       expect(result.removed).toBe(false);
       expect(result.removedItem).toBeUndefined();
@@ -1115,7 +1008,7 @@ describe("Library", () => {
     it("should update all indices when removing by unified method", async () => {
       const library = await Library.load(testFilePath);
 
-      await library.remove("smith-2023");
+      await library.write((draft) => draft.remove("smith-2023"));
 
       expect(
         await library.find("550e8400-e29b-41d4-a716-446655440001", { idType: "uuid" })
@@ -1166,7 +1059,7 @@ describe("Library", () => {
       expect(hash?.length).toBe(64); // SHA-256 hex digest is 64 characters
     });
 
-    it("should update file hash after save", async () => {
+    it("should update file hash after a write", async () => {
       await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
       const library = await Library.load(testFilePath);
 
@@ -1178,15 +1071,12 @@ describe("Library", () => {
         type: "article-journal",
         title: "New Item",
       };
-      await library.add(newItem);
-
-      // Save
-      await library.save();
+      await library.write((draft) => draft.add(newItem));
 
       const updatedHash = library.getCurrentHash();
       expect(updatedHash).toBeDefined();
       expect(updatedHash).not.toBeNull();
-      expect(updatedHash).not.toBe(initialHash); // Hash should change after save
+      expect(updatedHash).not.toBe(initialHash); // Hash should change after the write
     });
 
     it("should return null for initial hash before load", () => {
@@ -1205,185 +1095,6 @@ describe("Library", () => {
       const hash2 = library2.getCurrentHash();
 
       expect(hash1).toBe(hash2);
-    });
-  });
-
-  describe("reload", () => {
-    it("should reload library from file and update references", async () => {
-      await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      expect(await library.getAll()).toHaveLength(3);
-
-      // Modify file externally
-      const newItems = [
-        {
-          id: "external-2024",
-          type: "article-journal",
-          title: "Externally Added Item",
-        },
-      ];
-      await writeFile(testFilePath, JSON.stringify(newItems, null, 2), "utf-8");
-
-      // Reload
-      const reloaded = await library.reload();
-
-      expect(reloaded).toBe(true);
-      expect(await library.getAll()).toHaveLength(1);
-      expect(await library.find("external-2024")).toBeDefined();
-      expect(await library.find("smith-2023")).toBeUndefined();
-    });
-
-    it("should update file hash after reload", async () => {
-      await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      const originalHash = library.getCurrentHash();
-
-      // Modify file externally
-      const newItems = [{ id: "new-2024", type: "article-journal", title: "New" }];
-      await writeFile(testFilePath, JSON.stringify(newItems, null, 2), "utf-8");
-
-      await library.reload();
-
-      const newHash = library.getCurrentHash();
-      expect(newHash).not.toBe(originalHash);
-    });
-
-    it("should rebuild all indices after reload", async () => {
-      await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      // New items with different identifiers
-      const newItems = [
-        {
-          id: "new-ref-2024",
-          type: "article-journal",
-          DOI: "10.5555/new.doi",
-          PMID: "99999999",
-          custom: {
-            uuid: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-            created_at: "2024-01-01T00:00:00.000Z",
-            timestamp: "2024-01-01T00:00:00.000Z",
-          },
-        },
-      ];
-      await writeFile(testFilePath, JSON.stringify(newItems, null, 2), "utf-8");
-
-      await library.reload();
-
-      // Old indices should be cleared
-      expect(await library.find("smith-2023")).toBeUndefined();
-      expect(await library.find("10.1234/jmi.2023.0045", { idType: "doi" })).toBeUndefined();
-      expect(await library.find("12345678", { idType: "pmid" })).toBeUndefined();
-      expect(
-        await library.find("550e8400-e29b-41d4-a716-446655440001", { idType: "uuid" })
-      ).toBeUndefined();
-
-      // New indices should be built
-      expect(await library.find("new-ref-2024")).toBeDefined();
-      expect(await library.find("10.5555/new.doi", { idType: "doi" })).toBeDefined();
-      expect(await library.find("99999999", { idType: "pmid" })).toBeDefined();
-      expect(
-        await library.find("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", { idType: "uuid" })
-      ).toBeDefined();
-    });
-
-    it("should skip reload if file hash matches (self-write detection)", async () => {
-      await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      // Save without modifying (hash should remain the same)
-      await library.save();
-
-      // Reload should detect self-write and skip
-      const reloaded = await library.reload();
-
-      expect(reloaded).toBe(false);
-      expect(await library.getAll()).toHaveLength(3);
-    });
-
-    it("should not poison currentHash when an external write races save()", async () => {
-      // Regression test for the non-atomic hash-update race:
-      // If save() reads the file *after* writing to compute currentHash,
-      // an external writer that overwrites the file in that window will
-      // poison currentHash with the external content's hash. A later
-      // reload() then reads the same external content, sees matching
-      // hashes, and silently skips the reload as a "self-write".
-      //
-      // Fix: compute currentHash from the in-memory bytes we serialized,
-      // not by re-reading the file. The test simulates the race by
-      // intercepting writeFileAtomic to overwrite the file immediately
-      // after our own write completes.
-      await writeFile(testFilePath, JSON.stringify([], null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-      const ourItem: CslItem = {
-        id: "ours",
-        type: "article-journal",
-        title: "Ours",
-      };
-      await library.add(ourItem);
-
-      const externalItems = [
-        {
-          id: "external-race",
-          type: "article-journal",
-          title: "External race winner",
-        },
-      ];
-      const externalContent = JSON.stringify(externalItems, null, 2);
-
-      // Next save()-triggered write: complete the real write, then
-      // immediately overwrite the file with external content to model a
-      // concurrent writer landing inside save()'s hash window.
-      const actualFile = await vi.importActual<typeof import("../utils/file")>("../utils/file");
-      vi.mocked(fileUtils.writeFileAtomic).mockImplementationOnce(
-        async (filePath: string, content: string) => {
-          await actualFile.writeFileAtomic(filePath, content);
-          await writeFile(filePath, externalContent, "utf-8");
-        }
-      );
-
-      await library.save();
-
-      // Disk is now external content, but currentHash must reflect what
-      // we wrote (hash of our serialized in-memory state). A reload()
-      // therefore must detect the external content and reload it.
-      const didReload = await library.reload();
-      expect(didReload).toBe(true);
-      expect(await library.find("external-race")).toBeDefined();
-      expect(await library.find("ours")).toBeUndefined();
-    });
-
-    it("should reload after external modification following self-write", async () => {
-      await writeFile(testFilePath, JSON.stringify(sampleItems, null, 2), "utf-8");
-      const library = await Library.load(testFilePath);
-
-      // Self-write: add an item and save
-      const newItem: CslItem = {
-        id: "added-2024",
-        type: "article-journal",
-        title: "Added Item",
-      };
-      await library.add(newItem);
-      await library.save();
-
-      expect(await library.getAll()).toHaveLength(4);
-
-      // reload() should skip (self-write)
-      const reloaded1 = await library.reload();
-      expect(reloaded1).toBe(false);
-
-      // External modification
-      const externalItems = [{ id: "external-2024", type: "article-journal", title: "External" }];
-      await writeFile(testFilePath, JSON.stringify(externalItems, null, 2), "utf-8");
-
-      // Now reload should detect external change and reload
-      const reloaded2 = await library.reload();
-
-      expect(reloaded2).toBe(true);
-      expect(await library.getAll()).toHaveLength(1);
-      expect(await library.find("external-2024")).toBeDefined();
     });
   });
 });

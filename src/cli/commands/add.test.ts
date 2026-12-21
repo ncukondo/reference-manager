@@ -20,7 +20,6 @@ describe("add command", () => {
 
     const createContext = (): ExecutionContext =>
       ({
-        mode: "local",
         type: "local",
         library: {
           import: mockImport,
@@ -398,7 +397,6 @@ describe("add command", () => {
 
     const createContext = (): ExecutionContext =>
       ({
-        mode: "local",
         type: "local",
         library: {
           import: vi.fn(),

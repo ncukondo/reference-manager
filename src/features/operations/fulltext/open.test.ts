@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../../core/csl-json/types.js";
-import type { ILibrary } from "../../../core/library-interface.js";
+import type { LibraryAccess } from "../../../core/library-interface.js";
 import { openWithSystemApp } from "../../../utils/opener.js";
 import { fulltextOpen } from "./open.js";
 
@@ -19,7 +19,7 @@ vi.mock("node:fs", () => ({
 describe("fulltextOpen", () => {
   const mockLibrary = {
     find: vi.fn(),
-  } as unknown as ILibrary;
+  } as unknown as LibraryAccess;
 
   const fulltextDirectory = "/home/user/.reference-manager/attachments";
 

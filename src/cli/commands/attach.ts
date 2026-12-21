@@ -1,7 +1,5 @@
 /**
  * Attach CLI commands: open, add, list, get, detach, sync
- *
- * Uses ILibrary interface for unified operations across local and server modes.
  */
 
 import path from "node:path";

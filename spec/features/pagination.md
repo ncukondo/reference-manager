@@ -6,9 +6,7 @@ Applies to commands returning multiple results:
 - `list` - List all references
 - `search` - Search references
 
-Applies across all interfaces:
-- CLI (`spec/architecture/cli.md`)
-- HTTP API (`spec/architecture/http-server.md`)
+Applies to the CLI (`spec/architecture/cli.md`).
 
 ## Options
 
@@ -232,4 +230,3 @@ interface PaginatedResult<T> {
 
 - `spec/features/search.md` - Search query syntax
 - `spec/architecture/cli.md` - CLI command options
-- `spec/architecture/http-server.md` - HTTP API endpoints

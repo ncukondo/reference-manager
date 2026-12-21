@@ -751,7 +751,7 @@ describe("update command", () => {
         { id: "Smith-2020", type: "article", title: "First" },
         { id: "Jones-2020", type: "article", title: "Second" },
       ]);
-      const context = { mode: "local", library } as unknown as ExecutionContext;
+      const context = { library } as unknown as ExecutionContext;
 
       const result = await executeUpdate(
         { identifier: "Jones-2020", updates: { id: "Smith-2020" } },

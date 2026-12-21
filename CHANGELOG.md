@@ -29,7 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     server that may still be running, but does not end it
   - Remove `ref server` from scripts. It remains until 1.0 as a hidden command that prints a notice to stderr
     and exits with 1
-  - The `server.*` and `watch.*` settings have no effect
+  - `server.*` and `watch.*` settings are ignored if still present, whatever their value: an invalid one no
+    longer makes every command fail. `ref config set` says that the key was removed, and
+    `ref config unset server` (`watch`) deletes the section
+  - The server's code, the file watcher and their dependencies (`hono`, `@hono/node-server`, `chokidar`)
+    are gone
+  - Library API: `FileWatcher`; `add()`, `update()`, `remove()`, `save()`, `reload()` and `isDirty()` of
+    `Library`, which now changes the file only with `write()`; the `ILibrary` and `ILibraryOperations`
+    interfaces; `Config` no longer contains `server`, `watch` and `configPath` (the `--config` path, which was
+    passed on to a spawned server), `WatchConfig` and `watchConfigSchema`
 
 ### Added
 

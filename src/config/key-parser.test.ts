@@ -36,9 +36,7 @@ describe("key-parser", () => {
       expect(isValidConfigKey("citation.csl_directory")).toBe(true);
       expect(isValidConfigKey("citation.default_key_format")).toBe(true);
       expect(isValidConfigKey("backup.max_generations")).toBe(true);
-      expect(isValidConfigKey("server.auto_start")).toBe(true);
       expect(isValidConfigKey("fulltext.preferred_type")).toBe(true);
-      expect(isValidConfigKey("watch.use_polling")).toBe(true);
     });
 
     it("returns true for valid deeply nested keys", () => {
@@ -104,13 +102,7 @@ describe("key-parser", () => {
     });
 
     it("returns info for boolean keys", () => {
-      const info = getConfigKeyInfo("server.auto_start");
-      expect(info).not.toBeNull();
-      expect(info?.type).toBe("boolean");
-    });
-
-    it("returns boolean info for watch.use_polling", () => {
-      const info = getConfigKeyInfo("watch.use_polling");
+      const info = getConfigKeyInfo("fulltext.auto_fetch_on_add");
       expect(info).not.toBeNull();
       expect(info?.type).toBe("boolean");
     });
@@ -162,7 +154,7 @@ describe("key-parser", () => {
       expect(keys).toContain("log_level");
       expect(keys).toContain("citation.default_style");
       expect(keys).toContain("cli.tui.limit");
-      expect(keys).toContain("server.auto_start");
+      expect(keys).toContain("fulltext.auto_fetch_on_add");
     });
 
     it("does not include section-only keys", () => {
@@ -197,6 +189,20 @@ describe("key-parser", () => {
     });
 
     it.each([
+      "server.auto_start",
+      "server.auto_stop_minutes",
+      "server",
+      "watch.debounce_ms",
+      "watch.poll_interval_ms",
+      "watch.retry_interval_ms",
+      "watch.max_retries",
+      "watch.use_polling",
+      "watch",
+    ])("knows %j of the removed HTTP server and file watcher", (key) => {
+      expect(isRemovedConfigKey(key)).toBe(true);
+    });
+
+    it.each([
       "cli.default_limit",
       "mcp.",
       "cli",
@@ -211,6 +217,10 @@ describe("key-parser", () => {
     it("does not count removed keys as valid ones", () => {
       expect(isValidConfigKey("mcp.default_limit")).toBe(false);
       expect(getAllConfigKeys("mcp")).toEqual([]);
+      expect(isValidConfigKey("server.auto_start")).toBe(false);
+      expect(isValidConfigKey("watch.use_polling")).toBe(false);
+      expect(getAllConfigKeys("server")).toEqual([]);
+      expect(getAllConfigKeys("watch")).toEqual([]);
     });
   });
 });

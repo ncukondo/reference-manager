@@ -133,7 +133,7 @@ function validateOptions(options: SearchCommandOptions): void {
 
 /**
  * Execute search command.
- * Uses context.library.search() which works for both local and server modes.
+ * Uses context.library.search().
  *
  * @param options - Search command options
  * @param context - Execution context

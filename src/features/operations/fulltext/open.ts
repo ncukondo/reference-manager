@@ -6,7 +6,7 @@
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import { openWithSystemApp } from "../../../utils/opener.js";
 import type { Attachments } from "../../attachments/types.js";
 import {
@@ -86,7 +86,7 @@ function determineTypeToOpen(
  * @returns Result with opened file info
  */
 export async function fulltextOpen(
-  library: ILibrary,
+  library: LibraryAccess,
   options: FulltextOpenOptions
 ): Promise<FulltextOpenResult> {
   const { identifier, type, preferredType, idType = "id", fulltextDirectory } = options;

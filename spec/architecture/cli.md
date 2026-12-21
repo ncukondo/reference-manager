@@ -499,12 +499,14 @@ See `spec/features/config-command.md` for complete specification.
 ## Library Access
 
 Each command loads the library file itself, and changes it with `Library.write()`; see
-`spec/features/write-safety.md`. Nothing of the HTTP server or its client can be reached from the CLI, which
-`src/cli/reachability.test.ts` checks.
+`spec/features/write-safety.md`. No process stays in the background. `src/cli/reachability.test.ts` checks that no
+server, its client or a file watcher comes back.
 
-Commands use the `ILibraryOperations` interface, implemented by `OperationsLibrary`.
+Commands work with `OperationsLibrary`, which wraps the `Library` and adds high-level operations (search, list,
+cite, import, check, attachments). Operation functions take `LibraryAccess`, the methods of `Library` they use
+(`find`, `getAll`, `write`), so commands can pass them either.
 
-See: `spec/decisions/ADR-009-ilibrary-operations-pattern.md`, `spec/decisions/ADR-018-lock-and-reload-on-every-write.md`
+See: `src/cli/execution-context.ts`, `spec/decisions/ADR-018-lock-and-reload-on-every-write.md`
 
 ## Global Options
 

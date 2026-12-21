@@ -65,7 +65,7 @@ function buildCiteOptions(options: CiteCommandOptions): CiteOperationOptions {
 
 /**
  * Execute cite command.
- * Uses context.library.cite() which works for both local and server modes.
+ * Uses context.library.cite().
  *
  * @param options - Cite command options
  * @param context - Execution context

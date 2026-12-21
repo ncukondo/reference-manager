@@ -40,7 +40,7 @@ describe("remove with the selection screen", () => {
       cli: { tui: { limit: 20, debounceMs: 0 } },
     } as Config;
     mocks.config = config;
-    mocks.context = { mode: "local", library: new OperationsLibrary(library) };
+    mocks.context = { library: new OperationsLibrary(library) };
     stderr = "";
     await handleRemoveAction(identifier, { force: true }, {});
   };

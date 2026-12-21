@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { CslItem } from "../src/core/csl-json/types.js";
-import type { FindOptions, ILibrary, LibraryDraft } from "../src/core/library-interface.js";
+import type { FindOptions, LibraryAccess, LibraryDraft } from "../src/core/library-interface.js";
 import { ReferenceCollection } from "../src/core/reference-collection.js";
 
 /** A valid uuid for a test, always the same for a name. Reading a library replaces invalid ones. */
@@ -13,7 +13,7 @@ export function uuidOf(name: string): string {
  * A library without a file, for tests of operations. It changes references with the same code as
  * `Library`, and like there a change that fails leaves no trace.
  */
-export class InMemoryLibrary implements ILibrary {
+export class InMemoryLibrary implements LibraryAccess {
   private collection: ReferenceCollection;
   /** How many writes changed something, i.e. would have saved the file. */
   saves = 0;

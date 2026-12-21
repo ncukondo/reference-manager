@@ -128,7 +128,7 @@ function validateOptions(options: ListCommandOptions): void {
 
 /**
  * Execute list command.
- * Uses context.library.list() which works for both local and server modes.
+ * Uses context.library.list().
  *
  * @param options - List command options
  * @param context - Execution context

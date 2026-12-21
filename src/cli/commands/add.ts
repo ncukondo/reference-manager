@@ -1,5 +1,5 @@
 import type { FulltextConfig, UrlArchiveFormat, UrlConfig } from "../../config/schema.js";
-import type { ILibrary } from "../../core/library-interface.js";
+import type { LibraryAccess } from "../../core/library-interface.js";
 import type { InputFormat } from "../../features/import/detector.js";
 import { isUrl } from "../../features/import/detector.js";
 import type { PubmedConfig } from "../../features/import/fetcher.js";
@@ -13,7 +13,7 @@ import type {
   FulltextFetchOptions,
   FulltextFetchResult,
 } from "../../features/operations/fulltext/fetch.js";
-import type { ImportOptions } from "../../features/operations/library-operations.js";
+import type { ImportOptions } from "../../features/operations/operations-library.js";
 import type { ExecutionContext } from "../execution-context.js";
 
 /**
@@ -59,7 +59,7 @@ const MAX_ERROR_LENGTH = 80;
 
 /**
  * Execute add command.
- * Uses context.library.import() which works for both local and server modes.
+ * Uses context.library.import().
  *
  * @param options - Add command options
  * @param context - Execution context
@@ -212,7 +212,7 @@ export function getExitCode(result: AddCommandResult): number {
  * Type for the fulltext fetch function (for dependency injection in tests).
  */
 type FulltextFetchFn = (
-  library: ILibrary,
+  library: LibraryAccess,
   options: FulltextFetchOptions
 ) => Promise<FulltextFetchResult>;
 

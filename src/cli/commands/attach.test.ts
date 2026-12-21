@@ -94,7 +94,6 @@ describe("attach command", () => {
   } as unknown as Library;
 
   const localContext: ExecutionContext = {
-    mode: "local",
     library: mockLibrary,
   };
 

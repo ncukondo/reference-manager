@@ -1,7 +1,7 @@
 import { render } from "ink";
 import { createElement } from "react";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary } from "../../core/library-interface.js";
+import type { LibraryAccess } from "../../core/library-interface.js";
 import type { AttachmentLocations } from "../attachments/cleanup.js";
 import { restoreStdinAfterInk } from "../interactive/alternate-screen.js";
 import { Select } from "../interactive/components/index.js";
@@ -74,7 +74,7 @@ function buildSelectOptions(finding: CheckFinding): SelectOption<FixActionType>[
 
 async function processFinding(
   result: FixInteractionResult,
-  library: ILibrary,
+  library: LibraryAccess,
   item: CslItem,
   resultId: string,
   finding: CheckFinding,
@@ -113,7 +113,7 @@ async function processFinding(
 
 export async function runFixInteraction(
   results: CheckResult[],
-  library: ILibrary,
+  library: LibraryAccess,
   findItem: (id: string) => CslItem | undefined,
   locations?: AttachmentLocations
 ): Promise<FixInteractionResult> {

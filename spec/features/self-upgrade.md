@@ -18,7 +18,7 @@ Non-goals:
 
 ## Scope
 
-- **Interfaces**: CLI only (not HTTP server)
+- **Interfaces**: CLI only
 - **Install methods covered**:
   - Single binary (`install.sh` / `install.ps1`, default `~/.local/bin/ref`)
   - npm global (`npm i -g @ncukondo/reference-manager`)

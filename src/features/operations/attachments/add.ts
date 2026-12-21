@@ -4,7 +4,7 @@
 
 import { copyFile, rename, stat, unlink } from "node:fs/promises";
 import { extname, join } from "node:path";
-import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import { ensureDirectory } from "../../attachments/directory-manager.js";
 import { generateDirectoryName } from "../../attachments/directory.js";
 import { generateFilename } from "../../attachments/filename.js";
@@ -160,7 +160,7 @@ function buildUpdatedFiles(
  * Add an attachment to a reference
  */
 export async function addAttachment(
-  library: ILibrary,
+  library: LibraryAccess,
   options: AddAttachmentOptions
 ): Promise<AddAttachmentResult> {
   const {

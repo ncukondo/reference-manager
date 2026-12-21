@@ -55,7 +55,7 @@ describe.each(["yaml", "json"] as const)("edit (%s): unknown fields", (format) =
     const library = await Library.load(file);
     const result = await executeEditCommand(
       { identifiers: ["rich"], format, editor: `node "${script}"` },
-      { mode: "local", library } as unknown as ExecutionContext
+      { library } as unknown as ExecutionContext
     );
     const [saved] = JSON.parse(await readFile(file, "utf-8"));
     return { result, saved };

@@ -9,8 +9,7 @@ describe("createExecutionContext", () => {
   const loadLibrary = vi.fn(async () => ({ getAll: async () => items }) as unknown as Library);
 
   it("loads the configured library, with its backups and Ctrl+C", async () => {
-    // An old setting, or one of another version on the same computer
-    const config = { ...defaultConfig, server: { autoStart: true, autoStopMinutes: 1 } };
+    const config = defaultConfig;
 
     const context = await createExecutionContext(config, loadLibrary);
 
@@ -18,7 +17,6 @@ describe("createExecutionContext", () => {
       backup: config.backup,
       signal: interruptionSignal,
     });
-    expect(context.mode).toBe("local");
     expect(await context.library.getAll()).toEqual(items);
   });
 

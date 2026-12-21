@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
-import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import { type AddAttachmentResult, addAttachment } from "../attachments/add.js";
 import {
   FULLTEXT_ROLE,
@@ -175,7 +175,7 @@ function convertResult(result: AddAttachmentResult, fileType: FulltextType): Ful
  * @returns Result of the attach operation
  */
 export async function fulltextAttach(
-  library: ILibrary,
+  library: LibraryAccess,
   options: FulltextAttachOptions
 ): Promise<FulltextAttachResult> {
   const {

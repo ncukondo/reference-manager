@@ -6,7 +6,7 @@ import type { UrlArchiveFormat, UrlConfig } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { CslValidationError } from "../../core/csl-json/validator.js";
 import { generateId } from "../../core/identifier/generator.js";
-import type { ILibrary, LibraryDraft } from "../../core/library-interface.js";
+import type { LibraryAccess, LibraryDraft } from "../../core/library-interface.js";
 import { DuplicateIndex } from "../duplicate/duplicate-index.js";
 import type { InputFormat } from "../import/detector.js";
 import type { PubmedConfig } from "../import/fetcher.js";
@@ -102,7 +102,7 @@ export interface AddReferencesResult {
  */
 export async function addReferences(
   inputs: string[],
-  library: ILibrary,
+  library: LibraryAccess,
   options: AddReferencesOptions
 ): Promise<AddReferencesResult> {
   const { results } = await importFromInputs(inputs, buildImportOptions(options));
@@ -139,7 +139,7 @@ export async function addReferences(
 async function handleUrlData(
   addedItem: AddedItem,
   urlData: UrlImportData,
-  library: ILibrary,
+  library: LibraryAccess,
   attachmentsDirectory: string | undefined
 ): Promise<void> {
   if (urlData.warnings.length > 0) {
@@ -287,7 +287,7 @@ function addSingleResult(
 async function saveUrlData(
   uuid: string,
   urlData: UrlImportData,
-  library: ILibrary,
+  library: LibraryAccess,
   attachmentsDirectory: string
 ): Promise<void> {
   // Save fulltext markdown

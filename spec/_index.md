@@ -36,8 +36,7 @@ spec/
 │   ├── build-system.md          # TypeScript, Vite, ESM
 │   ├── directory-structure.md   # Project layout
 │   ├── module-dependencies.md   # Layer rules
-│   ├── cli.md                   # CLI commands, config, library access
-│   └── http-server.md           # HTTP server, portfile, API
+│   └── cli.md                   # CLI commands, config, library access
 ├── features/                    # Feature specifications
 │   ├── add.md                   # Multi-format import (PMID, DOI, BibTeX, RIS)
 │   ├── citation.md              # Citation generation
@@ -49,7 +48,6 @@ spec/
 │   ├── shell-completion.md      # Bash/Zsh/Fish auto-completion
 │   ├── duplicate-detection.md   # Duplicate detection rules
 │   ├── superseded.md            # Superseded pointers, deprecate command
-│   ├── file-monitoring.md       # File watching, reload
 │   ├── write-safety.md          # Atomic write, backup, merge
 │   ├── library-lock.md          # Lock between processes
 │   ├── metadata.md              # Standard and custom fields
@@ -82,7 +80,7 @@ spec/
 |-----------|--------------|
 | `meta/` | **Always read first** - Development process |
 | `core/` | **Always read** - Core concepts |
-| `architecture/` | When implementing CLI/server, configuring builds |
+| `architecture/` | When implementing the CLI, configuring builds |
 | `features/` | When implementing specific features |
 | `guidelines/` | When writing code, tests, or checking compatibility |
 | `patterns/` | When implementing error handling or common patterns |
@@ -104,8 +102,7 @@ spec/
 | `search` / `list` | `features/search.md`, `features/pagination.md` |
 | `search -t` | `features/interactive-search.md` |
 | ID-less invocation (cite, edit, etc.) | `features/interactive-id-selection.md` |
-| `server` | `architecture/http-server.md` |
-| `mcp` (removed, notice only) | `architecture/cli.md` |
+| `mcp`, `server` (removed, notice only) | `architecture/cli.md` |
 | `check` | `features/check.md` |
 | `deprecate` | `features/superseded.md` |
 | `duplicates` | `features/superseded.md` |
@@ -122,7 +119,6 @@ spec/
 | Superseded references | `features/superseded.md` |
 | Conflict resolution | `features/write-safety.md` |
 | Lock between processes | `features/library-lock.md` |
-| File watching | `features/file-monitoring.md` |
 | JSON output (add/remove/update) | `features/json-output.md` |
 
 ### Development

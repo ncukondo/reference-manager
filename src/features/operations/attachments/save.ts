@@ -1,5 +1,5 @@
 import type { CslItem } from "../../../core/csl-json/types.js";
-import type { ILibrary } from "../../../core/library-interface.js";
+import type { LibraryAccess } from "../../../core/library-interface.js";
 import type { Attachments } from "../../attachments/types.js";
 
 /**
@@ -13,7 +13,7 @@ import type { Attachments } from "../../attachments/types.js";
  * @returns false if the reference does not exist any more
  */
 export async function saveAttachments(
-  library: ILibrary,
+  library: LibraryAccess,
   item: CslItem,
   attachments: Attachments | undefined
 ): Promise<boolean> {

@@ -11,7 +11,7 @@ import type { CompletionItem, TabtabEnv } from "tabtab";
 import { BUILTIN_STYLES } from "../config/csl-styles.js";
 import { getAllConfigKeys } from "../config/key-parser.js";
 import { loadConfig } from "../config/loader.js";
-import type { ILibrary } from "../core/library-interface.js";
+import type { LibraryAccess } from "../core/library-interface.js";
 import { Library } from "../core/library.js";
 import { searchSortFieldSchema, sortOrderSchema } from "../features/pagination/types.js";
 import { ExitCode, setExitCode } from "./helpers.js";
@@ -43,15 +43,7 @@ const ADD_INPUT_FORMATS = [
 ] as const;
 
 // Config section names for --section option
-const CONFIG_SECTIONS = [
-  "backup",
-  "citation",
-  "cli",
-  "fulltext",
-  "pubmed",
-  "server",
-  "watch",
-] as const;
+const CONFIG_SECTIONS = ["backup", "citation", "cli", "fulltext", "pubmed"] as const;
 
 // Attachment role values for --role/-r option
 const ATTACHMENT_ROLES = ["fulltext", "supplement", "notes", "draft"] as const;
@@ -346,7 +338,7 @@ export const MAX_ID_COMPLETIONS = 100;
  * Get a library instance for completion context.
  * Silently returns undefined on any error.
  */
-export async function getLibraryForCompletion(): Promise<ILibrary | undefined> {
+export async function getLibraryForCompletion(): Promise<LibraryAccess | undefined> {
   try {
     return await Library.load(loadConfig().library);
   } catch {
@@ -373,7 +365,7 @@ function truncateTitle(title: string | undefined, maxLength = 40): string {
  * @returns Array of completion items with ID and title description
  */
 export async function getIdCompletions(
-  library: ILibrary,
+  library: LibraryAccess,
   prefix: string
 ): Promise<CompletionItem[]> {
   try {

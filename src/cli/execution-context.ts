@@ -6,19 +6,11 @@
 
 import type { Config } from "../config/schema.js";
 import type { Library, LibraryLoadOptions } from "../core/library.js";
-import type { ILibraryOperations } from "../features/operations/library-operations.js";
 import { OperationsLibrary } from "../features/operations/operations-library.js";
 import { interruptionSignal } from "./interruption.js";
 
-/**
- * Always "local" since commands do not use a server any more. Goes in step 3b of ADR-018, together
- * with the server.
- */
-export type ExecutionMode = "local" | "server";
-
 export interface ExecutionContext {
-  mode: ExecutionMode;
-  library: ILibraryOperations;
+  library: OperationsLibrary;
 }
 
 /**
@@ -35,5 +27,5 @@ export async function createExecutionContext(
     backup: config.backup,
     signal: interruptionSignal,
   });
-  return { mode: "local", library: new OperationsLibrary(library, config.citation) };
+  return { library: new OperationsLibrary(library, config.citation) };
 }
