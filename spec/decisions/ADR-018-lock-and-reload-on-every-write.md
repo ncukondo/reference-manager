@@ -101,7 +101,7 @@ About 13,000 lines including tests; production packages go from 221 to 133.
 
 - `ref mcp` and `ref server …` stay as hidden commands that say on stderr what replaces them and exit with 1. `ref mcp`: remove the entry or extension from the client; an agent with a terminal runs `ref` directly. `ref server`: names the PID in the old portfile if that process exists, but does not end it, as PIDs are reused.
 - The first write of an account, unless to a library just created, says once: end MCP clients, extensions and servers that run an older version. A marker in the lock directory records it.
-- CHANGELOG and README: run `ref server stop` **before** upgrading, uninstall the Claude Desktop extension (an installed file does not update itself), and do not pin an old version to keep `ref mcp`.
+- CHANGELOG and README: run `ref server stop` **before** upgrading, uninstall the Claude Desktop extension (an installed file does not update itself), and do not pin an old version to keep `ref mcp`. Agents with a terminal use the CLI directly; the MCP setup sections are replaced by that.
 
 ### 6. What is guaranteed
 
