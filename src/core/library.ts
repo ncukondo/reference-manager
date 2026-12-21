@@ -35,6 +35,9 @@ export class Library implements ILibrary {
   private filePath: string;
   private references: Reference[] = [];
   private currentHash: string | null = null;
+  // Saves and reloads run one at a time, in the order they were requested. See enqueue().
+  private queue: Promise<unknown> = Promise.resolve();
+  private pendingSaves = 0;
   // Tracks whether in-memory state has diverged from the on-disk file.
   // Mutations (add/update/remove) set this; save() and reload() clear it.
   // Callers like the server's dispose() hook use it to skip a no-op save.
@@ -80,7 +83,11 @@ export class Library implements ILibrary {
   }
 
   /**
-   * Save library to file.
+   * Save library to file. When this resolves, the state at the time of the call is on disk.
+   *
+   * Saves are serialized: overlapping ones would write in an arbitrary order and could leave an
+   * older state in the file. Each writes the state at its own call, so no state is skipped. A
+   * failed save rejects for its caller only; the ones behind it still run.
    *
    * currentHash is derived from the in-memory serialized bytes (not from
    * re-reading the file after writing). That closes a race where an
@@ -90,11 +97,41 @@ export class Library implements ILibrary {
    * change as a "self-write".
    */
   async save(): Promise<void> {
-    const items = this.references.map((ref) => ref.getItem());
+    const references = [...this.references];
+    this.pendingSaves++;
+    await this.enqueue(async () => {
+      try {
+        await this.writeReferences(references);
+      } finally {
+        this.pendingSaves--;
+      }
+    });
+  }
+
+  /** Everything between the snapshot and the finished write. Call only from the queue. */
+  private async writeReferences(references: Reference[]): Promise<void> {
+    const items = references.map((ref) => ref.getItem());
     const content = serializeCslJson(items);
     await writeFileAtomic(this.filePath, content);
     this.currentHash = computeHash(content);
-    this.dirty = false;
+    if (this.hasSameReferences(references)) {
+      this.dirty = false;
+    }
+  }
+
+  /** Mutations replace Reference objects, so comparing them shows whether anything changed. */
+  private hasSameReferences(references: Reference[]): boolean {
+    return (
+      references.length === this.references.length &&
+      references.every((ref, i) => ref === this.references[i])
+    );
+  }
+
+  /** Run a task after all earlier ones have settled, whether or not they succeeded. */
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(task);
+    this.queue = result.catch(() => {});
+    return result;
   }
 
   /**
@@ -108,9 +145,17 @@ export class Library implements ILibrary {
   /**
    * Reloads the library from file if it was modified externally.
    * Self-writes (detected via hash comparison) are skipped.
+   *
+   * Changes with a save still to come are not discarded: the reload waits for those saves. They
+   * overwrite the external change; only if they fail is it loaded.
    * @returns true if reload occurred, false if skipped (self-write detected)
    */
   async reload(): Promise<boolean> {
+    const result = await this.enqueue(() => this.reloadUnlessSaving());
+    return result === "save-pending" ? this.reload() : result;
+  }
+
+  private async reloadUnlessSaving(): Promise<boolean | "save-pending"> {
     const newHash = await computeFileHash(this.filePath);
 
     if (newHash === this.currentHash) {
@@ -120,6 +165,9 @@ export class Library implements ILibrary {
 
     // External change detected, reload
     const items = await parseCslJson(this.filePath);
+    if (this.pendingSaves > 0) {
+      return "save-pending";
+    }
 
     // Clear and rebuild indices
     this.references = [];

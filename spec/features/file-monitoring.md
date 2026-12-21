@@ -129,6 +129,10 @@ class Library {
   - 200 ms × 10
 - During reload:
   - Old index continues serving requests
+- Reloads and saves of one `Library` never overlap. Otherwise a reload between the write and the hash
+  update would mistake the self-write for an external change
+- If a save is waiting, the reload runs after it, so the change being saved is not discarded. The save
+  overwrites the external change (last write wins); if the save fails, the external change is loaded
 
 ## Use Cases
 
