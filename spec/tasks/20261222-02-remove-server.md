@@ -59,16 +59,19 @@ See `spec/guidelines/testing.md` for the TDD cycle.
 Isolated `HOME`, `XDG_*`, `TMPDIR` and `REFERENCE_MANAGER_LOCK_DIR`, with `--config` and `--library` in a
 temporary directory:
 
-- [ ] `npm pack`, installed with production dependencies only: `--version`, `list`, `add`, `server start`
-- [ ] The single binary built with Bun 1.3.10: the same
-- [ ] A config file with invalid `server.*` and `watch.*` values: commands work
+- [x] `npm pack`, installed with production dependencies only (137 packages): `--version`, `list`, `add`,
+      `server start`, `mcp`
+- [x] The single binary built with Bun 1.3.10: the same; `locked-writes.e2e.test.ts` with it
+- [x] A config file with invalid `server.*` and `watch.*` values: `list` and `update` work, `config set` says
+      the key was removed
+- [x] `./test-fixtures/test-backup.sh`, `test-remove-attachments.sh`, `test-unknown-fields.sh`
 
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] CHANGELOG.md updated
-- [ ] `Refs #135` in the PR description
+- [x] All tests pass (`npm run test`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] CHANGELOG.md updated
+- [x] `Refs #135` in the PR description
 - [ ] Move this file to `spec/tasks/completed/` (on main after merge)
