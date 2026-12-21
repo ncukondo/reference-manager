@@ -238,6 +238,35 @@ describe("Library concurrent saves", () => {
       expect(await idsInMemory()).toEqual(["first", "second"]);
     });
 
+    it("does not undo changes saved one at a time, each after the previous save finished", async () => {
+      for (const id of ["a", "b", "c", "d"]) await library.add(book(id));
+      await library.save();
+
+      // The reload starts during the first save. Unless it waits for it, it reads the file here
+      // and replaces memory only after the second removal has been saved.
+      const write = holdNextWriteAfterRename();
+      const held = holdNextReloadAfterRead();
+      await library.remove("a");
+      const firstSave = library.save();
+      await write.written;
+      const reload = library.reload();
+      await settleOrTimeout(held.read);
+      write.release();
+      await firstSave;
+
+      await library.remove("b");
+      await library.save();
+      held.release();
+      const reloaded = await reload;
+
+      await library.remove("c");
+      await library.save();
+
+      expect(await idsInFile()).toEqual(["d"]);
+      expect(await idsInMemory()).toEqual(["d"]);
+      expect(reloaded).toBe(false);
+    });
+
     it("does not discard a change whose save is waiting", async () => {
       await writeExternally("external");
       const reload = library.reload();
