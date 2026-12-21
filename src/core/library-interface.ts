@@ -106,6 +106,42 @@ export const MANAGED_CUSTOM_FIELDS = new Set([
 ]);
 
 /**
+ * A reference to look up: an identifier, or an item that was read earlier. The item is found again
+ * by its uuid, or by its id if the file has no uuid for it.
+ */
+export type ReferenceTarget = string | CslItem;
+
+/**
+ * The current content of the library, to be changed in `ILibrary.write()`.
+ *
+ * Synchronous, so that a change cannot wait for anything while other processes wait for the lock.
+ * Do not modify the items that it returns; use `update()`.
+ */
+export interface LibraryDraft {
+  /** @param options - Applies to a string only */
+  find(target: ReferenceTarget, options?: FindOptions): CslItem | undefined;
+
+  getAll(): CslItem[];
+
+  /**
+   * Add a reference, with a new id and uuid if it has none.
+   * @returns The added item
+   * @throws CslValidationError if the item does not match the schema
+   */
+  add(item: CslItem): CslItem;
+
+  /**
+   * Update a reference.
+   * @param updates - `null` or `undefined` removes a field, at the top level and directly under
+   *   `custom`. Other fields under `custom` stay
+   * @throws CslValidationError if the updated item would not match the schema
+   */
+  update(target: ReferenceTarget, updates: Partial<CslItem>, options?: UpdateOptions): UpdateResult;
+
+  remove(target: ReferenceTarget, options?: RemoveOptions): RemoveResult;
+}
+
+/**
  * Common interface for library implementations.
  */
 export interface ILibrary {

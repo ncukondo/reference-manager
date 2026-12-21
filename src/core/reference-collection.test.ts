@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vitest";
+import type { CslItem } from "./csl-json/types";
+import { ReferenceCollection } from "./reference-collection";
+
+const UUIDS = [
+  "11111111-1111-4111-8111-111111111111",
+  "22222222-2222-4222-8222-222222222222",
+  "33333333-3333-4333-8333-333333333333",
+] as const;
+
+const item = (id: string, uuid: string, fields: Partial<CslItem> = {}): CslItem => ({
+  id,
+  type: "book",
+  title: id,
+  ...fields,
+  custom: { uuid, created_at: "2024-01-01T00:00:00Z", timestamp: "2024-01-01T00:00:00Z" },
+});
+
+const ids = (collection: ReferenceCollection) => collection.getAll().map(({ id }) => id);
+
+// Changes themselves are tested through Library, see library.test.ts
+describe("ReferenceCollection", () => {
+  describe("copy", () => {
+    it("should not affect the original, also not its indices", () => {
+      const original = new ReferenceCollection([
+        item("a", UUIDS[0], { DOI: "10.1/a" }),
+        item("b", UUIDS[1]),
+      ]);
+      const copy = original.copy();
+      copy.update("a", { title: "changed", DOI: "10.1/changed" });
+      copy.remove("b");
+      copy.add({ id: "c", type: "book" });
+
+      expect(ids(copy)).toEqual(["a", "c"]);
+      expect(ids(original)).toEqual(["a", "b"]);
+      expect(original.find("a")?.title).toBe("a");
+      expect(original.find("10.1/a", { idType: "doi" })?.id).toBe("a");
+      expect(original.find("10.1/changed", { idType: "doi" })).toBeUndefined();
+      expect(original.find("b")?.id).toBe("b");
+      expect(original.find("c")).toBeUndefined();
+    });
+  });
+
+  describe("isChanged", () => {
+    const create = () => new ReferenceCollection([item("a", UUIDS[0])]);
+
+    it("should be false for a new collection and for a copy of a changed one", () => {
+      const collection = create();
+      expect(collection.isChanged()).toBe(false);
+      collection.remove("a");
+      expect(collection.isChanged()).toBe(true);
+      expect(collection.copy().isChanged()).toBe(false);
+    });
+
+    it("should stay false without an actual change", () => {
+      const collection = create();
+      collection.update("a", { title: "a" });
+      collection.update("missing", { title: "x" });
+      collection.remove("missing");
+      expect(() => collection.add({ id: "x" } as CslItem)).toThrow();
+      expect(collection.isChanged()).toBe(false);
+    });
+
+    it.each<[string, (collection: ReferenceCollection) => void]>([
+      ["add", (c) => c.add({ id: "b", type: "book" })],
+      ["update", (c) => c.update("a", { title: "x" })],
+      ["remove", (c) => c.remove("a")],
+    ])("should be true after %s", (_name, change) => {
+      const collection = create();
+      change(collection);
+      expect(collection.isChanged()).toBe(true);
+    });
+  });
+
+  describe("with an item that was read earlier", () => {
+    it("should find it by uuid after its id has changed and was given to another one", () => {
+      const read = item("a", UUIDS[0]);
+      const current = new ReferenceCollection([item("a", UUIDS[1]), item("renamed", UUIDS[0])]);
+      expect(current.find(read)?.id).toBe("renamed");
+      current.update(read, { title: "changed" });
+      expect(current.getAll().map(({ title }) => title)).toEqual(["a", "changed"]);
+      expect(current.remove(read).removed).toBe(true);
+      expect(ids(current)).toEqual(["a"]);
+    });
+
+    it("should not take another one with the same id for it", () => {
+      const current = new ReferenceCollection([item("a", UUIDS[1])]);
+      const read = item("a", UUIDS[0]);
+      expect(current.find(read)).toBeUndefined();
+      expect(current.update(read, { title: "x" })).toEqual({ updated: false });
+      expect(current.remove(read)).toEqual({ removed: false });
+      expect(current.isChanged()).toBe(false);
+    });
+
+    it("should prefer the one with the same id if a uuid occurs twice", () => {
+      const current = new ReferenceCollection([item("a", UUIDS[0]), item("b", UUIDS[0])]);
+      expect(current.find(item("a", UUIDS[0]))?.id).toBe("a");
+      expect(current.find(item("b", UUIDS[0]))?.id).toBe("b");
+    });
+  });
+
+  // Every time such a file is read, other uuids are made up
+  describe("with a uuid that was made up because the file has none", () => {
+    const generated = new Map([[UUIDS[0], "a"]]);
+    const read = item("a", UUIDS[0]);
+
+    it("should find the reference by its id", () => {
+      const current = new ReferenceCollection([item("a", UUIDS[1])], generated);
+      expect(current.find(read)?.custom?.uuid).toBe(UUIDS[1]);
+      expect(current.find(UUIDS[0], { idType: "uuid" })?.custom?.uuid).toBe(UUIDS[1]);
+      expect(current.copy().find(read)?.custom?.uuid).toBe(UUIDS[1]);
+    });
+
+    it("should prefer the uuid if it is known", () => {
+      const current = new ReferenceCollection(
+        [item("renamed", UUIDS[0]), item("a", UUIDS[1])],
+        generated
+      );
+      expect(current.find(read)?.id).toBe("renamed");
+    });
+
+    it("should not guess if the id occurs twice", () => {
+      const current = new ReferenceCollection(
+        [item("a", UUIDS[1]), item("a", UUIDS[2])],
+        generated
+      );
+      expect(current.find(read)).toBeUndefined();
+    });
+  });
+});
