@@ -133,6 +133,22 @@ not shown (season, end of a range, unknown keys); an edited date replaces it as 
 
 On save, these are converted back to their internal/file formats.
 
+### Unquoted Values (YAML)
+
+The YAML is read with the core schema (`yaml.CORE_SCHEMA`), not js-yaml's default schema (#142):
+
+- Dates need no quotes. `issued: 2024-03-15`, `issued: 2024-03` and `issued: 2024` are read like the quoted
+  forms; the same holds for `accessed`
+- No value becomes a date object. An unquoted date in any other field (`custom`, `original-date`, ...) is
+  saved as the text that was written, e.g. `"2020-05-06"`. A date with a time stays text, so in `issued` or
+  `accessed` it fails Stage 1 below
+- YAML merge keys (`<<`) and explicit tags outside the core schema (`!!timestamp`, `!!binary`, `!!set`,
+  `!!omap`, `!!pairs`) are not supported: `<<` is read as an ordinary key, and such a tag is a parse error.
+  Core tags (`!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!seq`, `!!map`) still work. The serialized
+  YAML never contains any of them
+
+See: `src/features/edit/yaml-deserializer.ts`
+
 ### Validation Pipeline
 
 Two-stage validation is applied after parsing edited content:
