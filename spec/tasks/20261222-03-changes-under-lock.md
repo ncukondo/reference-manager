@@ -59,10 +59,10 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 5: Acceptance tests with processes (Node and the Bun binary; Linux, Windows, macOS)
 
-- [ ] Three simultaneous `attach add` and three `tags+=`: all recorded, 20 of 20
-- [ ] `attach add` during `check --all` stays
-- [ ] `check --fix` marks and supersedes in one write
-- [ ] `edit` reports a conflict and keeps the text
+- [x] Three simultaneous `attach add` and three `tags+=`: all recorded, 20 of 20
+- [x] `attach add` during `check --all` stays (the check itself in the test process, its network calls replaced)
+- [x] `check --fix` marks and supersedes in one write (`fix-actions.test.ts`: it needs a TTY and the network)
+- [x] `edit` reports a conflict and keeps the text
 
 ### Step 6: Documents
 
