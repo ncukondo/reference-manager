@@ -284,7 +284,7 @@ export class Library implements ILibrary {
     // Node appends the failed call and a file name that differs each time: "EACCES: ..., open '...'"
     const reason = (error instanceof Error ? error.message : String(error)).split(", ")[0];
     const place = `${kind === "backup" ? "to" : "in"} ${this.backupSettings?.directory}`;
-    const consequence = kind === "backup" ? ". The change is saved without a backup" : "";
+    const consequence = kind === "backup" ? ". Continuing without a backup" : "";
     reportWarning(`${summary} ${place}: ${reason}${consequence}`, {
       log: !this.loggedBackupProblems.has(kind),
     });

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getLibraryBackupDirectory, listBackups } from "../utils/backup";
+import * as fileUtils from "../utils/file";
 import { collectWarnings } from "../utils/warnings";
 import * as validator from "./csl-json/validator";
 import { Library } from "./library";
@@ -143,6 +144,21 @@ describe("Library backup on save", () => {
     await library.save();
 
     expect(contents()).toEqual([]);
+  });
+
+  it("does not claim that the change was saved when the write fails too", async () => {
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const blocked = join(testDir, "file");
+    writeFileSync(blocked, "");
+    const library = await Library.load(libraryPath, { backup: { ...backup, directory: blocked } });
+    vi.spyOn(fileUtils, "writeFileAtomic").mockRejectedValue(new Error("EACCES"));
+
+    await library.update("a", { title: "Mine" });
+    await expect(library.save()).rejects.toThrow("EACCES");
+
+    const text = String(stderr.mock.calls[0]?.[0]);
+    expect(text).toMatch(/Continuing without a backup\n$/);
+    expect(text).not.toMatch(/saved/i);
   });
 
   it("passes a warning to the operation that caused it, every time", async () => {

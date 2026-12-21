@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as fileUtils from "../../utils/file.js";
 import { type McpContext, createMcpContext } from "../context.js";
 import { registerAllTools } from "./index.js";
 
@@ -55,6 +56,25 @@ describe("backup warnings in MCP tool results", () => {
       expect(texts[0]).toContain(`Removed reference: ${id}`);
       expect(texts[1]).toMatch(/^Warning: Failed to back up /);
     }
+  });
+
+  it("keeps the warning when the tool fails", async () => {
+    vi.spyOn(fileUtils, "writeFileAtomic").mockRejectedValue(new Error("EACCES: no write"));
+    const result = await client.callTool({ name: "remove", arguments: { id: "a", force: true } });
+
+    expect(result.isError).toBe(true);
+    const texts = (result.content as { text: string }[]).map((block) => block.text);
+    expect(texts).toEqual([
+      "EACCES: no write",
+      expect.stringMatching(/^Warning: Failed to back up/),
+    ]);
+  });
+
+  it("reports a failure without warnings as before", async () => {
+    vi.spyOn(context.libraryOperations, "list").mockRejectedValue(new Error("no list"));
+    const result = await client.callTool({ name: "list", arguments: {} });
+    expect(result).toMatchObject({ isError: true, content: [{ type: "text", text: "no list" }] });
+    expect(result.content).toHaveLength(1);
   });
 
   it("leaves results without warnings unchanged", async () => {

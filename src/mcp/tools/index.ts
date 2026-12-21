@@ -21,16 +21,35 @@ import { registerShowTool } from "./show.js";
 
 type ToolCallback = (...args: unknown[]) => Promise<CallToolResult>;
 
+const textBlock = (text: string) => ({ type: "text" as const, text });
+
+/** The same result the SDK makes from an error thrown by a tool. */
+function toErrorResult(error: unknown): CallToolResult {
+  return {
+    content: [textBlock(error instanceof Error ? error.message : String(error))],
+    isError: true,
+  };
+}
+
 /**
  * Wrap a server so that tools registered on it append warnings, such as a failed backup, to
- * their result. The user of an MCP client does not see this process's stderr.
+ * their result, also when they fail. The user of an MCP client does not see this process's stderr.
  */
 function withWarnings(server: McpServer): McpServer {
   const registerTool = (name: string, config: never, callback: ToolCallback) =>
     server.registerTool(name, config, (async (...args: unknown[]) => {
-      const { result, warnings } = await collectWarnings(() => callback(...args));
-      if (warnings.length === 0) return result;
-      const blocks = warnings.map((text) => ({ type: "text" as const, text: `Warning: ${text}` }));
+      const { result: outcome, warnings } = await collectWarnings(() =>
+        callback(...args).then(
+          (result) => ({ result }),
+          (error: unknown) => ({ error })
+        )
+      );
+      if (warnings.length === 0) {
+        if ("error" in outcome) throw outcome.error; // The SDK turns it into an error result
+        return outcome.result;
+      }
+      const result = "error" in outcome ? toErrorResult(outcome.error) : outcome.result;
+      const blocks = warnings.map((text) => textBlock(`Warning: ${text}`));
       return { ...result, content: [...result.content, ...blocks] };
     }) as never);
   return Object.assign(Object.create(server), { registerTool }) as McpServer;

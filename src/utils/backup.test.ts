@@ -192,6 +192,8 @@ describe("backup", () => {
 
     it("reports a deletion error apart from the backup, and still deletes the others", () => {
       const limits = { ...settings, maxGenerations: 1 };
+      // The directory name depends on the real path, which only an existing file has
+      writeFileSync(libraryPath, lib("a"));
       const dir = getLibraryBackupDirectory(libraryPath, settings.directory);
       // A directory cannot be deleted like a file; stands in for a locked file
       mkdirSync(join(dir, "20200101T000000000Z-0123456789ab.json.gz"), { recursive: true });
