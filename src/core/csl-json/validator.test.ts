@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseCslJson } from "./parser";
 import type { CslLibrary } from "./types";
-import { validateCslJson } from "./validator";
+import { CslValidationError, validateCslJson } from "./validator";
 
 const FIXTURES_DIR = resolve(__dirname, "../../../tests/fixtures");
 
@@ -310,6 +310,94 @@ describe("CSL-JSON Validator", () => {
         expect(result.length).toBe(1);
         expect(result[0].custom?.tags).toBeUndefined();
       });
+    });
+  });
+
+  describe("error reporting", () => {
+    const getError = (data: unknown, options?: Parameters<typeof validateCslJson>[1]) => {
+      try {
+        validateCslJson(data, options);
+      } catch (error) {
+        return error as CslValidationError;
+      }
+      throw new Error("expected validateCslJson to throw");
+    };
+
+    it("should name the item id, position, field and fix for a null value", () => {
+      const error = getError([
+        { id: "ok-2020", type: "article" },
+        { id: "a-2026", type: "article-journal", page: null },
+      ]);
+
+      expect(error).toBeInstanceOf(CslValidationError);
+      expect(error.message).toContain("Invalid CSL-JSON structure");
+      expect(error.message).toContain("[a-2026] page: expected string, received null");
+      expect(error.message).toContain("item 2");
+      expect(error.message).toContain("remove it or replace it with a string");
+      expect(error.message).not.toContain("ok-2020");
+      expect(error.issues).toEqual([
+        expect.objectContaining({ id: "a-2026", index: 1, field: "page" }),
+      ]);
+    });
+
+    it("should format nested paths", () => {
+      const error = getError([{ id: "a", type: "book", author: [{ family: "A", given: null }] }]);
+
+      expect(error.issues[0]?.field).toBe("author[0].given");
+    });
+
+    it("should suggest the quoted value for a number in a string field", () => {
+      const error = getError([{ id: "a", type: "book", volume: 12 }]);
+
+      expect(error.message).toContain('replace it with "12"');
+    });
+
+    it("should not suggest removing a required field", () => {
+      const error = getError([{ id: "a", type: null }]);
+
+      expect(error.message).toContain("[a] type");
+      expect(error.message).not.toContain("remove it");
+    });
+
+    it("should say which field is missing", () => {
+      const error = getError([{ id: "a" }]);
+
+      expect(error.message).toContain("[a] type");
+      expect(error.message).toContain("add it");
+    });
+
+    it("should identify an item without a usable id by position and title", () => {
+      const error = getError([{ type: "book", title: "Lost Book" }]);
+
+      expect(error.message).toContain('(no id, title "Lost Book")');
+      expect(error.message).toContain("item 1");
+    });
+
+    it("should handle items that are not objects and data that is not an array", () => {
+      expect(getError([null]).message).toContain("item 1");
+      expect(getError({ id: "a" }).message).toContain("expected array");
+    });
+
+    it("should truncate a long list but keep the full count", () => {
+      const data = Array.from({ length: 50 }, (_, i) => ({
+        id: `r${i}`,
+        type: "book",
+        page: null,
+      }));
+      const error = getError(data);
+
+      expect(error.issues).toHaveLength(50);
+      expect(error.message).toContain("and 30 more");
+    });
+
+    it("should use the given heading and footer", () => {
+      const error = getError([{ id: "a", type: "book", page: null }], {
+        heading: "Cannot save",
+        footer: "Nothing was written.",
+      });
+
+      expect(error.message.startsWith("Cannot save:\n")).toBe(true);
+      expect(error.message.endsWith("\nNothing was written.")).toBe(true);
     });
   });
 });

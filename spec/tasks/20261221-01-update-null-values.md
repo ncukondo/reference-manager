@@ -47,15 +47,15 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 
 ### Step 1: Validation errors that name the item
 
-- [ ] Write test: `src/core/csl-json/validator.test.ts`, `parser.test.ts`
-- [ ] Implement: `CslValidationError`, `validateCslJson`; use it in `parseCslJson`
-- [ ] Verify Green, lint, typecheck
+- [x] Write test: `src/core/csl-json/validator.test.ts`, `parser.test.ts`
+- [x] Implement: `CslValidationError`, `validateCslJson`; use it in `parseCslJson`
+- [x] Verify Green, lint, typecheck
 
 ### Step 2: `Library` — null removal and validation before write
 
-- [ ] Write test: `src/core/library.test.ts`
-- [ ] Implement: `update`, `add`, `save`
-- [ ] Verify Green, lint, typecheck
+- [x] Write test: `src/core/library.test.ts`
+- [x] Implement: `update`, `add`, `save`
+- [x] Verify Green, lint, typecheck
 
 ### Step 3: Entry points
 
