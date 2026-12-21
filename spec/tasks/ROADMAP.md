@@ -313,6 +313,6 @@ Nothing is released from `main` between step 2 and step 5.
   - Task: `spec/tasks/completed/20261222-02-remove-server.md`
   - Status: Done (PR #144)
 - Step 4: remaining changes computed under the lock
-  - Status: Pending
+  - Status: In progress
 - Step 5: attachment files
   - Status: Pending (after step 4)
