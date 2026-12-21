@@ -94,7 +94,7 @@ A crash can leave an extra file, never a reference without its file. `attach syn
 | MCP server | `ref mcp`, `src/mcp/`, `manifest.json`, `.mcpbignore`, the `manifest.json` and `.mcpb` steps in `release.yml`, `@modelcontextprotocol/sdk` |
 | Used only by them | `src/features/file-watcher/`, `chokidar`, `@types/chokidar`, collecting warnings and their response header |
 | Settings | `server.*`, `watch.*`, `mcp.*`, `REFERENCE_MANAGER_MCP_DEFAULT_LIMIT`. Ignored without an error if still present, whatever their value. `ref config set` says that the key was removed; `unset` works |
-| Abstractions | `ILibrary`, `ILibraryOperations`, `ExecutionContext.mode`: one implementation is left. Operations take `Library`. The class `OperationsLibrary` stays, so commands and their tests hardly change |
+| Abstractions | `ILibrary`, `ILibraryOperations`, `ExecutionContext.mode`: one implementation is left. Operations take `Library` (note from step 3b: as `LibraryAccess`, a `Pick` of its `find`, `getAll` and `write`, so that commands can still pass them `OperationsLibrary`). The class `OperationsLibrary` stays, so commands and their tests hardly change |
 | Tests | Those that start a server, in `*.e2e.test.ts` and `test-fixtures/*.sh`. Their checks that are not about a server stay |
 | Public API | `FileWatcher`, and `save`, `reload`, `add`, `update`, `remove` of `Library`, which keeps loading, reading and `write()` |
 

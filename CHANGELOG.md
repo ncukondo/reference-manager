@@ -36,7 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     are gone
   - Library API: `FileWatcher`; `add()`, `update()`, `remove()`, `save()`, `reload()` and `isDirty()` of
     `Library`, which now changes the file only with `write()`; the `ILibrary` and `ILibraryOperations`
-    interfaces; `Config` no longer contains `server` and `watch`, `WatchConfig` and `watchConfigSchema`
+    interfaces; `Config` no longer contains `server`, `watch` and `configPath` (the `--config` path, which was
+    passed on to a spawned server), `WatchConfig` and `watchConfigSchema`
 
 ### Added
 
