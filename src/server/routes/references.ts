@@ -10,7 +10,7 @@ import {
   fulltextDiscover,
   fulltextFetch,
 } from "../../features/operations/fulltext/index.js";
-import { removeReference } from "../../features/operations/remove.js";
+import { type RemoveOperationOptions, removeReference } from "../../features/operations/remove.js";
 import { type UpdateOperationOptions, updateReference } from "../../features/operations/update.js";
 import { isPlainObject } from "../../utils/object.js";
 
@@ -98,6 +98,24 @@ async function handleUpdate(
 }
 
 /**
+ * Handle DELETE for one reference.
+ * Attachment files are never deleted here, only reported: the callers know which directory the user
+ * configured, and delete the files themselves. See spec/architecture/http-server.md.
+ */
+async function handleRemove(
+  c: Context,
+  library: Library,
+  target: Pick<RemoveOperationOptions, "identifier" | "idType">,
+  config?: Config
+) {
+  const result = await removeReference(library, {
+    ...target,
+    ...(config && { attachmentsDirectory: config.attachments.directory }),
+  });
+  return c.json(result, result.removed ? 200 : 404);
+}
+
+/**
  * Create references CRUD route with the given library.
  * @param library - Library instance to use for operations
  * @param config - Configuration for fulltext operations
@@ -180,39 +198,14 @@ export function createReferencesRoute(library: Library, config?: Config) {
   route.put("/id/:id", (c) => handleUpdate(c, library, { identifier: c.req.param("id") }));
 
   // DELETE /uuid/:uuid - Delete reference by UUID
-  route.delete("/uuid/:uuid", async (c) => {
-    const uuid = c.req.param("uuid");
-
-    // Use removeReference operation
-    const result = await removeReference(library, {
-      identifier: uuid,
-      idType: "uuid",
-    });
-
-    // Return operation result with appropriate status code
-    if (!result.removed) {
-      return c.json(result, 404);
-    }
-
-    return c.json(result);
-  });
+  route.delete("/uuid/:uuid", (c) =>
+    handleRemove(c, library, { identifier: c.req.param("uuid"), idType: "uuid" }, config)
+  );
 
   // DELETE /id/:id - Delete reference by citation ID
-  route.delete("/id/:id", async (c) => {
-    const id = c.req.param("id");
-
-    // Use removeReference operation
-    const result = await removeReference(library, {
-      identifier: id,
-    });
-
-    // Return operation result with appropriate status code
-    if (!result.removed) {
-      return c.json(result, 404);
-    }
-
-    return c.json(result);
-  });
+  route.delete("/id/:id", (c) =>
+    handleRemove(c, library, { identifier: c.req.param("id") }, config)
+  );
 
   // Fulltext retrieval routes (require config)
   if (config) {

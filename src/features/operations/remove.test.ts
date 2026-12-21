@@ -1,23 +1,14 @@
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { Library } from "../../core/library.js";
+import { Library } from "../../core/library.js";
 import {
   type RemoveOperationOptions,
   getFulltextAttachmentTypes,
   removeReference,
 } from "./remove.js";
-
-// Mock Library
-vi.mock("../../core/library.js");
-
-// Mock fs/promises
-const mockUnlink = vi.fn().mockResolvedValue(undefined);
-const mockRmdir = vi.fn().mockResolvedValue(undefined);
-vi.mock("node:fs/promises", () => ({
-  unlink: (...args: unknown[]) => mockUnlink(...args),
-  rmdir: (...args: unknown[]) => mockRmdir(...args),
-}));
 
 describe("getFulltextAttachmentTypes", () => {
   it("should return empty array when no fulltext", () => {
@@ -195,152 +186,121 @@ describe("removeReference", () => {
       expect(mockLibrary.remove).toHaveBeenCalledWith("smith-2023", { idType: "id" });
     });
   });
+});
 
-  describe("fulltext deletion", () => {
-    const mockItemWithFulltext: CslItem = {
-      id: "smith-2023",
-      type: "article-journal",
-      title: "Test Article",
-      author: [{ family: "Smith", given: "John" }],
-      issued: { "date-parts": [[2023]] },
-      custom: {
-        uuid: "uuid-1",
-        created_at: "",
-        timestamp: "",
-        attachments: {
-          directory: "uuid-1",
-          files: [
-            { filename: "fulltext.pdf", role: "fulltext" },
-            { filename: "fulltext.md", role: "fulltext" },
-          ],
-        },
-      },
+describe("removeReference with attachments on disk", () => {
+  let tempDir: string;
+  let libraryPath: string;
+  let attachmentsDirectory: string;
+  let folder: string;
+  let library: Library;
+
+  beforeEach(async () => {
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "remove-reference-"));
+    libraryPath = path.join(tempDir, "library.json");
+    attachmentsDirectory = path.join(tempDir, "attachments");
+    folder = path.join(attachmentsDirectory, "a-aaaaaaaa");
+    await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(path.join(folder, "fulltext.pdf"), "pdf");
+    await fs.writeFile(path.join(folder, "supplement-data.csv"), "csv");
+    const attachments = {
+      directory: "a-aaaaaaaa",
+      files: [
+        { filename: "fulltext.pdf", role: "fulltext" },
+        { filename: "supplement-data.csv", role: "supplement" },
+      ],
     };
+    await fs.writeFile(
+      libraryPath,
+      JSON.stringify([
+        { id: "a", type: "book", title: "A", custom: { uuid: "uuid-a", attachments } },
+        { id: "b", type: "book", title: "B", custom: { uuid: "uuid-b" } },
+      ])
+    );
+    library = await Library.load(libraryPath);
+  });
 
-    it("should not delete fulltext when deleteFulltext is false", async () => {
-      (mockLibrary.remove as ReturnType<typeof vi.fn>).mockResolvedValue({
-        removed: true,
-        removedItem: mockItemWithFulltext,
-      });
+  afterEach(async () => {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  });
 
-      const options: RemoveOperationOptions = {
-        identifier: "smith-2023",
-        fulltextDirectory: "/path/to/fulltext",
-        deleteFulltext: false,
-      };
-      const result = await removeReference(mockLibrary, options);
+  const filesOnDisk = async () => (await fs.readdir(folder)).sort();
+  const idsInFile = async () =>
+    JSON.parse(await fs.readFile(libraryPath, "utf-8")).map((item: CslItem) => item.id);
 
-      expect(result.removed).toBe(true);
-      expect(result.deletedFulltextTypes).toBeUndefined();
-      expect(mockUnlink).not.toHaveBeenCalled();
+  it("deletes the files of every role when asked to", async () => {
+    const result = await removeReference(library, {
+      identifier: "a",
+      attachmentsDirectory,
+      deleteAttachments: true,
     });
 
-    it("should not delete fulltext when fulltextDirectory is not provided", async () => {
-      (mockLibrary.remove as ReturnType<typeof vi.fn>).mockResolvedValue({
-        removed: true,
-        removedItem: mockItemWithFulltext,
-      });
+    expect(result.attachments).toMatchObject({
+      deleted: ["fulltext.pdf", "supplement-data.csv"],
+      kept: [],
+    });
+    expect(await fs.readdir(attachmentsDirectory)).toEqual([]);
+    expect(await idsInFile()).toEqual(["b"]);
+  });
 
-      const options: RemoveOperationOptions = {
-        identifier: "smith-2023",
-        deleteFulltext: true,
-      };
-      const result = await removeReference(mockLibrary, options);
+  it("keeps the files by default and reports where they are", async () => {
+    const result = await removeReference(library, { identifier: "a", attachmentsDirectory });
 
-      expect(result.removed).toBe(true);
-      expect(result.deletedFulltextTypes).toBeUndefined();
-      expect(mockUnlink).not.toHaveBeenCalled();
+    expect(result.attachments).toEqual({
+      directory: folder.replace(/\\/g, "/"),
+      deleted: [],
+      kept: [{ filename: "fulltext.pdf" }, { filename: "supplement-data.csv" }],
+    });
+    expect(await filesOnDisk()).toEqual(["fulltext.pdf", "supplement-data.csv"]);
+  });
+
+  it("deletes the files only after the removal is in the file", async () => {
+    const save = library.save.bind(library);
+    const seen: string[][] = [];
+    vi.spyOn(library, "save").mockImplementation(async () => {
+      await save();
+      seen.push(await filesOnDisk());
     });
 
-    it("should delete fulltext files when deleteFulltext is true", async () => {
-      (mockLibrary.remove as ReturnType<typeof vi.fn>).mockResolvedValue({
-        removed: true,
-        removedItem: mockItemWithFulltext,
-      });
-
-      const fulltextDir = path.join("/path", "to", "fulltext");
-      const options: RemoveOperationOptions = {
-        identifier: "smith-2023",
-        fulltextDirectory: fulltextDir,
-        deleteFulltext: true,
-      };
-      const result = await removeReference(mockLibrary, options);
-
-      expect(result.removed).toBe(true);
-      expect(result.deletedFulltextTypes).toEqual(["pdf", "markdown"]);
-      expect(mockUnlink).toHaveBeenCalledTimes(2);
-      expect(mockUnlink).toHaveBeenCalledWith(path.join(fulltextDir, "uuid-1", "fulltext.pdf"));
-      expect(mockUnlink).toHaveBeenCalledWith(path.join(fulltextDir, "uuid-1", "fulltext.md"));
+    await removeReference(library, {
+      identifier: "a",
+      attachmentsDirectory,
+      deleteAttachments: true,
     });
 
-    it("should return deletedFulltextTypes only when files exist", async () => {
-      const mockItemWithPdfOnly: CslItem = {
-        ...mockItem,
-        custom: {
-          uuid: "uuid-1",
-          created_at: "",
-          timestamp: "",
-          attachments: {
-            directory: "uuid-1",
-            files: [{ filename: "fulltext.pdf", role: "fulltext" }],
-          },
-        },
-      };
-      (mockLibrary.remove as ReturnType<typeof vi.fn>).mockResolvedValue({
-        removed: true,
-        removedItem: mockItemWithPdfOnly,
-      });
+    expect(seen).toEqual([["fulltext.pdf", "supplement-data.csv"]]);
+  });
 
-      const fulltextDir = path.join("/path", "to", "fulltext");
-      const options: RemoveOperationOptions = {
-        identifier: "smith-2023",
-        fulltextDirectory: fulltextDir,
-        deleteFulltext: true,
-      };
-      const result = await removeReference(mockLibrary, options);
+  it("deletes nothing when saving fails", async () => {
+    vi.spyOn(library, "save").mockRejectedValue(new Error("disk full"));
 
-      expect(result.removed).toBe(true);
-      expect(result.deletedFulltextTypes).toEqual(["pdf"]);
-      expect(mockUnlink).toHaveBeenCalledTimes(1);
-      expect(mockUnlink).toHaveBeenCalledWith(path.join(fulltextDir, "uuid-1", "fulltext.pdf"));
+    await expect(
+      removeReference(library, { identifier: "a", attachmentsDirectory, deleteAttachments: true })
+    ).rejects.toThrow("disk full");
+
+    expect(await filesOnDisk()).toEqual(["fulltext.pdf", "supplement-data.csv"]);
+    expect(await idsInFile()).toEqual(["a", "b"]);
+  });
+
+  it("deletes nothing when the reference is not found", async () => {
+    const result = await removeReference(library, {
+      identifier: "unknown",
+      attachmentsDirectory,
+      deleteAttachments: true,
     });
 
-    it("should not include deletedFulltextTypes when item has no fulltext", async () => {
-      (mockLibrary.remove as ReturnType<typeof vi.fn>).mockResolvedValue({
-        removed: true,
-        removedItem: mockItem,
-      });
+    expect(result).toEqual({ removed: false });
+    expect(await filesOnDisk()).toEqual(["fulltext.pdf", "supplement-data.csv"]);
+  });
 
-      const options: RemoveOperationOptions = {
-        identifier: "smith-2023",
-        fulltextDirectory: "/path/to/fulltext",
-        deleteFulltext: true,
-      };
-      const result = await removeReference(mockLibrary, options);
-
-      expect(result.removed).toBe(true);
-      expect(result.deletedFulltextTypes).toBeUndefined();
-      expect(mockUnlink).not.toHaveBeenCalled();
+  it("says nothing about attachments when there are none", async () => {
+    const result = await removeReference(library, {
+      identifier: "b",
+      attachmentsDirectory,
+      deleteAttachments: true,
     });
 
-    it("should ignore unlink errors (file not found)", async () => {
-      mockUnlink.mockRejectedValueOnce(new Error("ENOENT"));
-      mockUnlink.mockResolvedValueOnce(undefined);
-      (mockLibrary.remove as ReturnType<typeof vi.fn>).mockResolvedValue({
-        removed: true,
-        removedItem: mockItemWithFulltext,
-      });
-
-      const options: RemoveOperationOptions = {
-        identifier: "smith-2023",
-        fulltextDirectory: "/path/to/fulltext",
-        deleteFulltext: true,
-      };
-      const result = await removeReference(mockLibrary, options);
-
-      expect(result.removed).toBe(true);
-      expect(result.deletedFulltextTypes).toEqual(["pdf", "markdown"]);
-      expect(mockUnlink).toHaveBeenCalledTimes(2);
-    });
+    expect(result.removed).toBe(true);
+    expect(result).not.toHaveProperty("attachments");
   });
 });

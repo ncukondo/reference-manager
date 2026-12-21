@@ -393,15 +393,11 @@ export async function executeSideEffectAction(
       break;
     }
     case "remove": {
-      const {
-        executeRemove,
-        confirmRemoveIfNeeded,
-        getFulltextAttachmentTypes,
-        formatRemoveOutput,
-      } = await import("./remove.js");
+      const { executeRemove, confirmRemoveIfNeeded, formatRemoveOutput } = await import(
+        "./remove.js"
+      );
       for (const item of items) {
-        const hasFulltext = getFulltextAttachmentTypes(item).length > 0;
-        const confirmed = await confirmRemoveIfNeeded(item, hasFulltext, false);
+        const confirmed = await confirmRemoveIfNeeded(item, false);
         if (!confirmed) {
           process.stderr.write("Cancelled.\n");
           continue;
@@ -409,8 +405,7 @@ export async function executeSideEffectAction(
         const result = await executeRemove(
           {
             identifier: item.id,
-            fulltextDirectory: config.attachments.directory,
-            deleteFulltext: hasFulltext,
+            attachmentsDirectory: config.attachments.directory,
           },
           context
         );

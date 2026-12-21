@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Config } from "../../config/schema.js";
 import { Library } from "../../core/library.js";
 import type { ILibraryOperations } from "../../features/operations/library-operations.js";
 import { OperationsLibrary } from "../../features/operations/operations-library.js";
@@ -11,6 +12,8 @@ describe("MCP remove tool", () => {
   let tempDir: string;
   let libraryPath: string;
   let libraryOperations: ILibraryOperations;
+  const getConfig = () =>
+    ({ attachments: { directory: path.join(tempDir, "attachments") } }) as Config;
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-remove-test-"));
@@ -55,7 +58,7 @@ describe("MCP remove tool", () => {
         },
       };
 
-      registerRemoveTool(mockServer as never, () => libraryOperations);
+      registerRemoveTool(mockServer as never, () => libraryOperations, getConfig);
 
       expect(registeredTools).toHaveLength(1);
       expect(registeredTools[0].name).toBe("remove");
@@ -75,7 +78,7 @@ describe("MCP remove tool", () => {
         },
       };
 
-      registerRemoveTool(mockServer as never, () => libraryOperations);
+      registerRemoveTool(mockServer as never, () => libraryOperations, getConfig);
 
       // Try to remove without force
       const result = await capturedCallback?.({ id: "smith2024", force: false });
@@ -99,7 +102,7 @@ describe("MCP remove tool", () => {
         },
       };
 
-      registerRemoveTool(mockServer as never, () => libraryOperations);
+      registerRemoveTool(mockServer as never, () => libraryOperations, getConfig);
 
       // Remove with force
       const result = await capturedCallback?.({ id: "smith2024", force: true });
@@ -123,7 +126,7 @@ describe("MCP remove tool", () => {
         },
       };
 
-      registerRemoveTool(mockServer as never, () => libraryOperations);
+      registerRemoveTool(mockServer as never, () => libraryOperations, getConfig);
 
       // Try to remove non-existent reference
       const result = await capturedCallback?.({ id: "nonexistent", force: true });
@@ -143,12 +146,74 @@ describe("MCP remove tool", () => {
         },
       };
 
-      registerRemoveTool(mockServer as never, () => libraryOperations);
+      registerRemoveTool(mockServer as never, () => libraryOperations, getConfig);
 
       const result = await capturedCallback?.({ id: "jones2023", force: true });
 
       const text = result.content.map((c) => c.text).join("\n");
       expect(text).toContain("Deep Learning in Healthcare");
+    });
+  });
+
+  describe("attachments", () => {
+    let folder: string;
+    let remove: (args: RemoveToolParams) => Promise<string>;
+
+    beforeEach(async () => {
+      folder = path.join(tempDir, "attachments", "a-aaaaaaaa");
+      await fs.mkdir(folder, { recursive: true });
+      await fs.writeFile(path.join(folder, "fulltext.pdf"), "pdf");
+      await fs.writeFile(path.join(folder, "supplement-data.csv"), "csv");
+      const attachments = {
+        directory: "a-aaaaaaaa",
+        files: [
+          { filename: "fulltext.pdf", role: "fulltext" },
+          { filename: "supplement-data.csv", role: "supplement" },
+        ],
+      };
+      await fs.writeFile(
+        libraryPath,
+        JSON.stringify([{ id: "a", type: "book", title: "A", custom: { attachments } }])
+      );
+      libraryOperations = new OperationsLibrary(await Library.load(libraryPath));
+
+      const server = {
+        registerTool: (
+          _name: string,
+          _config: unknown,
+          callback: (args: RemoveToolParams) => Promise<{ content: Array<{ text: string }> }>
+        ) => {
+          remove = async (args) => (await callback(args)).content.map((c) => c.text).join("\n");
+        },
+      };
+      registerRemoveTool(server as never, () => libraryOperations, getConfig);
+    });
+
+    const reported = () => folder.replace(/\\/g, "/");
+
+    it("keeps the files by default, whatever force is, and tells where they are", async () => {
+      const text = await remove({ id: "a", force: true });
+
+      expect(text).toBe(
+        `Removed reference: a\nTitle: A\nFiles left in ${reported()}:\n  fulltext.pdf\n  supplement-data.csv`
+      );
+      expect((await fs.readdir(folder)).sort()).toEqual(["fulltext.pdf", "supplement-data.csv"]);
+    });
+
+    it("deletes them with deleteAttachments: true", async () => {
+      const text = await remove({ id: "a", force: true, deleteAttachments: true });
+
+      expect(text).toBe(
+        `Removed reference: a\nTitle: A\nDeleted attachments in ${reported()}:\n  fulltext.pdf\n  supplement-data.csv`
+      );
+      await expect(fs.stat(folder)).rejects.toThrow("ENOENT");
+    });
+
+    it("does nothing with deleteAttachments but without force", async () => {
+      await remove({ id: "a", force: false, deleteAttachments: true });
+
+      expect(await libraryOperations.find("a")).toBeDefined();
+      expect((await fs.readdir(folder)).sort()).toEqual(["fulltext.pdf", "supplement-data.csv"]);
     });
   });
 });

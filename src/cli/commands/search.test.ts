@@ -577,13 +577,11 @@ describe("search command", () => {
         .fn()
         .mockResolvedValue({ removed: true, removedItem: createItem("ref1") });
       const mockConfirmRemoveIfNeeded = vi.fn().mockResolvedValue(true);
-      const mockGetFulltextAttachmentTypes = vi.fn().mockReturnValue([]);
       const mockFormatRemoveOutput = vi.fn().mockReturnValue("Removed: [ref1] Test ref1");
 
       vi.doMock("./remove.js", () => ({
         executeRemove: mockExecuteRemove,
         confirmRemoveIfNeeded: mockConfirmRemoveIfNeeded,
-        getFulltextAttachmentTypes: mockGetFulltextAttachmentTypes,
         formatRemoveOutput: mockFormatRemoveOutput,
       }));
 
@@ -594,9 +592,9 @@ describe("search command", () => {
       const config = createConfig();
       await fn("remove", [item], context, config);
 
-      expect(mockConfirmRemoveIfNeeded).toHaveBeenCalledWith(item, false, false);
+      expect(mockConfirmRemoveIfNeeded).toHaveBeenCalledWith(item, false);
       expect(mockExecuteRemove).toHaveBeenCalledWith(
-        { identifier: "ref1", fulltextDirectory: "/tmp/test-attachments", deleteFulltext: false },
+        { identifier: "ref1", attachmentsDirectory: "/tmp/test-attachments" },
         context
       );
       expect(stderrSpy).toHaveBeenCalledWith("Removed: [ref1] Test ref1\n");
@@ -607,13 +605,11 @@ describe("search command", () => {
     it("should skip removal when confirmation is declined", async () => {
       const mockExecuteRemove = vi.fn();
       const mockConfirmRemoveIfNeeded = vi.fn().mockResolvedValue(false);
-      const mockGetFulltextAttachmentTypes = vi.fn().mockReturnValue([]);
       const mockFormatRemoveOutput = vi.fn();
 
       vi.doMock("./remove.js", () => ({
         executeRemove: mockExecuteRemove,
         confirmRemoveIfNeeded: mockConfirmRemoveIfNeeded,
-        getFulltextAttachmentTypes: mockGetFulltextAttachmentTypes,
         formatRemoveOutput: mockFormatRemoveOutput,
       }));
 
@@ -639,13 +635,11 @@ describe("search command", () => {
         callOrder.push(`remove-${opts.identifier}`);
         return { removed: true, removedItem: createItem(opts.identifier) };
       });
-      const mockGetFulltextAttachmentTypes = vi.fn().mockReturnValue([]);
       const mockFormatRemoveOutput = vi.fn().mockReturnValue("Removed");
 
       vi.doMock("./remove.js", () => ({
         executeRemove: mockExecuteRemove,
         confirmRemoveIfNeeded: mockConfirmRemoveIfNeeded,
-        getFulltextAttachmentTypes: mockGetFulltextAttachmentTypes,
         formatRemoveOutput: mockFormatRemoveOutput,
       }));
 

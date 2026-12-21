@@ -2,8 +2,12 @@ import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { IdentifierType } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
-import type { FulltextType } from "../../features/fulltext/index.js";
-import { type RemoveResult, getFulltextAttachmentTypes } from "../../features/operations/remove.js";
+import { formatAttachmentCleanup } from "../../features/attachments/cleanup.js";
+import {
+  type RemoveResult,
+  getFulltextAttachmentTypes,
+  removeReference,
+} from "../../features/operations/remove.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
@@ -15,7 +19,6 @@ import {
 } from "../helpers.js";
 
 // Re-export for convenience
-export { getFulltextAttachmentTypes };
 export type { RemoveResult };
 
 /**
@@ -24,10 +27,10 @@ export type { RemoveResult };
 export interface RemoveCommandOptions {
   identifier: string;
   idType?: IdentifierType;
-  /** Directory containing fulltext files */
-  fulltextDirectory?: string;
-  /** Whether to delete associated fulltext files */
-  deleteFulltext?: boolean;
+  /** Base directory for attachments */
+  attachmentsDirectory: string;
+  /** Delete the attached files (default: keep and report them) */
+  deleteAttachments?: boolean;
 }
 
 /**
@@ -37,7 +40,9 @@ export type RemoveCommandResult = RemoveResult;
 
 /**
  * Execute remove command.
- * Uses context.library.remove() which works for both local and server modes.
+ *
+ * The CLI deletes the attachments itself, also when the reference is removed by a server: it knows
+ * the directory the user configured, and the result is the same either way.
  *
  * @param options - Remove command options
  * @param context - Execution context
@@ -47,26 +52,7 @@ export async function executeRemove(
   options: RemoveCommandOptions,
   context: ExecutionContext
 ): Promise<RemoveCommandResult> {
-  const { identifier, idType = "id", fulltextDirectory, deleteFulltext = false } = options;
-
-  // For local library, use removeReference which handles fulltext deletion
-  // For server mode, just call remove (fulltext deletion not supported yet)
-  if (context.mode === "local" && deleteFulltext && fulltextDirectory) {
-    // Import dynamically to avoid circular dependency
-    const { removeReference } = await import("../../features/operations/remove.js");
-    return removeReference(context.library, {
-      identifier,
-      idType,
-      fulltextDirectory,
-      deleteFulltext,
-    });
-  }
-
-  const result = await context.library.remove(identifier, { idType });
-  if (result.removed) {
-    await context.library.save();
-  }
-  return result;
+  return removeReference(context.library, options);
 }
 
 /**
@@ -90,25 +76,23 @@ export function formatRemoveOutput(result: RemoveCommandResult, identifier: stri
     output = `Removed reference: ${identifier}`;
   }
 
-  // Append fulltext deletion info if applicable
-  if (result.deletedFulltextTypes && result.deletedFulltextTypes.length > 0) {
-    const typeLabels = result.deletedFulltextTypes.map((t) => (t === "pdf" ? "PDF" : "Markdown"));
-    output += `\nDeleted fulltext files: ${typeLabels.join(" and ")}`;
+  if (result.attachments) {
+    output += `\n${formatAttachmentCleanup(result.attachments)}`;
   }
 
   return output;
 }
 
 /**
- * Format fulltext warning message for remove confirmation.
+ * Format the warning about attachments shown before a removal without --force.
  *
- * @param types - Attached fulltext types
- * @returns Warning message string
+ * @param item - The reference to remove
+ * @returns Warning message, or undefined if no files are attached
  */
-export function formatFulltextWarning(types: FulltextType[]): string {
-  const typeLabels = types.map((t) => (t === "pdf" ? "PDF" : "Markdown"));
-  const fileTypes = typeLabels.join(" and ");
-  return `Warning: This reference has fulltext files attached (${fileTypes}). Use --force to also delete the fulltext files.`;
+export function formatAttachmentsWarning(item: CslItem): string | undefined {
+  const filenames = item.custom?.attachments?.files.map((file) => file.filename) ?? [];
+  if (filenames.length === 0) return undefined;
+  return `Warning: This reference has files attached (${filenames.join(", ")}). They are kept on disk unless you use \`ref remove --force\`, which deletes them.`;
 }
 
 /**
@@ -124,11 +108,7 @@ export interface RemoveActionOptions {
 /**
  * Confirm removal if needed (TTY, not forced).
  */
-export async function confirmRemoveIfNeeded(
-  item: CslItem,
-  hasFulltext: boolean,
-  force: boolean
-): Promise<boolean> {
+export async function confirmRemoveIfNeeded(item: CslItem, force: boolean): Promise<boolean> {
   if (force || !isTTY()) {
     return true;
   }
@@ -137,8 +117,7 @@ export async function confirmRemoveIfNeeded(
     ? item.author.map((a) => `${a.family || ""}, ${a.given?.[0] || ""}.`).join("; ")
     : "(no authors)";
 
-  const fulltextTypes = hasFulltext ? getFulltextAttachmentTypes(item) : [];
-  const warning = hasFulltext ? formatFulltextWarning(fulltextTypes) : "";
+  const warning = formatAttachmentsWarning(item);
   const warningPart = warning ? `\n\n${warning}` : "";
 
   const confirmMsg = `Remove reference [${item.id}]?\nTitle: ${item.title || "(no title)"}\nAuthors: ${authors}${warningPart}\nContinue?`;
@@ -272,17 +251,17 @@ export async function handleRemoveAction(
       useUuid
     );
 
-    const fulltextTypes = getFulltextAttachmentTypes(refToRemove);
-    const hasFulltext = fulltextTypes.length > 0;
-
     // Non-TTY with fulltext requires --force
+    const hasFulltext = getFulltextAttachmentTypes(refToRemove).length > 0;
     if (hasFulltext && !isTTY() && !force) {
-      process.stderr.write(`Error: ${formatFulltextWarning(fulltextTypes)}\n`);
+      process.stderr.write(
+        `Error: This reference has fulltext attached. Use --force to remove it.\n${formatAttachmentsWarning(refToRemove)}\n`
+      );
       setExitCode(ExitCode.ERROR);
       return;
     }
 
-    const confirmed = await confirmRemoveIfNeeded(refToRemove, hasFulltext, force);
+    const confirmed = await confirmRemoveIfNeeded(refToRemove, force);
     if (!confirmed) {
       process.stderr.write("Cancelled.\n");
       setExitCode(2);
@@ -292,8 +271,8 @@ export async function handleRemoveAction(
     const removeOptions: RemoveCommandOptions = {
       identifier,
       idType: useUuid ? "uuid" : "id",
-      fulltextDirectory: config.attachments.directory,
-      deleteFulltext: force && hasFulltext,
+      attachmentsDirectory: config.attachments.directory,
+      deleteAttachments: force,
     };
 
     const result = await executeRemove(removeOptions, context);
