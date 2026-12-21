@@ -21,39 +21,39 @@ command uses it yet**; step 3a does.
 
 ### Step 2: Account home, lock directory and lock file name
 
-- [ ] Write test: `account-home.test.ts`, `lock-place.test.ts`; verify Red
-- [ ] Implement (Node; `/bin/sh` and, on Windows, the system call in the single binary)
-- [ ] Verify Green, lint, typecheck
+- [x] Write test: `account-home.test.ts`, `lock-place.test.ts`; verify Red
+- [x] Implement (Node; `/bin/sh` and, on Windows, the system call in the single binary)
+- [x] Verify Green, lint, typecheck
 
 ### Step 3: Taking and releasing the lock
 
-- [ ] Write test: `library-lock.test.ts` (waiting, notice, time-out, unusable lock); verify Red
-- [ ] Implement
-- [ ] Verify Green, lint, typecheck
+- [x] Write test: `library-lock.test.ts` (waiting, notice, time-out, unusable lock); verify Red
+- [x] Implement
+- [x] Verify Green, lint, typecheck
 
 ### Step 4: Several processes
 
-- [ ] Write test: `library-lock.e2e.test.ts` with Node and the compiled Bun binary
+- [x] Write test: `library-lock.e2e.test.ts` with Node and the compiled Bun binary
   - 8 processes × 50 rounds: exactly one holder; also Node with Bun
   - Free after SIGKILL; held after forced garbage collection
   - Same directory in Node and the binary with changed and unset `HOME`, `USER` etc.
-- [ ] Check that the tests fail without the protection they cover
+- [x] Check that the tests fail without the protection they cover
 
 ### Step 5: Node versions, build and CI
 
-- [ ] `engines`, externals in `vite.config.ts`
-- [ ] CI: Node 22.13.0, and the Bun version that builds the releases
+- [x] `engines`, externals in `vite.config.ts`
+- [x] CI: Node 22.13.0, and the Bun version that builds the releases
 
 ### Step 6: Documentation
 
-- [ ] Specs, README (en/ja), CHANGELOG
+- [x] Specs, README (en/ja), CHANGELOG
 
 ## Completion Checklist
 
-- [ ] Unit tests pass (the full suite runs in CI)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] CHANGELOG.md updated
+- [x] Unit tests pass (the full suite runs in CI)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] CHANGELOG.md updated
 - [ ] PR refers to the issue with `Refs #135` (it stays open until step 3a)
 - [ ] Move this file to `spec/tasks/completed/` (on main after merge)
