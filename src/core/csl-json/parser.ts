@@ -8,7 +8,7 @@ import { validateCslJson } from "./validator";
  * @param keyword - Semicolon-separated string or undefined
  * @returns Array of keywords or undefined
  */
-function parseKeyword(keyword: unknown): string[] | undefined {
+export function parseKeyword(keyword: unknown): string[] | undefined {
   if (typeof keyword !== "string") {
     return undefined;
   }

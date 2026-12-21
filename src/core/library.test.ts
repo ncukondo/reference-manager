@@ -706,16 +706,50 @@ describe("Library", () => {
         expect(result.item?.custom?.uuid).toBe("550e8400-e29b-41d4-a716-446655440001");
       });
 
-      it("should ignore null for protected custom fields", async () => {
+      it.each([
+        "uuid",
+        "created_at",
+        "timestamp",
+        "attachments",
+        "superseded_by",
+        "superseded_reason",
+        "superseded_at",
+      ])("should refuse to remove the managed field custom.%s", async (field) => {
         const library = await Library.load(testFilePath);
 
-        const result = await library.update(
-          "smith-2023",
-          untyped({ custom: { uuid: null, created_at: null, timestamp: null } })
-        );
+        const error = await library
+          .update("smith-2023", untyped({ title: "New", custom: { [field]: null } }))
+          .catch((e) => e);
 
-        expect(result.updated).toBe(false);
-        expect(result.item?.custom?.uuid).toBe("550e8400-e29b-41d4-a716-446655440001");
+        expect(error).toBeInstanceOf(CslValidationError);
+        expect(error.message).toContain(`"custom.${field}"`);
+        expect(library.isDirty()).toBe(false);
+      });
+
+      it("should let callers remove a managed field with undefined", async () => {
+        const library = await Library.load(testFilePath);
+        await library.update("smith-2023", { custom: { superseded_by: "x" } });
+
+        const result = await library.update("smith-2023", {
+          custom: { superseded_by: undefined },
+        });
+
+        expect(result.updated).toBe(true);
+        expect(result.item?.custom).not.toHaveProperty("superseded_by");
+      });
+
+      it("should accept keyword in its CSL-JSON string form, where empty removes it", async () => {
+        const library = await Library.load(testFilePath);
+
+        const set = await library.update("smith-2023", untyped({ keyword: "a; b" }));
+        expect(set.item?.keyword).toEqual(["a", "b"]);
+
+        const same = await library.update("smith-2023", untyped({ keyword: "a; b" }));
+        expect(same.updated).toBe(false);
+
+        const cleared = await library.update("smith-2023", untyped({ keyword: "" }));
+        expect(cleared.updated).toBe(true);
+        expect(cleared.item).not.toHaveProperty("keyword");
       });
 
       it("should report no change when the field is already absent", async () => {

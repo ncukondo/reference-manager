@@ -4,13 +4,14 @@ import { dirname } from "node:path";
 import { writeFileAtomic } from "../utils/file";
 import { computeFileHash, computeHash } from "../utils/hash";
 import { isEqual } from "../utils/object";
-import { parseCslJson } from "./csl-json/parser";
+import { parseCslJson, parseKeyword } from "./csl-json/parser";
 import { serializeCslJson, writeCslJson } from "./csl-json/serializer";
 import type { CslItem } from "./csl-json/types";
 import { CslValidationError, assertValidCslItem, validateCslJson } from "./csl-json/validator";
 import {
   type FindOptions,
   type ILibrary,
+  MANAGED_CUSTOM_FIELDS,
   PROTECTED_CUSTOM_FIELDS,
   type RemoveOptions,
   type RemoveResult,
@@ -58,27 +59,40 @@ function withoutUndefined<T extends object>(obj: T): T {
   return Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined)) as T;
 }
 
+function refuseRemoval(itemId: string, field: string, hint = ""): never {
+  const message = `Cannot remove "${field}" of [${itemId}]${hint}`;
+  throw new CslValidationError(message, [{ id: itemId, field, message }]);
+}
+
 /**
  * Interpret `null` in updates as field removal, at the top level and directly under `custom`.
+ *
+ * `null` comes from user input, so it is refused for fields that `update --set` refuses too.
+ * Code that manages those fields (e.g. `deprecate --unset`) removes them with `undefined`.
  * @throws CslValidationError if a field that cannot be removed is null
  */
 function resolveRemovals(existingItem: CslItem, updates: Partial<CslItem>): Partial<CslItem> {
   const raw = updates as Record<string, unknown>;
 
   for (const field of REQUIRED_FIELDS) {
-    if (raw[field] === null) {
-      const message = `Cannot remove the required field "${field}" of [${existingItem.id}]`;
-      throw new CslValidationError(message, [{ id: existingItem.id, field, message }]);
-    }
+    if (raw[field] === null) refuseRemoval(existingItem.id, field, ": it is required");
   }
   if (raw.custom === null) {
     // It holds the uuid, attachments and superseded pointers
-    const message = `Cannot remove "custom" of [${existingItem.id}] as a whole. Set the fields inside it to null instead`;
-    throw new CslValidationError(message, [{ id: existingItem.id, field: "custom", message }]);
+    refuseRemoval(existingItem.id, "custom", " as a whole. Set the fields inside it to null");
   }
 
   const resolved = nullToRemoval(existingItem, raw);
+  if (typeof raw.keyword === "string") {
+    // The form CSL-JSON files use; an empty string means no keywords
+    resolved.keyword = parseKeyword(raw.keyword);
+  }
   if (isPlainObject(raw.custom)) {
+    for (const field of MANAGED_CUSTOM_FIELDS) {
+      if (raw.custom[field] === null) {
+        refuseRemoval(existingItem.id, `custom.${field}`, ": it is managed by reference-manager");
+      }
+    }
     resolved.custom = nullToRemoval(existingItem.custom ?? {}, raw.custom);
   }
   return resolved as Partial<CslItem>;
