@@ -8,6 +8,20 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const CLI_PATH = path.resolve("bin/cli.js");
 
+/**
+ * Environment in which the CLI sees neither the developer's config, data and cache nor the
+ * portfile of a running server.
+ */
+function isolatedEnv(dir: string): NodeJS.ProcessEnv {
+  const { REFERENCE_MANAGER_CONFIG, REFERENCE_MANAGER_LIBRARY, ...env } = process.env;
+  const names = [
+    ...["TMPDIR", "TEMP", "TMP"],
+    ...["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"], // Linux; macOS uses HOME
+    ...["USERPROFILE", "APPDATA", "LOCALAPPDATA"], // Windows
+  ];
+  return { ...env, ...Object.fromEntries(names.map((name) => [name, dir])) };
+}
+
 describe("server start E2E", () => {
   let testDir: string;
 
@@ -29,15 +43,14 @@ describe("server start E2E", () => {
     const { port } = blocker.address() as AddressInfo;
 
     const child = spawn(
-      "node",
+      process.execPath,
       [CLI_PATH, "--config", configPath, "--library", libraryPath].concat([
         "server",
         "start",
         "--port",
         String(port),
       ]),
-      // A temp directory of its own, so that no portfile is shared with a running server
-      { env: { ...process.env, TMPDIR: testDir, TEMP: testDir, TMP: testDir } }
+      { env: isolatedEnv(testDir) }
     );
     try {
       let stderr = "";
