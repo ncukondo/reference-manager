@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CslItemSchema } from "../../core/csl-json/types.js";
 import { type ParseResult, convertNbibToRis, parseBibtex, parseNbib, parseRis } from "./parser.js";
 
 describe("parseBibtex", () => {
@@ -579,6 +580,137 @@ DP  - 2024`;
 
       expect(result.success).toBe(false);
       expect(result.error).toBeDefined();
+    });
+  });
+});
+
+describe("keywords", () => {
+  /** Parse one record and return its keywords, checking the item is a valid in-memory CslItem */
+  function keywordsOf(result: ParseResult): string[] | undefined {
+    expect(result.error).toBeUndefined();
+    expect(result.items).toHaveLength(1);
+    const item = CslItemSchema.parse(result.items[0]);
+    return item.keyword;
+  }
+
+  describe("BibTeX", () => {
+    const parse = (field: string) =>
+      keywordsOf(parseBibtex(`@article{a, title = {T}, author = {Smith, John}, ${field}}`));
+
+    it("should split comma-separated keywords", () => {
+      expect(parse("keywords = {alpha,beta gamma, delta}")).toEqual([
+        "alpha",
+        "beta gamma",
+        "delta",
+      ]);
+    });
+
+    it("should split semicolon-separated keywords and keep their commas", () => {
+      expect(parse("keywords = {alpha; Diabetes Mellitus, Type 2; delta}")).toEqual([
+        "alpha",
+        "Diabetes Mellitus, Type 2",
+        "delta",
+      ]);
+    });
+
+    it("should split semicolon-separated keywords in a double-braced value", () => {
+      expect(parse("Keywords = {{alpha; Diabetes Mellitus, Type 2}}")).toEqual([
+        "alpha",
+        "Diabetes Mellitus, Type 2",
+      ]);
+    });
+
+    it("should keep commas protected by braces", () => {
+      expect(parse("keywords = {{Diabetes Mellitus, Type 2}, {1,2-Dichloroethane}, x}")).toEqual([
+        "Diabetes Mellitus, Type 2",
+        "1,2-Dichloroethane",
+        "x",
+      ]);
+    });
+
+    it("should split keywords spread over several lines", () => {
+      expect(parse("keywords = {alpha,\n    beta,\n    gamma}")).toEqual([
+        "alpha",
+        "beta",
+        "gamma",
+      ]);
+    });
+
+    it("should decode LaTeX in keywords", () => {
+      expect(parse("keywords = {caf{\\'e}, A \\& B}")).toEqual(["café", "A & B"]);
+    });
+
+    it("should return a single keyword as an array", () => {
+      expect(parse("keywords = {alpha}")).toEqual(["alpha"]);
+    });
+
+    it("should omit the field when there are no keywords", () => {
+      const result = parseBibtex("@article{a, title = {T}, keywords = { , }}");
+      expect(result.items[0]).not.toHaveProperty("keyword");
+    });
+  });
+
+  describe("RIS", () => {
+    const parse = (lines: string, eol = "\n") =>
+      keywordsOf(
+        parseRis(
+          `TY  - JOUR\nTI  - T\nAU  - Smith, John\nPY  - 2024\n${lines}\nER  - `.replaceAll(
+            "\n",
+            eol
+          )
+        )
+      );
+
+    it("should read one keyword per KW line and keep commas", () => {
+      expect(
+        parse("KW  - alpha\nKW  - Diabetes Mellitus, Type 2\nKW  - 1,2-Dichloroethane")
+      ).toEqual(["alpha", "Diabetes Mellitus, Type 2", "1,2-Dichloroethane"]);
+    });
+
+    it("should return a single keyword as an array", () => {
+      expect(parse("KW  - alpha")).toEqual(["alpha"]);
+    });
+
+    it("should split semicolon-separated keywords on one KW line", () => {
+      expect(parse("KW  - alpha; beta, gamma; delta")).toEqual(["alpha", "beta, gamma", "delta"]);
+    });
+
+    it("should split a KW value with one keyword per line (EndNote)", () => {
+      expect(parse("KW  - alpha\nbeta, gamma\ndelta\nVL  - 1")).toEqual([
+        "alpha",
+        "beta, gamma",
+        "delta",
+      ]);
+    });
+
+    it("should accept CRLF line endings", () => {
+      expect(parse("KW  - alpha\nKW  - beta, gamma", "\r\n")).toEqual(["alpha", "beta, gamma"]);
+    });
+
+    it("should omit the field when KW is empty", () => {
+      const result = parseRis("TY  - JOUR\nTI  - T\nKW  - \nER  - ");
+      expect(result.items[0]).not.toHaveProperty("keyword");
+    });
+  });
+
+  describe("NBIB", () => {
+    it("should collect MH and OT terms and keep commas", () => {
+      const nbib = `PMID- 12345678
+TI  - T
+FAU - Smith, John
+DP  - 2024 Jan
+PT  - Journal Article
+MH  - Diabetes Mellitus, Type 2/*drug therapy
+MH  - Humans
+MH  - A very long heading that continues on
+      the next line, with a comma
+OT  - 1,2-Dichloroethane`;
+      expect(keywordsOf(parseNbib(nbib))).toEqual([
+        "Diabetes Mellitus, Type 2/*drug therapy",
+        "Humans",
+        "A very long heading that continues on the next line, with a comma",
+        "1,2-Dichloroethane",
+      ]);
     });
   });
 });

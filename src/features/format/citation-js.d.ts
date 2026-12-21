@@ -42,6 +42,10 @@ declare module "@citation-js/core" {
     config: {
       get(plugin: "@csl"): CSLConfig;
     };
+    input: {
+      /** Run a single step of the parsing chain */
+      chainLink(input: unknown): unknown;
+    };
   }
 
   export const plugins: Plugins;

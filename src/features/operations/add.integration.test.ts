@@ -59,6 +59,38 @@ describe("Add Integration Tests", () => {
   });
 
   describe("End-to-end file import", () => {
+    // Regression: #127
+    describe("files with keywords", () => {
+      it.each([
+        [
+          "refs.bib",
+          "@article{a, title = {T}, author = {Smith, John}, year = {2024}, keywords = {alpha, {Diabetes Mellitus, Type 2}}}",
+        ],
+        [
+          "refs.ris",
+          "TY  - JOUR\nTI  - T\nAU  - Smith, John\nPY  - 2024\nKW  - alpha\nKW  - Diabetes Mellitus, Type 2\nER  - \n",
+        ],
+        [
+          "refs.nbib",
+          "PMID- 12345678\nTI  - T\nFAU - Smith, John\nDP  - 2024\nMH  - alpha\nOT  - Diabetes Mellitus, Type 2\n",
+        ],
+      ])("should import %s and save its keywords", async (name, content) => {
+        const filePath = path.join(testDir, name);
+        await fs.writeFile(filePath, content, "utf-8");
+
+        const result = await addReferences([filePath], library, {});
+
+        expect(result.failed).toEqual([]);
+        expect(result.added).toHaveLength(1);
+
+        const saved = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
+        expect(saved[0].keyword).toBe("alpha; Diabetes Mellitus, Type 2");
+
+        const [reloaded] = await (await Library.load(libraryPath)).getAll();
+        expect(reloaded.keyword).toEqual(["alpha", "Diabetes Mellitus, Type 2"]);
+      });
+    });
+
     describe("JSON files", () => {
       it("should import single reference from JSON file", async () => {
         const jsonPath = path.join(testDir, "refs.json");
