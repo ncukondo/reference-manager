@@ -146,23 +146,33 @@ export function validateCslJson(data: unknown, options: ValidateCslJsonOptions =
   return parseResult.data;
 }
 
+interface ValidateCslItemOptions extends ValidateCslJsonOptions {
+  /** Names the item when its own `id` may be missing or be the invalid value */
+  id?: string;
+}
+
+/** Turn the schema's complaints about a single item into a readable error. */
+export function toCslItemError(
+  item: unknown,
+  error: z.ZodError,
+  options: ValidateCslItemOptions = {}
+): CslValidationError {
+  return buildError(
+    error.issues.map((issue) => toIssue(item, issue.path, issue, { id: options.id })),
+    options
+  );
+}
+
 /**
  * Reject a single item that could not be read back once written to the library file.
- * @param item - Item to check
- * @param options - `id` names the item when its own `id` may be missing or be the invalid value
  * @throws CslValidationError
  */
 export function assertValidCslItem(
   item: unknown,
-  options: ValidateCslJsonOptions & { id?: string } = {}
+  options: ValidateCslItemOptions = {}
 ): asserts item is CslItem {
   const parseResult = CslItemSchema.safeParse(item);
-  if (parseResult.success) return;
-
-  throw buildError(
-    parseResult.error.issues.map((issue) => toIssue(item, issue.path, issue, { id: options.id })),
-    options
-  );
+  if (!parseResult.success) throw toCslItemError(item, parseResult.error, options);
 }
 
 /**
