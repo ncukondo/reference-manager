@@ -160,6 +160,19 @@ describe("ServerClient", () => {
       expect(result).toEqual(createdItem);
     });
 
+    test("should surface the reason when the server rejects an invalid item", async () => {
+      vi.mocked(fetch).mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: "Invalid reference", details: "[a] page: expected string" }),
+      } as Response);
+
+      const error = await client.add({ id: "a", type: "book" }).catch((e) => e);
+
+      expect(error).toBeInstanceOf(CslValidationError);
+      expect(error.message).toBe("[a] page: expected string");
+    });
+
     test("should throw error on add failure", async () => {
       const newItem: CslItem = {
         type: "article-journal",

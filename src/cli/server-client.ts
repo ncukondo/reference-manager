@@ -50,6 +50,21 @@ export interface CiteOptions {
 }
 
 /**
+ * List the fields that `updates` removes by setting them to `undefined`.
+ * JSON has no `undefined`, and `null` would not do: the server treats it as user input and
+ * refuses it for managed fields.
+ */
+function listRemovals(
+  updates: Partial<CslItem>
+): { fields: string[]; custom: string[] } | undefined {
+  const undefinedKeys = (obj: object) =>
+    Object.entries(obj).flatMap(([key, value]) => (value === undefined ? [key] : []));
+  const fields = undefinedKeys(updates);
+  const custom = undefinedKeys(updates.custom ?? {});
+  return fields.length + custom.length > 0 ? { fields, custom } : undefined;
+}
+
+/**
  * Client for communicating with the reference-manager HTTP server.
  */
 export class ServerClient implements ILibraryOperations {
@@ -116,6 +131,10 @@ export class ServerClient implements ILibraryOperations {
       body: JSON.stringify(item),
     });
 
+    if (response.status === 400) {
+      const { error, details } = (await response.json()) as { error: string; details?: string };
+      throw new CslValidationError(details ?? error, []);
+    }
     if (!response.ok) {
       throw new Error(await response.text());
     }
@@ -145,7 +164,7 @@ export class ServerClient implements ILibraryOperations {
     const response = await fetch(url, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ updates, onIdCollision }),
+      body: JSON.stringify({ updates, onIdCollision, remove: listRemovals(updates) }),
     });
 
     if (response.status === 400) {
