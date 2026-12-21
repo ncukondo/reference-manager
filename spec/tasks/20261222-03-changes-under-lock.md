@@ -55,7 +55,7 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
       says so
 - [x] `edit` keeps the edited text when something was not saved, and prints its path
 - [x] `edit` shows the id that a reference has now
-- [ ] `check --fix`: tags and notes from the current reference; a failed write stops and says what was saved
+- [x] `check --fix`: tags and notes from the current reference; a failed write stops and says what was saved
 
 ### Step 5: Acceptance tests with processes (Node and the Bun binary; Linux, Windows, macOS)
 

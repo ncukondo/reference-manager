@@ -17,7 +17,8 @@ vi.mock("ink", () => ({
 }));
 
 vi.mock("react", () => ({
-  createElement: vi.fn(),
+  // The props, so that a test can answer the prompt
+  createElement: vi.fn((_component, props) => props),
 }));
 
 vi.mock("../interactive/alternate-screen.js", () => ({
@@ -162,5 +163,68 @@ describe("fix-interaction", () => {
     const result = await runFixInteraction(results, mockLibrary as never, findItem);
 
     expect(result.totalFindings).toBe(0);
+  });
+
+  describe("applying fixes", () => {
+    const item = items[0] as CslItem;
+    const finding = (type: "retracted" | "concern") => ({ type, message: type });
+    const results: CheckResult[] = [
+      {
+        id: "retracted-2024",
+        uuid: "uuid-1",
+        status: "warning",
+        findings: [finding("retracted"), finding("concern"), finding("retracted")],
+        checkedAt: "2026-02-15T10:00:00.000Z",
+        checkedSources: ["crossref"],
+      },
+    ];
+    let stderr: string;
+
+    beforeEach(async () => {
+      const { render } = await import("ink");
+      vi.mocked(render).mockImplementation((props) => {
+        (props as unknown as { onSelect: (value: string) => void }).onSelect("add_retracted_tag");
+        return { waitUntilExit: () => Promise.resolve() } as never;
+      });
+      const { getFixActionsForFinding } = await import("./fix-actions.js");
+      vi.mocked(getFixActionsForFinding).mockReturnValue([
+        { type: "add_retracted_tag", label: "Tag" },
+      ]);
+      stderr = "";
+      vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+        stderr += String(chunk);
+        return true;
+      });
+    });
+
+    it("should give each fix the reference as the previous one has left it", async () => {
+      const { applyFixAction } = await import("./fix-actions.js");
+      const changed = (n: number) => ({ ...item, note: `fix ${n}` });
+      vi.mocked(applyFixAction)
+        .mockResolvedValueOnce({ applied: true, message: "one", item: changed(1) })
+        .mockResolvedValueOnce({ applied: false, message: "two" })
+        .mockResolvedValueOnce({ applied: true, message: "three", item: changed(3) });
+      const { runFixInteraction } = await import("./fix-interaction.js");
+
+      const result = await runFixInteraction(results, mockLibrary as never, () => item);
+
+      const given = vi.mocked(applyFixAction).mock.calls.map(([, reference]) => reference);
+      expect(given).toEqual([item, changed(1), changed(1)]);
+      expect(result).toMatchObject({ applied: 2, totalFindings: 3 });
+    });
+
+    it("should stop at a fix that cannot be saved, and say what was saved", async () => {
+      const { applyFixAction } = await import("./fix-actions.js");
+      vi.mocked(applyFixAction)
+        .mockResolvedValueOnce({ applied: true, message: "Added tag", item })
+        .mockRejectedValueOnce(new Error("The lock was not free"));
+      const { runFixInteraction } = await import("./fix-interaction.js");
+
+      const result = await runFixInteraction(results, mockLibrary as never, () => item);
+
+      expect(applyFixAction).toHaveBeenCalledTimes(2);
+      expect(result).toMatchObject({ applied: 1, error: "The lock was not free" });
+      expect(stderr).toContain("  Error: The lock was not free. Not saved\n");
+    });
   });
 });

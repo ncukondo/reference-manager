@@ -2,6 +2,7 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import type { LibraryAccess } from "../../core/library-interface.js";
 import { type AttachmentLocations, formatAttachmentCleanup } from "../attachments/cleanup.js";
 import { AmbiguousReferenceError, removeReference } from "../operations/remove.js";
+import { applyUserChanges } from "../operations/user-changes.js";
 import type { CheckFinding } from "./types.js";
 
 export type FixActionType =
@@ -26,6 +27,8 @@ export interface FixActionResult {
   applied: boolean;
   message: string;
   removed?: boolean;
+  /** The reference after the fix, for the next one */
+  item?: CslItem;
 }
 
 export function getFixActionsForFinding(finding: CheckFinding): FixAction[] {
@@ -94,8 +97,12 @@ function appendNote(existingNote: string | undefined, newNote: string): string {
 }
 
 /**
- * Update a reference that was read earlier, and report the outcome.
- * The updates are still computed from that earlier state (ADR-018, step 4 changes that).
+ * Write the fields of a fix to the reference as it is now, and report the outcome. Tags and notes
+ * are added to; another field that has changed since the check leaves the reference alone
+ * (ADR-018, section 3).
+ *
+ * @param item - The reference as the user was shown it
+ * @param updates - Its fields with the values of the fix
  */
 async function applyUpdates(
   library: LibraryAccess,
@@ -103,9 +110,22 @@ async function applyUpdates(
   updates: Partial<CslItem>,
   message: string
 ): Promise<FixActionResult> {
-  const { item: current } = await library.write((draft) => draft.update(item, updates));
-  return current
-    ? { applied: true, message }
+  const result = await library.write((draft) => applyUserChanges(draft, item, updates));
+  if (result.errorType === "conflict") {
+    const fields = result.conflicts.join(", ");
+    return {
+      applied: false,
+      message: `Not applied: another command has changed ${fields} of ${item.id} since the check`,
+    };
+  }
+  if (result.errorType === "ambiguous") {
+    return {
+      applied: false,
+      message: `Not applied: several references have the uuid of ${item.id}, so it is not certain which one is meant`,
+    };
+  }
+  return result.item
+    ? { applied: true, message, item: result.item }
     : { applied: false, message: `Reference ${item.id} does not exist any more` };
 }
 
@@ -213,6 +233,7 @@ async function applyAddPublishedAndSupersede(
   return {
     applied: true,
     message: `Added ${published.id} and marked ${item.id} as superseded by it`,
+    ...(outcome.item && { item: outcome.item }),
   };
 }
 

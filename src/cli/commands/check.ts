@@ -2,6 +2,7 @@ import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
 import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
+import type { FixInteractionResult } from "../../features/check/fix-interaction.js";
 import type { CheckFinding, CheckResult } from "../../features/check/types.js";
 import type {
   CheckOperationOptions,
@@ -304,11 +305,11 @@ export async function handleCheckAction(
         getAttachmentLocations(config)
       );
 
-      const removedSuffix =
-        fixResult.removed.length > 0 ? `, ${fixResult.removed.length} removed` : "";
-      process.stderr.write(
-        `\nFix summary: ${fixResult.applied} applied, ${fixResult.skipped} skipped${removedSuffix}\n`
-      );
+      process.stderr.write(`\n${formatFixSummary(fixResult)}\n`);
+      if (fixResult.error) {
+        setExitCode(ExitCode.ERROR);
+        return;
+      }
     }
 
     setExitCode(ExitCode.SUCCESS);
@@ -316,6 +317,20 @@ export async function handleCheckAction(
     outputCheckError(error, outputFormat);
     setExitCode(ExitCode.ERROR);
   }
+}
+
+/**
+ * Summarize `--fix`. Each fix is saved on its own, so if one could not be saved, say which were.
+ */
+export function formatFixSummary(result: FixInteractionResult): string {
+  const removed = result.removed.length > 0 ? `, ${result.removed.length} removed` : "";
+  const summary = `Fix summary: ${result.applied} applied, ${result.skipped} skipped${removed}`;
+  if (!result.error) return summary;
+  const saved =
+    result.applied === 1
+      ? "The 1 fix applied before was saved"
+      : `The ${result.applied} fixes applied before were saved`;
+  return `${summary}\nStopped: ${result.error}. ${saved}; the others were not.`;
 }
 
 /**

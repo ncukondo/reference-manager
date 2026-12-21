@@ -6,6 +6,7 @@ import {
   executeCheck,
   formatCheckJsonOutput,
   formatCheckTextOutput,
+  formatFixSummary,
   handleCheckAction,
 } from "./check.js";
 
@@ -514,6 +515,23 @@ describe("check command", () => {
 
       expect(stderrOutput).toContain("--fix requires an interactive terminal");
       expect(setExitCodeSpy).toHaveBeenCalledWith(1);
+    });
+  });
+
+  describe("formatFixSummary", () => {
+    const counts = { totalFindings: 3, applied: 1, skipped: 1, removed: [] };
+
+    it("should count the fixes", () => {
+      expect(formatFixSummary({ ...counts, removed: ["a"] })).toBe(
+        "Fix summary: 1 applied, 1 skipped, 1 removed"
+      );
+    });
+
+    it("should say that the applied fixes were saved and the others not", () => {
+      expect(formatFixSummary({ ...counts, error: "The lock was not free" })).toBe(
+        "Fix summary: 1 applied, 1 skipped\n" +
+          "Stopped: The lock was not free. The 1 fix applied before was saved; the others were not."
+      );
     });
   });
 });
