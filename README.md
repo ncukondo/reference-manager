@@ -196,15 +196,18 @@ Most commands have JSON output for agents and scripts (`-o json`), and `ref <com
 
 The MCP server (`ref mcp`) and its Claude Desktop extension have been removed. `ref mcp` now only prints a notice and exits.
 
-1. Remove reference-manager from your MCP client:
+1. Note which library it used, if you gave `ref mcp` a `--library` or `--config` path or set **Config File Path** in the extension (the library is `library` in that config file).
+2. Remove reference-manager from your MCP client:
    - **Claude Code**: `claude mcp remove reference-manager`
    - **Claude Desktop, extension**: uninstall it under **Settings** → **Extensions**. An installed extension does not update itself, so it keeps running the old version until you do
    - **Claude Desktop, manual configuration**: delete the `reference-manager` entry from `claude_desktop_config.json`
-2. Let your agent use the CLI, as described above. An app without a terminal can no longer use reference-manager.
+3. [Install `ref`](#installation) if you have not: `npx` and the extension did not.
+4. If you noted a library in step 1, run `ref config set library <path>`, or pass `--library <path>` each time. Otherwise `ref` uses the default library.
+5. Let your agent use the CLI, as described above. An app without a terminal can no longer use reference-manager.
 
 Do not pin an old version to keep `ref mcp`. It saves its own copy of the whole library, so it can overwrite changes made by other `ref` commands.
 
-Old `mcp.*` settings and `REFERENCE_MANAGER_MCP_DEFAULT_LIMIT` are ignored. `ref config unset mcp.default_limit` deletes the setting from the file.
+Old `mcp.*` settings and `REFERENCE_MANAGER_MCP_DEFAULT_LIMIT` are ignored. `ref config unset mcp` deletes them from the config file.
 
 ## Shell Completion
 

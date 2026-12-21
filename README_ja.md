@@ -134,15 +134,18 @@ ref install skills
 
 MCPサーバー（`ref mcp`）と、Claude Desktop用の拡張機能は廃止しました。`ref mcp`は案内を表示して終了するだけです。
 
-1. MCPクライアントからreference-managerを外します：
+1. `ref mcp`に`--library`や`--config`のパスを渡していた場合や、拡張機能で**Config File Path**を設定していた場合は、使っていたライブラリの場所を控えます（設定ファイルでは`library`の値です）。
+2. MCPクライアントからreference-managerを外します：
    - **Claude Code**: `claude mcp remove reference-manager`
    - **Claude Desktop（拡張機能）**: **設定** → **拡張機能**からアンインストールします。インストール済みの拡張機能は自動では更新されず、外すまで古い版が動き続けます
    - **Claude Desktop（手動設定）**: `claude_desktop_config.json`から`reference-manager`の項目を削除します
-2. エージェントには、上のとおりCLIを使わせます。ターミナルを使えないアプリからは、reference-managerを利用できなくなりました。
+3. `ref`が未インストールなら、[インストール](#インストール)します。`npx`や拡張機能では、`ref`本体はインストールされていません。
+4. 手順1でライブラリの場所を控えた場合は、`ref config set library <path>`で設定するか、毎回`--library <path>`を付けます。何もしないと、`ref`は既定のライブラリを使います。
+5. エージェントには、上のとおりCLIを使わせます。ターミナルを使えないアプリからは、reference-managerを利用できなくなりました。
 
 `ref mcp`を使い続けるために古い版を固定しないでください。古い版は自分が持つライブラリ全体の写しを保存するため、ほかの`ref`コマンドの変更を上書きすることがあります。
 
-残っている`mcp.*`の設定と`REFERENCE_MANAGER_MCP_DEFAULT_LIMIT`は無視されます。`ref config unset mcp.default_limit`で、設定をファイルから削除できます。
+残っている`mcp.*`の設定と`REFERENCE_MANAGER_MCP_DEFAULT_LIMIT`は無視されます。`ref config unset mcp`で、設定ファイルから削除できます。
 
 ## シェル補完
 
