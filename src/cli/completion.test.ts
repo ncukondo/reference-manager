@@ -259,15 +259,13 @@ describe("completion", () => {
       expect(names).toContain("open");
     });
 
-    it("returns nested subcommands for server command", () => {
-      const env = createEnv({ line: "ref server ", last: "" });
-      const completions = getCompletions(env, program);
-      const names = completions.map((c) => c.name);
-
-      // server has subcommands: start, stop, status
-      expect(names).toContain("start");
-      expect(names).toContain("stop");
-      expect(names).toContain("status");
+    it("does not offer the removed commands", () => {
+      const names = getCompletions(createEnv({ line: "ref ", last: "" }), program).map(
+        (completion) => completion.name
+      );
+      expect(names).toContain("list");
+      expect(names).not.toContain("server");
+      expect(names).not.toContain("mcp");
     });
 
     it("returns nested subcommands for completion command", () => {

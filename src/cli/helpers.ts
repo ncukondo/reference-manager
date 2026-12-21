@@ -402,14 +402,20 @@ export const ExitCode = {
   INTERNAL_ERROR: 4,
   /** Interrupted by SIGINT */
   SIGINT: 130,
+  /** Ended by SIGTERM */
+  SIGTERM: 143,
 } as const;
 
 /**
  * Set the process exit code without immediately exiting.
  * The process will exit with this code when the event loop completes.
+ *
+ * After an interruption, the code that tells about it stays, unless the command succeeded anyway.
  * @param code - Exit code (0 = success, non-zero = error)
  */
 export function setExitCode(code: number): void {
+  const { SUCCESS, SIGINT, SIGTERM } = ExitCode;
+  if (code !== SUCCESS && (process.exitCode === SIGINT || process.exitCode === SIGTERM)) return;
   process.exitCode = code;
 }
 

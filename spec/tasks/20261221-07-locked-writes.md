@@ -42,10 +42,10 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 5: CLI without a server
 
-- [ ] Command context and shell completion load the library themselves
-- [ ] `ref server …` is a hidden command that only prints a notice
-- [ ] SIGINT and SIGTERM end the waiting for the lock
-- [ ] Nothing of the server or its client can be reached from the CLI
+- [x] Command context and shell completion load the library themselves
+- [x] `ref server …` is a hidden command that only prints a notice
+- [x] SIGINT and SIGTERM end the waiting for the lock
+- [x] Nothing of the server or its client can be reached from the CLI
 
 ### Step 6: Acceptance tests with processes (Node and the Bun binary; Linux, Windows, macOS)
 

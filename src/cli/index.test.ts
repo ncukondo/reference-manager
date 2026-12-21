@@ -79,12 +79,6 @@ describe("CLI Entry", () => {
       expect(updateCmd).toBeDefined();
     });
 
-    it("should register 'server' command", () => {
-      const program = createProgram();
-      const serverCmd = program.commands.find((cmd) => cmd.name() === "server");
-      expect(serverCmd).toBeDefined();
-    });
-
     it("should register 'cite' command", () => {
       const program = createProgram();
       const citeCmd = program.commands.find((cmd) => cmd.name() === "cite");

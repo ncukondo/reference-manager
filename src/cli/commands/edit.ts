@@ -27,6 +27,7 @@ import {
   readIdentifiersFromStdin,
   setExitCode,
 } from "../helpers.js";
+import { ignoringKeyboardInterruptions } from "../interruption.js";
 
 /**
  * Options for the edit command.
@@ -262,7 +263,9 @@ export async function executeEditCommand(
   const editor = customEditor || resolveEditor();
 
   // 3. Execute edit
-  const editResult = await executeEdit(items, { format, editor });
+  const editResult = await ignoringKeyboardInterruptions(() =>
+    executeEdit(items, { format, editor })
+  );
 
   if (!editResult.success) {
     return {

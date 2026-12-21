@@ -15,8 +15,6 @@ import type { ILibrary } from "../core/library-interface.js";
 import { Library } from "../core/library.js";
 import { searchSortFieldSchema, sortOrderSchema } from "../features/pagination/types.js";
 import { ExitCode, setExitCode } from "./helpers.js";
-import { ServerClient } from "./server-client.js";
-import { getServerConnection } from "./server-detection.js";
 
 // Extract option values from existing schemas
 const SEARCH_SORT_FIELDS = searchSortFieldSchema.options;
@@ -227,7 +225,7 @@ export function getCompletions(env: TabtabEnv, program: Command): CompletionItem
     return [...commandOptions, ...globalOptions];
   }
 
-  // Check for subcommand completion (nested commands like fulltext, server, completion)
+  // Check for subcommand completion (nested commands like fulltext, completion)
   const parentCmd = findSubcommand(program, firstArg);
   if (parentCmd && parentCmd.commands.length > 0) {
     const nestedSubcommands = extractSubcommands(parentCmd);
@@ -346,19 +344,11 @@ export const MAX_ID_COMPLETIONS = 100;
 
 /**
  * Get a library instance for completion context.
- * Uses server if available, otherwise loads library directly.
  * Silently returns undefined on any error.
  */
 export async function getLibraryForCompletion(): Promise<ILibrary | undefined> {
   try {
-    const config = loadConfig();
-    const server = await getServerConnection(config.library, config);
-
-    if (server) {
-      return new ServerClient(server.baseUrl);
-    }
-
-    return await Library.load(config.library);
+    return await Library.load(loadConfig().library);
   } catch {
     // Silently fail - completion should not break user workflow
     return undefined;

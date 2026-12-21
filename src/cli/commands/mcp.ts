@@ -21,11 +21,3 @@ export function registerMcpCommand(program: Command): void {
     .description("Removed. An AI agent that can use a terminal runs `ref` directly")
     .action(() => exitWithError(NOTICE, ExitCode.ERROR));
 }
-
-/**
- * Drop everything but the command name, so that the notice does not depend on what a client was
- * once told to pass: Commander would answer `--version` and `--help` on stdout, and refuse others.
- */
-export function dropMcpArguments(argv: string[], commandName: string): string[] {
-  return commandName === MCP_COMMAND ? [...argv.slice(0, 2), MCP_COMMAND] : argv;
-}
