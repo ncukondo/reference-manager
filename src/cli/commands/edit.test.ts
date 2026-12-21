@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { ExecutionContext } from "../execution-context.js";
 import {
@@ -19,15 +20,13 @@ import { executeEdit, resolveEditor } from "../../features/edit/index.js";
 describe("edit command", () => {
   const mockFind = vi.fn();
   const mockUpdate = vi.fn();
-  const mockSave = vi.fn();
 
   const createContext = (): ExecutionContext =>
     ({
       mode: "local",
       library: {
         find: mockFind,
-        update: mockUpdate,
-        save: mockSave,
+        write: async (change: (draft: unknown) => unknown) => change({ update: mockUpdate }),
       },
     }) as unknown as ExecutionContext;
 
@@ -45,8 +44,7 @@ describe("edit command", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockFind.mockResolvedValue(sampleItem);
-    mockUpdate.mockResolvedValue({ updated: true, item: sampleItem });
-    mockSave.mockResolvedValue(undefined);
+    mockUpdate.mockReturnValue({ updated: true, item: sampleItem });
     vi.mocked(resolveEditor).mockReturnValue("vim");
   });
 
@@ -203,13 +201,12 @@ describe("edit command", () => {
       await executeEditCommand(options, createContext());
 
       expect(mockUpdate).toHaveBeenCalled();
-      expect(mockSave).toHaveBeenCalled();
     });
 
     it("returns unchanged state when no changes detected", async () => {
       const unchangedItem = { ...sampleItem, title: "Same Title" };
       mockFind.mockResolvedValue(unchangedItem);
-      mockUpdate.mockResolvedValue({ updated: false, item: unchangedItem });
+      mockUpdate.mockReturnValue({ updated: false, item: unchangedItem });
 
       vi.mocked(executeEdit).mockResolvedValue({
         success: true,
@@ -236,10 +233,9 @@ describe("edit command", () => {
       expect(result.results[0].state).toBe("unchanged");
       expect(result.results[0].item).toBeDefined();
       expect(result.results[0].oldItem).toBeDefined();
-      expect(mockSave).not.toHaveBeenCalled();
     });
 
-    it("falls back to ID-based update when item has no UUID", async () => {
+    it("updates an item that has no UUID", async () => {
       const itemWithoutUuid: CslItem = {
         id: "Smith-2024",
         type: "article-journal",
@@ -247,7 +243,7 @@ describe("edit command", () => {
       };
 
       mockFind.mockResolvedValue(itemWithoutUuid);
-      mockUpdate.mockResolvedValue({
+      mockUpdate.mockReturnValue({
         updated: true,
         item: { ...itemWithoutUuid, title: "Updated Title" },
       });
@@ -273,15 +269,15 @@ describe("edit command", () => {
       expect(result.success).toBe(true);
       expect(result.updatedCount).toBe(1);
       expect(mockUpdate).toHaveBeenCalledWith(
-        "Smith-2024",
+        itemWithoutUuid,
         expect.any(Object),
-        expect.objectContaining({ idType: "id" })
+        expect.any(Object)
       );
     });
 
     it("propagates idChanged/newId from UpdateResult", async () => {
       const resolvedItem = { ...sampleItem, id: "Smith-2024a" };
-      mockUpdate.mockResolvedValue({
+      mockUpdate.mockReturnValue({
         updated: true,
         item: resolvedItem,
         idChanged: true,
@@ -314,7 +310,7 @@ describe("edit command", () => {
 
     it("uses newId for updatedIds when ID was auto-resolved", async () => {
       const resolvedItem = { ...sampleItem, id: "Smith-2024a" };
-      mockUpdate.mockResolvedValue({
+      mockUpdate.mockReturnValue({
         updated: true,
         item: resolvedItem,
         idChanged: true,
@@ -345,7 +341,7 @@ describe("edit command", () => {
 
     it("passes onIdCollision: suffix to library.update", async () => {
       const resolvedItem = { ...sampleItem, id: "Smith-2024a" };
-      mockUpdate.mockResolvedValue({
+      mockUpdate.mockReturnValue({
         updated: true,
         item: resolvedItem,
         idChanged: true,
@@ -373,9 +369,9 @@ describe("edit command", () => {
 
       // Verify onIdCollision: "suffix" is passed
       expect(mockUpdate).toHaveBeenCalledWith(
-        "550e8400-e29b-41d4-a716-446655440000",
+        sampleItem,
         expect.any(Object),
-        expect.objectContaining({ idType: "uuid", onIdCollision: "suffix" })
+        expect.objectContaining({ onIdCollision: "suffix" })
       );
       // ID collision is resolved, not failed
       expect(result.results[0].state).toBe("updated");
@@ -383,7 +379,7 @@ describe("edit command", () => {
     });
 
     it("does not include idChanged/newId when not present in UpdateResult", async () => {
-      mockUpdate.mockResolvedValue({
+      mockUpdate.mockReturnValue({
         updated: true,
         item: sampleItem,
       });
@@ -413,7 +409,7 @@ describe("edit command", () => {
     });
 
     it("includes oldItem in id_collision result", async () => {
-      mockUpdate.mockResolvedValue({ updated: false, errorType: "id_collision" });
+      mockUpdate.mockReturnValue({ updated: false, errorType: "id_collision" });
 
       vi.mocked(executeEdit).mockResolvedValue({
         success: true,
@@ -457,11 +453,11 @@ describe("edit command", () => {
         return Promise.resolve(undefined);
       });
 
-      mockUpdate.mockImplementation((uuid) => {
-        if (uuid === "uuid-1")
-          return Promise.resolve({ updated: true, item: { ...item1, title: "Updated 1" } });
-        if (uuid === "uuid-2") return Promise.resolve({ updated: false, item: item2 }); // No changes
-        return Promise.resolve({ updated: false });
+      mockUpdate.mockImplementation((target) => {
+        if (target.custom.uuid === "uuid-1")
+          return { updated: true, item: { ...item1, title: "Updated 1" } };
+        if (target.custom.uuid === "uuid-2") return { updated: false, item: item2 }; // No changes
+        return { updated: false };
       });
 
       vi.mocked(executeEdit).mockResolvedValue({
@@ -486,6 +482,43 @@ describe("edit command", () => {
       expect(result.results[0].state).toBe("updated");
       expect(result.results[1].state).toBe("unchanged");
     });
+  });
+
+  it("edits the current references if the library changes while the editor is open", async () => {
+    const uuids = [uuidOf("a"), uuidOf("b"), uuidOf("c")];
+    const library = new InMemoryLibrary(
+      uuids.map((uuid, i) => ({ id: `Item-${i}`, type: "book", title: "Old", custom: { uuid } }))
+    );
+    vi.mocked(executeEdit).mockImplementation(async () => {
+      library.changeExternally((draft) => {
+        draft.remove("Item-0");
+        draft.update("Item-2", { title: "Changed elsewhere" });
+      });
+      return {
+        success: true,
+        editedItems: [0, 1].map((i) => ({
+          id: `Item-${i}`,
+          type: "book",
+          title: "New",
+          _extractedUuid: uuids[i] as string,
+        })),
+      };
+    });
+
+    const result = await executeEditCommand({ identifiers: ["Item-0", "Item-1"], format: "yaml" }, {
+      mode: "local",
+      library,
+    } as unknown as ExecutionContext);
+
+    expect(result.results.map(({ id, state }) => [id, state])).toEqual([
+      ["Item-0", "not_found"],
+      ["Item-1", "updated"],
+    ]);
+    expect(library.items.map(({ id, title }) => [id, title])).toEqual([
+      ["Item-1", "New"],
+      ["Item-2", "Changed elsewhere"],
+    ]);
+    expect(library.saves).toBe(1);
   });
 
   describe("formatEditOutput", () => {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { Library } from "../../core/library.js";
 import { type CheckOperationOptions, checkReferences } from "./check.js";
 
 // Mock checker
@@ -9,14 +9,14 @@ vi.mock("../check/checker.js", () => ({
 }));
 
 describe("checkReferences", () => {
-  let mockLibrary: Library;
+  let library: InMemoryLibrary;
 
   const itemWithDoi: CslItem = {
     id: "smith-2024",
     type: "article-journal",
     title: "Test Article",
     DOI: "10.1234/test",
-    custom: { uuid: "uuid-1" },
+    custom: { uuid: uuidOf("1") },
   };
 
   const itemWithPmid: CslItem = {
@@ -24,14 +24,14 @@ describe("checkReferences", () => {
     type: "article-journal",
     title: "Another Article",
     PMID: "12345678",
-    custom: { uuid: "uuid-2" },
+    custom: { uuid: uuidOf("2") },
   };
 
   const itemNoDoi: CslItem = {
     id: "book-2022",
     type: "book",
     title: "A Book",
-    custom: { uuid: "uuid-3" },
+    custom: { uuid: uuidOf("3") },
   };
 
   const itemWithCheck: CslItem = {
@@ -40,7 +40,7 @@ describe("checkReferences", () => {
     title: "Checked Article",
     DOI: "10.1234/checked",
     custom: {
-      uuid: "uuid-4",
+      uuid: uuidOf("4"),
       check: {
         checked_at: new Date().toISOString(),
         status: "ok",
@@ -51,15 +51,7 @@ describe("checkReferences", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockLibrary = {
-      getAll: vi.fn().mockResolvedValue([itemWithDoi, itemWithPmid, itemNoDoi, itemWithCheck]),
-      find: vi.fn().mockImplementation(async (id: string) => {
-        const items = [itemWithDoi, itemWithPmid, itemNoDoi, itemWithCheck];
-        return items.find((i) => i.id === id);
-      }),
-      update: vi.fn().mockResolvedValue({ success: true }),
-      save: vi.fn().mockResolvedValue(undefined),
-    } as unknown as Library;
+    library = new InMemoryLibrary([itemWithDoi, itemWithPmid, itemNoDoi, itemWithCheck]);
   });
 
   describe("--all mode", () => {
@@ -76,7 +68,7 @@ describe("checkReferences", () => {
       });
 
       const options: CheckOperationOptions = { all: true };
-      const result = await checkReferences(mockLibrary, options);
+      const result = await checkReferences(library, options);
 
       expect(result.results.length).toBeGreaterThan(0);
       expect(result.summary.total).toBeGreaterThan(0);
@@ -89,7 +81,7 @@ describe("checkReferences", () => {
       const mockCheck = vi.mocked(checkReference);
       mockCheck.mockResolvedValue({
         id: "smith-2024",
-        uuid: "uuid-1",
+        uuid: uuidOf("1"),
         status: "ok",
         findings: [],
         checkedAt: new Date().toISOString(),
@@ -97,18 +89,16 @@ describe("checkReferences", () => {
       });
 
       const options: CheckOperationOptions = { identifiers: ["smith-2024"] };
-      const result = await checkReferences(mockLibrary, options);
+      const result = await checkReferences(library, options);
 
       expect(result.results).toHaveLength(1);
       expect(result.summary.total).toBe(1);
     });
 
     it("should handle not-found identifiers", async () => {
-      (mockLibrary.find as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
-
       const options: CheckOperationOptions = { identifiers: ["nonexistent"] };
 
-      await expect(checkReferences(mockLibrary, options)).rejects.toThrow(
+      await expect(checkReferences(library, options)).rejects.toThrow(
         "Reference not found: nonexistent"
       );
     });
@@ -129,7 +119,7 @@ describe("checkReferences", () => {
 
       // itemWithCheck was checked just now, should be skipped with default days=7
       const options: CheckOperationOptions = { all: true, skipDays: 7 };
-      const result = await checkReferences(mockLibrary, options);
+      const result = await checkReferences(library, options);
 
       // The recently-checked item should be skipped
       const skippedCount = result.results.filter((r) => r.status === "skipped").length;
@@ -151,7 +141,7 @@ describe("checkReferences", () => {
       });
 
       const options: CheckOperationOptions = { all: true, skipDays: 0 };
-      const result = await checkReferences(mockLibrary, options);
+      const result = await checkReferences(library, options);
 
       // With days=0, even recently checked items should be re-checked
       expect(result.summary.total).toBeGreaterThan(0);
@@ -164,7 +154,7 @@ describe("checkReferences", () => {
       const mockCheck = vi.mocked(checkReference);
       mockCheck.mockResolvedValue({
         id: "smith-2024",
-        uuid: "uuid-1",
+        uuid: uuidOf("1"),
         status: "ok",
         findings: [],
         checkedAt: new Date().toISOString(),
@@ -172,10 +162,10 @@ describe("checkReferences", () => {
       });
 
       const options: CheckOperationOptions = { identifiers: ["smith-2024"] };
-      await checkReferences(mockLibrary, options);
+      await checkReferences(library, options);
 
-      expect(mockLibrary.update).toHaveBeenCalled();
-      expect(mockLibrary.save).toHaveBeenCalled();
+      expect(library.items[0]?.custom?.check).toMatchObject({ status: "ok", findings: [] });
+      expect(library.saves).toBe(1);
     });
 
     it("should not save when --no-save is specified", async () => {
@@ -183,7 +173,7 @@ describe("checkReferences", () => {
       const mockCheck = vi.mocked(checkReference);
       mockCheck.mockResolvedValue({
         id: "smith-2024",
-        uuid: "uuid-1",
+        uuid: uuidOf("1"),
         status: "ok",
         findings: [],
         checkedAt: new Date().toISOString(),
@@ -191,10 +181,43 @@ describe("checkReferences", () => {
       });
 
       const options: CheckOperationOptions = { identifiers: ["smith-2024"], save: false };
-      await checkReferences(mockLibrary, options);
+      await checkReferences(library, options);
 
-      expect(mockLibrary.update).not.toHaveBeenCalled();
-      expect(mockLibrary.save).not.toHaveBeenCalled();
+      expect(library.saves).toBe(0);
+    });
+
+    it("should save all results at once, and only the results", async () => {
+      const { checkReference } = await import("../check/checker.js");
+      vi.mocked(checkReference).mockImplementation(async (item) => {
+        // Meanwhile another process changes one reference and removes another
+        if (item.id === "smith-2024") {
+          library.changeExternally((draft) => {
+            draft.update(item, { title: "New", custom: { tags: ["new"] } } as Partial<CslItem>);
+            draft.remove("jones-2023");
+          });
+        }
+        return {
+          id: item.id,
+          uuid: item.custom?.uuid ?? "",
+          status: "ok",
+          findings: [],
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          checkedSources: ["crossref"],
+        };
+      });
+
+      await checkReferences(library, { all: true, skipDays: 0 });
+
+      expect(library.saves).toBe(1);
+      expect(library.items.map((item) => item.id)).toEqual([
+        "smith-2024",
+        "book-2022",
+        "checked-2024",
+      ]);
+      expect(library.items[0]).toMatchObject({
+        title: "New",
+        custom: { tags: ["new"], check: { checked_at: "2026-01-01T00:00:00.000Z" } },
+      });
     });
   });
 
@@ -206,7 +229,7 @@ describe("checkReferences", () => {
       // First call: warning (DOI item)
       mockCheck.mockResolvedValueOnce({
         id: "smith-2024",
-        uuid: "uuid-1",
+        uuid: uuidOf("1"),
         status: "warning",
         findings: [{ type: "retracted", message: "Retracted" }],
         checkedAt: new Date().toISOString(),
@@ -215,7 +238,7 @@ describe("checkReferences", () => {
       // Second call: ok (PMID item)
       mockCheck.mockResolvedValueOnce({
         id: "jones-2023",
-        uuid: "uuid-2",
+        uuid: uuidOf("2"),
         status: "ok",
         findings: [],
         checkedAt: new Date().toISOString(),
@@ -224,7 +247,7 @@ describe("checkReferences", () => {
       // Third call: skipped (no DOI/PMID)
       mockCheck.mockResolvedValueOnce({
         id: "book-2022",
-        uuid: "uuid-3",
+        uuid: uuidOf("3"),
         status: "skipped",
         findings: [],
         checkedAt: new Date().toISOString(),
@@ -232,7 +255,7 @@ describe("checkReferences", () => {
       });
 
       const options: CheckOperationOptions = { all: true, skipDays: 0 };
-      const result = await checkReferences(mockLibrary, options);
+      const result = await checkReferences(library, options);
 
       expect(result.summary.ok).toBeGreaterThanOrEqual(0);
       expect(result.summary.warnings).toBeGreaterThanOrEqual(0);
@@ -269,7 +292,7 @@ describe("checkReferences", () => {
       });
 
       const options: CheckOperationOptions = { all: true, skipDays: 0 };
-      const result = await checkReferences(mockLibrary, options);
+      const result = await checkReferences(library, options);
 
       // Should have processed all items
       expect(result.summary.total).toBe(4);
@@ -296,7 +319,7 @@ describe("checkReferences", () => {
       });
 
       const options: CheckOperationOptions = { all: true, skipDays: 0 };
-      const result = await checkReferences(mockLibrary, options);
+      const result = await checkReferences(library, options);
 
       // Results should preserve input order
       const ids = result.results.map((r) => r.id);

@@ -4,10 +4,10 @@
 
 import { stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { CslItem } from "../../../core/csl-json/types.js";
 import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
 import { deleteDirectoryIfEmpty } from "../../attachments/directory-manager.js";
-import type { AttachmentFile, Attachments } from "../../attachments/types.js";
+import type { AttachmentFile } from "../../attachments/types.js";
+import { saveAttachments } from "./save.js";
 
 /**
  * Options for detachAttachment operation
@@ -77,26 +77,6 @@ async function deleteFiles(dirPath: string, filenames: string[]): Promise<string
   }
 
   return deleted;
-}
-
-/**
- * Update library metadata after detaching
- */
-async function updateMetadata(
-  library: ILibrary,
-  item: CslItem,
-  attachments: Attachments,
-  remainingFiles: AttachmentFile[]
-): Promise<void> {
-  const updatedAttachments: Attachments | undefined =
-    remainingFiles.length > 0 ? { ...attachments, files: remainingFiles } : undefined;
-
-  await library.update(item.id, {
-    custom: {
-      ...item.custom,
-      attachments: updatedAttachments,
-    },
-  } as Partial<CslItem>);
 }
 
 /**
@@ -176,8 +156,12 @@ export async function detachAttachment(
 
   // Update metadata
   const remainingFiles = attachments.files.filter((f) => !detachedFilenames.includes(f.filename));
-  await updateMetadata(library, item, attachments, remainingFiles);
-  await library.save();
+  // If the reference was removed meanwhile, there is no entry left either
+  await saveAttachments(
+    library,
+    item,
+    remainingFiles.length > 0 ? { ...attachments, files: remainingFiles } : undefined
+  );
 
   // Try to delete directory if empty and files were deleted
   const directoryDeleted =

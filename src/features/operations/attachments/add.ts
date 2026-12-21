@@ -4,7 +4,6 @@
 
 import { copyFile, rename, stat, unlink } from "node:fs/promises";
 import { extname, join } from "node:path";
-import type { CslItem } from "../../../core/csl-json/types.js";
 import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
 import { ensureDirectory } from "../../attachments/directory-manager.js";
 import { generateDirectoryName } from "../../attachments/directory.js";
@@ -15,6 +14,7 @@ import {
   getExtension,
   isValidFulltextFiles,
 } from "../../attachments/types.js";
+import { saveAttachments } from "./save.js";
 
 /**
  * Options for addAttachment operation
@@ -143,22 +143,6 @@ async function copyOrMoveFile(
 }
 
 /**
- * Update library with new attachment metadata
- */
-async function updateAttachmentMetadata(
-  library: ILibrary,
-  item: CslItem,
-  updatedAttachments: Attachments
-): Promise<void> {
-  await library.update(item.id, {
-    custom: {
-      ...item.custom,
-      attachments: updatedAttachments,
-    },
-  } as Partial<CslItem>);
-}
-
-/**
  * Build updated files list
  */
 function buildUpdatedFiles(
@@ -265,8 +249,12 @@ export async function addAttachment(
     files: updatedFiles,
   };
 
-  await updateAttachmentMetadata(library, item, updatedAttachments);
-  await library.save();
+  if (!(await saveAttachments(library, item, updatedAttachments))) {
+    return {
+      success: false,
+      error: `Reference '${identifier}' was removed meanwhile. The file is at ${destPath}`,
+    };
+  }
 
   return {
     success: true,

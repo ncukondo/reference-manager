@@ -178,10 +178,7 @@ describe("execution-context", () => {
       // ILibraryOperations methods should be available
       expect(context.library.find).toBeDefined();
       expect(context.library.getAll).toBeDefined();
-      expect(context.library.add).toBeDefined();
-      expect(context.library.update).toBeDefined();
-      expect(context.library.remove).toBeDefined();
-      expect(context.library.save).toBeDefined();
+      expect(context.library.write).toBeDefined();
       expect(context.library.search).toBeDefined();
       expect(context.library.list).toBeDefined();
       expect(context.library.cite).toBeDefined();

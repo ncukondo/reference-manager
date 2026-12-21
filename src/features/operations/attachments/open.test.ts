@@ -6,8 +6,8 @@ import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { InMemoryLibrary } from "../../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../../core/csl-json/types.js";
-import type { ILibrary } from "../../../core/library-interface.js";
 import { type OpenAttachmentOptions, openAttachment } from "./open.js";
 
 // Mock the opener module
@@ -22,9 +22,8 @@ describe("openAttachment", () => {
   let tempDir: string;
   let attachmentsBaseDir: string;
   let attachDir: string;
-  let mockLibrary: ILibrary;
+  let library: InMemoryLibrary;
   let mockReference: CslItem;
-  let updatedItem: CslItem | null;
 
   beforeEach(async () => {
     tempDir = join(tmpdir(), `refmgr-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -42,7 +41,7 @@ describe("openAttachment", () => {
       author: [{ family: "Smith", given: "John" }],
       issued: { "date-parts": [[2024]] },
       custom: {
-        uuid: "123e4567-e89b-12d3-a456-426614174000",
+        uuid: "123e4567-e89b-42d3-a456-426614174000",
         attachments: {
           directory: "Smith-2024-123e4567",
           files: [
@@ -53,23 +52,7 @@ describe("openAttachment", () => {
       },
     };
 
-    updatedItem = null;
-
-    mockLibrary = {
-      find: vi.fn().mockResolvedValue(mockReference),
-      update: vi.fn().mockImplementation(async (_id, updates) => {
-        updatedItem = { ...mockReference, ...updates };
-        return updatedItem;
-      }),
-      save: vi.fn().mockResolvedValue(undefined),
-      getPath: vi.fn(),
-      list: vi.fn(),
-      add: vi.fn(),
-      remove: vi.fn(),
-      reload: vi.fn(),
-      getReferences: vi.fn(),
-      getOptions: vi.fn(),
-    } as unknown as ILibrary;
+    library = new InMemoryLibrary([mockReference]);
 
     // Clear mock calls
     vi.clearAllMocks();
@@ -88,7 +71,7 @@ describe("openAttachment", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await openAttachment(mockLibrary, options);
+      const result = await openAttachment(library, options);
 
       expect(result.success).toBe(true);
       expect(result.path).toBe(normalizePath(attachDir));
@@ -104,7 +87,7 @@ describe("openAttachment", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await openAttachment(mockLibrary, options);
+      const result = await openAttachment(library, options);
 
       expect(result.success).toBe(true);
       expect(result.path).toBe(normalizePath(attachDir));
@@ -122,7 +105,7 @@ describe("openAttachment", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await openAttachment(mockLibrary, options);
+      const result = await openAttachment(library, options);
 
       expect(result.success).toBe(true);
       expect(result.path).toBe(normalizePath(join(attachDir, "fulltext.pdf")));
@@ -136,7 +119,7 @@ describe("openAttachment", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await openAttachment(mockLibrary, options);
+      const result = await openAttachment(library, options);
 
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/not found/i);
@@ -153,7 +136,7 @@ describe("openAttachment", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await openAttachment(mockLibrary, options);
+      const result = await openAttachment(library, options);
 
       expect(result.success).toBe(true);
       expect(result.path).toBe(normalizePath(join(attachDir, "notes.md")));
@@ -167,23 +150,28 @@ describe("openAttachment", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await openAttachment(mockLibrary, options);
+      const result = await openAttachment(library, options);
 
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/no.*supplement/i);
     });
 
     it("should open first file when multiple files match role", async () => {
-      mockReference.custom = {
-        uuid: "123e4567-e89b-12d3-a456-426614174000",
-        attachments: {
-          directory: "Smith-2024-123e4567",
-          files: [
-            { filename: "fulltext.pdf", role: "fulltext" },
-            { filename: "fulltext.md", role: "fulltext" },
-          ],
+      library = new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            uuid: "123e4567-e89b-42d3-a456-426614174000",
+            attachments: {
+              directory: "Smith-2024-123e4567",
+              files: [
+                { filename: "fulltext.pdf", role: "fulltext" },
+                { filename: "fulltext.md", role: "fulltext" },
+              ],
+            },
+          },
         },
-      };
+      ]);
       await writeFile(join(attachDir, "fulltext.md"), "Markdown content");
 
       const { openWithSystemApp } = await import("../../../utils/opener.js");
@@ -194,7 +182,7 @@ describe("openAttachment", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await openAttachment(mockLibrary, options);
+      const result = await openAttachment(library, options);
 
       expect(result.success).toBe(true);
       // Should open first matching file
@@ -212,7 +200,7 @@ describe("openAttachment", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await openAttachment(mockLibrary, options);
+      const result = await openAttachment(library, options);
 
       expect(result.success).toBe(true);
       expect(result.directoryCreated).toBe(true);
@@ -223,7 +211,7 @@ describe("openAttachment", () => {
     });
 
     it("should not create directory when reference has no uuid", async () => {
-      mockReference.custom = {};
+      vi.spyOn(library, "find").mockResolvedValue({ ...mockReference, custom: {} });
       await rm(attachDir, { recursive: true });
 
       const options: OpenAttachmentOptions = {
@@ -231,7 +219,7 @@ describe("openAttachment", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await openAttachment(mockLibrary, options);
+      const result = await openAttachment(library, options);
 
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/uuid/i);
@@ -248,7 +236,7 @@ describe("openAttachment", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await openAttachment(mockLibrary, options);
+      const result = await openAttachment(library, options);
 
       expect(result.success).toBe(true);
       expect(result.path).toBe(normalizePath(attachDir));
@@ -265,7 +253,7 @@ describe("openAttachment", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await openAttachment(mockLibrary, options);
+      const result = await openAttachment(library, options);
 
       expect(result.success).toBe(true);
       expect(result.path).toBe(normalizePath(join(attachDir, "fulltext.pdf")));
@@ -275,14 +263,14 @@ describe("openAttachment", () => {
 
   describe("error handling", () => {
     it("should return error when reference not found", async () => {
-      mockLibrary.find = vi.fn().mockResolvedValue(null);
+      library = new InMemoryLibrary([]);
 
       const options: OpenAttachmentOptions = {
         identifier: "NonExistent",
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await openAttachment(mockLibrary, options);
+      const result = await openAttachment(library, options);
 
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/not found/i);

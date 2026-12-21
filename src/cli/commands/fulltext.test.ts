@@ -1,9 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { InMemoryLibrary } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { Library } from "../../core/library.js";
 import type { AttachResult, DetachResult } from "../../features/fulltext/index.js";
 import type { ExecutionContext } from "../execution-context.js";
-import type { ServerClient } from "../server-client.js";
 import {
   type FulltextAttachOptions,
   type FulltextAttachResult,
@@ -130,43 +129,21 @@ vi.mock("../../utils/opener.js", () => ({
 }));
 
 describe("fulltext command", () => {
-  // Mock reference object
-  const mockReference = {
-    getItem: vi.fn(),
-  };
+  let localContext: ExecutionContext;
 
-  const mockLibrary = {
-    find: vi.fn(),
-    findById: vi.fn(),
-    findByUuid: vi.fn(),
-    update: vi.fn(),
-    save: vi.fn(),
-  } as unknown as Library;
-
-  const mockServerClient = {
-    find: vi.fn(),
-    findById: vi.fn(),
-    findByUuid: vi.fn(),
-    update: vi.fn(),
-    save: vi.fn(),
-  } as unknown as ServerClient;
-
-  const serverContext: ExecutionContext = {
-    mode: "server",
-    library: mockServerClient,
-  };
-
-  const localContext: ExecutionContext = {
-    mode: "local",
-    library: mockLibrary,
-  };
+  function useLibrary(...items: CslItem[]): void {
+    localContext = {
+      mode: "local",
+      library: new InMemoryLibrary(items),
+    } as unknown as ExecutionContext;
+  }
 
   const mockItem: CslItem = {
     id: "Smith-2024",
     type: "article-journal",
     title: "Test Article",
     custom: {
-      uuid: "123e4567-e89b-12d3-a456-426614174000",
+      uuid: "123e4567-e89b-42d3-a456-426614174000",
       created_at: "2024-01-01T00:00:00.000Z",
       timestamp: "2024-01-01T00:00:00.000Z",
     },
@@ -176,10 +153,7 @@ describe("fulltext command", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockReference.getItem.mockReturnValue(mockItem);
-    // Setup default mock behavior for library methods
-    vi.mocked(mockLibrary.update).mockResolvedValue(undefined);
-    vi.mocked(mockLibrary.save).mockResolvedValue(undefined);
+    useLibrary();
     // Setup default mock behavior for fs operations
     mockStat.mockResolvedValue({ isFile: () => true });
     mockReaddir.mockResolvedValue([]);
@@ -188,9 +162,9 @@ describe("fulltext command", () => {
   describe("executeFulltextAttach", () => {
     describe("via local context", () => {
       it("should attach a PDF file by extension detection", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(mockItem);
+        useLibrary(mockItem);
         const mockAttachResult: AttachResult = {
-          filename: "Smith-2024-123e4567-e89b-12d3-a456-426614174000.pdf",
+          filename: "Smith-2024-123e4567-e89b-42d3-a456-426614174000.pdf",
           overwritten: false,
         };
         mockAttachFile.mockResolvedValue(mockAttachResult);
@@ -211,9 +185,9 @@ describe("fulltext command", () => {
       });
 
       it("should attach a Markdown file by extension detection", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(mockItem);
+        useLibrary(mockItem);
         const mockAttachResult: AttachResult = {
-          filename: "Smith-2024-123e4567-e89b-12d3-a456-426614174000.md",
+          filename: "Smith-2024-123e4567-e89b-42d3-a456-426614174000.md",
           overwritten: false,
         };
         mockAttachFile.mockResolvedValue(mockAttachResult);
@@ -232,9 +206,9 @@ describe("fulltext command", () => {
       });
 
       it("should use explicit type over extension detection", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(mockItem);
+        useLibrary(mockItem);
         const mockAttachResult: AttachResult = {
-          filename: "Smith-2024-123e4567-e89b-12d3-a456-426614174000.pdf",
+          filename: "Smith-2024-123e4567-e89b-42d3-a456-426614174000.pdf",
           overwritten: false,
         };
         mockAttachFile.mockResolvedValue(mockAttachResult);
@@ -254,7 +228,7 @@ describe("fulltext command", () => {
       });
 
       it("should return error when reference not found", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(undefined);
+        useLibrary();
 
         const options: FulltextAttachOptions = {
           identifier: "NonExistent",
@@ -269,7 +243,7 @@ describe("fulltext command", () => {
       });
 
       it("should return error when file type cannot be detected", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(mockItem);
+        useLibrary(mockItem);
 
         const options: FulltextAttachOptions = {
           identifier: "Smith-2024",
@@ -284,7 +258,7 @@ describe("fulltext command", () => {
       });
 
       it("should use move option when specified", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(mockItem);
+        useLibrary(mockItem);
         mockStat.mockResolvedValue({ isFile: () => true });
 
         const options: FulltextAttachOptions = {
@@ -307,7 +281,7 @@ describe("fulltext command", () => {
         const itemWithExistingFulltext: CslItem = {
           ...mockItem,
           custom: {
-            uuid: "123e4567-e89b-12d3-a456-426614174000",
+            uuid: "123e4567-e89b-42d3-a456-426614174000",
             created_at: "2024-01-01T00:00:00.000Z",
             timestamp: "2024-01-01T00:00:00.000Z",
             attachments: {
@@ -316,7 +290,7 @@ describe("fulltext command", () => {
             },
           },
         };
-        vi.mocked(mockLibrary.find).mockResolvedValue(itemWithExistingFulltext);
+        useLibrary(itemWithExistingFulltext);
         mockStat.mockResolvedValue({ isFile: () => true });
 
         const options: FulltextAttachOptions = {
@@ -334,7 +308,7 @@ describe("fulltext command", () => {
       });
 
       it("should attach from stdin content with explicit type", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(mockItem);
+        useLibrary(mockItem);
         const mockAttachResult: AttachResult = {
           filename: "Smith-2024-uuid.pdf",
           overwritten: false,
@@ -356,7 +330,7 @@ describe("fulltext command", () => {
       });
 
       it("should return error when stdin provided without type", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(mockItem);
+        useLibrary(mockItem);
 
         const options: FulltextAttachOptions = {
           identifier: "Smith-2024",
@@ -371,7 +345,7 @@ describe("fulltext command", () => {
       });
 
       it("should return error when no file path or stdin provided", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(mockItem);
+        useLibrary(mockItem);
 
         const options: FulltextAttachOptions = {
           identifier: "Smith-2024",
@@ -385,35 +359,13 @@ describe("fulltext command", () => {
         expect(result.error).toContain("No file path");
       });
     });
-
-    describe("via server context", () => {
-      it("should find reference via server client", async () => {
-        vi.mocked(mockServerClient.find).mockResolvedValue(mockItem);
-        mockAttachFile.mockResolvedValue({
-          filename: "test.pdf",
-          overwritten: false,
-        });
-        vi.mocked(mockServerClient.update).mockResolvedValue({ updated: true, item: mockItem });
-
-        const options: FulltextAttachOptions = {
-          identifier: "Smith-2024",
-          filePath: "/path/to/paper.pdf",
-          fulltextDirectory,
-        };
-
-        const result = await executeFulltextAttach(options, serverContext);
-
-        expect(mockServerClient.find).toHaveBeenCalledWith("Smith-2024", { idType: "id" });
-        expect(result.success).toBe(true);
-      });
-    });
   });
 
   describe("executeFulltextGet", () => {
     const itemWithFulltext: CslItem = {
       ...mockItem,
       custom: {
-        uuid: "123e4567-e89b-12d3-a456-426614174000",
+        uuid: "123e4567-e89b-42d3-a456-426614174000",
         created_at: "2024-01-01T00:00:00.000Z",
         timestamp: "2024-01-01T00:00:00.000Z",
         attachments: {
@@ -428,7 +380,7 @@ describe("fulltext command", () => {
 
     describe("via local context", () => {
       it("should return both paths when no type specified", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(itemWithFulltext);
+        useLibrary(itemWithFulltext);
 
         const options: FulltextGetOptions = {
           identifier: "Smith-2024",
@@ -444,7 +396,7 @@ describe("fulltext command", () => {
       });
 
       it("should return only PDF path when pdf type specified", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(itemWithFulltext);
+        useLibrary(itemWithFulltext);
 
         const options: FulltextGetOptions = {
           identifier: "Smith-2024",
@@ -460,7 +412,7 @@ describe("fulltext command", () => {
       });
 
       it("should return error when reference not found", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(undefined);
+        useLibrary();
 
         const options: FulltextGetOptions = {
           identifier: "NonExistent",
@@ -474,7 +426,7 @@ describe("fulltext command", () => {
       });
 
       it("should return error when no fulltext attached", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(mockItem);
+        useLibrary(mockItem);
         mockGetAttachedTypes.mockReturnValue([]);
         mockGetFilePath.mockReturnValue(null);
 
@@ -490,7 +442,7 @@ describe("fulltext command", () => {
       });
 
       it("should return file content with stdout option", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(itemWithFulltext);
+        useLibrary(itemWithFulltext);
         // Mock readFile for the actual file path that will be used
         mockReadFile.mockResolvedValue(Buffer.from("# Test Content"));
 
@@ -513,7 +465,7 @@ describe("fulltext command", () => {
     const itemWithFulltext: CslItem = {
       ...mockItem,
       custom: {
-        uuid: "123e4567-e89b-12d3-a456-426614174000",
+        uuid: "123e4567-e89b-42d3-a456-426614174000",
         created_at: "2024-01-01T00:00:00.000Z",
         timestamp: "2024-01-01T00:00:00.000Z",
         attachments: {
@@ -525,7 +477,7 @@ describe("fulltext command", () => {
 
     describe("via local context", () => {
       it("should detach PDF file", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(itemWithFulltext);
+        useLibrary(itemWithFulltext);
         const mockDetachResult: DetachResult = {
           filename: "Smith-2024-uuid.pdf",
           deleted: false,
@@ -547,7 +499,7 @@ describe("fulltext command", () => {
       });
 
       it("should detach and delete file with removeFiles option", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(itemWithFulltext);
+        useLibrary(itemWithFulltext);
         const mockDetachResult: DetachResult = {
           filename: "Smith-2024-uuid.pdf",
           deleted: true,
@@ -570,7 +522,7 @@ describe("fulltext command", () => {
       });
 
       it("should return error when reference not found", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(undefined);
+        useLibrary();
 
         const options: FulltextDetachOptions = {
           identifier: "NonExistent",
@@ -951,7 +903,7 @@ describe("fulltext command", () => {
     const itemWithFulltext: CslItem = {
       ...mockItem,
       custom: {
-        uuid: "123e4567-e89b-12d3-a456-426614174000",
+        uuid: "123e4567-e89b-42d3-a456-426614174000",
         created_at: "2024-01-01T00:00:00.000Z",
         timestamp: "2024-01-01T00:00:00.000Z",
         attachments: {
@@ -966,7 +918,7 @@ describe("fulltext command", () => {
 
     describe("via local context", () => {
       it("should open PDF by default when both exist", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(itemWithFulltext);
+        useLibrary(itemWithFulltext);
         mockExistsSync.mockReturnValue(true);
         mockOpenWithSystemApp.mockResolvedValue(undefined);
 
@@ -983,7 +935,7 @@ describe("fulltext command", () => {
       });
 
       it("should open Markdown when specified", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(itemWithFulltext);
+        useLibrary(itemWithFulltext);
         mockExistsSync.mockReturnValue(true);
         mockOpenWithSystemApp.mockResolvedValue(undefined);
 
@@ -1000,7 +952,7 @@ describe("fulltext command", () => {
       });
 
       it("should return error when reference not found", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(undefined);
+        useLibrary();
 
         const options: FulltextOpenOptions = {
           identifier: "NonExistent",
@@ -1014,7 +966,7 @@ describe("fulltext command", () => {
       });
 
       it("should open markdown when preferredType is markdown", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(itemWithFulltext);
+        useLibrary(itemWithFulltext);
         mockExistsSync.mockReturnValue(true);
         mockOpenWithSystemApp.mockResolvedValue(undefined);
 
@@ -1031,7 +983,7 @@ describe("fulltext command", () => {
       });
 
       it("should ignore preferredType when explicit type is specified", async () => {
-        vi.mocked(mockLibrary.find).mockResolvedValue(itemWithFulltext);
+        useLibrary(itemWithFulltext);
         mockExistsSync.mockReturnValue(true);
         mockOpenWithSystemApp.mockResolvedValue(undefined);
 
@@ -1054,7 +1006,7 @@ describe("fulltext command", () => {
     const itemWithFulltext: CslItem = {
       ...mockItem,
       custom: {
-        uuid: "123e4567-e89b-12d3-a456-426614174000",
+        uuid: "123e4567-e89b-42d3-a456-426614174000",
         created_at: "2024-01-01T00:00:00.000Z",
         timestamp: "2024-01-01T00:00:00.000Z",
         attachments: {
@@ -1068,7 +1020,7 @@ describe("fulltext command", () => {
     };
 
     it("should pass preferredType to operation", async () => {
-      vi.mocked(mockLibrary.find).mockResolvedValue(itemWithFulltext);
+      useLibrary(itemWithFulltext);
 
       const options: FulltextGetOptions = {
         identifier: "Smith-2024",

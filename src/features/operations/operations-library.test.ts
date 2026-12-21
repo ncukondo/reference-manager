@@ -1,11 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type {
-  ILibrary,
-  RemoveResult,
-  UpdateOptions,
-  UpdateResult,
-} from "../../core/library-interface.js";
+import type { ILibrary } from "../../core/library-interface.js";
 
 // Mock the operation functions
 vi.mock("./search.js", () => ({
@@ -44,10 +39,7 @@ describe("OperationsLibrary", () => {
   const createMockLibrary = (): ILibrary => ({
     find: vi.fn(),
     getAll: vi.fn(),
-    add: vi.fn(),
-    update: vi.fn(),
-    remove: vi.fn(),
-    save: vi.fn(),
+    write: vi.fn(),
   });
 
   describe("ILibrary delegation", () => {
@@ -87,70 +79,17 @@ describe("OperationsLibrary", () => {
       expect(result).toEqual([mockItem]);
     });
 
-    it("should delegate add() to underlying library", async () => {
+    it("should delegate write() to underlying library", async () => {
       const { OperationsLibrary } = await import("./operations-library.js");
       const mockLibrary = createMockLibrary();
-      vi.mocked(mockLibrary.add).mockResolvedValue(mockItem);
+      vi.mocked(mockLibrary.write).mockResolvedValue("result");
+      const change = () => "result";
 
       const ops = new OperationsLibrary(mockLibrary);
-      const result = await ops.add(mockItem);
+      const result = await ops.write(change);
 
-      expect(mockLibrary.add).toHaveBeenCalledWith(mockItem);
-      expect(result).toBe(mockItem);
-    });
-
-    it("should delegate update() to underlying library", async () => {
-      const { OperationsLibrary } = await import("./operations-library.js");
-      const mockLibrary = createMockLibrary();
-      const updateResult: UpdateResult = {
-        updated: true,
-        idChanged: false,
-        item: mockItem,
-      };
-      vi.mocked(mockLibrary.update).mockResolvedValue(updateResult);
-
-      const ops = new OperationsLibrary(mockLibrary);
-      const options: UpdateOptions = { onIdCollision: "error" };
-      const result = await ops.update("smith2023", { title: "New Title" }, options);
-
-      expect(mockLibrary.update).toHaveBeenCalledWith("smith2023", { title: "New Title" }, options);
-      expect(result).toBe(updateResult);
-    });
-
-    it("should delegate remove() to underlying library", async () => {
-      const { OperationsLibrary } = await import("./operations-library.js");
-      const mockLibrary = createMockLibrary();
-      const removeResult: RemoveResult = { removed: true, removedItem: mockItem };
-      vi.mocked(mockLibrary.remove).mockResolvedValue(removeResult);
-
-      const ops = new OperationsLibrary(mockLibrary);
-      const result = await ops.remove("smith2023");
-
-      expect(mockLibrary.remove).toHaveBeenCalledWith("smith2023", undefined);
-      expect(result).toBe(removeResult);
-    });
-
-    it("should not save in add(), update() or remove(): callers save once", async () => {
-      const { OperationsLibrary } = await import("./operations-library.js");
-      const mockLibrary = createMockLibrary();
-
-      const ops = new OperationsLibrary(mockLibrary);
-      await ops.add(mockItem);
-      await ops.update("smith2023", { title: "New Title" });
-      await ops.remove("smith2023");
-
-      expect(mockLibrary.save).not.toHaveBeenCalled();
-    });
-
-    it("should delegate save() to underlying library", async () => {
-      const { OperationsLibrary } = await import("./operations-library.js");
-      const mockLibrary = createMockLibrary();
-      vi.mocked(mockLibrary.save).mockResolvedValue(undefined);
-
-      const ops = new OperationsLibrary(mockLibrary);
-      await ops.save();
-
-      expect(mockLibrary.save).toHaveBeenCalled();
+      expect(mockLibrary.write).toHaveBeenCalledWith(change);
+      expect(result).toBe("result");
     });
   });
 

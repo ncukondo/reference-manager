@@ -131,13 +131,14 @@ describe("Add Route", () => {
 
     it("should skip duplicates when force is false", async () => {
       // Add existing reference
-      library.add({
+      await library.add({
         id: "existing2024",
         type: "article-journal",
         title: "Existing Article",
         author: [{ family: "Author", given: "Test" }],
         DOI: "10.1000/existing",
       });
+      await library.save();
 
       // Mock import returning the same reference
       mockImportFromInputs.mockResolvedValue({
@@ -176,13 +177,14 @@ describe("Add Route", () => {
 
     it("should add duplicates when force is true", async () => {
       // Add existing reference
-      library.add({
+      await library.add({
         id: "existing2024",
         type: "article-journal",
         title: "Existing Article",
         author: [{ family: "Author", given: "Test" }],
         DOI: "10.1000/existing",
       });
+      await library.save();
 
       // Mock import returning the same reference
       mockImportFromInputs.mockResolvedValue({
@@ -382,7 +384,7 @@ describe("Add Route", () => {
 
     it("should handle partial success with some skipped (duplicates)", async () => {
       // Add existing reference
-      library.add({
+      await library.add({
         id: "existing-2024",
         type: "article-journal",
         title: "Existing Article",
@@ -390,6 +392,7 @@ describe("Add Route", () => {
         issued: { "date-parts": [[2024]] },
         DOI: "10.1000/existing",
       });
+      await library.save();
 
       mockImportFromInputs.mockResolvedValue({
         results: [
@@ -442,7 +445,7 @@ describe("Add Route", () => {
 
     it("should handle mixed results: added, failed, and skipped", async () => {
       // Add existing reference
-      library.add({
+      await library.add({
         id: "existing-2024",
         type: "article-journal",
         title: "Existing Article",
@@ -450,6 +453,7 @@ describe("Add Route", () => {
         issued: { "date-parts": [[2024]] },
         DOI: "10.1000/existing",
       });
+      await library.save();
 
       mockImportFromInputs.mockResolvedValue({
         results: [
@@ -541,20 +545,21 @@ describe("Add Route", () => {
 
     it("should return 200 with empty added when all skipped", async () => {
       // Add existing references
-      library.add({
+      await library.add({
         id: "first2024",
         type: "article-journal",
         title: "First Article",
         author: [{ family: "First", given: "Author" }],
         DOI: "10.1000/first",
       });
-      library.add({
+      await library.add({
         id: "second2024",
         type: "article-journal",
         title: "Second Article",
         author: [{ family: "Second", given: "Author" }],
         DOI: "10.1000/second",
       });
+      await library.save();
 
       mockImportFromInputs.mockResolvedValue({
         results: [

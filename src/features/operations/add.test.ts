@@ -16,6 +16,7 @@ vi.mock("./attachments/add.js", () => ({
   addAttachment: vi.fn(),
 }));
 
+import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import { importFromInputs } from "../import/importer.js";
 import { addAttachment } from "./attachments/add.js";
 
@@ -23,8 +24,7 @@ const mockedImportFromInputs = vi.mocked(importFromInputs);
 const mockedAddAttachment = vi.mocked(addAttachment);
 
 describe("addReferences", () => {
-  let mockLibrary: Library;
-  let existingItems: CslItem[];
+  let library: InMemoryLibrary;
 
   const createItem = (
     id: string,
@@ -43,7 +43,7 @@ describe("addReferences", () => {
       ...(authorName && { author: [{ family: authorName }] }),
       ...(year && { issued: { "date-parts": [[year]] } }),
       custom: {
-        uuid: options?.uuid ?? `${id}-uuid`,
+        uuid: uuidOf(options?.uuid ?? id),
         created_at: "2024-01-01T00:00:00.000Z",
         timestamp: "2024-01-01T00:00:00.000Z",
       },
@@ -52,18 +52,9 @@ describe("addReferences", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    existingItems = [];
     mockedAddAttachment.mockResolvedValue({ success: true, filename: "test.md" });
 
-    // Create a mock library
-    mockLibrary = {
-      getAll: vi.fn(() => existingItems),
-      add: vi.fn((item: CslItem) => {
-        existingItems.push(item);
-        return Promise.resolve(item); // Return the added item
-      }),
-      save: vi.fn(),
-    } as unknown as Library;
+    library = new InMemoryLibrary();
   });
 
   describe("items the schema rejects (#121)", () => {
@@ -102,12 +93,12 @@ describe("addReferences", () => {
     });
 
     it("should still propagate other errors from the library", async () => {
-      vi.mocked(mockLibrary.add).mockRejectedValue(new Error("disk on fire"));
+      library.saveError = new Error("disk on fire");
       mockedImportFromInputs.mockResolvedValue({
         results: [{ success: true, item: createItem("Good-2020"), source: "refs.bib" }],
       });
 
-      await expect(addReferences(["refs.bib"], mockLibrary, {})).rejects.toThrow("disk on fire");
+      await expect(addReferences(["refs.bib"], library, {})).rejects.toThrow("disk on fire");
     });
   });
 
@@ -119,18 +110,18 @@ describe("addReferences", () => {
         results: [{ success: true, item: newItem, source: "10.1234/new" }],
       });
 
-      const result = await addReferences(["10.1234/new"], mockLibrary, {});
+      const result = await addReferences(["10.1234/new"], library, {});
 
       expect(result.added).toHaveLength(1);
       expect(result.added[0]).toEqual({
         source: "10.1234/new",
         id: "Smith-2020", // Original ID is preserved
-        uuid: "Smith-2020-uuid", // UUID from the added item
+        uuid: uuidOf("Smith-2020"), // UUID from the added item
         title: "Test Article",
       });
       expect(result.failed).toHaveLength(0);
       expect(result.skipped).toHaveLength(0);
-      expect(mockLibrary.save).toHaveBeenCalled();
+      expect(library.saves).toBe(1);
     });
 
     it("should add multiple references successfully", async () => {
@@ -144,7 +135,7 @@ describe("addReferences", () => {
         ],
       });
 
-      const result = await addReferences(["10.1234/a", "10.1234/b"], mockLibrary, {});
+      const result = await addReferences(["10.1234/a", "10.1234/b"], library, {});
 
       expect(result.added).toHaveLength(2);
       expect(result.failed).toHaveLength(0);
@@ -154,12 +145,12 @@ describe("addReferences", () => {
     it("should return empty result when no inputs provided", async () => {
       mockedImportFromInputs.mockResolvedValue({ results: [] });
 
-      const result = await addReferences([], mockLibrary, {});
+      const result = await addReferences([], library, {});
 
       expect(result.added).toHaveLength(0);
       expect(result.failed).toHaveLength(0);
       expect(result.skipped).toHaveLength(0);
-      expect(mockLibrary.save).not.toHaveBeenCalled();
+      expect(library.saves).toBe(0);
     });
   });
 
@@ -169,7 +160,7 @@ describe("addReferences", () => {
         results: [{ success: false, error: "Not found", source: "99999999", reason: "not_found" }],
       });
 
-      const result = await addReferences(["99999999"], mockLibrary, {});
+      const result = await addReferences(["99999999"], library, {});
 
       expect(result.added).toHaveLength(0);
       expect(result.failed).toHaveLength(1);
@@ -191,7 +182,7 @@ describe("addReferences", () => {
         ],
       });
 
-      const result = await addReferences(["10.1234/good", "99999999"], mockLibrary, {});
+      const result = await addReferences(["10.1234/good", "99999999"], library, {});
 
       expect(result.added).toHaveLength(1);
       expect(result.failed).toHaveLength(1);
@@ -202,7 +193,7 @@ describe("addReferences", () => {
   describe("duplicate detection", () => {
     it("should skip duplicates when force is false", async () => {
       // Existing item with DOI
-      existingItems = [createItem("Existing-2020", { doi: "10.1234/existing" })];
+      library = new InMemoryLibrary([createItem("Existing-2020", { doi: "10.1234/existing" })]);
 
       // New item with same DOI
       const newItem = createItem("New-2021", { doi: "10.1234/existing" });
@@ -211,7 +202,7 @@ describe("addReferences", () => {
         results: [{ success: true, item: newItem, source: "10.1234/existing" }],
       });
 
-      const result = await addReferences(["10.1234/existing"], mockLibrary, {
+      const result = await addReferences(["10.1234/existing"], library, {
         force: false,
       });
 
@@ -225,7 +216,7 @@ describe("addReferences", () => {
     });
 
     it("should add duplicates when force is true", async () => {
-      existingItems = [createItem("Existing-2020", { doi: "10.1234/existing" })];
+      library = new InMemoryLibrary([createItem("Existing-2020", { doi: "10.1234/existing" })]);
 
       const newItem = createItem("New-2021", { doi: "10.1234/existing" });
 
@@ -233,7 +224,7 @@ describe("addReferences", () => {
         results: [{ success: true, item: newItem, source: "10.1234/existing" }],
       });
 
-      const result = await addReferences(["10.1234/existing"], mockLibrary, {
+      const result = await addReferences(["10.1234/existing"], library, {
         force: true,
       });
 
@@ -245,7 +236,9 @@ describe("addReferences", () => {
   describe("ID collision resolution", () => {
     it("should resolve original ID collision by appending suffix and report change", async () => {
       // Existing item with lowercase ID
-      existingItems = [createItem("smith-2020", { doi: "10.1234/a", title: "Article A" })];
+      library = new InMemoryLibrary([
+        createItem("smith-2020", { doi: "10.1234/a", title: "Article A" }),
+      ]);
 
       // New item with original ID that collides (case-sensitive match)
       const newItem = createItem("smith-2020", { doi: "10.1234/b", title: "Article B" });
@@ -254,7 +247,7 @@ describe("addReferences", () => {
         results: [{ success: true, item: newItem, source: "10.1234/b" }],
       });
 
-      const result = await addReferences(["10.1234/b"], mockLibrary, {});
+      const result = await addReferences(["10.1234/b"], library, {});
 
       expect(result.added).toHaveLength(1);
       expect(result.added[0].id).toBe("smith-2020a");
@@ -264,11 +257,11 @@ describe("addReferences", () => {
     });
 
     it("should handle multiple ID collisions with original ID", async () => {
-      existingItems = [
+      library = new InMemoryLibrary([
         createItem("smith-2020", { doi: "10.1234/a", title: "Article A" }),
         createItem("smith-2020a", { doi: "10.1234/b", title: "Article B" }),
         createItem("smith-2020b", { doi: "10.1234/c", title: "Article C" }),
-      ];
+      ]);
 
       // New item with original ID that collides
       const newItem = createItem("smith-2020", { doi: "10.1234/d", title: "Article D" });
@@ -277,7 +270,7 @@ describe("addReferences", () => {
         results: [{ success: true, item: newItem, source: "10.1234/d" }],
       });
 
-      const result = await addReferences(["10.1234/d"], mockLibrary, {});
+      const result = await addReferences(["10.1234/d"], library, {});
 
       expect(result.added).toHaveLength(1);
       expect(result.added[0].id).toBe("smith-2020c");
@@ -293,7 +286,7 @@ describe("addReferences", () => {
         results: [{ success: true, item: newItem, source: "10.1234/unique" }],
       });
 
-      const result = await addReferences(["10.1234/unique"], mockLibrary, {});
+      const result = await addReferences(["10.1234/unique"], library, {});
 
       expect(result.added).toHaveLength(1);
       // Original ID should be preserved as-is
@@ -303,7 +296,9 @@ describe("addReferences", () => {
     });
 
     it("should NOT report idChanged when generated ID collides (no original ID)", async () => {
-      existingItems = [createItem("smith-2020", { doi: "10.1234/a", title: "Article A" })];
+      library = new InMemoryLibrary([
+        createItem("smith-2020", { doi: "10.1234/a", title: "Article A" }),
+      ]);
 
       // New item without original ID (empty string)
       const newItem: CslItem = {
@@ -319,7 +314,7 @@ describe("addReferences", () => {
         results: [{ success: true, item: newItem, source: "10.1234/b" }],
       });
 
-      const result = await addReferences(["10.1234/b"], mockLibrary, {});
+      const result = await addReferences(["10.1234/b"], library, {});
 
       expect(result.added).toHaveLength(1);
       // Generated ID collision - suffix added but NOT reported
@@ -342,13 +337,63 @@ describe("addReferences", () => {
         results: [{ success: true, item: newItem, source: "10.1234/test" }],
       });
 
-      const result = await addReferences(["10.1234/test"], mockLibrary, {});
+      const result = await addReferences(["10.1234/test"], library, {});
 
       expect(result.added).toHaveLength(1);
       // ID should be generated from author-year
       expect(result.added[0].id).toBe("jones-2021");
       expect(result.added[0].idChanged).toBeUndefined();
       expect(result.added[0].originalId).toBeUndefined();
+    });
+  });
+
+  describe("on the current content of the library", () => {
+    /** Another process adds a reference while this one is fetching metadata. */
+    const importWhileAnotherProcessAdds = (other: CslItem, imported: CslItem[]) =>
+      mockedImportFromInputs.mockImplementation(async () => {
+        library.changeExternally((draft) => draft.add(other));
+        return { results: imported.map((item) => ({ success: true, item, source: item.id })) };
+      });
+
+    it("should skip a reference that was added during the import", async () => {
+      const doi = "10.1234/same";
+      importWhileAnotherProcessAdds(createItem("Other-2020", { doi }), [
+        createItem("New-2021", { doi }),
+      ]);
+
+      const result = await addReferences(["10.1234/same"], library, {});
+
+      expect(result.skipped).toMatchObject([{ existingId: "Other-2020", duplicateType: "doi" }]);
+      expect(library.items.map((item) => item.id)).toEqual(["Other-2020"]);
+    });
+
+    it("should not reuse an id that was taken during the import", async () => {
+      importWhileAnotherProcessAdds(createItem("Smith-2020", { uuid: "other" }), [
+        createItem("Smith-2020", { title: "Another title" }),
+      ]);
+
+      const result = await addReferences(["refs.json"], library, { force: true });
+
+      expect(result.added).toMatchObject([{ id: "Smith-2020a", originalId: "Smith-2020" }]);
+      expect(library.items.map((item) => item.id)).toEqual(["Smith-2020", "Smith-2020a"]);
+    });
+
+    it("should give every reference of a batch its own id", async () => {
+      const results = [1, 2, 3].map((n) => ({
+        success: true as const,
+        item: createItem("Smith-2020", { uuid: `uuid-${n}`, title: `Title ${n}` }),
+        source: `${n}`,
+      }));
+      mockedImportFromInputs.mockResolvedValue({ results });
+
+      const result = await addReferences(["refs.json"], library, {});
+
+      expect(result.added.map((item) => item.id)).toEqual([
+        "Smith-2020",
+        "Smith-2020a",
+        "Smith-2020b",
+      ]);
+      expect(library.saves).toBe(1);
     });
   });
 
@@ -360,9 +405,9 @@ describe("addReferences", () => {
         results: [{ success: true, item: newItem, source: "file.json" }],
       });
 
-      await addReferences(["file.json"], mockLibrary, {});
+      await addReferences(["file.json"], library, {});
 
-      expect(mockLibrary.save).toHaveBeenCalledTimes(1);
+      expect(library.saves).toBe(1);
     });
 
     it("should not save library when nothing was added", async () => {
@@ -370,13 +415,13 @@ describe("addReferences", () => {
         results: [{ success: false, error: "Not found", source: "99999999" }],
       });
 
-      await addReferences(["99999999"], mockLibrary, {});
+      await addReferences(["99999999"], library, {});
 
-      expect(mockLibrary.save).not.toHaveBeenCalled();
+      expect(library.saves).toBe(0);
     });
 
     it("should not save when all items are skipped as duplicates", async () => {
-      existingItems = [createItem("Existing-2020", { doi: "10.1234/existing" })];
+      library = new InMemoryLibrary([createItem("Existing-2020", { doi: "10.1234/existing" })]);
 
       const newItem = createItem("New-2021", { doi: "10.1234/existing" });
 
@@ -384,9 +429,9 @@ describe("addReferences", () => {
         results: [{ success: true, item: newItem, source: "10.1234/existing" }],
       });
 
-      await addReferences(["10.1234/existing"], mockLibrary, { force: false });
+      await addReferences(["10.1234/existing"], library, { force: false });
 
-      expect(mockLibrary.save).not.toHaveBeenCalled();
+      expect(library.saves).toBe(0);
     });
   });
 
@@ -394,7 +439,7 @@ describe("addReferences", () => {
     it("should pass format option to importFromInputs", async () => {
       mockedImportFromInputs.mockResolvedValue({ results: [] });
 
-      await addReferences(["input"], mockLibrary, { format: "bibtex" });
+      await addReferences(["input"], library, { format: "bibtex" });
 
       expect(mockedImportFromInputs).toHaveBeenCalledWith(
         ["input"],
@@ -407,7 +452,7 @@ describe("addReferences", () => {
 
       const pubmedConfig = { email: "test@example.com", apiKey: "key123" };
 
-      await addReferences(["12345678"], mockLibrary, { pubmedConfig });
+      await addReferences(["12345678"], library, { pubmedConfig });
 
       expect(mockedImportFromInputs).toHaveBeenCalledWith(
         ["12345678"],
@@ -434,15 +479,15 @@ describe("addReferences", () => {
         ],
       });
 
-      await addReferences(["https://example.com"], mockLibrary, {
+      await addReferences(["https://example.com"], library, {
         attachmentsDirectory: "/tmp/attachments",
       });
 
       // Should have called addAttachment for fulltext
       expect(mockedAddAttachment).toHaveBeenCalledWith(
-        mockLibrary,
+        library,
         expect.objectContaining({
-          identifier: "Smith-2024",
+          identifier: uuidOf("Smith-2024"),
           role: "fulltext",
           attachmentsDirectory: "/tmp/attachments",
         })
@@ -467,20 +512,20 @@ describe("addReferences", () => {
         ],
       });
 
-      await addReferences(["https://example.com"], mockLibrary, {
+      await addReferences(["https://example.com"], library, {
         attachmentsDirectory: "/tmp/attachments",
       });
 
       // Should have called addAttachment for both fulltext and archive
       expect(mockedAddAttachment).toHaveBeenCalledTimes(2);
       expect(mockedAddAttachment).toHaveBeenCalledWith(
-        mockLibrary,
+        library,
         expect.objectContaining({
           role: "fulltext",
         })
       );
       expect(mockedAddAttachment).toHaveBeenCalledWith(
-        mockLibrary,
+        library,
         expect.objectContaining({
           role: "archive",
         })
@@ -504,7 +549,7 @@ describe("addReferences", () => {
         ],
       });
 
-      await addReferences(["https://example.com"], mockLibrary, {});
+      await addReferences(["https://example.com"], library, {});
 
       expect(mockedAddAttachment).not.toHaveBeenCalled();
     });
@@ -531,7 +576,7 @@ describe("addReferences", () => {
 
       const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 
-      const result = await addReferences(["https://example.com"], mockLibrary, {
+      const result = await addReferences(["https://example.com"], library, {
         attachmentsDirectory: "/tmp/attachments",
       });
 
@@ -563,13 +608,13 @@ describe("addReferences", () => {
         ],
       });
 
-      await addReferences(["https://example.com"], mockLibrary, {
+      await addReferences(["https://example.com"], library, {
         attachmentsDirectory: "/tmp/attachments",
       });
 
       // fulltext attachment should be saved with force: true
       expect(mockedAddAttachment).toHaveBeenCalledWith(
-        mockLibrary,
+        library,
         expect.objectContaining({
           role: "fulltext",
           force: true,
@@ -597,7 +642,7 @@ describe("addReferences", () => {
         ],
       });
 
-      const result = await addReferences(["https://example.com"], mockLibrary, {
+      const result = await addReferences(["https://example.com"], library, {
         attachmentsDirectory: "/tmp/attachments",
       });
 
@@ -625,7 +670,7 @@ describe("addReferences", () => {
         ],
       });
 
-      const result = await addReferences(["https://example.com"], mockLibrary, {
+      const result = await addReferences(["https://example.com"], library, {
         attachmentsDirectory: "/tmp/attachments",
       });
 
@@ -655,7 +700,7 @@ describe("addReferences", () => {
 
       const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 
-      const result = await addReferences(["https://example.com"], mockLibrary, {
+      const result = await addReferences(["https://example.com"], library, {
         attachmentsDirectory: "/tmp/attachments",
       });
 
@@ -682,7 +727,7 @@ describe("addReferences", () => {
         ],
       });
 
-      await addReferences(["10.1234/normal"], mockLibrary, {
+      await addReferences(["10.1234/normal"], library, {
         attachmentsDirectory: "/tmp/attachments",
       });
 

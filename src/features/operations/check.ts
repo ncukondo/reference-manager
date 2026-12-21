@@ -125,22 +125,25 @@ function buildFallbackResult(item: CslItem): CheckResult {
 }
 
 /**
- * Save check results sequentially (library is not concurrent-safe).
+ * Save all results in one write. A reference that was removed since the check began has nothing to
+ * save.
  */
 async function saveAllResults(
   library: ILibrary,
   tasks: IndexedTask[],
   results: CheckResult[]
 ): Promise<void> {
-  for (const task of tasks) {
-    const result = results[task.index] as CheckResult;
-    if (result.status !== "skipped") {
-      await saveCheckResult(library, task.item, result);
+  const checked = tasks.flatMap(({ item, index }) => {
+    const result = results[index];
+    return result && result.status !== "skipped" ? [{ item, result }] : [];
+  });
+  if (checked.length === 0) return;
+  await library.write((draft) => {
+    for (const { item, result } of checked) {
+      // Only this field: the others may have changed since the item was read
+      draft.update(item, { custom: { check: toCheckData(result) } } as Partial<CslItem>);
     }
-  }
-  if (results.some((r) => r.status !== "skipped")) {
-    await library.save();
-  }
+  });
 }
 
 /**
@@ -188,15 +191,9 @@ function shouldSkipRecentCheck(item: CslItem, skipDays: number): boolean {
   return daysSince < skipDays;
 }
 
-/**
- * Save check result to custom.check field of a reference.
- */
-async function saveCheckResult(
-  library: ILibrary,
-  item: CslItem,
-  result: CheckResult
-): Promise<void> {
-  const checkData = {
+/** Convert a check result to the custom.check field of a reference. */
+function toCheckData(result: CheckResult) {
+  return {
     checked_at: result.checkedAt,
     status: result.status === "warning" ? (result.findings[0]?.type ?? "warning") : result.status,
     findings: result.findings.map((f) => ({
@@ -205,10 +202,6 @@ async function saveCheckResult(
       ...(f.details ? { details: snakeCaseKeys(f.details) } : {}),
     })),
   };
-
-  await library.update(item.id, {
-    custom: { ...item.custom, check: checkData },
-  });
 }
 
 /**

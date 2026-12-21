@@ -71,10 +71,17 @@ function describeAmbiguity(identifier: string, idType: "id" | "uuid", matches: C
  */
 export async function assertUnambiguous(
   library: ILibrary,
-  { identifier, idType = "id" }: Pick<RemoveOperationOptions, "identifier" | "idType">
+  target: Pick<RemoveOperationOptions, "identifier" | "idType">
 ): Promise<void> {
+  assertUnambiguousIn(await library.getAll(), target);
+}
+
+function assertUnambiguousIn(
+  items: CslItem[],
+  { identifier, idType = "id" }: Pick<RemoveOperationOptions, "identifier" | "idType">
+): void {
   if (idType !== "id" && idType !== "uuid") return;
-  const matches = (await library.getAll()).filter(
+  const matches = items.filter(
     (item) => (idType === "uuid" ? item.custom?.uuid : item.id) === identifier
   );
   if (matches.length > 1) {
@@ -113,9 +120,6 @@ export function getFulltextAttachmentTypes(item: CslItem): FulltextType[] {
 /**
  * Remove a reference from the library, save, and then delete or report its attachments.
  *
- * Works on the files itself, so the result is the same whether `library` is local or a client of
- * the HTTP server (which listens on this machine only).
- *
  * @param library - The library to remove from
  * @param options - Remove options including identifier and lookup method
  * @returns Result indicating success, the removed item and what became of its attachments
@@ -127,15 +131,15 @@ export async function removeReference(
 ): Promise<RemoveResult> {
   const { identifier, idType = "id", locations, deleteAttachments = false } = options;
 
-  await assertUnambiguous(library, { identifier, idType });
-  const { removed, removedItem } = await library.remove(identifier, { idType });
+  const { removed, removedItem } = await library.write((draft) => {
+    assertUnambiguousIn(draft.getAll(), { identifier, idType });
+    return draft.remove(identifier, { idType });
+  });
   if (!removed) {
     return { removed: false };
   }
 
-  // Files cannot be brought back, so they are touched only once the removal is on disk
-  await library.save();
-
+  // Files cannot be brought back, so they are touched only now that the removal is on disk
   if (!removedItem) {
     return { removed: true };
   }

@@ -1,160 +1,76 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary, UpdateResult } from "../../core/library-interface.js";
-import { type UpdateOperationOptions, updateReference } from "./update.js";
+import { beforeEach, describe, expect, it } from "vitest";
+import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
+import { updateReference } from "./update.js";
 
 describe("updateReference", () => {
-  let mockLibrary: ILibrary;
-  const mockItem: CslItem = {
-    id: "smith-2023",
-    type: "article-journal",
-    title: "Test Article",
-    author: [{ family: "Smith", given: "John" }],
-    issued: { "date-parts": [[2023]] },
-    custom: {
-      uuid: "uuid-1",
-      created_at: "2023-01-01T00:00:00Z",
-      timestamp: "2023-01-01T00:00:00Z",
-    },
-  };
-  const updatedMockItem: CslItem = {
-    ...mockItem,
-    title: "Updated Title",
-  };
+  let library: InMemoryLibrary;
 
   beforeEach(() => {
-    vi.clearAllMocks();
-    mockLibrary = {
-      findById: vi.fn(),
-      findByUuid: vi.fn(),
-      update: vi.fn(),
-      save: vi.fn().mockResolvedValue(undefined),
-    } as unknown as ILibrary;
+    library = new InMemoryLibrary([
+      { id: "smith-2023", type: "article-journal", title: "Title", custom: { uuid: uuidOf("1") } },
+      { id: "existing-id", type: "book", title: "Other", custom: { uuid: uuidOf("2") } },
+    ]);
   });
 
-  describe("update by ID", () => {
-    it("should update reference by ID successfully", async () => {
-      const updateResult: UpdateResult = { updated: true, item: updatedMockItem };
-      (mockLibrary.update as ReturnType<typeof vi.fn>).mockResolvedValue(updateResult);
+  it.each([
+    { identifier: "smith-2023", idType: "id" },
+    { identifier: uuidOf("1"), idType: "uuid" },
+    { identifier: "smith-2023" },
+  ] as const)("should update and save %o", async (target) => {
+    const result = await updateReference(library, { ...target, updates: { title: "New" } });
 
-      const options: UpdateOperationOptions = {
-        identifier: "smith-2023",
-        idType: "id",
-        updates: { title: "Updated Title" },
-      };
-      const result = await updateReference(mockLibrary, options);
-
-      expect(result.updated).toBe(true);
-      expect(result.item?.title).toBe("Updated Title");
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "smith-2023",
-        { title: "Updated Title" },
-        { idType: "id", onIdCollision: "fail" }
-      );
-      expect(mockLibrary.save).toHaveBeenCalled();
+    expect(result).toMatchObject({
+      updated: true,
+      item: { id: "smith-2023", title: "New" },
+      oldItem: { id: "smith-2023", title: "Title" },
     });
-
-    it("should return updated=false when ID not found", async () => {
-      const updateResult: UpdateResult = { updated: false };
-      (mockLibrary.update as ReturnType<typeof vi.fn>).mockResolvedValue(updateResult);
-
-      const options: UpdateOperationOptions = {
-        identifier: "nonexistent",
-        idType: "id",
-        updates: { title: "Updated Title" },
-      };
-      const result = await updateReference(mockLibrary, options);
-
-      expect(result.updated).toBe(false);
-      expect(result.item).toBeUndefined();
-      expect(mockLibrary.save).not.toHaveBeenCalled();
-    });
+    expect(library.items.map((item) => item.title)).toEqual(["New", "Other"]);
+    expect(library.saves).toBe(1);
   });
 
-  describe("update by UUID", () => {
-    it("should update reference by UUID successfully", async () => {
-      const updateResult: UpdateResult = { updated: true, item: updatedMockItem };
-      (mockLibrary.update as ReturnType<typeof vi.fn>).mockResolvedValue(updateResult);
+  it("should return updated=false when nothing matches", async () => {
+    const result = await updateReference(library, { identifier: "none", updates: { title: "N" } });
 
-      const options: UpdateOperationOptions = {
-        identifier: "uuid-1",
-        idType: "uuid",
-        updates: { title: "Updated Title" },
-      };
-      const result = await updateReference(mockLibrary, options);
+    expect(result).toEqual({ updated: false });
+    expect(library.saves).toBe(0);
+  });
 
-      expect(result.updated).toBe(true);
-      expect(result.item?.title).toBe("Updated Title");
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "uuid-1",
-        { title: "Updated Title" },
-        { idType: "uuid", onIdCollision: "fail" }
-      );
-      expect(mockLibrary.save).toHaveBeenCalled();
+  it("should return the item without saving when nothing changes", async () => {
+    const result = await updateReference(library, {
+      identifier: "smith-2023",
+      updates: { title: "Title" },
     });
+
+    expect(result).toMatchObject({ updated: false, item: { id: "smith-2023" } });
+    expect(library.saves).toBe(0);
+  });
+
+  it("should keep what another process has changed in the same reference", async () => {
+    library.changeExternally((draft) => draft.update("smith-2023", { note: "from elsewhere" }));
+
+    await updateReference(library, { identifier: "smith-2023", updates: { title: "New" } });
+
+    expect(library.items[0]).toMatchObject({ title: "New", note: "from elsewhere" });
   });
 
   describe("ID collision handling", () => {
-    it("should return errorType when collision occurs with fail option", async () => {
-      const updateResult: UpdateResult = { updated: false, errorType: "id_collision" };
-      (mockLibrary.update as ReturnType<typeof vi.fn>).mockResolvedValue(updateResult);
+    const rename = { identifier: "smith-2023", updates: { id: "existing-id" } };
 
-      const options: UpdateOperationOptions = {
-        identifier: "smith-2023",
-        updates: { id: "existing-id" },
-        onIdCollision: "fail",
-      };
-      const result = await updateReference(mockLibrary, options);
+    it.each([{}, { onIdCollision: "fail" } as const])(
+      "should return errorType with %o",
+      async (options) => {
+        const result = await updateReference(library, { ...rename, ...options });
 
-      expect(result.updated).toBe(false);
-      expect(result.errorType).toBe("id_collision");
-      expect(mockLibrary.save).not.toHaveBeenCalled();
-    });
+        expect(result).toEqual({ updated: false, errorType: "id_collision" });
+        expect(library.saves).toBe(0);
+      }
+    );
 
-    it("should add suffix when collision occurs with suffix option", async () => {
-      const updateResult: UpdateResult = {
-        updated: true,
-        item: updatedMockItem,
-        idChanged: true,
-        newId: "existing-ida",
-      };
-      (mockLibrary.update as ReturnType<typeof vi.fn>).mockResolvedValue(updateResult);
+    it("should add a suffix with the suffix option", async () => {
+      const result = await updateReference(library, { ...rename, onIdCollision: "suffix" });
 
-      const options: UpdateOperationOptions = {
-        identifier: "smith-2023",
-        updates: { id: "existing-id" },
-        onIdCollision: "suffix",
-      };
-      const result = await updateReference(mockLibrary, options);
-
-      expect(result.updated).toBe(true);
-      expect(result.idChanged).toBe(true);
-      expect(result.newId).toBe("existing-ida");
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "smith-2023",
-        { id: "existing-id" },
-        { idType: "id", onIdCollision: "suffix" }
-      );
-    });
-  });
-
-  describe("idType default", () => {
-    it("should use idType='id' by default", async () => {
-      const updateResult: UpdateResult = { updated: true, item: updatedMockItem };
-      (mockLibrary.update as ReturnType<typeof vi.fn>).mockResolvedValue(updateResult);
-
-      const options: UpdateOperationOptions = {
-        identifier: "smith-2023",
-        updates: { title: "Updated Title" },
-      };
-      const result = await updateReference(mockLibrary, options);
-
-      expect(result.updated).toBe(true);
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "smith-2023",
-        { title: "Updated Title" },
-        { idType: "id", onIdCollision: "fail" }
-      );
+      expect(result).toMatchObject({ updated: true, idChanged: true, newId: "existing-ida" });
+      expect(library.items.map((item) => item.id)).toEqual(["existing-ida", "existing-id"]);
     });
   });
 });

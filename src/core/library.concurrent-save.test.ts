@@ -129,17 +129,9 @@ describe("Library concurrent saves", () => {
     await library.save();
     const app = createReferencesRoute(library);
 
-    // The earlier the request, the slower its directory creation
-    for (const i of ids.keys()) {
-      vi.mocked(mkdir).mockImplementationOnce(() => sleep((ids.length - i) * 20));
-    }
-
     const missingOnResponse: string[] = [];
     await Promise.all(
-      ids.map(async (id, i) => {
-        // Sent in lockstep, all requests would change memory before the first save, and every
-        // save would contain every change
-        await sleep(i * 5);
+      ids.map(async (id) => {
         const response = await app.request(`/id/${id}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },

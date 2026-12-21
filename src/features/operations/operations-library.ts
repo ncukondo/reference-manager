@@ -10,13 +10,7 @@
 
 import type { CitationConfig } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type {
-  FindOptions,
-  ILibrary,
-  RemoveResult,
-  UpdateOptions,
-  UpdateResult,
-} from "../../core/library-interface.js";
+import type { FindOptions, ILibrary, LibraryDraft } from "../../core/library-interface.js";
 import type {
   AddAttachmentOptions,
   AddAttachmentResult,
@@ -38,10 +32,8 @@ import type { ListOptions, ListResult } from "./list.js";
 import type { SearchOperationOptions, SearchResult } from "./search.js";
 
 /**
- * OperationsLibrary wraps an ILibrary and implements ILibraryOperations
- *
- * This allows CLI commands to use a single interface without branching
- * between local (Library) and server (ServerClient) modes.
+ * OperationsLibrary wraps an ILibrary and implements ILibraryOperations, which is what CLI commands
+ * work with.
  */
 export class OperationsLibrary implements ILibraryOperations {
   constructor(
@@ -59,24 +51,8 @@ export class OperationsLibrary implements ILibraryOperations {
     return this.library.getAll();
   }
 
-  add(item: CslItem): Promise<CslItem> {
-    return this.library.add(item);
-  }
-
-  update(
-    idOrUuid: string,
-    updates: Partial<CslItem>,
-    options?: UpdateOptions
-  ): Promise<UpdateResult> {
-    return this.library.update(idOrUuid, updates, options);
-  }
-
-  remove(identifier: string, options?: FindOptions): Promise<RemoveResult> {
-    return this.library.remove(identifier, options);
-  }
-
-  save(): Promise<void> {
-    return this.library.save();
+  write<T>(change: (draft: LibraryDraft) => T): Promise<T> {
+    return this.library.write(change);
   }
 
   // High-level operations

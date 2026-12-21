@@ -93,17 +93,29 @@ function appendNote(existingNote: string | undefined, newNote: string): string {
   return newNote;
 }
 
+/**
+ * Update a reference that was read earlier, and report the outcome.
+ * The updates are still computed from that earlier state (ADR-018, step 4 changes that).
+ */
+async function applyUpdates(
+  library: ILibrary,
+  item: CslItem,
+  updates: Partial<CslItem>,
+  message: string
+): Promise<FixActionResult> {
+  const { item: current } = await library.write((draft) => draft.update(item, updates));
+  return current
+    ? { applied: true, message }
+    : { applied: false, message: `Reference ${item.id} does not exist any more` };
+}
+
 async function applyTagAction(
   library: ILibrary,
   item: CslItem,
   tag: string
 ): Promise<FixActionResult> {
-  const tags = addTag(item, tag);
-  await library.update(item.id, { custom: { ...item.custom, tags } } as Partial<CslItem>, {
-    idType: "id",
-  });
-  await library.save();
-  return { applied: true, message: `Added tag "${tag}"` };
+  const updates = { custom: { tags: addTag(item, tag) } } as Partial<CslItem>;
+  return applyUpdates(library, item, updates, `Added tag "${tag}"`);
 }
 
 async function applyNoteAction(
@@ -114,9 +126,7 @@ async function applyNoteAction(
 ): Promise<FixActionResult> {
   const noteText = buildNoteText(prefix, finding);
   const note = appendNote(item.note, noteText);
-  await library.update(item.id, { note } as Partial<CslItem>, { idType: "id" });
-  await library.save();
-  return { applied: true, message: `Added note: ${noteText}` };
+  return applyUpdates(library, item, { note }, `Added note: ${noteText}`);
 }
 
 async function applyUpdateFromPublished(
@@ -137,9 +147,7 @@ async function applyUpdateFromPublished(
     };
   }
   const { id: _id, custom: _custom, ...metadata } = fetchResult.item;
-  await library.update(item.id, metadata as Partial<CslItem>, { idType: "id" });
-  await library.save();
-  return { applied: true, message: `Updated metadata from ${newDoi}` };
+  return applyUpdates(library, item, metadata, `Updated metadata from ${newDoi}`);
 }
 
 /**
@@ -161,9 +169,8 @@ async function applyAddPublishedAndSupersede(
 
   // The published version may already have been imported separately — reuse it rather than
   // adding a second copy, which would just create the duplicate this feature exists to resolve.
-  let published = await library.find(newDoi, { idType: "doi" });
-
-  if (!published) {
+  let metadata: CslItem | undefined;
+  if (!(await library.find(newDoi, { idType: "doi" }))) {
     const { fetchDoi } = await import("../import/fetcher.js");
     const fetchResult = await fetchDoi(newDoi);
     if (!fetchResult.success) {
@@ -174,20 +181,29 @@ async function applyAddPublishedAndSupersede(
     }
     // Drop the fetched id and custom block: Library.add generates a citation key that cannot
     // collide, and a uuid the superseded pointer can target.
-    const { id: _id, custom: _custom, ...metadata } = fetchResult.item;
-    published = await library.add(metadata as CslItem);
+    const { id: _id, custom: _custom, ...fields } = fetchResult.item;
+    metadata = fields as CslItem;
   }
 
-  const { deprecateReference } = await import("../operations/deprecate.js");
-  const outcome = await deprecateReference(library, {
-    identifier: item.id,
-    target: published.id,
-    reason: "published_version",
+  const { deprecateInDraft } = await import("../operations/deprecate.js");
+  const { published, outcome } = await library.write((draft) => {
+    const published =
+      draft.find(newDoi, { idType: "doi" }) ?? (metadata ? draft.add(metadata) : undefined);
+    const outcome =
+      published &&
+      deprecateInDraft(draft, {
+        identifier: item,
+        target: published,
+        reason: "published_version",
+      });
+    return { published, outcome };
   });
 
+  if (!published || !outcome) {
+    return { applied: false, message: `The reference for ${newDoi} was removed meanwhile` };
+  }
   if (!outcome.applied) {
-    // The new record is already in the library, so say so rather than implying nothing happened
-    await library.save();
+    // The new record is in the library, so say so rather than implying nothing happened
     return {
       applied: false,
       message: `Added ${published.id}, but could not mark ${item.id} as superseded (${outcome.errorType ?? "unknown"})`,
@@ -242,9 +258,7 @@ async function applyUpdateAllFields(
   if (Object.keys(updates).length === 0) {
     return { applied: false, message: "No fields to update" };
   }
-  await library.update(item.id, updates, { idType: "id" });
-  await library.save();
-  return { applied: true, message: `Updated fields: ${updatedFields.join(", ")}` };
+  return applyUpdates(library, item, updates, `Updated fields: ${updatedFields.join(", ")}`);
 }
 
 /** Remove a reference. Its attachments are kept, and the message tells where they are. */

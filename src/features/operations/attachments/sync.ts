@@ -9,11 +9,11 @@
 
 import { readdir, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { CslItem } from "../../../core/csl-json/types.js";
 import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
 import { parseFilename } from "../../attachments/filename.js";
 import { isReservedRole } from "../../attachments/types.js";
-import type { AttachmentFile, Attachments } from "../../attachments/types.js";
+import type { AttachmentFile } from "../../attachments/types.js";
+import { saveAttachments } from "./save.js";
 
 /**
  * Options for syncAttachments operation
@@ -255,26 +255,6 @@ function applyRenamesInMetadata(
 }
 
 /**
- * Update library with new attachment metadata
- */
-async function updateAttachmentMetadata(
-  library: ILibrary,
-  item: CslItem,
-  attachments: Attachments,
-  updatedFiles: AttachmentFile[]
-): Promise<void> {
-  await library.update(item.id, {
-    custom: {
-      ...item.custom,
-      attachments: {
-        ...attachments,
-        files: updatedFiles,
-      },
-    },
-  } as Partial<CslItem>);
-}
-
-/**
  * Synchronize attachments metadata with files on disk
  */
 export async function syncAttachments(
@@ -335,15 +315,14 @@ export async function syncAttachments(
     );
 
     // Apply file renames on disk if requested
-    if (shouldApplyNew && renames && Object.keys(renames).length > 0) {
+    if (shouldApplyNew && renames) {
       const appliedRenames = await applyRenames(dirPath, renames);
-      if (Object.keys(appliedRenames).length > 0) {
-        updatedFiles = applyRenamesInMetadata(updatedFiles, appliedRenames);
-      }
+      updatedFiles = applyRenamesInMetadata(updatedFiles, appliedRenames);
     }
 
-    await updateAttachmentMetadata(library, item, attachments, updatedFiles);
-    await library.save();
+    if (!(await saveAttachments(library, item, { ...attachments, files: updatedFiles }))) {
+      return errorResult(`Reference '${identifier}' was removed meanwhile`);
+    }
   }
 
   return { success: true, newFiles, missingFiles, applied: shouldApply };

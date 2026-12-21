@@ -5,9 +5,9 @@
 import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { InMemoryLibrary } from "../../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../../core/csl-json/types.js";
-import type { ILibrary } from "../../../core/library-interface.js";
 import {
   type InferredFile,
   type SyncAttachmentOptions,
@@ -19,9 +19,11 @@ describe("syncAttachments", () => {
   let tempDir: string;
   let attachmentsBaseDir: string;
   let attachDir: string;
-  let mockLibrary: ILibrary;
+  let library: InMemoryLibrary;
   let mockReference: CslItem;
-  let updatedItem: CslItem | null;
+
+  /** The reference as it is in the library now. */
+  const saved = () => library.items[0];
 
   beforeEach(async () => {
     tempDir = join(tmpdir(), `refmgr-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -38,7 +40,7 @@ describe("syncAttachments", () => {
       author: [{ family: "Smith", given: "John" }],
       issued: { "date-parts": [[2024]] },
       custom: {
-        uuid: "123e4567-e89b-12d3-a456-426614174000",
+        uuid: "123e4567-e89b-42d3-a456-426614174000",
         attachments: {
           directory: "Smith-2024-123e4567",
           files: [{ filename: "fulltext.pdf", role: "fulltext" }],
@@ -46,23 +48,7 @@ describe("syncAttachments", () => {
       },
     };
 
-    updatedItem = null;
-
-    mockLibrary = {
-      find: vi.fn().mockResolvedValue(mockReference),
-      update: vi.fn().mockImplementation(async (_id, updates) => {
-        updatedItem = { ...mockReference, ...updates };
-        return updatedItem;
-      }),
-      save: vi.fn().mockResolvedValue(undefined),
-      getPath: vi.fn(),
-      list: vi.fn(),
-      add: vi.fn(),
-      remove: vi.fn(),
-      reload: vi.fn(),
-      getReferences: vi.fn(),
-      getOptions: vi.fn(),
-    } as unknown as ILibrary;
+    library = new InMemoryLibrary([mockReference]);
   });
 
   afterEach(async () => {
@@ -80,7 +66,7 @@ describe("syncAttachments", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.newFiles).toHaveLength(2);
@@ -107,7 +93,7 @@ describe("syncAttachments", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.newFiles).toContainEqual(
         expect.objectContaining({ filename: "fulltext.md", role: "fulltext" })
@@ -122,7 +108,7 @@ describe("syncAttachments", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.newFiles).toContainEqual(
         expect.objectContaining({
@@ -141,7 +127,7 @@ describe("syncAttachments", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.newFiles).toContainEqual(
         expect.objectContaining({
@@ -160,7 +146,7 @@ describe("syncAttachments", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.newFiles).toContainEqual(
         expect.objectContaining({
@@ -179,7 +165,7 @@ describe("syncAttachments", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.newFiles).toContainEqual(
         expect.objectContaining({
@@ -194,23 +180,28 @@ describe("syncAttachments", () => {
   describe("detect missing files", () => {
     it("should detect files in metadata but not on disk", async () => {
       // Reference has file in metadata that doesn't exist on disk
-      mockReference.custom = {
-        uuid: "123e4567-e89b-12d3-a456-426614174000",
-        attachments: {
-          directory: "Smith-2024-123e4567",
-          files: [
-            { filename: "fulltext.pdf", role: "fulltext" },
-            { filename: "missing.pdf", role: "supplement" },
-          ],
+      library = new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            uuid: "123e4567-e89b-42d3-a456-426614174000",
+            attachments: {
+              directory: "Smith-2024-123e4567",
+              files: [
+                { filename: "fulltext.pdf", role: "fulltext" },
+                { filename: "missing.pdf", role: "supplement" },
+              ],
+            },
+          },
         },
-      };
+      ]);
 
       const options: SyncAttachmentOptions = {
         identifier: "Smith-2024",
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.missingFiles).toEqual(["missing.pdf"]);
@@ -227,13 +218,13 @@ describe("syncAttachments", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.applied).toBe(true);
-      expect(mockLibrary.update).toHaveBeenCalled();
-      expect(updatedItem?.custom?.attachments?.files).toHaveLength(2);
-      expect(updatedItem?.custom?.attachments?.files).toContainEqual(
+      expect(library.saves).toBe(1);
+      expect(saved()?.custom?.attachments?.files).toHaveLength(2);
+      expect(saved()?.custom?.attachments?.files).toContainEqual(
         expect.objectContaining({ filename: "notes.md", role: "notes" })
       );
     });
@@ -246,26 +237,31 @@ describe("syncAttachments", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.applied).toBe(false);
-      expect(mockLibrary.update).not.toHaveBeenCalled();
+      expect(library.saves).toBe(0);
     });
   });
 
   describe("remove missing with --fix", () => {
     it("should remove missing files from metadata when fix=true", async () => {
-      mockReference.custom = {
-        uuid: "123e4567-e89b-12d3-a456-426614174000",
-        attachments: {
-          directory: "Smith-2024-123e4567",
-          files: [
-            { filename: "fulltext.pdf", role: "fulltext" },
-            { filename: "missing.pdf", role: "supplement" },
-          ],
+      library = new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            uuid: "123e4567-e89b-42d3-a456-426614174000",
+            attachments: {
+              directory: "Smith-2024-123e4567",
+              files: [
+                { filename: "fulltext.pdf", role: "fulltext" },
+                { filename: "missing.pdf", role: "supplement" },
+              ],
+            },
+          },
         },
-      };
+      ]);
 
       const options: SyncAttachmentOptions = {
         identifier: "Smith-2024",
@@ -273,28 +269,33 @@ describe("syncAttachments", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.applied).toBe(true);
-      expect(updatedItem?.custom?.attachments?.files).toHaveLength(1);
-      expect(updatedItem?.custom?.attachments?.files).not.toContainEqual(
+      expect(saved()?.custom?.attachments?.files).toHaveLength(1);
+      expect(saved()?.custom?.attachments?.files).not.toContainEqual(
         expect.objectContaining({ filename: "missing.pdf" })
       );
     });
 
     it("should apply both new and fix when both flags set", async () => {
       await writeFile(join(attachDir, "notes.md"), "Notes content");
-      mockReference.custom = {
-        uuid: "123e4567-e89b-12d3-a456-426614174000",
-        attachments: {
-          directory: "Smith-2024-123e4567",
-          files: [
-            { filename: "fulltext.pdf", role: "fulltext" },
-            { filename: "missing.pdf", role: "supplement" },
-          ],
+      library = new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            uuid: "123e4567-e89b-42d3-a456-426614174000",
+            attachments: {
+              directory: "Smith-2024-123e4567",
+              files: [
+                { filename: "fulltext.pdf", role: "fulltext" },
+                { filename: "missing.pdf", role: "supplement" },
+              ],
+            },
+          },
         },
-      };
+      ]);
 
       const options: SyncAttachmentOptions = {
         identifier: "Smith-2024",
@@ -303,16 +304,16 @@ describe("syncAttachments", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.applied).toBe(true);
       // Should have fulltext.pdf + notes.md (missing.pdf removed)
-      expect(updatedItem?.custom?.attachments?.files).toHaveLength(2);
-      expect(updatedItem?.custom?.attachments?.files).toContainEqual(
+      expect(saved()?.custom?.attachments?.files).toHaveLength(2);
+      expect(saved()?.custom?.attachments?.files).toContainEqual(
         expect.objectContaining({ filename: "fulltext.pdf" })
       );
-      expect(updatedItem?.custom?.attachments?.files).toContainEqual(
+      expect(saved()?.custom?.attachments?.files).toContainEqual(
         expect.objectContaining({ filename: "notes.md" })
       );
     });
@@ -325,7 +326,7 @@ describe("syncAttachments", () => {
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.newFiles).toHaveLength(0);
@@ -415,11 +416,11 @@ describe("syncAttachments", () => {
         },
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.applied).toBe(true);
-      expect(updatedItem?.custom?.attachments?.files).toContainEqual(
+      expect(saved()?.custom?.attachments?.files).toContainEqual(
         expect.objectContaining({
           filename: "mmc1.pdf",
           role: "supplement",
@@ -441,19 +442,19 @@ describe("syncAttachments", () => {
         },
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.applied).toBe(true);
       // mmc1.pdf should have overridden role
-      expect(updatedItem?.custom?.attachments?.files).toContainEqual(
+      expect(saved()?.custom?.attachments?.files).toContainEqual(
         expect.objectContaining({
           filename: "mmc1.pdf",
           role: "supplement",
         })
       );
       // notes-reading.md should keep inferred role
-      expect(updatedItem?.custom?.attachments?.files).toContainEqual(
+      expect(saved()?.custom?.attachments?.files).toContainEqual(
         expect.objectContaining({
           filename: "notes-reading.md",
           role: "notes",
@@ -473,11 +474,11 @@ describe("syncAttachments", () => {
         },
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.applied).toBe(false);
-      expect(mockLibrary.update).not.toHaveBeenCalled();
+      expect(library.saves).toBe(0);
     });
 
     it("should gracefully ignore overrides for non-existent filenames", async () => {
@@ -492,12 +493,12 @@ describe("syncAttachments", () => {
         },
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.applied).toBe(true);
       // mmc1.pdf should keep its inferred role (other)
-      expect(updatedItem?.custom?.attachments?.files).toContainEqual(
+      expect(saved()?.custom?.attachments?.files).toContainEqual(
         expect.objectContaining({
           filename: "mmc1.pdf",
           role: "other",
@@ -517,10 +518,10 @@ describe("syncAttachments", () => {
         },
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
-      const file = updatedItem?.custom?.attachments?.files?.find(
+      const file = saved()?.custom?.attachments?.files?.find(
         (f: { filename: string }) => f.filename === "PIIS0092867424000011.pdf"
       );
       expect(file).toBeDefined();
@@ -545,7 +546,7 @@ describe("syncAttachments", () => {
         },
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.applied).toBe(true);
@@ -555,7 +556,7 @@ describe("syncAttachments", () => {
       await expect(access(join(attachDir, "mmc1.pdf"))).rejects.toThrow();
 
       // Verify metadata uses the new filename
-      expect(updatedItem?.custom?.attachments?.files).toContainEqual(
+      expect(saved()?.custom?.attachments?.files).toContainEqual(
         expect.objectContaining({
           filename: "supplement-mmc1.pdf",
           role: "supplement",
@@ -579,7 +580,7 @@ describe("syncAttachments", () => {
         },
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.applied).toBe(true);
@@ -589,7 +590,7 @@ describe("syncAttachments", () => {
       await expect(access(join(attachDir, "supplement-mmc1.pdf"))).resolves.toBeUndefined();
 
       // Metadata should use the original filename (rename was skipped)
-      expect(updatedItem?.custom?.attachments?.files).toContainEqual(
+      expect(saved()?.custom?.attachments?.files).toContainEqual(
         expect.objectContaining({
           filename: "mmc1.pdf",
           role: "supplement",
@@ -610,7 +611,7 @@ describe("syncAttachments", () => {
         // No renames — equivalent to --no-rename
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.applied).toBe(true);
@@ -619,7 +620,7 @@ describe("syncAttachments", () => {
       await expect(access(join(attachDir, "mmc1.pdf"))).resolves.toBeUndefined();
 
       // Metadata should use the original filename
-      expect(updatedItem?.custom?.attachments?.files).toContainEqual(
+      expect(saved()?.custom?.attachments?.files).toContainEqual(
         expect.objectContaining({
           filename: "mmc1.pdf",
           role: "supplement",
@@ -645,7 +646,7 @@ describe("syncAttachments", () => {
         },
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
 
@@ -654,10 +655,10 @@ describe("syncAttachments", () => {
       await expect(access(join(attachDir, "fulltext-PIIS123.pdf"))).resolves.toBeUndefined();
 
       // Verify metadata
-      expect(updatedItem?.custom?.attachments?.files).toContainEqual(
+      expect(saved()?.custom?.attachments?.files).toContainEqual(
         expect.objectContaining({ filename: "supplement-mmc1.pdf", role: "supplement" })
       );
-      expect(updatedItem?.custom?.attachments?.files).toContainEqual(
+      expect(saved()?.custom?.attachments?.files).toContainEqual(
         expect.objectContaining({ filename: "fulltext-PIIS123.pdf", role: "fulltext" })
       );
     });
@@ -674,7 +675,7 @@ describe("syncAttachments", () => {
         },
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(true);
       expect(result.applied).toBe(false);
@@ -686,50 +687,60 @@ describe("syncAttachments", () => {
 
   describe("error handling", () => {
     it("should return error when reference not found", async () => {
-      mockLibrary.find = vi.fn().mockResolvedValue(null);
+      library = new InMemoryLibrary([]);
 
       const options: SyncAttachmentOptions = {
         identifier: "NonExistent",
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/not found/i);
     });
 
     it("should return error when no attachments exist", async () => {
-      mockReference.custom = {
-        uuid: "123e4567-e89b-12d3-a456-426614174000",
-      };
+      library = new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            uuid: "123e4567-e89b-42d3-a456-426614174000",
+          },
+        },
+      ]);
 
       const options: SyncAttachmentOptions = {
         identifier: "Smith-2024",
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/no attachments/i);
     });
 
     it("should return error when directory does not exist", async () => {
-      mockReference.custom = {
-        uuid: "123e4567-e89b-12d3-a456-426614174000",
-        attachments: {
-          directory: "nonexistent-dir",
-          files: [],
+      library = new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            uuid: "123e4567-e89b-42d3-a456-426614174000",
+            attachments: {
+              directory: "nonexistent-dir",
+              files: [],
+            },
+          },
         },
-      };
+      ]);
 
       const options: SyncAttachmentOptions = {
         identifier: "Smith-2024",
         attachmentsDirectory: attachmentsBaseDir,
       };
 
-      const result = await syncAttachments(mockLibrary, options);
+      const result = await syncAttachments(library, options);
 
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/directory.*not.*exist/i);

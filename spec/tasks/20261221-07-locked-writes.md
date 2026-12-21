@@ -21,24 +21,24 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 1: The references in memory as a synchronous collection
 
-- [ ] Move the references, their indices and changes out of `Library` without changing behavior
-- [ ] A reference that was read earlier is found again by uuid, or by id if the file has no uuid for it
+- [x] Move the references, their indices and changes out of `Library` without changing behavior
+- [x] A reference that was read earlier is found again by uuid, or by id if the file has no uuid for it
 
 ### Step 2: The steps of a write
 
-- [ ] `replaceLibraryFile()`: temporary file, look again, rename, with retries
-- [ ] `Library.write()`: lock, read, change a draft, validate, back up, replace
-- [ ] Unreadable and missing files; new libraries; reading never creates a file
-- [ ] The notice about old versions at the first write
+- [x] `replaceLibraryFile()`: temporary file, look again, rename, with retries
+- [x] `Library.write()`: lock, read, change a draft, validate, back up, replace
+- [x] Unreadable and missing files; new libraries; reading never creates a file
+- [x] The notice about old versions at the first write
 
 ### Step 3: `add` under the lock
 
-- [ ] `DuplicateIndex`: the same matches as `detectDuplicate()`
-- [ ] Duplicates and ids are determined in the change
+- [x] `DuplicateIndex`: the same matches as `detectDuplicate()`
+- [x] Duplicates and ids are determined in the change
 
 ### Step 4: Operations and commands
 
-- [ ] All operations write through `write()`; the interface they use has no other way
+- [x] All operations write through `write()`; the interface they use has no other way
 
 ### Step 5: CLI without a server
 

@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../core/csl-json/types.js";
 import { Library } from "../core/library.js";
-import { deprecateReference } from "../features/operations/deprecate.js";
 import { createReferencesRoute } from "../server/routes/references.js";
 import { ServerClient } from "./server-client.js";
 
@@ -53,25 +52,6 @@ describe("ServerClient against the references routes", () => {
     expect(saved).not.toHaveProperty("volume");
     expect(saved?.custom).not.toHaveProperty("tags");
     expect(saved?.custom?.note).toBe("n");
-  });
-
-  it("should clear a superseded mark", async () => {
-    await deprecateReference(client, { identifier: "a", target: "b" });
-    expect((await readItems())[0]?.custom).toHaveProperty("superseded_by");
-
-    const result = await deprecateReference(client, { identifier: "a", unset: true });
-
-    expect(result.applied).toBe(true);
-    expect((await readItems())[0]?.custom).not.toHaveProperty("superseded_by");
-  });
-
-  it("should still refuse null for a managed field", async () => {
-    await deprecateReference(client, { identifier: "a", target: "b" });
-
-    await expect(
-      client.update("a", { custom: { superseded_by: null } } as unknown as Partial<CslItem>)
-    ).rejects.toThrow('"custom.superseded_by"');
-    expect((await readItems())[0]?.custom).toHaveProperty("superseded_by");
   });
 
   it("should let detaching the last file remove the attachments", async () => {

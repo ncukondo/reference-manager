@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
 import { applyFixAction, getFixActionsForFinding } from "./fix-actions.js";
@@ -93,31 +94,22 @@ describe("getFixActionsForFinding", () => {
 });
 
 describe("applyFixAction", () => {
-  let mockLibrary: {
-    find: ReturnType<typeof vi.fn>;
-    update: ReturnType<typeof vi.fn>;
-    remove: ReturnType<typeof vi.fn>;
-    save: ReturnType<typeof vi.fn>;
-    getAll: ReturnType<typeof vi.fn>;
-  };
+  let library: InMemoryLibrary;
 
   const baseItem: CslItem = {
     id: "test-2024",
     type: "article-journal",
     title: "Test Article",
     DOI: "10.1234/test",
-    custom: { uuid: "uuid-1", tags: ["existing-tag"] },
+    custom: { uuid: uuidOf("1"), tags: ["existing-tag"] },
   };
+
+  /** The reference as it is in the library now. */
+  const saved = () => library.items[0] as CslItem;
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockLibrary = {
-      find: vi.fn(),
-      update: vi.fn().mockResolvedValue({ updated: true }),
-      remove: vi.fn().mockResolvedValue({ removed: true, removedItem: baseItem }),
-      save: vi.fn().mockResolvedValue(undefined),
-      getAll: vi.fn().mockResolvedValue([baseItem]),
-    };
+    library = new InMemoryLibrary([baseItem]);
   });
 
   describe("add_retracted_tag", () => {
@@ -128,84 +120,47 @@ describe("applyFixAction", () => {
         details: { retractionDoi: "10.1234/retraction" },
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        baseItem,
-        finding,
-        "add_retracted_tag"
-      );
+      const result = await applyFixAction(library, baseItem, finding, "add_retracted_tag");
 
       expect(result.applied).toBe(true);
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "test-2024",
-        expect.objectContaining({
-          custom: expect.objectContaining({
-            tags: expect.arrayContaining(["existing-tag", "retracted"]),
-          }),
-        }),
-        { idType: "id" }
-      );
-      expect(mockLibrary.save).toHaveBeenCalled();
+      expect(saved().custom?.tags).toEqual(["existing-tag", "retracted"]);
+      expect(library.saves).toBe(1);
     });
 
     it("should not duplicate tag if already present", async () => {
       const itemWithTag: CslItem = {
         ...baseItem,
-        custom: { uuid: "uuid-1", tags: ["retracted"] },
+        custom: { uuid: uuidOf("1"), tags: ["retracted"] },
       };
+      library = new InMemoryLibrary([itemWithTag]);
 
       const finding: CheckFinding = {
         type: "retracted",
         message: "Retracted",
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        itemWithTag,
-        finding,
-        "add_retracted_tag"
-      );
+      const result = await applyFixAction(library, itemWithTag, finding, "add_retracted_tag");
 
       expect(result.applied).toBe(true);
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "test-2024",
-        expect.objectContaining({
-          custom: expect.objectContaining({
-            tags: ["retracted"],
-          }),
-        }),
-        { idType: "id" }
-      );
+      expect(saved().custom?.tags).toEqual(["retracted"]);
     });
 
     it("should create tags array if custom has no tags", async () => {
       const itemNoTags: CslItem = {
         ...baseItem,
-        custom: { uuid: "uuid-1" },
+        custom: { uuid: uuidOf("1") },
       };
+      library = new InMemoryLibrary([itemNoTags]);
 
       const finding: CheckFinding = {
         type: "retracted",
         message: "Retracted",
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        itemNoTags,
-        finding,
-        "add_retracted_tag"
-      );
+      const result = await applyFixAction(library, itemNoTags, finding, "add_retracted_tag");
 
       expect(result.applied).toBe(true);
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "test-2024",
-        expect.objectContaining({
-          custom: expect.objectContaining({
-            tags: ["retracted"],
-          }),
-        }),
-        { idType: "id" }
-      );
+      expect(saved().custom?.tags).toEqual(["retracted"]);
     });
   });
 
@@ -217,22 +172,13 @@ describe("applyFixAction", () => {
         details: { retractionDoi: "10.1234/retraction", retractionDate: "2024-06-01" },
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        baseItem,
-        finding,
-        "add_retraction_note"
-      );
+      const result = await applyFixAction(library, baseItem, finding, "add_retraction_note");
 
       expect(result.applied).toBe(true);
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "test-2024",
-        expect.objectContaining({
-          note: expect.stringContaining("RETRACTED"),
-        }),
-        { idType: "id" }
-      );
-      expect(mockLibrary.save).toHaveBeenCalled();
+      expect(saved()).toMatchObject({
+        note: expect.stringContaining("RETRACTED"),
+      });
+      expect(library.saves).toBe(1);
     });
 
     it("should append to existing note", async () => {
@@ -240,6 +186,7 @@ describe("applyFixAction", () => {
         ...baseItem,
         note: "Existing note content",
       };
+      library = new InMemoryLibrary([itemWithNote]);
 
       const finding: CheckFinding = {
         type: "retracted",
@@ -247,16 +194,10 @@ describe("applyFixAction", () => {
         details: { retractionDoi: "10.1234/retraction" },
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        itemWithNote,
-        finding,
-        "add_retraction_note"
-      );
+      const result = await applyFixAction(library, itemWithNote, finding, "add_retraction_note");
 
       expect(result.applied).toBe(true);
-      const updateCall = mockLibrary.update.mock.calls[0];
-      const noteValue = updateCall[1].note as string;
+      const noteValue = saved().note;
       expect(noteValue).toContain("Existing note content");
       expect(noteValue).toContain("RETRACTED");
     });
@@ -269,17 +210,12 @@ describe("applyFixAction", () => {
         message: "Retracted",
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        baseItem,
-        finding,
-        "remove_from_library"
-      );
+      const result = await applyFixAction(library, baseItem, finding, "remove_from_library");
 
       expect(result.applied).toBe(true);
       expect(result.removed).toBe(true);
-      expect(mockLibrary.remove).toHaveBeenCalledWith("test-2024", { idType: "id" });
-      expect(mockLibrary.save).toHaveBeenCalled();
+      expect(library.items).toEqual([]);
+      expect(library.saves).toBe(1);
     });
 
     const finding: CheckFinding = { type: "retracted", message: "Retracted" };
@@ -292,11 +228,10 @@ describe("applyFixAction", () => {
         await writeFile(file, "csv");
         const files = [{ filename: "x.csv", role: "supplement" }];
         const item = { ...baseItem, custom: { attachments: { directory: "a-1", files } } };
-        mockLibrary.remove.mockResolvedValueOnce({ removed: true, removedItem: item });
-        mockLibrary.getAll.mockResolvedValueOnce([item]).mockResolvedValueOnce([]);
+        library = new InMemoryLibrary([item as CslItem]);
 
         const result = await applyFixAction(
-          mockLibrary as never,
+          library,
           item as CslItem,
           finding,
           "remove_from_library",
@@ -315,39 +250,29 @@ describe("applyFixAction", () => {
     });
 
     it("should remove nothing if the id occurs twice", async () => {
-      mockLibrary.getAll.mockResolvedValueOnce([baseItem, { ...baseItem, title: "Twin" }]);
+      library = new InMemoryLibrary([baseItem, { ...baseItem, title: "Twin" }]);
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        baseItem,
-        finding,
-        "remove_from_library"
-      );
+      const result = await applyFixAction(library, baseItem, finding, "remove_from_library");
 
       expect(result).toMatchObject({
         applied: false,
         message: expect.stringContaining("Nothing was removed"),
       });
-      expect(mockLibrary.remove).not.toHaveBeenCalled();
+      expect(library.items).toHaveLength(2);
     });
 
     it("should report failure if removal fails", async () => {
-      mockLibrary.remove.mockResolvedValueOnce({ removed: false });
+      library = new InMemoryLibrary([]);
 
       const finding: CheckFinding = {
         type: "retracted",
         message: "Retracted",
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        baseItem,
-        finding,
-        "remove_from_library"
-      );
+      const result = await applyFixAction(library, baseItem, finding, "remove_from_library");
 
       expect(result.applied).toBe(false);
-      expect(mockLibrary.save).not.toHaveBeenCalled();
+      expect(library.saves).toBe(0);
     });
   });
 
@@ -374,25 +299,16 @@ describe("applyFixAction", () => {
         details: { newDoi: "10.5678/published" },
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        baseItem,
-        finding,
-        "update_from_published"
-      );
+      const result = await applyFixAction(library, baseItem, finding, "update_from_published");
 
       expect(result.applied).toBe(true);
       expect(mockFetch).toHaveBeenCalledWith("10.5678/published");
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "test-2024",
-        expect.objectContaining({
-          DOI: "10.5678/published",
-          title: "Published Title",
-          "container-title": "Nature",
-        }),
-        { idType: "id" }
-      );
-      expect(mockLibrary.save).toHaveBeenCalled();
+      expect(saved()).toMatchObject({
+        DOI: "10.5678/published",
+        title: "Published Title",
+        "container-title": "Nature",
+      });
+      expect(library.saves).toBe(1);
     });
 
     it("should fail if no newDoi in finding details", async () => {
@@ -401,12 +317,7 @@ describe("applyFixAction", () => {
         message: "Published version available",
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        baseItem,
-        finding,
-        "update_from_published"
-      );
+      const result = await applyFixAction(library, baseItem, finding, "update_from_published");
 
       expect(result.applied).toBe(false);
       expect(result.message).toContain("No published DOI");
@@ -427,12 +338,7 @@ describe("applyFixAction", () => {
         details: { newDoi: "10.5678/published" },
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        baseItem,
-        finding,
-        "update_from_published"
-      );
+      const result = await applyFixAction(library, baseItem, finding, "update_from_published");
 
       expect(result.applied).toBe(false);
       expect(result.message).toContain("Failed to fetch");
@@ -447,23 +353,10 @@ describe("applyFixAction", () => {
         details: { newDoi: "10.5678/published" },
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        baseItem,
-        finding,
-        "add_version_tag"
-      );
+      const result = await applyFixAction(library, baseItem, finding, "add_version_tag");
 
       expect(result.applied).toBe(true);
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "test-2024",
-        expect.objectContaining({
-          custom: expect.objectContaining({
-            tags: expect.arrayContaining(["has-published-version"]),
-          }),
-        }),
-        { idType: "id" }
-      );
+      expect(saved().custom?.tags).toEqual(["existing-tag", "has-published-version"]);
     });
   });
 
@@ -474,23 +367,10 @@ describe("applyFixAction", () => {
         message: "Expression of concern",
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        baseItem,
-        finding,
-        "add_concern_tag"
-      );
+      const result = await applyFixAction(library, baseItem, finding, "add_concern_tag");
 
       expect(result.applied).toBe(true);
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "test-2024",
-        expect.objectContaining({
-          custom: expect.objectContaining({
-            tags: expect.arrayContaining(["expression-of-concern"]),
-          }),
-        }),
-        { idType: "id" }
-      );
+      expect(saved().custom?.tags).toEqual(["existing-tag", "expression-of-concern"]);
     });
   });
 
@@ -501,21 +381,12 @@ describe("applyFixAction", () => {
         message: "Expression of concern issued on 2024-03-01",
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        baseItem,
-        finding,
-        "add_concern_note"
-      );
+      const result = await applyFixAction(library, baseItem, finding, "add_concern_note");
 
       expect(result.applied).toBe(true);
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "test-2024",
-        expect.objectContaining({
-          note: expect.stringContaining("EXPRESSION OF CONCERN"),
-        }),
-        { idType: "id" }
-      );
+      expect(saved()).toMatchObject({
+        note: expect.stringContaining("EXPRESSION OF CONCERN"),
+      });
     });
   });
 
@@ -627,25 +498,16 @@ describe("applyFixAction", () => {
         },
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        baseItem,
-        finding,
-        "update_all_fields"
-      );
+      const result = await applyFixAction(library, baseItem, finding, "update_all_fields");
 
       expect(result.applied).toBe(true);
       expect(result.message).toContain("page");
       expect(result.message).toContain("volume");
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "test-2024",
-        expect.objectContaining({
-          page: "123-145",
-          volume: "42",
-        }),
-        { idType: "id" }
-      );
-      expect(mockLibrary.save).toHaveBeenCalled();
+      expect(saved()).toMatchObject({
+        page: "123-145",
+        volume: "42",
+      });
+      expect(library.saves).toBe(1);
     });
 
     it("should fail if item has no DOI or PMID", async () => {
@@ -653,8 +515,9 @@ describe("applyFixAction", () => {
         id: "no-id-2024",
         type: "article-journal",
         title: "Test",
-        custom: { uuid: "uuid-no-id" },
+        custom: { uuid: uuidOf("no-id") },
       };
+      library = new InMemoryLibrary([itemNoId]);
 
       const finding: CheckFinding = {
         type: "metadata_outdated",
@@ -662,12 +525,7 @@ describe("applyFixAction", () => {
         details: { updatedFields: ["page"] },
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        itemNoId,
-        finding,
-        "update_all_fields"
-      );
+      const result = await applyFixAction(library, itemNoId, finding, "update_all_fields");
 
       expect(result.applied).toBe(false);
       expect(result.message).toContain("No DOI or PMID");
@@ -695,8 +553,9 @@ describe("applyFixAction", () => {
         type: "article-journal",
         title: "Old Title",
         PMID: "12345678",
-        custom: { uuid: "uuid-pmid" },
+        custom: { uuid: uuidOf("pmid") },
       };
+      library = new InMemoryLibrary([pmidItem]);
 
       const finding: CheckFinding = {
         type: "metadata_outdated",
@@ -704,21 +563,12 @@ describe("applyFixAction", () => {
         details: { updatedFields: ["page", "volume"] },
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        pmidItem,
-        finding,
-        "update_all_fields"
-      );
+      const result = await applyFixAction(library, pmidItem, finding, "update_all_fields");
 
       expect(result.applied).toBe(true);
       expect(result.message).toContain("page");
       expect(result.message).toContain("volume");
-      expect(mockLibrary.update).toHaveBeenCalledWith(
-        "pmid-2024",
-        expect.objectContaining({ page: "100-110", volume: "5" }),
-        { idType: "id" }
-      );
+      expect(saved()).toMatchObject({ page: "100-110", volume: "5" });
     });
 
     it("should fail if PubMed fetch fails for PMID-only items", async () => {
@@ -738,8 +588,9 @@ describe("applyFixAction", () => {
         type: "article-journal",
         title: "Title",
         PMID: "12345678",
-        custom: { uuid: "uuid-pmid-fail" },
+        custom: { uuid: uuidOf("pmid-fail") },
       };
+      library = new InMemoryLibrary([pmidItem]);
 
       const finding: CheckFinding = {
         type: "metadata_outdated",
@@ -747,12 +598,7 @@ describe("applyFixAction", () => {
         details: { updatedFields: ["page"] },
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        pmidItem,
-        finding,
-        "update_all_fields"
-      );
+      const result = await applyFixAction(library, pmidItem, finding, "update_all_fields");
 
       expect(result.applied).toBe(false);
       expect(result.message).toContain("Failed to fetch metadata for PMID");
@@ -773,15 +619,26 @@ describe("applyFixAction", () => {
         details: { updatedFields: ["title"] },
       };
 
-      const result = await applyFixAction(
-        mockLibrary as never,
-        baseItem,
-        finding,
-        "update_all_fields"
-      );
+      const result = await applyFixAction(library, baseItem, finding, "update_all_fields");
 
       expect(result.applied).toBe(false);
       expect(result.message).toContain("Failed to fetch");
+    });
+  });
+
+  it("should say so if another process has removed the reference", async () => {
+    library = new InMemoryLibrary([]);
+
+    const result = await applyFixAction(
+      library,
+      baseItem,
+      { type: "retracted", message: "Retracted" },
+      "add_retracted_tag"
+    );
+
+    expect(result).toEqual({
+      applied: false,
+      message: "Reference test-2024 does not exist any more",
     });
   });
 
@@ -792,13 +649,11 @@ describe("applyFixAction", () => {
         message: "Retracted",
       };
 
-      const result = await applyFixAction(mockLibrary as never, baseItem, finding, "skip");
+      const result = await applyFixAction(library, baseItem, finding, "skip");
 
       expect(result.applied).toBe(true);
       expect(result.message).toContain("Skipped");
-      expect(mockLibrary.update).not.toHaveBeenCalled();
-      expect(mockLibrary.remove).not.toHaveBeenCalled();
-      expect(mockLibrary.save).not.toHaveBeenCalled();
+      expect(library.saves).toBe(0);
     });
   });
 });
@@ -809,7 +664,7 @@ describe("add_published_and_supersede", () => {
     type: "article-journal",
     title: "Preprint Title",
     DOI: "10.1234/preprint",
-    custom: { uuid: "uuid-preprint" },
+    custom: { uuid: uuidOf("preprint") },
   };
 
   const finding: CheckFinding = {
@@ -818,51 +673,14 @@ describe("add_published_and_supersede", () => {
     details: { newDoi: "10.5678/published" },
   };
 
-  let items: CslItem[];
-  let library: {
-    find: ReturnType<typeof vi.fn>;
-    add: ReturnType<typeof vi.fn>;
-    getAll: ReturnType<typeof vi.fn>;
-    update: ReturnType<typeof vi.fn>;
-    save: ReturnType<typeof vi.fn>;
-  };
+  let library: InMemoryLibrary;
 
-  function useLibrary(initial: CslItem[]): void {
-    items = initial;
-    library = {
-      find: vi.fn(async (identifier: string, options?: { idType?: string }) =>
-        options?.idType === "doi"
-          ? items.find((i) => i.DOI === identifier)
-          : items.find((i) => i.id === identifier)
-      ),
-      add: vi.fn(async (item: CslItem) => {
-        const added = {
-          ...item,
-          id: "published-2025",
-          custom: { ...item.custom, uuid: "uuid-published" },
-        };
-        items.push(added);
-        return added;
-      }),
-      getAll: vi.fn(async () => items),
-      update: vi.fn(async (id: string, updates: Partial<CslItem>) => {
-        const index = items.findIndex((i) => i.id === id);
-        if (index === -1) return { updated: false };
-        const updated = {
-          ...items[index],
-          ...updates,
-          custom: { ...items[index]?.custom, ...updates.custom },
-        } as CslItem;
-        items[index] = updated;
-        return { updated: true, item: updated };
-      }),
-      save: vi.fn(async () => undefined),
-    };
-  }
+  /** The reference with this position, as it is now. */
+  const at = (index: number) => library.items[index] as CslItem;
 
   beforeEach(() => {
     vi.clearAllMocks();
-    useLibrary([{ ...preprint }]);
+    library = new InMemoryLibrary([preprint]);
   });
 
   it("adds the published version and points the preprint at it", async () => {
@@ -875,24 +693,20 @@ describe("add_published_and_supersede", () => {
         title: "Published Title",
         DOI: "10.5678/published",
         "container-title": "Nature",
-        custom: { uuid: "ignored-uuid" },
+        custom: { uuid: uuidOf("ignored") },
       },
     });
 
-    const result = await applyFixAction(
-      library as never,
-      items[0] as CslItem,
-      finding,
-      "add_published_and_supersede"
-    );
+    const result = await applyFixAction(library, at(0), finding, "add_published_and_supersede");
 
     expect(result.applied).toBe(true);
     expect(result.message).toBe(
-      "Added published-2025 and marked preprint-2024 as superseded by it"
+      "Added anon-nd-published_title and marked preprint-2024 as superseded by it"
     );
-    expect(items).toHaveLength(2);
-    expect(items[0]?.custom?.superseded_by).toBe("uuid-published");
-    expect(items[0]?.custom?.superseded_reason).toBe("published_version");
+    expect(library.items).toHaveLength(2);
+    expect(at(0).custom?.superseded_by).toBe(at(1).custom?.uuid);
+    expect(library.saves).toBe(1);
+    expect(at(0).custom?.superseded_reason).toBe("published_version");
   });
 
   // Library.add generates a colliding-safe citation key and a uuid the pointer can target;
@@ -906,21 +720,15 @@ describe("add_published_and_supersede", () => {
         type: "article-journal",
         title: "Published Title",
         DOI: "10.5678/published",
-        custom: { uuid: "ignored-uuid" },
+        custom: { uuid: uuidOf("ignored") },
       },
     });
 
-    await applyFixAction(
-      library as never,
-      items[0] as CslItem,
-      finding,
-      "add_published_and_supersede"
-    );
+    await applyFixAction(library, at(0), finding, "add_published_and_supersede");
 
-    const added = library.add.mock.calls[0]?.[0] as CslItem;
-    expect(added.id).toBeUndefined();
-    expect(added.custom).toBeUndefined();
-    expect(added.DOI).toBe("10.5678/published");
+    expect(at(1).id).not.toBe("ignored-id");
+    expect(at(1).custom?.uuid).not.toBe(uuidOf("ignored"));
+    expect(at(1).DOI).toBe("10.5678/published");
   });
 
   // Otherwise the fix would create exactly the duplicate this feature exists to resolve.
@@ -930,46 +738,35 @@ describe("add_published_and_supersede", () => {
       type: "article-journal",
       title: "Published Title",
       DOI: "10.5678/published",
-      custom: { uuid: "uuid-existing" },
+      custom: { uuid: uuidOf("existing") },
     };
-    useLibrary([{ ...preprint }, existing]);
+    library = new InMemoryLibrary([preprint, existing]);
 
     const { fetchDoi } = await import("../import/fetcher.js");
 
-    const result = await applyFixAction(
-      library as never,
-      items[0] as CslItem,
-      finding,
-      "add_published_and_supersede"
-    );
+    const result = await applyFixAction(library, at(0), finding, "add_published_and_supersede");
 
     expect(result.applied).toBe(true);
     expect(fetchDoi).not.toHaveBeenCalled();
-    expect(library.add).not.toHaveBeenCalled();
-    expect(items).toHaveLength(2);
-    expect(items[0]?.custom?.superseded_by).toBe("uuid-existing");
+    expect(library.items).toHaveLength(2);
+    expect(at(0).custom?.superseded_by).toBe(uuidOf("existing"));
   });
 
   it("reports a fetch failure without touching the library", async () => {
     const { fetchDoi } = await import("../import/fetcher.js");
     vi.mocked(fetchDoi).mockResolvedValueOnce({ success: false, error: "404 Not Found" } as never);
 
-    const result = await applyFixAction(
-      library as never,
-      items[0] as CslItem,
-      finding,
-      "add_published_and_supersede"
-    );
+    const result = await applyFixAction(library, at(0), finding, "add_published_and_supersede");
 
     expect(result.applied).toBe(false);
     expect(result.message).toContain("Failed to fetch metadata for 10.5678/published");
-    expect(library.add).not.toHaveBeenCalled();
+    expect(library.saves).toBe(0);
   });
 
   it("reports a finding with no published DOI", async () => {
     const result = await applyFixAction(
-      library as never,
-      items[0] as CslItem,
+      library,
+      at(0),
       { type: "version_changed", message: "Published version available" },
       "add_published_and_supersede"
     );
@@ -982,25 +779,20 @@ describe("add_published_and_supersede", () => {
   // happened" would leave the user unaware of a new entry in their library.
   it("says the record was added when the mark cannot be written", async () => {
     const { fetchDoi } = await import("../import/fetcher.js");
-    vi.mocked(fetchDoi).mockResolvedValueOnce({
-      success: true,
-      item: { id: "x", type: "article-journal", title: "Published", DOI: "10.5678/published" },
+    // Meanwhile another process removes the preprint
+    vi.mocked(fetchDoi).mockImplementationOnce(async () => {
+      library.changeExternally((draft) => draft.remove("preprint-2024"));
+      return {
+        success: true,
+        item: { id: "x", type: "article-journal", title: "Published", DOI: "10.5678/published" },
+      };
     });
-    // Make the preprint unreachable by id, so deprecateReference reports not_found
-    library.find = vi.fn(async (identifier: string, options?: { idType?: string }) =>
-      options?.idType === "doi" ? items.find((i) => i.DOI === identifier) : undefined
-    );
 
-    const result = await applyFixAction(
-      library as never,
-      items[0] as CslItem,
-      finding,
-      "add_published_and_supersede"
-    );
+    const result = await applyFixAction(library, at(0), finding, "add_published_and_supersede");
 
     expect(result.applied).toBe(false);
-    expect(result.message).toContain("Added published-2025");
+    expect(result.message).toContain("Added anon-nd-published");
     expect(result.message).toContain("could not mark preprint-2024 as superseded (not_found)");
-    expect(library.save).toHaveBeenCalled();
+    expect(library.items.map((item) => item.DOI)).toEqual(["10.5678/published"]);
   });
 });

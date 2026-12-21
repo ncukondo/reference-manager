@@ -6,12 +6,12 @@
 
 import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import type { CslItem } from "../../../core/csl-json/types.js";
 import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
 import { openWithSystemApp } from "../../../utils/opener.js";
 import { normalizePathForOutput } from "../../../utils/path.js";
 import { ensureDirectory } from "../../attachments/directory-manager.js";
 import type { Attachments } from "../../attachments/types.js";
+import { saveAttachments } from "./save.js";
 
 /**
  * Options for openAttachment operation
@@ -114,27 +114,6 @@ async function resolveDirectory(
 }
 
 /**
- * Update metadata with new directory information
- */
-async function updateDirectoryMetadata(
-  library: ILibrary,
-  item: CslItem,
-  dirPath: string
-): Promise<void> {
-  const dirName = basename(dirPath);
-  await library.update(item.id, {
-    custom: {
-      ...item.custom,
-      attachments: {
-        directory: dirName,
-        files: [],
-      },
-    },
-  } as Partial<CslItem>);
-  await library.save();
-}
-
-/**
  * Resolve target path for file or role
  * Returns native path for file operations
  */
@@ -205,7 +184,10 @@ export async function openAttachment(
 
   // Update metadata if directory was created and no attachments metadata exists yet
   if (directoryCreated && !attachments?.directory) {
-    await updateDirectoryMetadata(library, item, dirPath);
+    const saved = await saveAttachments(library, item, { directory: basename(dirPath), files: [] });
+    if (!saved) {
+      return { success: false, error: `Reference '${identifier}' was removed meanwhile` };
+    }
   }
 
   // Resolve target path

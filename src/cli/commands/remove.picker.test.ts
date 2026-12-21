@@ -1,6 +1,5 @@
 /**
- * Resolving two references with the same id through the real selection screen, without a server
- * and through one (#134).
+ * Resolving two references with the same id through the real selection screen (#134).
  */
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -11,8 +10,6 @@ import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
 import { OperationsLibrary } from "../../features/operations/operations-library.js";
-import { createServer } from "../../server/index.js";
-import { ServerClient } from "../server-client.js";
 import { handleRemoveAction } from "./remove.js";
 
 const mocks = vi.hoisted(() => {
@@ -26,7 +23,7 @@ vi.mock("../helpers.js", async (importOriginal) => ({
   loadConfigWithOverrides: async () => mocks.config,
 }));
 
-describe.each(["local", "server"] as const)("remove with the selection screen (%s)", (mode) => {
+describe("remove with the selection screen", () => {
   let tempDir: string;
   let libraryPath: string;
   let attachmentsDirectory: string;
@@ -42,16 +39,8 @@ describe.each(["local", "server"] as const)("remove with the selection screen (%
       backup: { directory: path.join(tempDir, "backups") },
       cli: { tui: { limit: 20, debounceMs: 0 } },
     } as Config;
-    if (mode === "server") {
-      const app = createServer(library, config);
-      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => app.request(url, init));
-    }
     mocks.config = config;
-    mocks.context = {
-      mode,
-      library:
-        mode === "server" ? new ServerClient("http://localhost") : new OperationsLibrary(library),
-    };
+    mocks.context = { mode: "local", library: new OperationsLibrary(library) };
     stderr = "";
     await handleRemoveAction(identifier, { force: true }, {});
   };
@@ -84,7 +73,6 @@ describe.each(["local", "server"] as const)("remove with the selection screen (%
   afterEach(async () => {
     terminal.restore();
     process.exitCode = undefined;
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     await fs.rm(tempDir, { recursive: true, force: true });
   });

@@ -1,5 +1,10 @@
 import type { CslItem, SupersededReason } from "../../core/csl-json/types.js";
-import type { ILibrary, IdentifierType } from "../../core/library-interface.js";
+import type {
+  ILibrary,
+  IdentifierType,
+  LibraryDraft,
+  ReferenceTarget,
+} from "../../core/library-interface.js";
 import { buildUuidIndex, getSupersededMark } from "../superseded/index.js";
 
 /**
@@ -9,12 +14,12 @@ import { buildUuidIndex, getSupersededMark } from "../superseded/index.js";
  * The CLI rejects the ambiguous combinations before calling.
  */
 export interface DeprecateOperationOptions {
-  /** Reference to mark (or unmark) */
-  identifier: string;
+  /** Reference to mark (or unmark): an identifier, or an item that was read earlier */
+  identifier: ReferenceTarget;
   /** Identifier type: 'id' (default), 'uuid', 'doi', 'pmid', or 'isbn' */
   idType?: IdentifierType;
-  /** Successor identifier, resolved with the same idType */
-  target?: string;
+  /** Successor. An identifier is resolved with the same idType */
+  target?: ReferenceTarget;
   /** Reason recorded in custom.superseded_reason (default: 'other') */
   reason?: SupersededReason;
   /** Clear the mark instead of setting it */
@@ -80,36 +85,10 @@ function wouldCreateCycle(item: CslItem, target: CslItem, index: Map<string, Csl
 }
 
 /**
- * Clear the superseded mark from a reference.
- *
- * The three fields are set to `undefined` rather than omitted: `Library.update` merges `custom`
- * into the existing object, so an omitted key would leave the old value in place. `undefined`
- * values are dropped when the library is serialized.
- */
-async function clearMark(library: ILibrary, item: CslItem): Promise<DeprecateResult> {
-  if (!getSupersededMark(item)) {
-    return { applied: false, item, noop: true };
-  }
-
-  const updateResult = await library.update(
-    item.id,
-    {
-      custom: {
-        ...item.custom,
-        superseded_by: undefined,
-        superseded_reason: undefined,
-        superseded_at: undefined,
-      },
-    },
-    { idType: "id" }
-  );
-  await library.save();
-
-  return { applied: true, item: updateResult.item ?? item };
-}
-
-/**
  * Mark a reference as superseded by another, or clear an existing mark.
+ *
+ * The references are looked up and checked in the same step as the change, so that no other process
+ * can remove the successor or close a loop in between.
  *
  * @param library - The library to modify
  * @param options - Identifier, successor, and reason
@@ -119,22 +98,38 @@ export async function deprecateReference(
   library: ILibrary,
   options: DeprecateOperationOptions
 ): Promise<DeprecateResult> {
+  return library.write((draft) => deprecateInDraft(draft, options));
+}
+
+/** Like deprecateReference(), as a part of a larger change. */
+export function deprecateInDraft(
+  draft: LibraryDraft,
+  options: DeprecateOperationOptions
+): DeprecateResult {
   const { identifier, idType = "id", target, reason = "other", unset = false } = options;
 
-  const item = await library.find(identifier, { idType });
+  const item = draft.find(identifier, { idType });
   if (!item) {
     return { applied: false, errorType: "not_found" };
   }
 
   if (unset) {
-    return clearMark(library, item);
+    if (!getSupersededMark(item)) {
+      return { applied: false, item, noop: true };
+    }
+    // `undefined` removes a field, an omitted one would stay
+    return setMark(draft, item, {
+      superseded_by: undefined,
+      superseded_reason: undefined,
+      superseded_at: undefined,
+    });
   }
 
   if (!target) {
     return { applied: false, item, errorType: "target_not_found" };
   }
 
-  const targetItem = await library.find(target, { idType });
+  const targetItem = draft.find(target, { idType });
   if (!targetItem) {
     return { applied: false, item, errorType: "target_not_found" };
   }
@@ -150,24 +145,25 @@ export async function deprecateReference(
     return { applied: false, item, target: targetItem, errorType: "self_reference" };
   }
 
-  const index = buildUuidIndex(await library.getAll());
+  const index = buildUuidIndex(draft.getAll());
   if (wouldCreateCycle(item, targetItem, index)) {
     return { applied: false, item, target: targetItem, errorType: "cycle" };
   }
 
-  const updateResult = await library.update(
-    item.id,
-    {
-      custom: {
-        ...item.custom,
-        superseded_by: targetUuid,
-        superseded_reason: reason,
-        superseded_at: new Date().toISOString(),
-      },
-    },
-    { idType: "id" }
-  );
-  await library.save();
+  const result = setMark(draft, item, {
+    superseded_by: targetUuid,
+    superseded_reason: reason,
+    superseded_at: new Date().toISOString(),
+  });
+  return { ...result, target: targetItem };
+}
 
-  return { applied: true, item: updateResult.item ?? item, target: targetItem };
+function setMark(
+  draft: LibraryDraft,
+  item: CslItem,
+  mark: Record<"superseded_by" | "superseded_reason" | "superseded_at", string | undefined>
+): DeprecateResult {
+  // Other fields under `custom` stay
+  const { item: updated } = draft.update(item, { custom: mark } as Partial<CslItem>);
+  return { applied: true, item: updated ?? item };
 }
