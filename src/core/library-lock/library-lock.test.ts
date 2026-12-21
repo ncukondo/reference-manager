@@ -33,11 +33,16 @@ beforeEach(() => {
   locks = [];
 });
 
-afterEach(() => {
+afterEach(async () => {
+  for (const lock of locks) lock.release();
+  if (vi.isFakeTimers()) {
+    // Let a waiting caller get the lock, too: Windows cannot delete a file that it still has open
+    await vi.advanceTimersByTimeAsync(100);
+    for (const lock of locks) lock.release();
+  }
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  for (const lock of locks) lock.release();
   fs.rmSync(directory, { recursive: true, force: true });
 });
 
