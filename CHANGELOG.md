@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **BREAKING: MCP server** (#135, ADR-018): `ref mcp`, the Claude Desktop extension (`.mcpb`) and the
+  `mcp.*` settings are gone. Every `ref` process keeps its own copy of the library, and an MCP server
+  kept one for hours; removing it is the first step towards writes that cannot undo each other
+  - Remove the reference-manager entry from your MCP client, and **uninstall the Claude Desktop
+    extension**: an installed one does not update itself and keeps running the old version
+  - If `ref mcp` or the extension used another library, set that file as `library` in the config
+  - AI agents that can use a terminal run `ref` directly; `ref install skills` teaches them how. Apps
+    without a terminal can no longer use reference-manager
+  - Do not pin an old version to keep `ref mcp`: it can overwrite changes made by other `ref` commands
+  - `ref mcp` remains until 1.0 as a hidden command. It prints what replaces it to stderr and exits with 1
+  - `mcp.default_limit` and `REFERENCE_MANAGER_MCP_DEFAULT_LIMIT` are ignored if still present.
+    `ref config set` says that the key was removed, and `ref config unset mcp` deletes the section
+  - Library API: `Config` no longer contains `mcp`, `McpConfig` and `mcpConfigSchema`
+
 ### Added
 
 - **Superseded references** (#108): `ref deprecate <id> --to <id>` records that a reference

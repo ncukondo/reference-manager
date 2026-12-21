@@ -47,9 +47,6 @@ const mockConfig: Config = {
       defaultFormat: "yaml",
     },
   },
-  mcp: {
-    defaultLimit: 20,
-  },
 };
 
 describe("showConfig", () => {
@@ -74,7 +71,7 @@ describe("showConfig", () => {
       expect(result).toContain("[cli]");
       expect(result).toContain("[cli.tui]");
       expect(result).toContain("[cli.edit]");
-      expect(result).toContain("[mcp]");
+      expect(result).not.toContain("mcp");
     });
 
     it("outputs nested values correctly", () => {

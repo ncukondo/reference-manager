@@ -193,6 +193,14 @@ describe("CLI Entry", () => {
         ).toBe("upgrade");
       });
 
+      it.each([
+        [["--config", "", "mcp", "--version"]],
+        [["--library", "", "--config", "", "mcp"]],
+        [["", "mcp"]],
+      ])("treats an empty string as the value of the option before it: %j", (args) => {
+        expect(extractCommandName(["node", "cli.js", ...args])).toBe("mcp");
+      });
+
       it("recognizes 'mcp' subcommand", () => {
         expect(extractCommandName(["node", "cli.js", "mcp"])).toBe("mcp");
       });

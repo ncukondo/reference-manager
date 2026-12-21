@@ -177,7 +177,5 @@ export function createConfigTemplate(): string {
 [cli.edit]
 # default_format = "yaml"  # yaml, json
 
-[mcp]
-# default_limit = 20
 `;
 }

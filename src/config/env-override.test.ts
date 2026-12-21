@@ -50,9 +50,9 @@ describe("env-override", () => {
       expect(getEnvOverride("cli.default_limit")).toBe("100");
     });
 
-    it("returns value when REFERENCE_MANAGER_MCP_DEFAULT_LIMIT is set", () => {
+    it("ignores REFERENCE_MANAGER_MCP_DEFAULT_LIMIT of the removed MCP server", () => {
       process.env.REFERENCE_MANAGER_MCP_DEFAULT_LIMIT = "50";
-      expect(getEnvOverride("mcp.default_limit")).toBe("50");
+      expect(getEnvOverride("mcp.default_limit")).toBeNull();
     });
 
     it("returns value when UNPAYWALL_EMAIL is set", () => {

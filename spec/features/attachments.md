@@ -515,7 +515,7 @@ When rename is declined or skipped, the file keeps its original name in both dis
 
 **Role overrides (programmatic):**
 
-The sync operation accepts optional `roleOverrides` for programmatic callers (scripts, MCP server, HTTP API):
+The sync operation accepts optional `roleOverrides` for programmatic callers (scripts, HTTP API):
 - Key: current filename
 - Value: `{ role, label? }`
 - Applied when `--yes` is active
@@ -626,8 +626,7 @@ only what works in that case:
 | The uuid | Remove one by its id |
 | Both | Correct the library file in a text editor |
 
-uuids are not listed: for a reference without a uuid in the file, every start makes up a new one. The
-MCP tool accepts only an id, so its message, the same one, is meant to be passed on to the user.
+uuids are not listed: for a reference without a uuid in the file, every start makes up a new one.
 
 Other interfaces:
 
@@ -635,7 +634,6 @@ Other interfaces:
 |-----------|-------------|
 | `ref remove` | Kept and reported; deleted with `--force` |
 | "Remove" in `ref search -t`, "Remove from library" in `ref check --fix` | Kept and reported |
-| MCP `remove` | Kept and reported; deleted with `deleteAttachments: true`. `force` alone never deletes files |
 | HTTP `DELETE` | Never deleted, only reported |
 
 ### Which files are deleted

@@ -1,89 +1,73 @@
-import * as fs from "node:fs/promises";
-import * as os from "node:os";
-import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type McpStartOptions, mcpStart } from "./mcp.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createProgram, main } from "../index.js";
 
-describe("MCP command", () => {
-  let tempDir: string;
-  let libraryPath: string;
-  let configPath: string;
+/**
+ * MCP clients start `ref mcp` with whatever arguments the user once configured, and read stdout as
+ * protocol messages. So every form must give the same notice on stderr, and nothing on stdout.
+ */
+describe("ref mcp (removed)", () => {
+  let stdout: string;
+  let stderr: string;
+  let savedExitCode: typeof process.exitCode;
+  const signals = ["SIGINT", "SIGTERM"] as const;
+  const savedListeners = signals.map((signal) => process.listeners(signal));
 
-  beforeEach(async () => {
-    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-cmd-test-"));
-    libraryPath = path.join(tempDir, "references.json");
-    configPath = path.join(tempDir, "config.toml");
-
-    // Create empty library
-    await fs.writeFile(libraryPath, "[]", "utf-8");
-
-    // Create config file
-    const configContent = `
-library = "${libraryPath.replace(/\\/g, "/")}"
-
-[fulltext]
-directory = "${path.join(tempDir, "fulltext").replace(/\\/g, "/")}"
-
-[watch]
-debounceMs = 1000
-maxRetries = 3
-retryIntervalMs = 1000
-`;
-    await fs.writeFile(configPath, configContent, "utf-8");
+  beforeEach(() => {
+    stdout = "";
+    stderr = "";
+    savedExitCode = process.exitCode;
+    process.exitCode = undefined;
+    vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      stdout += String(chunk);
+      return true;
+    });
+    vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      stderr += String(chunk);
+      return true;
+    });
+    // Commander ends the process for --version, --help and parse errors
+    vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`process.exit(${code})`);
+    });
   });
 
-  afterEach(async () => {
-    await fs.rm(tempDir, { recursive: true, force: true });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.exitCode = savedExitCode;
+    // main() adds signal handlers
+    for (const [i, signal] of signals.entries()) {
+      for (const listener of process.listeners(signal)) {
+        if (!savedListeners[i]?.includes(listener)) process.off(signal, listener);
+      }
+    }
   });
 
-  describe("mcpStart", () => {
-    it("should create MCP server with default options", async () => {
-      // Use custom stdin/stdout to avoid blocking on stdio
-      const { PassThrough } = await import("node:stream");
-      const mockStdin = new PassThrough();
-      const mockStdout = new PassThrough();
+  it.each([
+    [["mcp"]],
+    [["mcp", "--config", ""]],
+    [["mcp", "--config", "/does/not/exist.toml"]],
+    [["mcp", "--library", "/does/not/exist.json"]],
+    [["--library", "/does/not/exist.json", "--no-backup", "mcp"]],
+    [["--config", "", "mcp", "--version"]],
+    [["--library", "", "mcp", "--help"]],
+    [["mcp", "--library"]],
+    [["mcp", "start", "extra"]],
+    [["mcp", "--unknown", "-x"]],
+    [["mcp", "--help"]],
+    [["mcp", "-h"]],
+    [["mcp", "--version"]],
+    [["mcp", "--quiet"]],
+  ])("%j: says what replaces it on stderr, and exits with 1", async (args) => {
+    await main(["node", "ref", ...args]);
 
-      const options: McpStartOptions = {
-        configPath,
-        stdin: mockStdin,
-        stdout: mockStdout,
-      };
+    expect(stdout).toBe("");
+    expect(process.exitCode).toBe(1);
+    expect(stderr).toContain("The MCP server was removed");
+    expect(stderr).toContain("Remove");
+    expect(stderr).toContain("`ref`");
+  });
 
-      const result = await mcpStart(options);
-
-      expect(result).toBeDefined();
-      expect(result.serverInfo.name).toBe("@ncukondo/reference-manager");
-      expect(typeof result.serverInfo.version).toBe("string");
-
-      // Cleanup
-      await result.dispose();
-      mockStdin.end();
-      mockStdout.end();
-    });
-
-    it("should accept custom library path", async () => {
-      const { PassThrough } = await import("node:stream");
-      const mockStdin = new PassThrough();
-      const mockStdout = new PassThrough();
-
-      const customLibraryPath = path.join(tempDir, "custom.json");
-      await fs.writeFile(customLibraryPath, "[]", "utf-8");
-
-      const options: McpStartOptions = {
-        configPath,
-        libraryPath: customLibraryPath,
-        stdin: mockStdin,
-        stdout: mockStdout,
-      };
-
-      const result = await mcpStart(options);
-
-      expect(result).toBeDefined();
-
-      // Cleanup
-      await result.dispose();
-      mockStdin.end();
-      mockStdout.end();
-    });
+  it("is not listed in the help", () => {
+    expect(createProgram().helpInformation()).not.toMatch(/\bmcp\b/i);
   });
 });

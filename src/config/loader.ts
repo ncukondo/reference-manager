@@ -99,7 +99,6 @@ const flatSectionKeys = [
   "pubmed",
   "attachments",
   "url",
-  "mcp",
 ] as const;
 
 /**
@@ -185,7 +184,6 @@ function fillDefaults(partial: DeepPartialConfig): Config {
       timeout: partial.url?.timeout ?? defaultConfig.url.timeout,
     },
     cli: fillCliDefaults(partial.cli),
-    mcp: fillMcpDefaults(partial.mcp),
   };
 }
 
@@ -345,25 +343,6 @@ function fillCliDefaults(partial: DeepPartialConfig["cli"]): Config["cli"] {
     edit: {
       defaultFormat: partial?.edit?.defaultFormat ?? defaultConfig.cli.edit.defaultFormat,
     },
-  };
-}
-
-/**
- * Fill MCP config with defaults
- *
- * Priority:
- * 1. Environment variable REFERENCE_MANAGER_MCP_DEFAULT_LIMIT
- * 2. Config file setting
- * 3. Default value
- */
-function fillMcpDefaults(partial: DeepPartialConfig["mcp"]): Config["mcp"] {
-  const envLimit = process.env.REFERENCE_MANAGER_MCP_DEFAULT_LIMIT;
-  const defaultLimit =
-    envLimit !== undefined
-      ? Number(envLimit)
-      : (partial?.defaultLimit ?? defaultConfig.mcp.defaultLimit);
-  return {
-    defaultLimit,
   };
 }
 

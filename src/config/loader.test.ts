@@ -386,6 +386,35 @@ debounce_ms = 1000
     });
   });
 
+  describe("Settings of the removed MCP server", () => {
+    it.each([
+      ["a valid value", "[mcp]\ndefault_limit = 50\n"],
+      ["a value that used to be refused", '[mcp]\ndefault_limit = "many"\n'],
+      ["unknown keys", "[mcp]\nother = -1\n[mcp.nested]\nkey = true\n"],
+      ["something that is not a table", "mcp = 3\n"],
+    ])("ignores %s in a config file", (_label, mcpSettings) => {
+      const configPath = join(testDir, "old.toml");
+      writeFileSync(configPath, mcpSettings);
+
+      expect(loadTestConfig({ configPath })).toEqual(defaultConfig);
+    });
+
+    it.each(["50", "many", "-1", ""])("ignores REFERENCE_MANAGER_MCP_DEFAULT_LIMIT=%j", (value) => {
+      process.env.REFERENCE_MANAGER_MCP_DEFAULT_LIMIT = value;
+
+      expect(loadTestConfig()).toEqual(defaultConfig);
+    });
+
+    it("still reads the other settings of such a file", () => {
+      const configPath = join(testDir, "old.toml");
+      writeFileSync(configPath, "[mcp]\ndefault_limit = 50\n[cli]\ndefault_limit = 7\n");
+
+      const config = loadTestConfig({ configPath });
+      expect(config.cli.defaultLimit).toBe(7);
+      expect(config).not.toHaveProperty("mcp");
+    });
+  });
+
   describe("Error handling", () => {
     it("should throw error for invalid TOML syntax", () => {
       const configPath = join(testDir, ".reference-manager.config.toml");

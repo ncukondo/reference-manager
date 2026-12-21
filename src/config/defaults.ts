@@ -124,7 +124,4 @@ export const defaultConfig: Config = {
       defaultFormat: "yaml",
     },
   },
-  mcp: {
-    defaultLimit: 20,
-  },
 };

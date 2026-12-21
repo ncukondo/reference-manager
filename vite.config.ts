@@ -55,7 +55,6 @@ export default defineConfig({
         "@citation-js/plugin-ris",
         "@hono/node-server",
         "@iarna/toml",
-        "@modelcontextprotocol/sdk",
         "chokidar",
         "commander",
         "hono",

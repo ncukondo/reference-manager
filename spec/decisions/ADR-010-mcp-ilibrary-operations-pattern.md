@@ -4,7 +4,7 @@ Date: 2025-12-28
 
 ## Status
 
-Accepted
+Superseded by ADR-018
 
 ## Context
 

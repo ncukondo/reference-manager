@@ -18,7 +18,7 @@ Non-goals:
 
 ## Scope
 
-- **Interfaces**: CLI only (not MCP server, not HTTP server)
+- **Interfaces**: CLI only (not HTTP server)
 - **Install methods covered**:
   - Single binary (`install.sh` / `install.ps1`, default `~/.local/bin/ref`)
   - npm global (`npm i -g @ncukondo/reference-manager`)
@@ -49,7 +49,7 @@ The check is skipped entirely (no network, no cache write) when any of:
 - `--no-update-check` flag passed
 - The running command is `upgrade` itself (would be redundant)
 - The running command is `completion` (completions must be silent and fast)
-- The running command is `mcp` or `server` (long-running / machine-facing)
+- The running command is `mcp` or `server` (started by programs; `mcp` is only a notice now)
 
 Network failure is silent. The user's command output is never delayed by the check.
 

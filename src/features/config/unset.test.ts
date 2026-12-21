@@ -55,6 +55,40 @@ describe("unsetConfigValue", () => {
     });
   });
 
+  describe("removed keys", () => {
+    it("deletes mcp.default_limit from the file", async () => {
+      await writeFile(configPath, "[mcp]\ndefault_limit = 20\n\n[cli]\ndefault_limit = 7\n");
+
+      const result = await unsetConfigValue(configPath, "mcp.default_limit");
+
+      expect(result.success).toBe(true);
+      const content = await readFile(configPath, "utf-8");
+      expect(content).not.toContain("mcp");
+      expect(content).toContain("default_limit = 7");
+    });
+
+    it.each([
+      ["a section", "[mcp]\ndefaultLimit = 20\nother = 1\n"],
+      ["an empty section", "[mcp]\n"],
+      ["a plain value", "mcp = 3\n"],
+    ])("deletes the whole mcp entry: %s", async (_label, entry) => {
+      await writeFile(configPath, `${entry}[cli]\ndefault_limit = 7\n`);
+
+      const result = await unsetConfigValue(configPath, "mcp");
+
+      expect(result.success).toBe(true);
+      expect((await readFile(configPath, "utf-8")).trim()).toBe("[cli]\ndefault_limit = 7");
+    });
+
+    it("does not delete the section of a current feature", async () => {
+      const content = "[cli]\ndefault_limit = 7\n";
+      await writeFile(configPath, content);
+
+      expect((await unsetConfigValue(configPath, "cli")).success).toBe(false);
+      expect(await readFile(configPath, "utf-8")).toBe(content);
+    });
+  });
+
   describe("no-op scenarios", () => {
     it("succeeds when key does not exist in file", async () => {
       await writeFile(configPath, 'library = "/path/to/lib.json"\n');

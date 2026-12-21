@@ -57,6 +57,18 @@ describe("completion", () => {
       expect(names).toContain("list");
       expect(names).toContain("completion");
     });
+
+    it("leaves out hidden commands", () => {
+      const names = extractSubcommands(program).map((c) => c.name);
+
+      expect(program.commands.map((c) => c.name())).toContain("mcp");
+      expect(names).not.toContain("mcp");
+      expect(names).not.toContain("help");
+    });
+
+    it("does not offer the settings section of the removed MCP server", () => {
+      expect(OPTION_VALUES["--section"]).not.toContain("mcp");
+    });
   });
 
   describe("extractGlobalOptions", () => {

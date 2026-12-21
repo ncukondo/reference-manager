@@ -17,7 +17,6 @@ Reference-manager is a local reference management CLI tool using CSL-JSON as the
 
 ## Entry Points
 - CLI: `bin/reference-manager.js` (commands: `ref`, `reference-manager`)
-- MCP Server: `mcp --config <path>`
 - HTTP Server: `server --config <path>`
 
 ## Source Structure
@@ -27,7 +26,6 @@ src/
 ├── core/      # Core library logic
 ├── features/  # Feature implementations (import, citation, fulltext, etc.)
 ├── server/    # HTTP server
-├── mcp/       # MCP stdio server
 ├── config/    # Configuration handling
 └── utils/     # Utilities
 ```

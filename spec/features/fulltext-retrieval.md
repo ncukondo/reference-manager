@@ -236,7 +236,6 @@ check_command_windows = "python -c \"import my_converter\""
 | Context | stdout | stderr | Rationale |
 |---------|--------|--------|-----------|
 | CLI | file mode: ignore / stdout mode: capture | `inherit` (flows to terminal) | User sees converter progress |
-| MCP | capture | capture (debug log) | No terminal in JSON-RPC context |
 | HTTP | capture | capture (debug log) | No terminal in server context |
 
 The `progress` config option can override stderr handling:
@@ -391,18 +390,6 @@ The new commands complement the existing manual workflow:
 
 See: `src/features/operations/fulltext/attach.ts`
 
-## MCP Server Endpoints
-
-New MCP tools:
-
-| Tool | Description | Parameters |
-|------|-------------|------------|
-| `fulltext_discover` | Check OA availability | `id: string` |
-| `fulltext_fetch` | Download and attach OA fulltext | `id: string, source?: string, force?: boolean` |
-| `fulltext_convert` | Convert XML/PDF to Markdown | `id: string, from?: "xml" \| "pdf", converter?: string` |
-
-See: `spec/architecture/mcp-server.md`
-
 ## HTTP Server Endpoints
 
 | Method | Endpoint | Purpose |
@@ -461,8 +448,6 @@ Error: No OA sources found for Smith-2024
 ```
 
 When no OA sources are found, users with subscriptions can use `ref url <id>` to open the publisher page for manual download, then attach via `ref fulltext attach`.
-
-**MCP tool response on failure** includes the same diagnostic fields in the error text.
 
 See: `src/features/operations/fulltext/fetch.ts` for `FulltextFetchResult` and `FetchAttempt` types.
 

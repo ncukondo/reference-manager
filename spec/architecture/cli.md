@@ -99,8 +99,15 @@ This follows the same pattern as `ref attach` → `ref attach open`.
 | `fulltext <subcommand>` | Manage full-text files (attach/get/detach/open) |
 | `config <subcommand>` | Manage configuration (show/get/set/edit) |
 | `server start\|stop\|status` | Manage HTTP server |
-| `mcp` | Start MCP stdio server |
 | `completion [action]` | Manage shell completion (install/uninstall) |
+
+### Removed: `mcp`
+
+`ref mcp` is a hidden command until 1.0: not in the help, not in shell completion. It says on stderr what
+replaces the MCP server and exits with 1. An MCP client reads stdout as protocol messages, so nothing is
+written there, whatever arguments follow (also `--help` and `--version`).
+
+See: `src/cli/commands/mcp.ts`, ADR-018
 
 ## Command Options
 

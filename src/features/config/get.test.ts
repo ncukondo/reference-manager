@@ -46,9 +46,6 @@ const mockConfig: Config = {
       defaultFormat: "yaml",
     },
   },
-  mcp: {
-    defaultLimit: 20,
-  },
 };
 
 describe("getConfigValue", () => {

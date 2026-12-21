@@ -318,7 +318,7 @@ describe("normalizeReference superseded resolution", () => {
     ).toBeNull();
   });
 
-  // Callers that do not supply the library (MCP resources, other formatters) get null rather
+  // Callers that do not supply the library (other formatters) get null rather
   // than a half-resolved pointer they would have to interpret.
   it("is null when no library is supplied", () => {
     expect(normalizeReference(superseded).superseded).toBeNull();

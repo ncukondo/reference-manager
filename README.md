@@ -6,14 +6,14 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Status: Alpha](https://img.shields.io/badge/Status-Alpha-orange.svg)]()
 
-A command-line reference management tool designed for automation. Integrates with AI agents (Claude Code, Claude Desktop) via MCP and works seamlessly with shell scripts and Pandoc.
+A command-line reference management tool designed for automation. Works seamlessly with AI agents that can use a terminal (such as Claude Code), shell scripts and Pandoc.
 
 ## Why reference-manager?
 
 Traditional reference managers (Zotero, Mendeley, EndNote) are designed for manual, GUI-based workflows. **reference-manager** takes a different approach:
 
-- **Automation-first**: Every operation is available via CLI and MCP — no GUI required
-- **AI-native**: Direct integration with Claude and other AI agents through the Model Context Protocol
+- **Automation-first**: Every operation is available via CLI — no GUI required
+- **AI-native**: Claude Code and other AI agents run the same commands as you, guided by the included Agent Skills
 - **Single source of truth**: CSL-JSON format ensures compatibility and transparency
 - **Pandoc-ready**: Generate citations in any style, ready for academic writing
 
@@ -64,13 +64,13 @@ Let Claude help manage your references:
 
 ```
 You: "Find all papers by Smith published after 2020"
-Claude: [uses search tool] Found 3 references...
+Claude: [runs `ref search`] Found 3 references...
 
 You: "Generate an APA citation for the machine learning paper"
-Claude: [uses cite tool] Smith, J. (2024). Machine learning applications...
+Claude: [runs `ref cite`] Smith, J. (2024). Machine learning applications...
 
 You: "Add this paper: 10.1234/example"
-Claude: [uses add tool] Added reference: example2024
+Claude: [runs `ref add`] Added reference: example2024
 ```
 
 ## Installation
@@ -147,9 +147,9 @@ The agent will install reference-manager, configure skills, and guide you throug
 You can also install Agent Skills manually into your project:
 
 ```bash
-ref install --skills          # Install to current project
-ref install --skills --user   # Install to user-level (~/.agents/skills/)
-ref install --skills --force  # Overwrite existing files
+ref install skills          # Install to current project
+ref install skills --user   # Install to user-level (~/.agents/skills/)
+ref install skills --force  # Overwrite existing files
 ```
 
 Skills provide context-aware workflows for systematic reviews, manuscript writing, and fulltext management. Compatible with Claude Code, Codex CLI, Gemini CLI, Cursor, and other agents supporting the [Agent Skills](https://agentskills.io) standard.
@@ -182,89 +182,32 @@ ref cite smith2024 --style apa
 ref list
 ```
 
-## AI Integration (MCP)
+## AI Integration
 
-reference-manager provides an MCP (Model Context Protocol) server for direct integration with AI agents.
-
-### Claude Code Setup
-
-Add reference-manager as an MCP server (no global installation required):
+AI agents that can use a terminal (Claude Code, Codex CLI, Gemini CLI, Cursor, ...) run `ref` directly. No server or registration is needed. Install the Agent Skills to teach them the commands and common workflows:
 
 ```bash
-claude mcp add reference-manager --scope project -- npx -y @ncukondo/reference-manager mcp
+ref install skills
 ```
 
-Or with a custom library path:
+Most commands have JSON output for agents and scripts (`-o json`), and `ref <command> --help` describes every option. To use another library, set `library` in the [configuration](#configuration) or pass `--library <path>`.
 
-```bash
-claude mcp add reference-manager --scope project -- npx -y @ncukondo/reference-manager mcp --library ~/my-references.json
-```
+### Moving from the MCP Server
 
-### Claude Desktop Setup
+The MCP server (`ref mcp`) and its Claude Desktop extension have been removed. `ref mcp` now only prints a notice and exits.
 
-#### Option 1: MCPB Bundle (Recommended)
+1. Note which library it used, if you gave `ref mcp` a `--library` or `--config` path or set **Config File Path** in the extension (the library is `library` in that config file).
+2. Remove reference-manager from your MCP client:
+   - **Claude Code**: `claude mcp remove reference-manager`
+   - **Claude Desktop, extension**: uninstall it under **Settings** → **Extensions**. An installed extension does not update itself, so it keeps running the old version until you do
+   - **Claude Desktop, manual configuration**: delete the `reference-manager` entry from `claude_desktop_config.json`
+3. [Install `ref`](#installation) if you have not: `npx` and the extension did not.
+4. If you noted a library in step 1, run `ref config set library <path>`, or pass `--library <path>` each time. Otherwise `ref` uses the default library.
+5. Let your agent use the CLI, as described above. An app without a terminal can no longer use reference-manager.
 
-Download the `.mcpb` file from the [latest release](https://github.com/ncukondo/reference-manager/releases/latest) and install it via Claude Desktop:
+Do not pin an old version to keep `ref mcp`. It saves its own copy of the whole library, so it can overwrite changes made by other `ref` commands.
 
-1. Download `reference-manager.mcpb` from the release page
-2. Open Claude Desktop and go to **Settings** → **Extensions**
-3. Click **Install from file** and select the downloaded `.mcpb` file
-4. Configure the **Config File Path** when prompted (e.g., `~/.reference-manager/config.toml`)
-
-The config file is located at the platform-specific configuration directory (e.g., `~/.config/reference-manager/config.toml` on Linux).
-
-#### Option 2: Manual Configuration
-
-Add to your Claude Desktop configuration file:
-
-**macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
-**Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
-
-```json
-{
-  "mcpServers": {
-    "reference-manager": {
-      "command": "npx",
-      "args": ["-y", "@ncukondo/reference-manager", "mcp"]
-    }
-  }
-}
-```
-
-With a custom library:
-
-```json
-{
-  "mcpServers": {
-    "reference-manager": {
-      "command": "npx",
-      "args": ["-y", "@ncukondo/reference-manager", "mcp", "--library", "/path/to/library.json"]
-    }
-  }
-}
-```
-
-### Available Tools
-
-| Tool | Description | Parameters |
-|------|-------------|------------|
-| `search` | Search references by query | `query`: Search string (e.g., `"author:smith 2024"`) |
-| `list` | List all references (superseded ones omitted) | `format?`: `"json"` \| `"bibtex"` \| `"pretty"`, `includeSuperseded?`: Include deprecated records |
-| `add` | Add new reference(s) | `input`: DOI, PMID, ISBN, BibTeX, RIS, or CSL-JSON |
-| `remove` | Remove a reference | `id`: Reference ID, `force`: must be `true`, `deleteAttachments?`: Also delete attached files (default: keep them and report where they are) |
-| `cite` | Generate formatted citation | `ids`: Array of reference IDs, `style?`: Citation style, `format?`: `"text"` \| `"html"` |
-| `fulltext_attach` | Attach PDF/Markdown to reference | `id`: Reference ID, `path`: File path |
-| `fulltext_get` | Get full-text content | `id`: Reference ID |
-| `fulltext_detach` | Detach full-text from reference | `id`: Reference ID |
-| `check` | Check references for retractions and updates | `ids?`: Array of IDs, `all?`: Check all, `skipDays?`: Skip recent |
-
-### Available Resources
-
-| URI | Description |
-|-----|-------------|
-| `library://references` | All references as CSL-JSON array |
-| `library://reference/{id}` | Single reference by ID |
-| `library://styles` | Available citation styles |
+Old `mcp.*` settings and `REFERENCE_MANAGER_MCP_DEFAULT_LIMIT` are ignored. `ref config unset mcp` deletes them from the config file.
 
 ## Shell Completion
 
@@ -785,7 +728,7 @@ auto_start = true
 auto_stop_minutes = 60
 
 [watch]
-# Server/MCP mode reloads library.json when it changes on disk. Native file
+# Server mode reloads library.json when it changes on disk. Native file
 # events are backed by a stat poll so changes synced from another machine
 # (OneDrive, Dropbox, WSL /mnt/c paths) are picked up within this interval.
 poll_interval_ms = 5000
@@ -843,11 +786,10 @@ ref config edit --local           # Edit project-local config
 - `fulltext.*` — Fulltext settings and source credentials
 - `attachments.*` — Attachments storage
 - `cli.*` — CLI behavior (limits, sorting, TUI mode)
-- `mcp.*` — MCP server settings
 
 ### Backups
 
-Before every write, the current `library.json` is saved to the backup directory, whether the change comes from the CLI, the HTTP server or the MCP server.
+Before every write, the current `library.json` is saved to the backup directory, whether the change comes from the CLI or the HTTP server.
 
 | OS | Default location |
 |----|------------------|
@@ -862,11 +804,11 @@ Two limits to know:
 - Within an hour, only those newest backups and one older state are certain to be kept. After more saves than that, by one command such as `ref check --fix` or by several, the state from before them may be gone.
 - If the library is damaged and you keep saving to it, backups of the damaged library gradually replace the good ones. Good backups older than `max_age_days` are deleted as soon as 10 newer ones exist (or half of `max_generations`, if that is less). Restore, or copy the good backup elsewhere, soon after you notice a problem.
 
-If a backup cannot be written, `ref` warns and still tries to save your change. The warning also appears when a background server does the writing, and in the tool result for MCP. A file that could not be read as a library is kept as `last-invalid.json` instead of becoming a backup.
+If a backup cannot be written, `ref` warns and still tries to save your change. The warning also appears when a background server does the writing. A file that could not be read as a library is kept as `last-invalid.json` instead of becoming a backup.
 
 Use `--no-backup` or `--backup-dir <path>` to change this for one command. They have no effect while a server is running for the library: stop it first, or start it with those options.
 
-To restore, stop the server and any MCP client using the library. Then go to the directory of your library and decompress a backup over it:
+To restore, stop the server. Then go to the directory of your library and decompress a backup over it:
 
 ```bash
 ref server stop

@@ -59,22 +59,12 @@ ref --backup-dir "$TEST_DIR/other" update a --set title=Third >/dev/null
 check "--backup-dir writes there" 1 "$(count "$TEST_DIR/other")"
 check "--backup-dir leaves the default alone" 1 "$(count "$BACKUPS")"
 
-echo "=== MCP ==="
-{
-  echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}'
-  echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
-  echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"input":["@book{mcp,title={Via MCP},author={Doe, J},year={2020}}"]}}}'
-  sleep 3
-} | ref mcp > "$TEST_DIR/mcp.log"
-check "MCP write is saved" 1 "$(grep -c 'Via MCP' "$LIBRARY")"
-check "MCP write creates a backup" 2 "$(count "$BACKUPS")"
-
 echo "=== HTTP server ==="
 ref server start > "$TEST_DIR/server.log" 2>&1 &
 for _ in $(seq 50); do [ -f "$TMPDIR/reference-manager/server.port" ] && break; sleep 0.1; done
 ref update a --set title=Fourth >/dev/null
 check "write through the server is saved" 1 "$(grep -c 'Fourth' "$LIBRARY")"
-check "write through the server creates a backup" 3 "$(count "$BACKUPS")"
+check "write through the server creates a backup" 2 "$(count "$BACKUPS")"
 WARNING=$(ref --no-backup update a --set title=Fifth 2>&1 >/dev/null)
 check "--no-backup warns that the server decides" 1 "$(echo "$WARNING" | grep -c 'Warning: --no-backup')"
 WARNING=$(ref --no-backup list 2>&1 >/dev/null)

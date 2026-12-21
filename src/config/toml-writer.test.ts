@@ -240,7 +240,7 @@ describe("toml-writer", () => {
       expect(template).toContain("[cli]");
       expect(template).toContain("[cli.tui]");
       expect(template).toContain("[cli.edit]");
-      expect(template).toContain("[mcp]");
+      expect(template).not.toContain("mcp");
     });
   });
 });

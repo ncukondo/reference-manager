@@ -6,14 +6,14 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Status: Alpha](https://img.shields.io/badge/Status-Alpha-orange.svg)]()
 
-自動化を前提に設計されたコマンドライン文献管理ツールです。MCP経由でAIエージェント（Claude Code、Claude Desktop）と連携し、シェルスクリプトやPandocとシームレスに統合できます。
+自動化を前提に設計されたコマンドライン文献管理ツールです。ターミナルを使えるAIエージェント（Claude Codeなど）やシェルスクリプト、Pandocとシームレスに連携できます。
 
 ## なぜ reference-manager？
 
 従来の文献管理ツール（Zotero、Mendeley、EndNote）は手動のGUIベースのワークフロー向けに設計されています。**reference-manager** は異なるアプローチを取ります：
 
-- **自動化ファースト**: すべての操作がCLIとMCPで利用可能 — GUIは不要
-- **AIネイティブ**: Model Context Protocolを通じてClaudeなどのAIエージェントと直接連携
+- **自動化ファースト**: すべての操作がCLIで利用可能 — GUIは不要
+- **AIネイティブ**: Claude CodeなどのAIエージェントが、付属のAgent Skillsを参照しながら同じコマンドを実行
 - **Single Source of Truth**: CSL-JSON形式で互換性と透明性を確保
 - **Pandoc対応**: あらゆるスタイルで引用を生成、学術論文執筆に対応
 
@@ -64,13 +64,13 @@ Claudeに文献管理を任せる：
 
 ```
 あなた: 「2020年以降のSmithの論文をすべて見つけて」
-Claude: [searchツールを使用] 3件の文献が見つかりました...
+Claude: [`ref search`を実行] 3件の文献が見つかりました...
 
 あなた: 「機械学習の論文のAPA引用を生成して」
-Claude: [citeツールを使用] Smith, J. (2024). Machine learning applications...
+Claude: [`ref cite`を実行] Smith, J. (2024). Machine learning applications...
 
 あなた: 「この論文を追加: 10.1234/example」
-Claude: [addツールを使用] 文献を追加しました: example2024
+Claude: [`ref add`を実行] 文献を追加しました: example2024
 ```
 
 ## インストール
@@ -120,89 +120,32 @@ ref cite smith2024 --style apa
 ref list
 ```
 
-## AI連携（MCP）
+## AI連携
 
-reference-managerはAIエージェントと直接連携するためのMCP（Model Context Protocol）サーバーを提供します。
-
-### Claude Code セットアップ
-
-MCPサーバーとして追加（グローバルインストール不要）：
+ターミナルを使えるAIエージェント（Claude Code、Codex CLI、Gemini CLI、Cursorなど）は、`ref`を直接実行します。サーバーや登録は不要です。Agent Skillsをインストールすると、エージェントがコマンドとよくある作業の進め方を参照できます：
 
 ```bash
-claude mcp add reference-manager --scope project -- npx -y @ncukondo/reference-manager mcp
+ref install skills
 ```
 
-カスタムライブラリパスを指定する場合：
+多くのコマンドは、エージェントやスクリプト向けにJSONで出力できます（`-o json`）。すべてのオプションは`ref <コマンド> --help`で確認できます。別のライブラリを使うには、[設定](#設定)の`library`を変えるか、`--library <path>`を付けます。
 
-```bash
-claude mcp add reference-manager --scope project -- npx -y @ncukondo/reference-manager mcp --library ~/my-references.json
-```
+### MCPサーバーからの移行
 
-### Claude Desktop セットアップ
+MCPサーバー（`ref mcp`）と、Claude Desktop用の拡張機能は廃止しました。`ref mcp`は案内を表示して終了するだけです。
 
-#### オプション1: MCPBバンドル（推奨）
+1. `ref mcp`に`--library`や`--config`のパスを渡していた場合や、拡張機能で**Config File Path**を設定していた場合は、使っていたライブラリの場所を控えます（設定ファイルでは`library`の値です）。
+2. MCPクライアントからreference-managerを外します：
+   - **Claude Code**: `claude mcp remove reference-manager`
+   - **Claude Desktop（拡張機能）**: **設定** → **拡張機能**からアンインストールします。インストール済みの拡張機能は自動では更新されず、外すまで古い版が動き続けます
+   - **Claude Desktop（手動設定）**: `claude_desktop_config.json`から`reference-manager`の項目を削除します
+3. `ref`が未インストールなら、[インストール](#インストール)します。`npx`や拡張機能では、`ref`本体はインストールされていません。
+4. 手順1でライブラリの場所を控えた場合は、`ref config set library <path>`で設定するか、毎回`--library <path>`を付けます。何もしないと、`ref`は既定のライブラリを使います。
+5. エージェントには、上のとおりCLIを使わせます。ターミナルを使えないアプリからは、reference-managerを利用できなくなりました。
 
-[最新リリース](https://github.com/ncukondo/reference-manager/releases/latest)から`.mcpb`ファイルをダウンロードして、Claude Desktopでインストール：
+`ref mcp`を使い続けるために古い版を固定しないでください。古い版は自分が持つライブラリ全体の写しを保存するため、ほかの`ref`コマンドの変更を上書きすることがあります。
 
-1. リリースページから`reference-manager.mcpb`をダウンロード
-2. Claude Desktopを開き、**設定** → **拡張機能**に移動
-3. **ファイルからインストール**をクリックして、ダウンロードした`.mcpb`ファイルを選択
-4. プロンプトが表示されたら**Config File Path**を設定
-
-設定ファイルはプラットフォーム固有の設定ディレクトリに配置されます（例：Linuxでは`~/.config/reference-manager/config.toml`）。
-
-#### オプション2: 手動設定
-
-設定ファイルに追加：
-
-**macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
-**Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
-
-```json
-{
-  "mcpServers": {
-    "reference-manager": {
-      "command": "npx",
-      "args": ["-y", "@ncukondo/reference-manager", "mcp"]
-    }
-  }
-}
-```
-
-カスタムライブラリを使用する場合：
-
-```json
-{
-  "mcpServers": {
-    "reference-manager": {
-      "command": "npx",
-      "args": ["-y", "@ncukondo/reference-manager", "mcp", "--library", "/path/to/library.json"]
-    }
-  }
-}
-```
-
-### 利用可能なツール
-
-| ツール | 説明 | パラメータ |
-|--------|------|------------|
-| `search` | 文献を検索 | `query`: 検索文字列（例: `"author:smith 2024"`） |
-| `list` | すべての文献を一覧表示 | `format?`: `"json"` \| `"bibtex"` \| `"pretty"` |
-| `add` | 新しい文献を追加 | `input`: DOI、PMID、ISBN、BibTeX、RIS、またはCSL-JSON |
-| `remove` | 文献を削除 | `id`: 文献ID、`force`: `true`が必須、`deleteAttachments?`: 添付ファイルも削除（既定では残し、場所を伝える） |
-| `cite` | フォーマット済み引用を生成 | `ids`: 文献IDの配列、`style?`: 引用スタイル、`format?`: `"text"` \| `"html"` |
-| `fulltext_attach` | PDF/Markdownを添付 | `id`: 文献ID、`path`: ファイルパス |
-| `fulltext_get` | フルテキストを取得 | `id`: 文献ID |
-| `fulltext_detach` | フルテキストを切り離す | `id`: 文献ID |
-| `check` | 文献の撤回・更新状況を確認 | `ids?`: ID配列, `all?`: 全件チェック, `skipDays?`: 最近チェック済みをスキップ |
-
-### 利用可能なリソース
-
-| URI | 説明 |
-|-----|------|
-| `library://references` | CSL-JSON配列としてのすべての文献 |
-| `library://reference/{id}` | IDで指定した単一の文献 |
-| `library://styles` | 利用可能な引用スタイル |
+残っている`mcp.*`の設定と`REFERENCE_MANAGER_MCP_DEFAULT_LIMIT`は無視されます。`ref config unset mcp`で、設定ファイルから削除できます。
 
 ## シェル補完
 
@@ -683,11 +626,10 @@ ref config edit --local           # プロジェクトローカル設定を編�
 - `fulltext.*` — フルテキスト設定とソース認証情報
 - `attachments.*` — 添付ファイル保存先
 - `cli.*` — CLI動作（制限、ソート、TUIモード）
-- `mcp.*` — MCPサーバー設定
 
 ### バックアップ
 
-書き込みのたびに、直前の`library.json`をバックアップディレクトリへ保存します。CLI・HTTPサーバー・MCPサーバーのどこから変更しても同じです。
+書き込みのたびに、直前の`library.json`をバックアップディレクトリへ保存します。CLIとHTTPサーバーのどちらから変更しても同じです。
 
 | OS | デフォルトの場所 |
 |----|------------------|
@@ -702,11 +644,11 @@ ref config edit --local           # プロジェクトローカル設定を編�
 - 1時間以内のバックアップのうち、確実に残るのは、この新しいものと、それより古い状態1つだけです。それより多く保存すると、`ref check --fix`のような1つのコマンドでも、複数のコマンドでも、保存を始める前の状態が消えることがあります。
 - 壊れたライブラリに保存を続けると、壊れた内容のバックアップが正常なものを少しずつ置き換えます。`max_age_days`を過ぎた正常なバックアップは、より新しいものが10個（`max_generations`の半分のほうが少なければその数）たまると削除されます。問題に気づいたら、早めに復元するか、正常なバックアップを別の場所にコピーしてください。
 
-バックアップを書き込めない場合は、警告を表示したうえで、変更の保存を続けます。警告は、バックグラウンドのサーバーが書き込む場合も表示され、MCPではツールの結果に含まれます。ライブラリとして読めないファイルは、バックアップにはせず`last-invalid.json`として残します。
+バックアップを書き込めない場合は、警告を表示したうえで、変更の保存を続けます。警告は、バックグラウンドのサーバーが書き込む場合も表示されます。ライブラリとして読めないファイルは、バックアップにはせず`last-invalid.json`として残します。
 
 1回のコマンドだけ変えるには`--no-backup`または`--backup-dir <path>`を使います。そのライブラリのサーバーが動いている間は効きません。先にサーバーを止めるか、これらのオプションを付けてサーバーを起動してください。
 
-復元するには、サーバーとライブラリを使っているMCPクライアントを止めます。そのあとライブラリのあるディレクトリに移動し、バックアップを展開して上書きします：
+復元するには、サーバーを止めます。そのあとライブラリのあるディレクトリに移動し、バックアップを展開して上書きします：
 
 ```bash
 ref server stop

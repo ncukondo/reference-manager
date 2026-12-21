@@ -73,10 +73,6 @@ function toSnakeCaseConfig(config: Config): Record<string, unknown> {
     },
   };
 
-  result.mcp = {
-    default_limit: config.mcp.defaultLimit,
-  };
-
   return result;
 }
 
