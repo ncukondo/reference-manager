@@ -79,6 +79,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     polling mode for mounts where native watching fails outright
   - `watch.poll_interval_ms` is now honoured by the MCP server too (it was dropped)
 
+- **MCP `remove` now deletes the reference from `library.json`** (#126): it answered
+  `Removed reference: <id>` but only changed the server's memory, so the reference came back after a
+  restart. The file is now saved before success is reported
+
 - **Config loader tests are isolated from the host environment** (#105):
   `src/config/loader.test.ts` read the developer's real
   `~/.config/reference-manager/config.toml`, so default-value assertions
