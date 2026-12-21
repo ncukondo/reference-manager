@@ -855,17 +855,19 @@ Before every write, the current `library.json` is saved to the backup directory,
 | macOS | `~/Library/Caches/reference-manager/backups/` |
 | Windows | `%LOCALAPPDATA%\reference-manager\Cache\backups\` |
 
-Each library has its own subdirectory (`library-path.txt` inside tells which), with gzip-compressed files named by UTC time. The newest 10 are always kept, and older ones are thinned to one per hour, up to `max_generations` and `max_age_days`. If a backup cannot be written, `ref` warns and saves your change anyway.
+Each library has its own subdirectory (`library-path.txt` inside tells which), with gzip-compressed files named by UTC time. The newest 10 (or half of `max_generations`, if that is less) are always kept, whatever their age. Older ones are thinned to one per hour and deleted after `max_age_days`, and at most `max_generations` are kept in total. One limit to know: when a command saves more than 10 times in a row, such as `ref check --fix`, the state right before it may be thinned out if there is another backup from the hour before.
+
+If a backup cannot be written, `ref` warns and saves your change anyway. The warning also appears when a background server does the writing, and in the tool result for MCP. A file that could not be read as a library is kept as `last-invalid.json` instead of becoming a backup.
 
 Use `--no-backup` or `--backup-dir <path>` to change this for one command. They have no effect while a server is running for the library: stop it first, or start it with those options.
 
-To restore, stop the server and any MCP client using the library, then decompress a backup over it:
+To restore, stop the server and any MCP client using the library. Then go to the directory of your library and decompress a backup over it:
 
 ```bash
 ref server stop
 ls ~/.cache/reference-manager/backups/library-*/       # pick a backup
 cp library.json library.json.broken                    # keep the current file
-gunzip -c 20260115T120000000Z-0123456789ab.json.gz > library.json
+gunzip -c ~/.cache/reference-manager/backups/library-0a1b2c3d/20260115T120000000Z-0123456789ab.json.gz > library.json
 ```
 
 On Windows (PowerShell, full paths required):

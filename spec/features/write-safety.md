@@ -16,6 +16,9 @@
 every write path: CLI, HTTP server and MCP server. Library API users opt in with
 `Library.load(path, { backup })`.
 
+The backup runs inside the save queue (see Serialized Saves), after validation. Overlapping saves
+therefore back up every state they overwrite, and a refused save changes nothing in the backups.
+
 See: `src/utils/backup.ts`
 
 ### Location
@@ -32,25 +35,46 @@ See: `src/utils/backup.ts`
 
 - The bytes on disk, not the in-memory state. External edits made since loading are preserved
 - Skipped when identical to the newest backup
-- Never an empty file, an empty library (`[]`) or content that is not a JSON array, so damaged files
-  cannot push good generations out. Old backups are not pruned in these cases either
-- Non-empty invalid content is kept in a single `last-invalid.json` (overwritten each time), with a
+- Never an empty file, an empty library (`[]`) or content that could not be loaded as a library, so
+  damaged files cannot push good generations out. Old backups are not pruned in these cases either
+- Non-empty unreadable content is kept in a single `last-invalid.json` (overwritten each time), with a
   warning
 
 ### Retention
 
 After each new backup:
 
-1. Drop backups older than `max_age_days` (default 365)
-2. Thin out: keep the newest 10 (at most half of `max_generations`), and of the older ones at most one
-   per hour. A burst of saves such as `ref check --fix` therefore cannot replace the whole history
+1. Keep the newest 10, or half of `max_generations` if that is less, whatever their age. After a long
+   pause they can be the only good ones: if the library was damaged in the meantime, its first new
+   backups must not expire them
+2. Of the older ones, drop those older than `max_age_days` (default 365) and keep at most one per hour.
+   A burst of saves such as `ref check --fix` therefore cannot replace the whole history
 3. Keep at most `max_generations` (default 50)
+
+Limit: if a backup from less than an hour before a burst of more than 10 saves exists, the state right
+before the burst is thinned out.
+
+Backups dated in the future (made while the clock was wrong) are left alone and not counted. Temporary
+files older than an hour, left by a process that died, are removed.
 
 ### Failure
 
-A failed backup prints a warning to stderr and the write continues. The write itself is atomic, and an
-unwritable cache directory should not make the library read-only. A lasting failure is reported once per
-process.
+A failed backup causes a warning and the write continues. The write itself is atomic, and an unwritable
+cache directory should not make the library read-only. If only deleting old backups fails, the warning says
+so; the new backup exists.
+
+These warnings, and the one about `last-invalid.json`, must reach the user who made the change:
+
+| Path | Where |
+|------|-------|
+| Local command | stderr |
+| Through a server (also `auto_start` and `--daemon`) | Response header `X-Reference-Manager-Warnings`, which the CLI prints to stderr. Bodies and `-o json` stay unchanged |
+| MCP | An extra text block `Warning: ...` in the tool result |
+
+Every request gets the warning. The writing process's own stderr (`server.log` for a background server)
+gets a lasting failure only once. A command prints the same warning once.
+
+See: `src/utils/warnings.ts`
 
 ### `--no-backup` and `--backup-dir`
 
@@ -58,8 +82,8 @@ Backup settings belong to the process that writes the file:
 
 - The flags apply to local commands, `ref server start` (including `--daemon`) and `ref mcp`
 - With a flag given, a command does not auto-start a server
-- If a server is already running for the library, its settings apply and the CLI warns that the flags have
-  no effect
+- If a server is already running for the library, its settings apply. The CLI warns that the flags have no
+  effect when a command writes
 
 ### Restore
 
@@ -70,7 +94,7 @@ chosen backup over it:
 ref server stop
 ls ~/.cache/reference-manager/backups/          # one directory per library
 cp library.json library.json.broken             # keep the current file
-gunzip -c <backup>.json.gz > library.json
+gunzip -c ~/.cache/reference-manager/backups/<library>/<backup>.json.gz > library.json
 ```
 
 PowerShell has no `gunzip`; see the README for the equivalent.

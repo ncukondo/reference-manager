@@ -100,23 +100,27 @@ Sort (match strength, year, author, title)
 Format Output
 ```
 
-## Save (with Conflict Detection)
+## Save
 
 ```
 Library.save()
   ↓
+Take a snapshot of the state in memory
+  ↓
+Wait for earlier saves and reloads (one at a time)
+  ↓
+Validate → refuse the save if it could not be read back
+  ↓
 Back up the on-disk file (warn and continue on failure)
   ↓
-Compute current file hash
+Atomic write
   ↓
-Compare with stored hash
-  ├─ Match → Write directly
-  └─ Mismatch → External change detected
-      ↓
-    3-way Merge
-      ├─ Auto-resolved → Write merged
-      └─ Conflict → Generate conflict files
+Store the hash of the written content (to recognize our own write)
 ```
+
+The file is not compared with the stored hash before the write: an external change that has not been
+loaded yet is overwritten, and the backup holds it. Detecting it and merging before the write, as
+described in `features/write-safety.md`, is not implemented (#136).
 
 ## File Watching (Server Mode)
 

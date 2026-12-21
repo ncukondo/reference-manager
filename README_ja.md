@@ -695,17 +695,19 @@ ref config edit --local           # プロジェクトローカル設定を編�
 | macOS | `~/Library/Caches/reference-manager/backups/` |
 | Windows | `%LOCALAPPDATA%\reference-manager\Cache\backups\` |
 
-ライブラリごとにサブディレクトリがあり（どのライブラリのものかは中の`library-path.txt`に書かれています）、UTC時刻を名前にしたgzip圧縮ファイルが入ります。新しい10個は必ず残し、それより古いものは1時間に1個まで間引いたうえで、`max_generations`と`max_age_days`の範囲で保持します。バックアップを書き込めない場合は、警告を表示して変更はそのまま保存します。
+ライブラリごとにサブディレクトリがあり（どのライブラリのものかは中の`library-path.txt`に書かれています）、UTC時刻を名前にしたgzip圧縮ファイルが入ります。新しい10個（`max_generations`の半分のほうが少なければその数）は、古くなっても必ず残します。それより古いものは1時間に1個まで間引き、`max_age_days`を過ぎたら削除し、全体で`max_generations`個まで保持します。ただし、`ref check --fix`のように続けて10回を超えて保存すると、その前の1時間以内に別のバックアップがある場合は、開始直前の状態が間引かれることがあります。
+
+バックアップを書き込めない場合は、警告を表示して変更はそのまま保存します。警告は、バックグラウンドのサーバーが書き込む場合も表示され、MCPではツールの結果に含まれます。ライブラリとして読めないファイルは、バックアップにはせず`last-invalid.json`として残します。
 
 1回のコマンドだけ変えるには`--no-backup`または`--backup-dir <path>`を使います。そのライブラリのサーバーが動いている間は効きません。先にサーバーを止めるか、これらのオプションを付けてサーバーを起動してください。
 
-復元するには、サーバーとライブラリを使っているMCPクライアントを止めてから、バックアップを展開して上書きします：
+復元するには、サーバーとライブラリを使っているMCPクライアントを止めます。そのあとライブラリのあるディレクトリに移動し、バックアップを展開して上書きします：
 
 ```bash
 ref server stop
 ls ~/.cache/reference-manager/backups/library-*/       # バックアップを選ぶ
 cp library.json library.json.broken                    # 現在のファイルを残す
-gunzip -c 20260115T120000000Z-0123456789ab.json.gz > library.json
+gunzip -c ~/.cache/reference-manager/backups/library-0a1b2c3d/20260115T120000000Z-0123456789ab.json.gz > library.json
 ```
 
 Windows（PowerShell、フルパスで指定）：

@@ -19,17 +19,17 @@ Users have no way back when `library.json` is damaged. (Issue #122)
 1. **Where**: `Library.save()` backs up the on-disk bytes first. All write paths (CLI, HTTP, MCP) go
    through it. `Library.load(path, { backup })` receives the settings; without them (library API) no
    backup is made.
-2. **Synchronous**: an `await` between a mutation and serialization would let the file watcher's
-   `reload()` drop the mutation, or let concurrent saves finish out of order.
+2. **Inside the save queue** (#132), after validation and before the write, so overlapping saves back
+   up every state and a refused save leaves the backups alone.
 3. **Directory**: `<backup.directory>/<library-name>-<hash of real path>/`, so libraries that share a
    file name do not mix. `library-path.txt` inside names the library.
 4. **Never rotate bad content in**: empty files, empty libraries and invalid JSON do not become a
    generation and do not trigger pruning. Invalid JSON is kept in one separate file.
 5. **Bursts**: every distinct content is backed up (consecutive duplicates are skipped), then
-   thinned: the newest 10 are kept, older ones at most one per hour. Throttling instead would lose the
+   thinned: the newest 10 are kept whatever their age, older ones at most one per hour. Throttling instead would lose the
    content immediately before a write.
 6. **Size**: gzip level 1.
-7. **Failure**: warn on stderr and continue. The write itself is atomic, and an unwritable cache
+7. **Failure**: warn the user who made the change (stderr, response header, MCP result) and continue. The write itself is atomic, and an unwritable cache
    directory must not make the library read-only.
 8. **Running server**: the process that writes uses its own settings. The flags cannot reach a running
    server, so the CLI warns; with a flag given it does not auto-start one. Spawned servers now get

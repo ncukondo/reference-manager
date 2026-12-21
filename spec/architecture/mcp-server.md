@@ -83,6 +83,9 @@ For `list` and `search` tools. See `spec/features/pagination.md` for details.
 - `cite` defaults to APA style, text format
 - `list` and `search` default to limit=20 for token efficiency
 
+Warnings that do not fail a tool, such as a failed backup, are appended to its result as an extra text
+block. See `spec/features/write-safety.md`.
+
 ## Resources
 
 | URI | Description | MIME Type |
