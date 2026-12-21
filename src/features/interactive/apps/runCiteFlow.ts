@@ -9,7 +9,7 @@ import { createElement } from "react";
 import type { CslItem } from "../../../core/csl-json/types.js";
 import type { SearchResult } from "../../search/types.js";
 import { restoreStdinAfterInk } from "../alternate-screen.js";
-import { formatIdentifiers } from "../choice-builder.js";
+import { buildReferenceChoices, formatIdentifiers } from "../choice-builder.js";
 import {
   type Choice,
   type SelectOption,
@@ -150,7 +150,7 @@ export async function runCiteFlow(options: RunCiteFlowOptions): Promise<CiteFlow
   const { allReferences, searchFn, config, styleOptions, showStyleSelect } = options;
 
   // Convert references to choices
-  const choices = allReferences.map(toChoice);
+  const { choices, choicesOf } = buildReferenceChoices(allReferences, toChoice);
 
   // Calculate effective visible count
   const effectiveLimit = calculateEffectiveLimit(config.limit);
@@ -159,8 +159,7 @@ export async function runCiteFlow(options: RunCiteFlowOptions): Promise<CiteFlow
   const filterFn = (query: string, choices: Choice<CslItem>[]): Choice<CslItem>[] => {
     if (!query.trim()) return choices;
 
-    const results = searchFn(query);
-    return results.map((r) => toChoice(r.reference));
+    return choicesOf(searchFn(query).map((result) => result.reference));
   };
 
   // Default sort option

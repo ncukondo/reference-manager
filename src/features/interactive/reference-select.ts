@@ -63,7 +63,7 @@ export async function runReferenceSelect(
   const searchResult = await runSearchPrompt(
     allReferences,
     searchFn,
-    config,
+    { ...config, multiSelect: options.multiSelect },
     options.initialQuery ?? ""
   );
 

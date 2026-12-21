@@ -10,7 +10,7 @@ import { createElement } from "react";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { SearchResult } from "../search/types.js";
 import { restoreStdinAfterInk } from "./alternate-screen.js";
-import { toChoice } from "./choice-builder.js";
+import { buildReferenceChoices } from "./choice-builder.js";
 import {
   type Choice,
   SearchableMultiSelect,
@@ -28,6 +28,8 @@ export interface SearchPromptConfig {
   limit: number;
   /** Debounce delay in milliseconds (not used in Ink version, kept for API compatibility) */
   debounceMs: number;
+  /** Whether several references can be marked (default: true) */
+  multiSelect?: boolean;
 }
 
 /**
@@ -55,6 +57,7 @@ interface SearchPromptAppProps {
   filterFn: (query: string, choices: Choice<CslItem>[]) => Choice<CslItem>[];
   visibleCount: number;
   defaultSort: SortOption;
+  multiSelect: boolean;
   onSubmit: (selected: Choice<CslItem>[]) => void;
   onCancel: () => void;
 }
@@ -67,6 +70,7 @@ function SearchPromptApp({
   filterFn,
   visibleCount,
   defaultSort,
+  multiSelect,
   onSubmit,
   onCancel,
 }: SearchPromptAppProps): React.ReactElement {
@@ -91,6 +95,7 @@ function SearchPromptApp({
     header: "Search references",
     placeholder: "Type to search...",
     defaultSort,
+    multiSelect,
   });
 }
 
@@ -104,7 +109,7 @@ export async function runSearchPrompt(
   _initialQuery = "" // kept for API compatibility, not used in Ink version
 ): Promise<SearchPromptResult> {
   // Convert references to choices
-  const choices = allReferences.map(toChoice);
+  const { choices, choicesOf } = buildReferenceChoices(allReferences);
 
   // Calculate effective visible count
   const effectiveLimit = calculateEffectiveLimit(config.limit);
@@ -113,8 +118,7 @@ export async function runSearchPrompt(
   const filterFn = (query: string, choices: Choice<CslItem>[]): Choice<CslItem>[] => {
     if (!query.trim()) return choices;
 
-    const results = searchFn(query);
-    return results.map((r) => toChoice(r.reference));
+    return choicesOf(searchFn(query).map((result) => result.reference));
   };
 
   // Create a promise to capture the result
@@ -142,6 +146,7 @@ export async function runSearchPrompt(
         filterFn,
         visibleCount: effectiveLimit,
         defaultSort: "updated-desc",
+        multiSelect: config.multiSelect ?? true,
         onSubmit: handleSubmit,
         onCancel: handleCancel,
       })

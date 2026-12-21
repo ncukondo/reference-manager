@@ -13,7 +13,7 @@ import cliTruncate from "cli-truncate";
 import { ITEM_HEIGHT, RESERVED_LINES } from "./layout.js";
 
 export interface Choice<T = unknown> {
-  /** Unique identifier for the choice */
+  /** Identifies the choice on the screen. Must be unique in the list, unlike a citation key */
   id: string;
   /** Primary text (title) - displayed in cyan when focused */
   title: string;
@@ -69,6 +69,8 @@ export interface SearchableMultiSelectProps<T> {
   defaultSort?: SortOption;
   /** Debounce delay in milliseconds for search filtering */
   debounceMs?: number;
+  /** Whether several choices can be marked. If not, a mark replaces the previous one */
+  multiSelect?: boolean;
 }
 
 /** All available sort options */
@@ -424,6 +426,7 @@ export function SearchableMultiSelect<T>({
   footer,
   defaultSort = "updated-desc",
   debounceMs = 0,
+  multiSelect = true,
 }: SearchableMultiSelectProps<T>): React.ReactElement {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -508,14 +511,10 @@ export function SearchableMultiSelect<T>({
     if (!currentChoice) return;
     setSelectedIds((prev) => {
       const newSet = new Set(prev);
-      if (newSet.has(currentChoice.id)) {
-        newSet.delete(currentChoice.id);
-      } else {
-        newSet.add(currentChoice.id);
-      }
-      return newSet;
+      if (newSet.delete(currentChoice.id)) return newSet;
+      return multiSelect ? newSet.add(currentChoice.id) : new Set([currentChoice.id]);
     });
-  }, [sortedChoices, focusIndex]);
+  }, [sortedChoices, focusIndex, multiSelect]);
 
   // Handle keyboard input for sort menu
   useInput(

@@ -11,7 +11,7 @@ import type { CslItem } from "../../../core/csl-json/types.js";
 import type { SearchResult } from "../../search/types.js";
 import type { ActionMenuResult } from "../action-menu.js";
 import { restoreStdinAfterInk } from "../alternate-screen.js";
-import { toChoice } from "../choice-builder.js";
+import { buildReferenceChoices } from "../choice-builder.js";
 import { type Choice, type SortOption, calculateEffectiveLimit } from "../components/index.js";
 import { SearchFlowApp } from "./SearchFlowApp.js";
 
@@ -44,9 +44,8 @@ export async function runSearchFlow(
   searchFn: SearchFunction,
   config: SearchFlowConfig
 ): Promise<ActionMenuResult> {
-  // Convert references to choices and build lookup map
-  const choices = allReferences.map(toChoice);
-  const choiceMap = new Map(choices.map((c) => [c.id, c]));
+  // Convert references to choices
+  const { choices, choicesOf } = buildReferenceChoices(allReferences);
 
   // Calculate effective visible count
   const effectiveLimit = calculateEffectiveLimit(config.limit);
@@ -55,11 +54,7 @@ export async function runSearchFlow(
   const filterFn = (query: string, choices: Choice<CslItem>[]): Choice<CslItem>[] => {
     if (!query.trim()) return choices;
 
-    const results = searchFn(query);
-    return results.flatMap((r) => {
-      const choice = choiceMap.get(r.reference.id);
-      return choice ? [choice] : [];
-    });
+    return choicesOf(searchFn(query).map((result) => result.reference));
   };
 
   // Default sort option
