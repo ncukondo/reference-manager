@@ -13,8 +13,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REF="node $PROJECT_DIR/bin/cli.js"
 DUMMY_LIB="$SCRIPT_DIR/dummy-library.json"
-export REFERENCE_MANAGER_LOCK_DIR="$(mktemp -d)"
-trap 'rm -rf "$REFERENCE_MANAGER_LOCK_DIR"' EXIT
+LOCK_DIR="$(mktemp -d)"
+export REFERENCE_MANAGER_LOCK_DIR="$LOCK_DIR"
+trap 'rm -rf "$LOCK_DIR"' EXIT
 
 echo "=== URL Command Manual Test ==="
 echo ""
