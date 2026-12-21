@@ -6,7 +6,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import { normalizePathForOutput } from "../../../utils/path.js";
 import type { AttachmentFile, Attachments } from "../../attachments/types.js";
 import {
@@ -182,7 +182,7 @@ async function handleStdoutAutoMarkdown(
  * @returns Result with file paths or content
  */
 export async function fulltextGet(
-  library: ILibrary,
+  library: LibraryAccess,
   options: FulltextGetOptions
 ): Promise<FulltextGetResult> {
   const { identifier, type, preferredType, stdout, idType = "id", fulltextDirectory } = options;

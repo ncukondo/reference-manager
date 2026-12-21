@@ -1,5 +1,5 @@
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary } from "../../core/library-interface.js";
+import type { LibraryAccess } from "../../core/library-interface.js";
 import {
   type PaginationOptions,
   type SortField,
@@ -44,7 +44,10 @@ export interface ListResult {
  * @param options - Pagination and sorting options
  * @returns Raw CslItem[] with pagination metadata
  */
-export async function listReferences(library: ILibrary, options: ListOptions): Promise<ListResult> {
+export async function listReferences(
+  library: LibraryAccess,
+  options: ListOptions
+): Promise<ListResult> {
   const sort: SortField = options.sort ?? "updated";
   const order: SortOrder = options.order ?? "desc";
   const limit = options.limit ?? 0;

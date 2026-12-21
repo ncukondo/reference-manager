@@ -1,13 +1,11 @@
 /**
- * ILibrary - what operations can do with a library: read it, and change it with `write()`.
+ * Types of what operations do with a library: read it, and change it with `Library.write()`.
  *
  * Methods return CslItem directly (not Reference) for simplicity.
- *
- * `Library` is the only implementation in use. `ServerClient` implements the interface too, but
- * nothing reaches it any more; both go in step 3b of ADR-018.
  */
 
 import type { CslItem } from "./csl-json/types.js";
+import type { Library } from "./library.js";
 
 /**
  * Identifier types for find/remove/update operations.
@@ -41,7 +39,7 @@ export type RemoveOptions = FindOptions;
 export interface RemoveResult {
   /** Whether the removal was successful */
   removed: boolean;
-  /** The removed item (only when removed=true, may be undefined if not available from server) */
+  /** The removed item (only when removed=true) */
   removedItem?: CslItem;
 }
 
@@ -108,7 +106,7 @@ export const MANAGED_CUSTOM_FIELDS = new Set([
 export type ReferenceTarget = string | CslItem;
 
 /**
- * The current content of the library, to be changed in `ILibrary.write()`.
+ * The current content of the library, to be changed in `Library.write()`.
  *
  * Synchronous, so that a change cannot wait for anything while other processes wait for the lock.
  * Do not modify the items that it returns; use `update()`.
@@ -138,33 +136,7 @@ export interface LibraryDraft {
 }
 
 /**
- * Common interface for library implementations.
+ * What operations use of a `Library`. CLI commands pass them `OperationsLibrary`, which passes these
+ * methods on to its `Library`.
  */
-export interface ILibrary {
-  /**
-   * Find a reference by citation ID or UUID.
-   * @param identifier - The citation ID or UUID of the reference to find
-   * @param options - Find options (byUuid to use UUID lookup)
-   * @returns The CSL item if found, undefined otherwise
-   */
-  find(identifier: string, options?: FindOptions): Promise<CslItem | undefined>;
-
-  /**
-   * Get all references.
-   * @returns Array of all CSL items in the library
-   */
-  getAll(): Promise<CslItem[]>;
-
-  /**
-   * Change the library and save it. The only way to write (ADR-018, section 3).
-   *
-   * When this resolves, the change is in the file. If it rejects, nothing was changed, neither in
-   * the file nor in memory.
-   *
-   * @param change - Gets the current content of the file. It must be synchronous, and it can run
-   *   more than once, so it must compute everything from the draft again and collect its results
-   *   in new variables
-   * @returns What `change` returned
-   */
-  write<T>(change: (draft: LibraryDraft) => T): Promise<T>;
-}
+export type LibraryAccess = Pick<Library, "find" | "getAll" | "write">;

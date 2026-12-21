@@ -78,7 +78,7 @@ function folderNameOf(item: CslItem): string | undefined {
   return item.custom?.uuid ? generateDirectoryName(item) : undefined;
 }
 
-/** Recorded file names. A server's reply is not validated, so nothing is assumed about them. */
+/** Recorded file names. Nothing is assumed about them. */
 export function getRecordedFilenames(item: CslItem): string[] {
   const files: unknown = item.custom?.attachments?.files;
   if (!Array.isArray(files)) return [];
@@ -352,7 +352,7 @@ async function readUsedFolders(options: AttachmentCleanupOptions): Promise<UsedF
   let others: CslItem[];
   try {
     others = await options.getOtherItems();
-    // A server's reply is not validated
+    // Not assumed to be valid
     if (!Array.isArray(others) || others.some((item) => !(item instanceof Object))) {
       throw new TypeError("not a list of references");
     }

@@ -1,5 +1,5 @@
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary } from "../../core/library-interface.js";
+import type { LibraryAccess } from "../../core/library-interface.js";
 import { type AttachmentLocations, formatAttachmentCleanup } from "../attachments/cleanup.js";
 import { AmbiguousReferenceError, removeReference } from "../operations/remove.js";
 import type { CheckFinding } from "./types.js";
@@ -98,7 +98,7 @@ function appendNote(existingNote: string | undefined, newNote: string): string {
  * The updates are still computed from that earlier state (ADR-018, step 4 changes that).
  */
 async function applyUpdates(
-  library: ILibrary,
+  library: LibraryAccess,
   item: CslItem,
   updates: Partial<CslItem>,
   message: string
@@ -110,7 +110,7 @@ async function applyUpdates(
 }
 
 async function applyTagAction(
-  library: ILibrary,
+  library: LibraryAccess,
   item: CslItem,
   tag: string
 ): Promise<FixActionResult> {
@@ -119,7 +119,7 @@ async function applyTagAction(
 }
 
 async function applyNoteAction(
-  library: ILibrary,
+  library: LibraryAccess,
   item: CslItem,
   prefix: string,
   finding: CheckFinding
@@ -130,7 +130,7 @@ async function applyNoteAction(
 }
 
 async function applyUpdateFromPublished(
-  library: ILibrary,
+  library: LibraryAccess,
   item: CslItem,
   finding: CheckFinding
 ): Promise<FixActionResult> {
@@ -158,7 +158,7 @@ async function applyUpdateFromPublished(
  * preprint still resolves, and every read command reports where to cite instead (#108).
  */
 async function applyAddPublishedAndSupersede(
-  library: ILibrary,
+  library: LibraryAccess,
   item: CslItem,
   finding: CheckFinding
 ): Promise<FixActionResult> {
@@ -217,7 +217,7 @@ async function applyAddPublishedAndSupersede(
 }
 
 async function applyUpdateAllFields(
-  library: ILibrary,
+  library: LibraryAccess,
   item: CslItem,
   finding: CheckFinding
 ): Promise<FixActionResult> {
@@ -263,7 +263,7 @@ async function applyUpdateAllFields(
 
 /** Remove a reference. Its attachments are kept, and the message tells where they are. */
 async function applyRemoval(
-  library: ILibrary,
+  library: LibraryAccess,
   item: CslItem,
   locations: AttachmentLocations | undefined
 ): Promise<FixActionResult> {
@@ -287,7 +287,7 @@ async function applyRemoval(
 }
 
 export async function applyFixAction(
-  library: ILibrary,
+  library: LibraryAccess,
   item: CslItem,
   finding: CheckFinding,
   actionType: FixActionType,
@@ -321,9 +321,7 @@ export async function applyFixAction(
     case "update_all_fields":
       return applyUpdateAllFields(library, item, finding);
 
-    // Placeholder for programmatic API (server) use.
-    // Individual field selection is not available in interactive CLI mode,
-    // but can be used via the HTTP server API.
+    // Individual field selection is not available in the CLI.
     case "update_selected_fields":
       return { applied: false, message: "Field selection not available in CLI mode" };
 

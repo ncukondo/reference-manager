@@ -51,9 +51,6 @@ export type RemoveCommandResult = RemoveResult;
 /**
  * Execute remove command.
  *
- * The CLI deletes the attachments itself, also when the reference is removed by a server: it knows
- * the directory the user configured, and the result is the same either way.
- *
  * @param options - Remove command options
  * @param context - Execution context
  * @returns Remove result

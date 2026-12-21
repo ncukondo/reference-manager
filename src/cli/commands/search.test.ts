@@ -37,7 +37,6 @@ describe("search command", () => {
 
     const createContext = (): ExecutionContext =>
       ({
-        mode: "local",
         type: "local",
         library: {
           search: mockSearch,
@@ -307,7 +306,6 @@ describe("search command", () => {
 
     const createContext = (): ExecutionContext =>
       ({
-        mode: "local",
         type: "local",
         library: {
           getAll: mockGetAll,
@@ -405,7 +403,6 @@ describe("search command", () => {
 
     const createContext = (): ExecutionContext =>
       ({
-        mode: "local",
         type: "local",
         library: {},
       }) as unknown as ExecutionContext;

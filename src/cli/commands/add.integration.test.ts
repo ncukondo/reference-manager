@@ -16,7 +16,6 @@ describe("ref add text output for invalid entries", () => {
 
   const addAndFormat = async (input: string) => {
     const context: ExecutionContext = {
-      mode: "local",
       library: new OperationsLibrary(library, defaultConfig.citation),
     };
     return formatAddOutput(await executeAdd({ inputs: [input], force: false }, context), false);

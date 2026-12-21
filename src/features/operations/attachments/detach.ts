@@ -4,7 +4,7 @@
 
 import { stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import { deleteDirectoryIfEmpty } from "../../attachments/directory-manager.js";
 import type { AttachmentFile } from "../../attachments/types.js";
 import { saveAttachments } from "./save.js";
@@ -108,7 +108,7 @@ function errorResult(error: string): DetachAttachmentResult {
  * Detach an attachment from a reference
  */
 export async function detachAttachment(
-  library: ILibrary,
+  library: LibraryAccess,
   options: DetachAttachmentOptions
 ): Promise<DetachAttachmentResult> {
   const {

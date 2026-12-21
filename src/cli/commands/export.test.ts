@@ -24,7 +24,6 @@ describe("export command", () => {
 
     const createContext = (): ExecutionContext =>
       ({
-        mode: "local",
         library: {
           find: mockFind,
         },
@@ -130,7 +129,6 @@ describe("export command", () => {
 
       const createContextWithGetAll = (): ExecutionContext =>
         ({
-          mode: "local",
           library: {
             find: mockFind,
             getAll: mockGetAll,
@@ -183,7 +181,6 @@ describe("export command", () => {
 
       const createContextWithSearch = (): ExecutionContext =>
         ({
-          mode: "local",
           library: {
             find: mockFind,
             search: mockSearch,
@@ -463,7 +460,6 @@ describe("export command", () => {
   describe("validation", () => {
     const createContext = (): ExecutionContext =>
       ({
-        mode: "local",
         library: {
           find: vi.fn(),
           getAll: vi.fn(),

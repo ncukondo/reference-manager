@@ -21,8 +21,6 @@ export type DeprecateCommandResult = DeprecateResult;
 
 /**
  * Execute the deprecate command.
- *
- * `deprecateReference` only touches ILibrary methods, so this works unchanged in server mode.
  */
 export async function executeDeprecate(
   options: DeprecateCommandOptions,

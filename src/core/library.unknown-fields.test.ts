@@ -80,17 +80,9 @@ describe("Library: unknown fields", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("writes back exactly what it read", async () => {
-    const library = await Library.load(file);
-    await library.save();
-
-    expect(await readItems()).toEqual([RICH_ITEM, OTHER_ITEM]);
-  });
-
   it("keeps them when another reference is updated", async () => {
     const library = await Library.load(file);
-    await library.update("other", { title: "Changed" });
-    await library.save();
+    await library.write((draft) => draft.update("other", { title: "Changed" }));
 
     const [rich, other] = await readItems();
     expect(rich).toEqual(RICH_ITEM);
@@ -99,8 +91,9 @@ describe("Library: unknown fields", () => {
 
   it("keeps them when an unrelated field of the same reference is updated", async () => {
     const library = await Library.load(file);
-    await library.update("rich", { title: "Changed", custom: { tags: ["t"] } });
-    await library.save();
+    await library.write((draft) =>
+      draft.update("rich", { title: "Changed", custom: { tags: ["t"] } })
+    );
 
     const [rich] = await readItems();
     expect(rich).toEqual({
@@ -110,13 +103,14 @@ describe("Library: unknown fields", () => {
     });
   });
 
-  it("keeps them when the file is reloaded after an external change", async () => {
+  it("keeps them when they come from an external change that is loaded at a write", async () => {
     await writeFile(file, JSON.stringify([OTHER_ITEM]));
     const library = await Library.load(file);
     await writeFile(file, JSON.stringify([RICH_ITEM, OTHER_ITEM]));
-    expect(await library.reload()).toBe(true);
-    await library.save();
+    await library.write((draft) => draft.update("other", { title: "Changed" }));
 
-    expect(await readItems()).toEqual([RICH_ITEM, OTHER_ITEM]);
+    const [rich, other] = await readItems();
+    expect(rich).toEqual(RICH_ITEM);
+    expect(other.title).toBe("Changed");
   });
 });

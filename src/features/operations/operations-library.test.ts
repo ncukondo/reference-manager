@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary } from "../../core/library-interface.js";
+import type { LibraryAccess } from "../../core/library-interface.js";
 
 // Mock the operation functions
 vi.mock("./search.js", () => ({
@@ -36,13 +36,13 @@ describe("OperationsLibrary", () => {
     author: [{ family: "Smith", given: "John" }],
   };
 
-  const createMockLibrary = (): ILibrary => ({
+  const createMockLibrary = (): LibraryAccess => ({
     find: vi.fn(),
     getAll: vi.fn(),
     write: vi.fn(),
   });
 
-  describe("ILibrary delegation", () => {
+  describe("Library delegation", () => {
     it("should delegate find() to underlying library", async () => {
       const { OperationsLibrary } = await import("./operations-library.js");
       const mockLibrary = createMockLibrary();

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { convertPmcXmlToMarkdown } from "@ncukondo/academic-fulltext";
 import type { FulltextConfig } from "../../../config/schema.js";
 import type { CslItem } from "../../../core/csl-json/types.js";
-import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import { fulltextAttach } from "./attach.js";
 import { resolveConverter } from "./converter-resolver.js";
 
@@ -70,7 +70,7 @@ function getFilePath(item: CslItem, filename: string, fulltextDirectory: string)
 }
 
 export async function fulltextConvert(
-  library: ILibrary,
+  library: LibraryAccess,
   options: FulltextConvertOptions
 ): Promise<FulltextConvertResult> {
   const { identifier, idType = "id", from } = options;
@@ -146,7 +146,7 @@ function resolveFormat(
 }
 
 async function convertXml(
-  library: ILibrary,
+  library: LibraryAccess,
   item: CslItem,
   options: FulltextConvertOptions
 ): Promise<FulltextConvertResult> {
@@ -195,7 +195,7 @@ async function convertXml(
 }
 
 async function convertPdf(
-  library: ILibrary,
+  library: LibraryAccess,
   item: CslItem,
   options: FulltextConvertOptions
 ): Promise<FulltextConvertResult> {

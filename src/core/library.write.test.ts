@@ -93,7 +93,6 @@ describe("Library.write", () => {
     expect(await idsIn(library)).toEqual(["a", "c", "d"]);
     expect((await library.find("a"))?.title).toBe("changed");
     expect(await library.find("b")).toBeUndefined();
-    expect(library.isDirty()).toBe(false);
   });
 
   it("should start from the current file, and load it", async () => {
@@ -141,14 +140,6 @@ describe("Library.write", () => {
     });
     expect(backups()).toEqual([]);
     expect(stderr).toBe("");
-  });
-
-  it("should discard changes made without write() and not saved", async () => {
-    const library = await Library.load(file);
-    await library.add(book("unsaved"));
-    await library.write(addBook("d"));
-    expect(idsInFile()).toEqual(["a", "b", "c", "d"]);
-    expect(await idsIn(library)).toEqual(["a", "b", "c", "d"]);
   });
 
   // On Windows, creating a link needs a privilege

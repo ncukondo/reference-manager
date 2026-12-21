@@ -28,23 +28,24 @@ See `spec/guidelines/testing.md` for the TDD cycle.
 
 ### Step 1: Old `server.*` and `watch.*` settings
 
-- [ ] Write test: `loader.test.ts`, `key-parser.test.ts`, `set.test.ts`, `unset.test.ts`, `no-server.e2e.test.ts`
-- [ ] Verify Red
-- [ ] Implement: remove them from the schema, defaults, registry and templates; treat them like `mcp.*`
-- [ ] Verify Green, lint, typecheck
+- [x] Write test: `loader.test.ts`, `key-parser.test.ts`, `set.test.ts`, `unset.test.ts`, `no-server.e2e.test.ts`,
+      `completion.test.ts` (`--section`)
+- [x] Verify Red
+- [x] Implement: remove them from the schema, defaults, registry and templates; treat them like `mcp.*`
+- [x] Verify Green, lint, typecheck
 
 ### Step 2: Delete the server, its client and the file watcher
 
-- [ ] `src/server/`, `server-client`, `server-detection`, `server-daemon`, `spawn-args`, `commands/server.ts`
-- [ ] `src/features/file-watcher/`, `FileWatcher` in the public API, collecting warnings for a response
-- [ ] `server` entry and externals in `vite.config.ts`; `hono`, `@hono/node-server`, `chokidar`, `@types/chokidar`
+- [x] `src/server/`, `server-client`, `server-detection`, `server-daemon`, `spawn-args`, `commands/server.ts`
+- [x] `src/features/file-watcher/`, `FileWatcher` in the public API, collecting warnings for a response
+- [x] `server` entry and externals in `vite.config.ts`; `hono`, `@hono/node-server`, `chokidar`, `@types/chokidar`
 
 ### Step 3: One implementation of the library
 
-- [ ] `save`, `reload`, `add`, `update`, `remove` (and what only they used) of `Library`
-- [ ] `ILibrary`, `ILibraryOperations`, `ExecutionContext.mode`: operations take `Library`, commands
-      `OperationsLibrary`
-- [ ] Tests of the deleted code go; tests of behavior that stays move to `write()`
+- [x] `save`, `reload`, `add`, `update`, `remove` (and what only they used) of `Library`
+- [x] `ILibrary`, `ILibraryOperations`, `ExecutionContext.mode`: operations take what they use of
+      `Library` (`LibraryAccess`, a `Pick` of it), commands `OperationsLibrary`
+- [x] Tests of the deleted code go; tests of behavior that stays move to `write()`
 
 ### Step 4: Documents, CI, completion
 

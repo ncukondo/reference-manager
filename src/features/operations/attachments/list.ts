@@ -2,7 +2,7 @@
  * Attachment list operation
  */
 
-import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import type { AttachmentFile } from "../../attachments/types.js";
 
 /**
@@ -33,7 +33,7 @@ export interface ListAttachmentsResult {
  * List attachments for a reference
  */
 export async function listAttachments(
-  library: ILibrary,
+  library: LibraryAccess,
   options: ListAttachmentsOptions
 ): Promise<ListAttachmentsResult> {
   const { identifier, idType = "id", role } = options;

@@ -1,6 +1,6 @@
 import { isBuiltinStyle, resolveStyle } from "../../config/csl-styles.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary, IdentifierType } from "../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
 import {
   formatBibliography,
   formatBibliographyCSL,
@@ -91,7 +91,7 @@ function formatCitation(item: CslItem, inText: boolean, options: FormatOptions):
  * Generate citation for a single identifier.
  */
 async function generateCitationForIdentifier(
-  library: ILibrary,
+  library: LibraryAccess,
   identifier: string,
   idType: IdentifierType,
   inText: boolean,
@@ -125,7 +125,7 @@ async function generateCitationForIdentifier(
  * @returns Results array with citation or error for each identifier
  */
 export async function citeReferences(
-  library: ILibrary,
+  library: LibraryAccess,
   options: CiteOperationOptions
 ): Promise<CiteResult> {
   const {

@@ -34,7 +34,6 @@ describe("list command", () => {
 
     const createContext = (): ExecutionContext =>
       ({
-        mode: "local",
         type: "local",
         library: {
           list: mockList,

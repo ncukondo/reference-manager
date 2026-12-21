@@ -4,7 +4,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import { normalizePathForOutput } from "../../../utils/path.js";
 import type { AttachmentFile } from "../../attachments/types.js";
 
@@ -57,7 +57,7 @@ function findAttachment(
  * Get an attachment file path or content
  */
 export async function getAttachment(
-  library: ILibrary,
+  library: LibraryAccess,
   options: GetAttachmentOptions
 ): Promise<GetAttachmentResult> {
   const {

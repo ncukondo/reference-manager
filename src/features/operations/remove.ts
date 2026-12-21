@@ -1,5 +1,5 @@
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary, IdentifierType } from "../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
 import {
   type AttachmentCleanupResult,
   type AttachmentLocations,
@@ -36,7 +36,7 @@ export interface RemoveResult {
 
 /**
  * More than one reference matches, so it is not certain which one is meant. The message is for the
- * user, also when it comes from the server.
+ * user.
  */
 export class AmbiguousReferenceError extends Error {
   override readonly name = "AmbiguousReferenceError";
@@ -70,7 +70,7 @@ function describeAmbiguity(identifier: string, idType: "id" | "uuid", matches: C
  * @throws AmbiguousReferenceError
  */
 export async function assertUnambiguous(
-  library: ILibrary,
+  library: LibraryAccess,
   target: Pick<RemoveOperationOptions, "identifier" | "idType">
 ): Promise<void> {
   assertUnambiguousIn(await library.getAll(), target);
@@ -126,7 +126,7 @@ export function getFulltextAttachmentTypes(item: CslItem): FulltextType[] {
  * @throws AmbiguousReferenceError if several references match; nothing is removed then
  */
 export async function removeReference(
-  library: ILibrary,
+  library: LibraryAccess,
   options: RemoveOperationOptions
 ): Promise<RemoveResult> {
   const { identifier, idType = "id", locations, deleteAttachments = false } = options;

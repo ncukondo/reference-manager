@@ -4,7 +4,7 @@
  * Uses attachments system internally with role='fulltext'.
  */
 
-import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import type { AttachmentFile, Attachments } from "../../attachments/types.js";
 import { detachAttachment } from "../attachments/detach.js";
 import {
@@ -63,7 +63,7 @@ function getFilesToDetach(
  * Perform detach operations for each file
  */
 async function detachFiles(
-  library: ILibrary,
+  library: LibraryAccess,
   files: AttachmentFile[],
   identifier: string,
   removeFiles: boolean | undefined,
@@ -124,7 +124,7 @@ function buildResult(
  * @returns Result of the detach operation
  */
 export async function fulltextDetach(
-  library: ILibrary,
+  library: LibraryAccess,
   options: FulltextDetachOptions
 ): Promise<FulltextDetachResult> {
   const { identifier, type, removeFiles, idType = "id", fulltextDirectory } = options;

@@ -7,26 +7,12 @@ import {
   getLibraryBackupDirectory,
   listBackups,
 } from "../utils/backup";
-import { writeFileAtomic } from "../utils/file";
-import { computeFileHash, computeHash } from "../utils/hash";
+import { computeHash } from "../utils/hash";
 import { reportWarning } from "../utils/warnings";
-import {
-  assertReadableCslJson,
-  isReadableCslJson,
-  parseCslJson,
-  parseLibraryFile,
-} from "./csl-json/parser";
+import { assertReadableCslJson, isReadableCslJson, parseLibraryFile } from "./csl-json/parser";
 import { serializeCslJson } from "./csl-json/serializer";
 import type { CslItem } from "./csl-json/types";
-import type {
-  FindOptions,
-  ILibrary,
-  LibraryDraft,
-  RemoveOptions,
-  RemoveResult,
-  UpdateOptions,
-  UpdateResult,
-} from "./library-interface.js";
+import type { FindOptions, LibraryDraft } from "./library-interface.js";
 import {
   LibraryPathError,
   createLibraryFile,
@@ -44,7 +30,6 @@ import {
 export type {
   FindOptions,
   IdentifierType,
-  ILibrary,
   LibraryDraft,
   UpdateOptions,
   UpdateResult,
@@ -108,27 +93,14 @@ function serializeValid(items: CslItem[]): string {
 }
 
 /**
- * Library manager for CSL-JSON references. Change it with `write()`.
- *
- * `add()`, `update()`, `remove()`, `save()` and `reload()` do not know the lock between processes.
- * Only the HTTP server and tests still use them; they go together with it (ADR-018, step 3b).
+ * Library manager for CSL-JSON references: read it, and change it with `write()`.
  */
-export class Library implements ILibrary {
+export class Library {
   private filePath: string;
   private collection: ReferenceCollection;
   private currentHash: string | null = null;
-  // Saves and reloads run one at a time, in the order they were requested. See enqueue().
+  // Writes run one at a time, in the order they were requested. See enqueue().
   private queue: Promise<unknown> = Promise.resolve();
-  private pendingSaves = 0;
-  // Counts add/update/remove, to notice changes made while a save or reload is awaiting I/O
-  private changeCount = 0;
-  // An external change was not loaded because it would have discarded newer changes in memory
-  private reloadDeferred = false;
-  // Tracks whether in-memory state has diverged from the on-disk file.
-  // Mutations (add/update/remove) set this; reload() clears it, and so does save()
-  // unless something changed after it was called.
-  // Callers like the server's dispose() hook use it to skip a no-op save.
-  private dirty = false;
   private backupSettings: BackupSettings | null = null;
   // Known also if no backups are made
   private backupDirectory: string | undefined;
@@ -203,8 +175,6 @@ export class Library implements ILibrary {
     for (const [uuid, id] of generatedUuids) this.generatedUuids.set(uuid, id);
     this.collection = new ReferenceCollection(items, this.generatedUuids);
     this.currentHash = hash;
-    this.dirty = false;
-    this.reloadDeferred = false;
   }
 
   /**
@@ -212,11 +182,15 @@ export class Library implements ILibrary {
    *
    * The change is made to a copy of the current file. Only when that is saved, it becomes the
    * content in memory. So a failed change leaves no trace, and nobody's saved changes get lost.
-   * Changes made with `add()`, `update()` or `remove()` that were not saved are discarded.
    *
    * Writes of this process run one after another. A change must not wait for another write.
    *
-   * @param change - Synchronous. It can run more than once, see `ILibrary.write()`
+   * When this resolves, the change is in the file. If it rejects, nothing was changed, neither in
+   * the file nor in memory.
+   *
+   * @param change - Gets the current content of the file. It must be synchronous, and it can run
+   *   more than once, so it must compute everything from the draft again and collect its results
+   *   in new variables
    * @returns What `change` returned
    * @throws LibraryLockUnavailableError, LibraryLockTimeoutError, LibrarySaveError
    * @throws whatever `change` throws, and the reason of the `signal` given to `load()`
@@ -288,7 +262,7 @@ export class Library implements ILibrary {
     try {
       const content = readFileSync(realPath);
       const hash = computeHash(content);
-      if (hash !== this.currentHash || this.dirty) this.replaceMemory(content);
+      if (hash !== this.currentHash) this.replaceMemory(content);
       return { content, hash };
     } catch (error) {
       throw new UnreadableLibraryError(reasonOf(error), { cause: error });
@@ -337,55 +311,6 @@ export class Library implements ILibrary {
     return new Error(lines.join("\n"), { cause: error });
   }
 
-  /**
-   * Save library to file. When this resolves, the state at the time of the call is on disk.
-   *
-   * Saves are serialized: overlapping ones would write in an arbitrary order and could leave an
-   * older state in the file. Each writes the state at its own call, so no state is skipped. A
-   * failed save rejects for its caller only; the ones behind it still run.
-   *
-   * currentHash is derived from the in-memory serialized bytes (not from
-   * re-reading the file after writing). That closes a race where an
-   * external writer could overwrite the file between our write and a
-   * disk-read hash, poisoning currentHash with the external content's
-   * hash and causing a later reload() to silently skip the external
-   * change as a "self-write".
-   */
-  async save(): Promise<void> {
-    const items = this.collection.getAll();
-    const changeCount = this.changeCount;
-    this.pendingSaves++;
-    await this.enqueue(async () => {
-      try {
-        await this.writeItems(items);
-      } catch (error) {
-        this.pendingSaves--;
-        await this.loadDeferredChange(changeCount);
-        throw error;
-      }
-      this.pendingSaves--;
-      this.reloadDeferred = false;
-      if (this.changeCount === changeCount) {
-        this.dirty = false;
-      }
-    });
-  }
-
-  /** Everything between the snapshot and the finished write. Call only from the queue. */
-  private async writeItems(items: CslItem[]): Promise<void> {
-    const content = serializeValid(items);
-    // After validation, so that a refused save leaves the backups alone
-    this.backupBeforeWrite();
-    await writeFileAtomic(this.filePath, content);
-    this.currentHash = computeHash(content);
-  }
-
-  /** Record a change to the references in memory. */
-  private markChanged(): void {
-    this.changeCount++;
-    this.dirty = true;
-  }
-
   /** Run a task after all earlier ones have settled, whether or not they succeeded. */
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
     const result = this.queue.then(task);
@@ -394,17 +319,16 @@ export class Library implements ILibrary {
   }
 
   /**
-   * Back up the on-disk file that is about to be overwritten. Call only from the queue: then the
-   * file holds the result of the previous save, so each overwritten state is backed up.
+   * Back up the on-disk file that is about to be overwritten.
    *
    * A failed backup only warns. The write itself is atomic, and an unwritable backup directory
    * should not make the library read-only.
    */
-  private backupBeforeWrite(content?: Buffer): void {
+  private backupBeforeWrite(content: Buffer): void {
     if (!this.backupSettings) return;
     try {
       const result = backupLibraryFile(this.filePath, this.backupSettings, {
-        ...(content && { content }),
+        content,
         trustedHash: this.currentHash,
         isReadable: isReadableCslJson,
       });
@@ -422,126 +346,19 @@ export class Library implements ILibrary {
     }
   }
 
-  /**
-   * Every operation gets the warning, but a lasting problem is written to stderr only once: a
-   * command may save many times.
-   */
+  /** A lasting problem is written to stderr only once: a command may write many times. */
   private reportBackupProblem(kind: "backup" | "deletion", error: unknown, summary: string): void {
     if (error === undefined) {
       this.loggedBackupProblems.delete(kind);
       return;
     }
+    if (this.loggedBackupProblems.has(kind)) return;
     // Node appends the failed call and a file name that differs each time: "EACCES: ..., open '...'"
     const reason = (error instanceof Error ? error.message : String(error)).split(", ")[0];
     const place = `${kind === "backup" ? "to" : "in"} ${this.backupSettings?.directory}`;
     const consequence = kind === "backup" ? ". Continuing without a backup" : "";
-    reportWarning(`${summary} ${place}: ${reason}${consequence}`, {
-      log: !this.loggedBackupProblems.has(kind),
-    });
+    reportWarning(`${summary} ${place}: ${reason}${consequence}`);
     this.loggedBackupProblems.add(kind);
-  }
-
-  /**
-   * Whether the in-memory state has unsaved changes relative to disk.
-   * Cleared by reload(), and by save() unless something changed after it was called.
-   */
-  isDirty(): boolean {
-    return this.dirty;
-  }
-
-  /**
-   * Reloads the library from file if it was modified externally.
-   * Self-writes (detected via hash comparison) are skipped.
-   *
-   * Changes that are waiting to be saved, or were made after this call, are not discarded. Their
-   * save overwrites the external change; only if it fails is the external change loaded.
-   * @returns true if reload occurred, false if skipped (self-write detected) or deferred
-   */
-  async reload(): Promise<boolean> {
-    const changeCount = this.changeCount;
-    return this.enqueue(() => this.loadExternalChange(changeCount));
-  }
-
-  /** After a failed save: load the external change that was held back for it, if any. */
-  private async loadDeferredChange(changeCount: number): Promise<void> {
-    if (!this.reloadDeferred) return;
-    try {
-      await this.loadExternalChange(changeCount);
-    } catch {
-      // Keep the state in memory; the caller gets the error of the save
-    }
-  }
-
-  /**
-   * Replace memory with the file, unless memory has changed since `changeCount` was taken.
-   * Call only from the queue.
-   */
-  private async loadExternalChange(changeCount: number): Promise<boolean> {
-    const newHash = await computeFileHash(this.filePath);
-
-    if (newHash === this.currentHash) {
-      // Self-write detected, skip reload
-      return false;
-    }
-
-    // External change detected, reload
-    const items = await parseCslJson(this.filePath);
-    if (this.pendingSaves > 0 || this.changeCount !== changeCount) {
-      this.reloadDeferred = true;
-      return false;
-    }
-
-    this.collection = new ReferenceCollection(items);
-    this.currentHash = newHash;
-    // External state is now authoritative; discard any dirty flag that may
-    // have been set by pending in-memory mutations.
-    this.dirty = false;
-    this.reloadDeferred = false;
-
-    return true;
-  }
-
-  /**
-   * Add a reference to the library
-   * @param item - The CSL item to add
-   * @returns The added CSL item (with generated ID and UUID)
-   * @throws CslValidationError if the item does not match the schema
-   */
-  async add(item: CslItem): Promise<CslItem> {
-    const added = this.collection.add(item);
-    this.markChanged();
-    return added;
-  }
-
-  /**
-   * Remove a reference by citation ID or UUID.
-   * @param identifier - The citation ID or UUID of the reference to remove
-   * @param options - Remove options (byUuid to use UUID lookup)
-   * @returns Remove result with removed status and the removed item
-   */
-  async remove(identifier: string, options: RemoveOptions = {}): Promise<RemoveResult> {
-    const result = this.collection.remove(identifier, options);
-    if (result.removed) this.markChanged();
-    return result;
-  }
-
-  /**
-   * Update a reference by citation ID or UUID.
-   * @param identifier - The citation ID or UUID of the reference to update
-   * @param updates - Partial updates to apply to the reference. `null` or `undefined` removes a
-   *   field, at the top level and directly under `custom`
-   * @param options - Update options (byUuid to use UUID lookup, onIdCollision for collision handling)
-   * @returns Update result with updated item, success status, and any ID changes
-   * @throws CslValidationError if the updated item would not match the schema
-   */
-  async update(
-    identifier: string,
-    updates: Partial<CslItem>,
-    options: UpdateOptions = {}
-  ): Promise<UpdateResult> {
-    const result = this.collection.update(identifier, updates, options);
-    if (result.updated) this.markChanged();
-    return result;
   }
 
   /**

@@ -21,7 +21,6 @@ describe("cite command", () => {
 
     const createContext = (): ExecutionContext =>
       ({
-        mode: "local",
         type: "local",
         library: {
           cite: mockCite,

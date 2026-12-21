@@ -9,7 +9,7 @@
 
 import { readdir, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import { parseFilename } from "../../attachments/filename.js";
 import { isReservedRole } from "../../attachments/types.js";
 import type { AttachmentFile } from "../../attachments/types.js";
@@ -258,7 +258,7 @@ function applyRenamesInMetadata(
  * Synchronize attachments metadata with files on disk
  */
 export async function syncAttachments(
-  library: ILibrary,
+  library: LibraryAccess,
   options: SyncAttachmentOptions
 ): Promise<SyncAttachmentResult> {
   const {

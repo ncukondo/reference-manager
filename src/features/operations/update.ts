@@ -1,5 +1,5 @@
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary, IdentifierType } from "../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
 
 /**
  * Options for updateReference operation
@@ -41,7 +41,7 @@ export interface UpdateOperationResult {
  * @returns Result indicating success and the updated item
  */
 export async function updateReference(
-  library: ILibrary,
+  library: LibraryAccess,
   options: UpdateOperationOptions
 ): Promise<UpdateOperationResult> {
   const { identifier, idType = "id", updates, onIdCollision = "fail" } = options;

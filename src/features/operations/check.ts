@@ -1,5 +1,5 @@
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary, IdentifierType } from "../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
 import type { CheckResult } from "../check/types.js";
 
 export interface CheckOperationOptions {
@@ -39,7 +39,7 @@ interface IndexedTask {
 }
 
 export async function checkReferences(
-  library: ILibrary,
+  library: LibraryAccess,
   options: CheckOperationOptions
 ): Promise<CheckOperationResult> {
   const { checkReference } = await import("../check/checker.js");
@@ -129,7 +129,7 @@ function buildFallbackResult(item: CslItem): CheckResult {
  * save.
  */
 async function saveAllResults(
-  library: ILibrary,
+  library: LibraryAccess,
   tasks: IndexedTask[],
   results: CheckResult[]
 ): Promise<void> {
@@ -149,7 +149,10 @@ async function saveAllResults(
 /**
  * Resolve target references based on options.
  */
-async function resolveItems(library: ILibrary, options: CheckOperationOptions): Promise<CslItem[]> {
+async function resolveItems(
+  library: LibraryAccess,
+  options: CheckOperationOptions
+): Promise<CslItem[]> {
   if (options.all) {
     return library.getAll();
   }

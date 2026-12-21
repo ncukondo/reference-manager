@@ -21,7 +21,7 @@ import {
 } from "@ncukondo/academic-fulltext";
 import type { FulltextConfig, FulltextSource } from "../../../config/schema.js";
 import type { CslItem } from "../../../core/csl-json/types.js";
-import type { ILibrary, IdentifierType } from "../../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import { fulltextAttach } from "./attach.js";
 import { fulltextConvert } from "./convert.js";
 import { fulltextGet } from "./get.js";
@@ -71,7 +71,7 @@ export interface FulltextFetchResult {
 }
 
 interface AttachContext {
-  library: ILibrary;
+  library: LibraryAccess;
   identifier: string;
   idType: IdentifierType;
   fulltextDirectory: string;
@@ -280,7 +280,7 @@ async function tryDownloadArxivHtmlAndConvert(
 }
 
 async function checkExistingFulltext(
-  library: ILibrary,
+  library: LibraryAccess,
   identifier: string,
   idType: IdentifierType,
   fulltextDirectory: string
@@ -308,7 +308,7 @@ function buildNoSourcesHint(item: CslItem): string | undefined {
 }
 
 export async function fulltextFetch(
-  library: ILibrary,
+  library: LibraryAccess,
   options: FulltextFetchOptions
 ): Promise<FulltextFetchResult> {
   const { identifier, idType = "id", fulltextConfig, fulltextDirectory, source, force } = options;

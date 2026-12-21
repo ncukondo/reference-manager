@@ -1,5 +1,5 @@
 import type { CslItem, SupersededReason } from "../../core/csl-json/types.js";
-import type { ILibrary } from "../../core/library-interface.js";
+import type { LibraryAccess } from "../../core/library-interface.js";
 import {
   type DuplicateGroup,
   type DuplicateKeyType,
@@ -28,7 +28,7 @@ export interface DuplicatesOperationResult {
  * @param options - Key types and resolved-group handling
  */
 export async function findDuplicates(
-  library: ILibrary,
+  library: LibraryAccess,
   options: DuplicatesOperationOptions = {}
 ): Promise<DuplicatesOperationResult> {
   const items = await library.getAll();
@@ -58,7 +58,7 @@ export interface MarkGroupResult {
  * @param reason - Recorded as custom.superseded_reason (default: 'duplicate')
  */
 export async function markGroupDuplicates(
-  library: ILibrary,
+  library: LibraryAccess,
   keeper: CslItem,
   others: CslItem[],
   reason: SupersededReason = "duplicate"

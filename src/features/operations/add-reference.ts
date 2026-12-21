@@ -1,5 +1,5 @@
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { ILibrary } from "../../core/library-interface.js";
+import type { LibraryAccess } from "../../core/library-interface.js";
 
 /**
  * Options for addReference operation.
@@ -24,7 +24,7 @@ export interface AddReferenceResult {
 
 /** Add a reference to the library and save it. */
 export async function addReference(
-  library: ILibrary,
+  library: LibraryAccess,
   options: AddReferenceOptions
 ): Promise<AddReferenceResult> {
   return { item: await library.write((draft) => draft.add(options.item)) };

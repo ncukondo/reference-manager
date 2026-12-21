@@ -4,11 +4,11 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../../core/csl-json/types.js";
-import type { ILibrary } from "../../../core/library-interface.js";
+import type { LibraryAccess } from "../../../core/library-interface.js";
 import { type ListAttachmentsOptions, listAttachments } from "./list.js";
 
 describe("listAttachments", () => {
-  const createMockLibrary = (reference: CslItem | null): ILibrary => {
+  const createMockLibrary = (reference: CslItem | null): LibraryAccess => {
     return {
       find: vi.fn().mockResolvedValue(reference),
       update: vi.fn(),
@@ -19,7 +19,7 @@ describe("listAttachments", () => {
       reload: vi.fn(),
       getReferences: vi.fn(),
       getOptions: vi.fn(),
-    } as unknown as ILibrary;
+    } as unknown as LibraryAccess;
   };
 
   const baseReference: CslItem = {

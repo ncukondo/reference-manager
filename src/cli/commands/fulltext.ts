@@ -1,7 +1,5 @@
 /**
  * Fulltext CLI commands: attach, get, detach
- *
- * Uses ILibrary interface for unified operations across local and server modes.
  */
 
 import type { Config, FulltextConfig } from "../../config/schema.js";

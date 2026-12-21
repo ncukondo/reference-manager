@@ -1,7 +1,7 @@
 import type { CslItem, SupersededReason } from "../../core/csl-json/types.js";
 import type {
-  ILibrary,
   IdentifierType,
+  LibraryAccess,
   LibraryDraft,
   ReferenceTarget,
 } from "../../core/library-interface.js";
@@ -95,7 +95,7 @@ function wouldCreateCycle(item: CslItem, target: CslItem, index: Map<string, Csl
  * @returns Result carrying the changed reference, or the reason it was rejected
  */
 export async function deprecateReference(
-  library: ILibrary,
+  library: LibraryAccess,
   options: DeprecateOperationOptions
 ): Promise<DeprecateResult> {
   return library.write((draft) => deprecateInDraft(draft, options));

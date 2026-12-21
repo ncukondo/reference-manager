@@ -600,13 +600,14 @@ ER  - `,
   describe("Duplicate detection", () => {
     it("should skip duplicates when force is false", async () => {
       // Add existing reference
-      await library.add({
-        id: "existing2024",
-        type: "article-journal",
-        title: "Existing Article",
-        DOI: "10.1000/existing",
-      });
-      await library.save();
+      await library.write((draft) =>
+        draft.add({
+          id: "existing2024",
+          type: "article-journal",
+          title: "Existing Article",
+          DOI: "10.1000/existing",
+        })
+      );
 
       // Try to add reference with same DOI
       const jsonPath = path.join(testDir, "dup.json");
@@ -632,13 +633,14 @@ ER  - `,
 
     it("should add duplicates when force is true", async () => {
       // Add existing reference
-      await library.add({
-        id: "existing2024",
-        type: "article-journal",
-        title: "Existing Article",
-        DOI: "10.1000/existing",
-      });
-      await library.save();
+      await library.write((draft) =>
+        draft.add({
+          id: "existing2024",
+          type: "article-journal",
+          title: "Existing Article",
+          DOI: "10.1000/existing",
+        })
+      );
 
       // Try to add reference with same DOI
       const jsonPath = path.join(testDir, "dup.json");
@@ -663,13 +665,14 @@ ER  - `,
 
     it("should skip ISBN duplicates for book type", async () => {
       // Add existing book
-      await library.add({
-        id: "book2024",
-        type: "book",
-        title: "Existing Book",
-        ISBN: "9784000000000",
-      });
-      await library.save();
+      await library.write((draft) =>
+        draft.add({
+          id: "book2024",
+          type: "book",
+          title: "Existing Book",
+          ISBN: "9784000000000",
+        })
+      );
 
       // Try to add book with same ISBN
       const jsonPath = path.join(testDir, "dup-book.json");
@@ -695,13 +698,14 @@ ER  - `,
 
     it("should allow different chapters with same ISBN", async () => {
       // Add first chapter
-      await library.add({
-        id: "chapter1",
-        type: "chapter",
-        title: "Chapter 1: Introduction",
-        ISBN: "9784000000000",
-      });
-      await library.save();
+      await library.write((draft) =>
+        draft.add({
+          id: "chapter1",
+          type: "chapter",
+          title: "Chapter 1: Introduction",
+          ISBN: "9784000000000",
+        })
+      );
 
       // Add different chapter from same book
       const jsonPath = path.join(testDir, "chapter2.json");
@@ -726,13 +730,14 @@ ER  - `,
 
     it("should detect ISBN duplicate after library reload", async () => {
       // Add first book
-      await library.add({
-        id: "book2024",
-        type: "book",
-        title: "Existing Book",
-        ISBN: "9784000000001",
-      });
-      await library.save();
+      await library.write((draft) =>
+        draft.add({
+          id: "book2024",
+          type: "book",
+          title: "Existing Book",
+          ISBN: "9784000000001",
+        })
+      );
 
       // Reload library from file (simulating CLI restart)
       const { Library } = await import("../../core/library.js");
@@ -793,15 +798,16 @@ ER  - `,
 
     it("should resolve original ID collision and report change", async () => {
       // Add existing reference
-      await library.add({
-        id: "smith2024",
-        type: "article-journal",
-        title: "First Smith Article",
-        author: [{ family: "Smith" }],
-        issued: { "date-parts": [[2024]] },
-        DOI: "10.1000/first",
-      });
-      await library.save();
+      await library.write((draft) =>
+        draft.add({
+          id: "smith2024",
+          type: "article-journal",
+          title: "First Smith Article",
+          author: [{ family: "Smith" }],
+          issued: { "date-parts": [[2024]] },
+          DOI: "10.1000/first",
+        })
+      );
 
       // Add new reference with same original ID
       const jsonPath = path.join(testDir, "collision.json");
@@ -832,15 +838,16 @@ ER  - `,
 
     it("should NOT report idChanged when item has no original ID (empty string)", async () => {
       // Add existing reference that will cause generated ID collision
-      await library.add({
-        id: "smith-2024",
-        type: "article-journal",
-        title: "Completely Different Title for First Article",
-        author: [{ family: "Smith" }],
-        issued: { "date-parts": [[2024]] },
-        DOI: "10.1000/first",
-      });
-      await library.save();
+      await library.write((draft) =>
+        draft.add({
+          id: "smith-2024",
+          type: "article-journal",
+          title: "Completely Different Title for First Article",
+          author: [{ family: "Smith" }],
+          issued: { "date-parts": [[2024]] },
+          DOI: "10.1000/first",
+        })
+      );
 
       // Add new reference with empty ID (will be generated from author-year)
       // CSL-JSON schema requires id field, so we use empty string to simulate "no original ID"
@@ -894,14 +901,15 @@ ER  - `,
 
     it("should resolve bibtex key collision and report change", async () => {
       // Add existing reference with same key
-      await library.add({
-        id: "DuplicateKey2024",
-        type: "article-journal",
-        title: "First Article",
-        author: [{ family: "Smith" }],
-        issued: { "date-parts": [[2024]] },
-      });
-      await library.save();
+      await library.write((draft) =>
+        draft.add({
+          id: "DuplicateKey2024",
+          type: "article-journal",
+          title: "First Article",
+          author: [{ family: "Smith" }],
+          issued: { "date-parts": [[2024]] },
+        })
+      );
 
       const bibPath = path.join(testDir, "duplicate.bib");
       await fs.writeFile(

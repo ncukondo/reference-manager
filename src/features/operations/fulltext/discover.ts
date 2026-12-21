@@ -14,7 +14,7 @@ import {
 } from "@ncukondo/academic-fulltext";
 import type { FulltextConfig } from "../../../config/schema.js";
 import type { IdentifierType } from "../../../core/library-interface.js";
-import type { ILibrary } from "../../../core/library-interface.js";
+import type { LibraryAccess } from "../../../core/library-interface.js";
 
 export interface FulltextDiscoverOptions {
   /** Reference identifier (id or uuid) */
@@ -41,7 +41,7 @@ export interface FulltextDiscoverResult {
 }
 
 export async function fulltextDiscover(
-  library: ILibrary,
+  library: LibraryAccess,
   options: FulltextDiscoverOptions
 ): Promise<FulltextDiscoverResult> {
   const { identifier, idType = "id", fulltextConfig } = options;

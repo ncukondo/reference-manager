@@ -17,7 +17,6 @@ describe("createExecutionContext", () => {
       backup: config.backup,
       signal: interruptionSignal,
     });
-    expect(context.mode).toBe("local");
     expect(await context.library.getAll()).toEqual(items);
   });
 
