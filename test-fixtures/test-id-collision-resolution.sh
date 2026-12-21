@@ -7,6 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 TEST_DIR=$(mktemp -d)
 export REFERENCE_MANAGER_LOCK_DIR="$TEST_DIR/locks"
+export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
 LIBRARY_FILE="$TEST_DIR/library.json"
 REF="node $PROJECT_DIR/bin/cli.js --library $LIBRARY_FILE"
 

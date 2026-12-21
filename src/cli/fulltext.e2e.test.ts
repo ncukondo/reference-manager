@@ -859,24 +859,15 @@ describe("Fulltext Command E2E", () => {
     });
 
     it("should read valid identifier from stdin and process", async () => {
-      // Test with valid reference - opener may fail but path resolution should work
+      // REFERENCE_MANAGER_NO_OPEN=1 (vitest.isolation.ts): the opener does nothing
       const result = await runWithFulltext(
         ["fulltext", "open", "--library", libraryPath],
         "Smith-2024\n"
       );
 
-      // The opener might fail in CI environment (no xdg-open), but the path resolution
-      // should work. If opener fails, exit code might be 1 but with "Failed to open" message.
-      // If opener succeeds, exit code is 0 with "Opened pdf:" message.
-      // In some CI environments, we may get Node.js warnings about unsettled promises.
-      if (result.exitCode === 0) {
-        expect(result.stderr).toContain("Opened pdf:");
-      } else {
-        // Opener failed but path was resolved correctly - should NOT contain "not found" errors
-        // which would indicate path resolution failed
-        expect(result.stderr).not.toContain("Reference not found");
-        expect(result.stderr).not.toContain("No fulltext attached");
-      }
+      expect(result.stderr).toContain("Opened pdf:");
+      expect(result.stderr).toContain("fulltext.pdf");
+      expect(result.exitCode).toBe(0);
     });
   });
 
@@ -909,7 +900,7 @@ describe("Fulltext Command E2E", () => {
       expect(files[0]).toBe("fulltext.pdf");
 
       // 3. Run `ref fulltext open <id>` - verify path resolution works
-      // (We can't actually open, but we can verify the path is found)
+      // (REFERENCE_MANAGER_NO_OPEN=1 from vitest.isolation.ts: nothing is actually opened)
       const openResult = await runWithFulltext([
         "fulltext",
         "open",
@@ -917,12 +908,8 @@ describe("Fulltext Command E2E", () => {
         "--library",
         libraryPath,
       ]);
-      // Opener may fail in CI, but path should be found
-      if (openResult.exitCode !== 0) {
-        // Should NOT be "not found" or "no fulltext" error
-        expect(openResult.stderr).not.toContain("Reference not found");
-        expect(openResult.stderr).not.toContain("No fulltext attached");
-      }
+      expect(openResult.stderr).toContain(path.join(refDir, "fulltext.pdf"));
+      expect(openResult.exitCode).toBe(0);
 
       // 4. Run `ref fulltext get <id> --pdf`
       const getResult = await runWithFulltext([

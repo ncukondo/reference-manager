@@ -14,6 +14,7 @@ mkdir -p "$WORK/tmp"
 export XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
 export XDG_DATA_HOME="$WORK/data" XDG_STATE_HOME="$WORK/state" TMPDIR="$WORK/tmp"
 export REFERENCE_MANAGER_LOCK_DIR="$WORK/locks"
+export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
 unset REFERENCE_MANAGER_LIBRARY REFERENCE_MANAGER_CONFIG
 
 printf '[server]\nauto_start = false\n' > "$WORK/config.toml"

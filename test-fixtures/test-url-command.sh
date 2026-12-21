@@ -15,6 +15,7 @@ REF="node $PROJECT_DIR/bin/cli.js"
 DUMMY_LIB="$SCRIPT_DIR/dummy-library.json"
 LOCK_DIR="$(mktemp -d)"
 export REFERENCE_MANAGER_LOCK_DIR="$LOCK_DIR"
+export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
 trap 'rm -rf "$LOCK_DIR"' EXIT
 
 echo "=== URL Command Manual Test ==="

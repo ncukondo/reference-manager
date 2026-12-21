@@ -12,6 +12,7 @@ FAIL=0
 TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
 export REFERENCE_MANAGER_LOCK_DIR="$TMPDIR/locks"
+export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
 
 LIB="$TMPDIR/library.json"
 export REFERENCE_MANAGER_LIBRARY="$LIB"

@@ -18,6 +18,7 @@ REF="node $PROJECT_DIR/bin/cli.js"
 TMP_LIB="$(mktemp)"
 LOCK_DIR="$(mktemp -d)"
 export REFERENCE_MANAGER_LOCK_DIR="$LOCK_DIR"
+export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
 
 cleanup() {
   rm -f "$TMP_LIB"

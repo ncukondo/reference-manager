@@ -16,6 +16,7 @@ export HOME="$TEST_DIR/home" TMPDIR="$TEST_DIR/tmp" # HOME: macOS ignores the XD
 export XDG_CONFIG_HOME="$TEST_DIR/xdg-config" XDG_DATA_HOME="$TEST_DIR/xdg-data"
 export XDG_CACHE_HOME="$TEST_DIR/xdg-cache"
 export REFERENCE_MANAGER_LOCK_DIR="$TEST_DIR/locks" # the lock of newer versions, kept apart too
+export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
 unset REFERENCE_MANAGER_LIBRARY REFERENCE_MANAGER_CONFIG VISUAL EDITOR
 mkdir -p "$HOME" "$TMPDIR"
 
