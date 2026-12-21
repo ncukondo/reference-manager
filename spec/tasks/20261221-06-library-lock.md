@@ -57,6 +57,13 @@ command uses it yet**; step 3a does.
 - [x] Messages: last known holder, own process, failed shell command; time limit for the shell
 - [x] A lock file deleted during the wait is noticed; the remaining case is in the spec
 
+### Step 8: Second review of PR #139
+
+- [x] "In use" at any step of taking the lock means to wait, and never leads to the advice to change the
+  directory (seen on Windows with Node: about 1 in 60 openings while 15 processes tried)
+- [x] `createLibraryFile()` succeeds even if its temporary file cannot be deleted
+- [x] ADR-018, step 3a: SIGINT and SIGTERM both abort the signal
+
 ## Completion Checklist
 
 - [x] Unit tests pass (the full suite runs in CI)
