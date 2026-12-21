@@ -205,6 +205,24 @@ describe.each(["yaml", "json"] as const)("edit (%s) while the library changes", 
     expect(find("a").abstract).toBe(createItem("a").abstract);
   });
 
+  it.runIf(format === "yaml")("reads unquoted dates like quoted ones (#142)", async () => {
+    changeElsewhere = (draft) => draft.update("a", { title: "Changed elsewhere" });
+    edits = [
+      ['accessed: "2021"', "accessed: 2021-01-02"],
+      // The same value as before, so not a change
+      ['note: "2024-01-01"', "note: 2024-01-01"],
+    ];
+
+    const { results } = await editAll("a");
+
+    expect(results[0]?.state).toBe("updated");
+    expect(find("a")).toMatchObject({
+      title: "Changed elsewhere",
+      accessed: { "date-parts": [[2021, 1, 2]] },
+      note: "2024-01-01",
+    });
+  });
+
   it("does not wait for the lock if nothing is edited", async () => {
     const write = vi.spyOn(library, "write");
 

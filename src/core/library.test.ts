@@ -861,6 +861,21 @@ describe("Library", () => {
       expect(error.message).toContain("[tanaka-2022] page");
       expect(await readFile(testFilePath, "utf-8")).toBe(before);
     });
+
+    it("should refuse to save a value that would be read back as something else (#142)", async () => {
+      const library = await Library.load(testFilePath);
+      const before = await readFile(testFilePath, "utf-8");
+      // A Date passes the schema in memory, but is written as a text that reading rejects
+      const item = (await library.find("tanaka-2022")) as CslItem;
+      item.issued = untyped(new Date("2021-01-02"));
+
+      const error = await library.save().catch((e) => e);
+
+      expect(error).toBeInstanceOf(CslValidationError);
+      expect(error.message).toContain("Refusing to save a library that could not be read back");
+      expect(error.message).toContain("[tanaka-2022] issued");
+      expect(await readFile(testFilePath, "utf-8")).toBe(before);
+    });
   });
 
   describe("find methods", () => {

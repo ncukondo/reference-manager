@@ -234,6 +234,21 @@ describe("Library.write", () => {
       expect(backups()).toEqual([]);
     });
 
+    it("should refuse a value that would be read back as something else (#142)", async () => {
+      const library = await Library.load(file, { backup });
+      const before = fs.readFileSync(file, "utf-8");
+      // A Date passes the schema in memory, but is written as a text that reading rejects
+      const issued = new Date("2021-01-02") as unknown as CslItem["issued"];
+      const error = await library
+        .write((draft) => draft.update("a", { issued }))
+        .catch((caught) => caught);
+      expect(error).toBeInstanceOf(CslValidationError);
+      expect(error.message).toContain("Refusing to save a library that could not be read back");
+      expect(error.message).toContain("[a] issued");
+      expect(fs.readFileSync(file, "utf-8")).toBe(before);
+      expect(backups()).toEqual([]);
+    });
+
     it("should refuse an asynchronous change", async () => {
       const library = await Library.load(file);
       const failing = library.write(async (draft) => {

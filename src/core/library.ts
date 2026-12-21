@@ -10,10 +10,14 @@ import {
 import { writeFileAtomic } from "../utils/file";
 import { computeFileHash, computeHash } from "../utils/hash";
 import { reportWarning } from "../utils/warnings";
-import { isReadableCslJson, parseCslJson, parseLibraryFile } from "./csl-json/parser";
+import {
+  assertReadableCslJson,
+  isReadableCslJson,
+  parseCslJson,
+  parseLibraryFile,
+} from "./csl-json/parser";
 import { serializeCslJson } from "./csl-json/serializer";
 import type { CslItem } from "./csl-json/types";
-import { validateCslJson } from "./csl-json/validator";
 import type {
   FindOptions,
   ILibrary,
@@ -89,10 +93,18 @@ async function readFileIfExists(filePath: string): Promise<Buffer | undefined> {
   }
 }
 
-/** @throws CslValidationError if the items could not be read back from a file */
+/**
+ * The content of the library file for these items. Checked as written, the way reading the file
+ * checks it: a value such as a Date passes a check of the items, but is written as a text that
+ * reading rejects (#142).
+ * @throws CslValidationError if the content could not be read back from a file
+ */
 function serializeValid(items: CslItem[]): string {
-  validateCslJson(items, { heading: "Refusing to save a library that could not be read back" });
-  return serializeCslJson(items);
+  const content = serializeCslJson(items);
+  assertReadableCslJson(content, {
+    heading: "Refusing to save a library that could not be read back",
+  });
+  return content;
 }
 
 /**

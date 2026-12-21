@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { computeHash } from "../../utils/hash";
 import { ensureCustomMetadata } from "../identifier/uuid";
 import type { CslLibrary } from "./types";
-import { validateCslJson } from "./validator";
+import { type ValidateCslJsonOptions, validateCslJson } from "./validator";
 
 /**
  * Convert keyword field from semicolon-separated string to array
@@ -77,19 +77,7 @@ function parseCslJsonContent(
     );
   }
 
-  // Convert keyword fields from string to array before validation
-  if (Array.isArray(rawData)) {
-    rawData = rawData.map((item: unknown) => {
-      if (item && typeof item === "object" && "keyword" in item) {
-        const itemWithKeyword = item as Record<string, unknown>;
-        return {
-          ...itemWithKeyword,
-          keyword: parseKeyword(itemWithKeyword.keyword),
-        };
-      }
-      return item;
-    });
-  }
+  rawData = withKeywordArrays(rawData);
 
   // Validate strictly. An invalid item is reported, never skipped or repaired: the next save
   // rewrites the whole file, so anything dropped here would be lost for good.
@@ -111,4 +99,29 @@ function parseCslJsonContent(
   });
 
   return processedLibrary;
+}
+
+/** Convert keyword fields from string to array before validation */
+function withKeywordArrays(rawData: unknown): unknown {
+  if (!Array.isArray(rawData)) return rawData;
+  return rawData.map((item: unknown) => {
+    if (item && typeof item === "object" && "keyword" in item) {
+      const itemWithKeyword = item as Record<string, unknown>;
+      return {
+        ...itemWithKeyword,
+        keyword: parseKeyword(itemWithKeyword.keyword),
+      };
+    }
+    return item;
+  });
+}
+
+/**
+ * Check content about to be written to a library file the way reading the file checks it.
+ * Checking the items in memory is not enough: a value such as a Date passes there, but is
+ * written as a text that reading rejects (#142).
+ * @throws CslValidationError if the content could not be read back
+ */
+export function assertReadableCslJson(content: string, options: ValidateCslJsonOptions): void {
+  validateCslJson(withKeywordArrays(JSON.parse(content)), options);
 }
