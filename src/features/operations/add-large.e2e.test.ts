@@ -27,9 +27,12 @@ afterAll(() => {
   fs.rmSync(directory, { recursive: true, force: true });
 });
 
-const MAX_LOCK_MS = 1000;
-/** Other test files run at the same time and can slow down one attempt. Slow code fails in all of them. */
-const MAX_ATTEMPTS = 5;
+/**
+ * The goal is 1 s on an ordinary computer (it takes 0.5-0.8 s). CI can be slower, and other test files
+ * run at the same time, hence more here. The search without an index takes at least 20 s.
+ */
+const MAX_LOCK_MS = 3000;
+const MAX_ATTEMPTS = 3;
 
 /** How long each call has held the lock */
 function measureLock(): number[] {
@@ -49,7 +52,7 @@ function measureLock(): number[] {
   return times;
 }
 
-it("holds the lock under 1 s to add 1,000 references to 7,700, and finds the same duplicates", async () => {
+it("holds the lock only briefly to add 1,000 references to 7,700, and finds the same duplicates", async () => {
   const existing = createReferences(7700, "old");
   // Every fifth is a duplicate, by its DOI, its PMID, or its title with authors and year
   const types = ["doi", "pmid", "title-author-year"] as const;
