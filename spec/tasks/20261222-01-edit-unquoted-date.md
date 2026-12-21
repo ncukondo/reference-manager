@@ -44,17 +44,17 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 
 **Script**: `test-fixtures/test-edit-unquoted-date.sh`
 
-Non-TTY tests (automated, editor replaced by a script):
-- [ ] Unquoted `2021-01-02`, `2021-01`, `2021` are saved as `date-parts`; `ref list` still works
-- [ ] JSON format editing is unchanged
+Automated (`script` gives `ref edit` a terminal; the editor is a script):
+- [x] Unquoted `2021-01-02`, `2021-01`, `2021` are saved as `date-parts`; `ref list` still works
+- [x] JSON format editing is unchanged
 
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] Manual verification: `./test-fixtures/test-edit-unquoted-date.sh`
-- [ ] CHANGELOG.md updated
+- [x] All tests pass (`npm run test`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] Manual verification: `./test-fixtures/test-edit-unquoted-date.sh`
+- [x] CHANGELOG.md updated
 - [ ] Close linked issue (include `Closes #142` in PR description)
 - [ ] Move this file to `spec/tasks/completed/`

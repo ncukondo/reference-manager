@@ -66,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Unquoted dates in `ref edit` no longer make the library unreadable** (#142): `issued: 2021-01-02`, `2021-01` and `2021` without quotes are saved like quoted ones, and a save is refused unless the JSON being written passes the same checks as reading it
 - **Backups are now actually created** (#122): `library.json` is backed up before every write from the
   CLI, HTTP server and MCP server. The settings and flags existed, but nothing used them
   - Stored gzip-compressed in `<backup.directory>/<library-name>-<path hash>/`; `~` in
