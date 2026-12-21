@@ -64,6 +64,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Reuses an existing record when the published DOI is already in the library, rather than
     adding a second copy of it
 
+### Changed
+
+- **Node.js 22.13 or later is required** (not 23.0–23.3) (#135): these versions have the built-in SQLite
+  that will protect the library from simultaneous writes. The single binary is not affected
+  - The lock itself is included but not used by any command yet
+
 ### Fixed
 
 - **Backups are now actually created** (#122): `library.json` is backed up before every write from the

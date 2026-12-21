@@ -112,6 +112,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 TEST_DIR=$(mktemp -d)
+export REFERENCE_MANAGER_LOCK_DIR="$TEST_DIR/locks"
 LIBRARY_FILE="$TEST_DIR/library.json"
 REF="node $PROJECT_DIR/bin/cli.js --library $LIBRARY_FILE"
 
@@ -153,6 +154,8 @@ echo ""; echo "Results: $PASS passed, $FAIL failed"
 - **TTY-required tests** (edit with EDITOR, search -t, etc.) should be documented as
   manual steps in the task file, with a note that they require a real terminal
 - **`--library <path>`** flag isolates tests from the user's real library
+- **`REFERENCE_MANAGER_LOCK_DIR`** must point to a temporary directory: the default lock directory is the
+  real one whatever `HOME` is. `vitest.isolation.ts` sets it for vitest; a unit test checks the scripts
 - **`REFERENCE_MANAGER_LIBRARY` env var** is an alternative to `--library`
 - Scripts live in `test-fixtures/` and are not gitignored
 - Dummy data generator: `node test-fixtures/generate-dummy-library.mjs [path] [count]`

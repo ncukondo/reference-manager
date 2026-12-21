@@ -118,7 +118,7 @@ release is available. Set `REFERENCE_MANAGER_NO_UPDATE_CHECK=1` or pass
 
 ### From npm
 
-Requires Node.js 22 or later:
+Requires Node.js 22.13 or later (except 23.0–23.3):
 
 ```bash
 npm install -g @ncukondo/reference-manager

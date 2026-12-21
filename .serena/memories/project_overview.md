@@ -4,7 +4,7 @@
 Reference-manager is a local reference management CLI tool using CSL-JSON as the single source of truth. It supports adding references from multiple formats (PMID, DOI, BibTeX, RIS, ISBN), generating citations, and managing full-text files.
 
 ## Tech Stack
-- **Runtime**: Node.js >= 22
+- **Runtime**: Node.js >= 22.13 (not 23.0-23.3)
 - **Language**: TypeScript (ESM)
 - **Build**: Vite + tsc
 - **Test**: Vitest

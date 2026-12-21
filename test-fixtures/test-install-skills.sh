@@ -7,6 +7,7 @@ set -euo pipefail
 REF="${1:-ref}"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
+export REFERENCE_MANAGER_LOCK_DIR="$WORK_DIR/locks"
 
 pass=0
 fail=0

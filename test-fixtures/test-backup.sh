@@ -10,6 +10,7 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 TEST_DIR=$(mktemp -d)
 export XDG_CONFIG_HOME="$TEST_DIR/xdg-config" XDG_DATA_HOME="$TEST_DIR/xdg-data"
 export XDG_CACHE_HOME="$TEST_DIR/xdg-cache" TMPDIR="$TEST_DIR/tmp"
+export REFERENCE_MANAGER_LOCK_DIR="$TEST_DIR/locks"
 unset REFERENCE_MANAGER_LIBRARY REFERENCE_MANAGER_CONFIG
 export HOME="$TEST_DIR/home"
 mkdir -p "$TMPDIR" "$HOME"

@@ -16,7 +16,12 @@ describe("Update Command E2E --set option", () => {
   const runCli = (args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> =>
     new Promise((resolve) => {
       const proc = spawn("node", [CLI_PATH, "--library", libraryPath, ...args], {
-        env: { ...process.env, NODE_ENV: "test" },
+        env: {
+          ...process.env,
+          NODE_ENV: "test",
+          // Some Node versions (22.13.0) print a warning about `punycode`, used by a dependency
+          NODE_OPTIONS: "--disable-warning=DEP0040",
+        },
       });
 
       let stdout = "";

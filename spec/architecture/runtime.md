@@ -2,7 +2,9 @@
 
 ## Node.js
 
-- Minimum Node.js version: **22**
+- Supported versions: **`>=22.13 <23 || >=23.4`**, which have `node:sqlite` without a flag
+  (see `features/library-lock.md`)
+- CI runs the current 22 on Linux, Windows and macOS, and 22.13.0 on Linux
 
 ## Distribution
 

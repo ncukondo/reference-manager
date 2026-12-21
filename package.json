@@ -7,7 +7,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13 <23 || >=23.4"
   },
   "bin": {
     "ref": "./bin/cli.js",
