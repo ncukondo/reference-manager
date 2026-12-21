@@ -22,7 +22,8 @@ export default defineConfig({
     watch: false,
     env: isolatedEnv,
     globalSetup: ["./vitest.isolation.ts"],
-    include: ["src/**/*.test.ts"],
+    // No include or exclude here: the projects of vitest.workspace.ts extend this config, and
+    // extending joins arrays, so they would be added to every project (src/test-projects.test.ts)
     coverage: {
       provider: "v8",
       reporter: ["text", "json", "html"],
