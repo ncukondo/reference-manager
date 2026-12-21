@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ILibraryOperations } from "../../features/operations/library-operations.js";
+import { removeReference } from "../../features/operations/remove.js";
 
 /**
  * Parameters for the remove tool
@@ -46,7 +47,8 @@ export function registerRemoveTool(
       }
 
       const libraryOps = getLibraryOperations();
-      const result = await libraryOps.remove(args.id);
+      // libraryOps.remove() only changes memory; removeReference() also saves
+      const result = await removeReference(libraryOps, { identifier: args.id });
 
       if (!result.removed) {
         return {
