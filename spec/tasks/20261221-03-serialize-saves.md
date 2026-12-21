@@ -34,23 +34,24 @@ Two related gaps share the fix:
 
 ### Step 2: Serialize `save()` and `reload()` per `Library`
 
-- [ ] Implement in `src/core/library.ts`
-- [ ] Verify Green
-- [ ] A failed save rejects for its caller only and does not block later ones
-- [ ] Update specs and CHANGELOG
-- [ ] Lint/Type check
+- [x] Implement in `src/core/library.ts`
+- [x] Verify Green
+- [x] A failed save rejects for its caller only and does not block later ones
+- [x] Update specs and CHANGELOG
+- [x] Lint/Type check
 
 ## Manual Verification
 
-- [ ] Repeat the 80 rounds against the built server with a temporary config and library
+- [x] Repeat the 80 rounds against the built server with a temporary config and library:
+      no change missing with 8, 200 and 2000 references (before: 43-51 of 80 rounds)
 
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] Manual verification
-- [ ] CHANGELOG.md updated
-- [ ] Close linked issue (include `Closes #125` in PR description)
+- [x] All tests pass (`npm run test`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] Manual verification
+- [x] CHANGELOG.md updated
+- [x] Close linked issue (include `Closes #125` in PR description)
 - [ ] Move this file to `spec/tasks/completed/` (on main after merge)
