@@ -291,7 +291,7 @@ function fillFulltextDefaults(
 /**
  * Expand ~ to home directory
  */
-function expandTilde(path: string): string {
+export function expandTilde(path: string): string {
   if (path.startsWith("~/")) {
     return join(homedir(), path.slice(2));
   }

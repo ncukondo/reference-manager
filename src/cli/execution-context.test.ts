@@ -78,20 +78,30 @@ describe("execution-context", () => {
       });
     });
 
-    test("should warn when backup flags cannot reach the running server", async () => {
+    test("should warn on a write that backup flags cannot reach the running server", async () => {
       const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      vi.stubGlobal("fetch", async () => Response.json({ updated: true, items: [] }));
       vi.mocked(serverDetection.getServerConnection).mockResolvedValue({
         baseUrl: "http://localhost:3000",
         pid: 12345,
       });
 
-      await createExecutionContext(mockConfig, mockLoadLibrary);
+      const withoutFlags = await createExecutionContext(mockConfig, mockLoadLibrary);
+      await withoutFlags.library.update("a", { title: "New" });
       expect(stderr).not.toHaveBeenCalled();
 
       const backup = { ...mockConfig.backup, enabled: false, overriddenByCli: true };
-      await createExecutionContext({ ...mockConfig, backup }, mockLoadLibrary);
+      const { library } = await createExecutionContext({ ...mockConfig, backup }, mockLoadLibrary);
+      await library.list();
+      await library.check({ all: true, save: false });
+      expect(stderr).not.toHaveBeenCalled();
+
+      await library.update("a", { title: "New" });
+      await library.update("a", { title: "Newer" });
+      expect(stderr).toHaveBeenCalledTimes(1);
       expect(String(stderr.mock.calls[0]?.[0])).toContain("--no-backup");
       stderr.mockRestore();
+      vi.unstubAllGlobals();
     });
 
     test("should not auto-start a server when backup flags are given", async () => {

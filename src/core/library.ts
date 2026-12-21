@@ -5,7 +5,8 @@ import { type BackupSettings, backupLibraryFile } from "../utils/backup";
 import { writeFileAtomic } from "../utils/file";
 import { computeFileHash, computeHash } from "../utils/hash";
 import { isEqual, isPlainObject } from "../utils/object";
-import { parseCslJson, parseKeyword } from "./csl-json/parser";
+import { reportWarning } from "../utils/warnings";
+import { isReadableCslJson, parseCslJson, parseKeyword, readCslJson } from "./csl-json/parser";
 import { serializeCslJson, writeCslJson } from "./csl-json/serializer";
 import type { CslItem } from "./csl-json/types";
 import { CslValidationError, assertValidCslItem, validateCslJson } from "./csl-json/validator";
@@ -140,7 +141,8 @@ export class Library implements ILibrary {
   // Callers like the server's dispose() hook use it to skip a no-op save.
   private dirty = false;
   private backupSettings: BackupSettings | null = null;
-  private backupFailureReported = false;
+  // Backup problems already written to stderr; cleared when they are over
+  private loggedBackupProblems = new Set<"backup" | "deletion">();
 
   // Indices for fast lookup
   private uuidIndex: Map<string, Reference> = new Map();
@@ -174,10 +176,10 @@ export class Library implements ILibrary {
       await writeCslJson(filePath, []);
     }
 
-    const items = await parseCslJson(filePath);
+    // Hash of the bytes that were parsed: the file may already have changed again
+    const { items, hash } = await readCslJson(filePath);
     const library = new Library(filePath, items);
-    // Compute and store file hash after loading
-    library.currentHash = await computeFileHash(filePath);
+    library.currentHash = hash;
     if (options.backup && options.backup.enabled !== false) {
       library.backupSettings = options.backup;
     }
@@ -243,35 +245,50 @@ export class Library implements ILibrary {
   }
 
   /**
-   * Back up the on-disk file that save() is about to overwrite.
+   * Back up the on-disk file that is about to be overwritten. Call only from the queue: then the
+   * file holds the result of the previous save, so each overwritten state is backed up.
    *
-   * Must stay synchronous: yielding here would let the file watcher's reload()
-   * discard the mutation being saved, or let concurrent saves finish out of order.
-   *
-   * A failed backup only warns. The write itself is atomic, and an unwritable
-   * backup directory should not make the library read-only.
+   * A failed backup only warns. The write itself is atomic, and an unwritable backup directory
+   * should not make the library read-only.
    */
   private backupBeforeWrite(): void {
     if (!this.backupSettings) return;
     try {
       const result = backupLibraryFile(this.filePath, this.backupSettings, {
         trustedHash: this.currentHash,
+        isReadable: isReadableCslJson,
       });
-      this.backupFailureReported = false;
+      this.loggedBackupProblems.delete("backup");
       if (result.status === "invalid") {
-        process.stderr.write(
-          `Warning: ${this.filePath} was not a valid library before this write; its content was kept in ${result.path}\n`
+        reportWarning(
+          `${this.filePath} was not a valid library before this write; its content was kept in ${result.path}`
         );
       }
+      if (result.status === "created") {
+        this.reportBackupProblem("deletion", result.deletionError, "Failed to delete old backups");
+      }
     } catch (error) {
-      // Commands may save many times; report a lasting problem once
-      if (this.backupFailureReported) return;
-      this.backupFailureReported = true;
-      const message = error instanceof Error ? error.message : String(error);
-      process.stderr.write(
-        `Warning: Failed to back up ${this.filePath}, saving without a backup: ${message}\n`
-      );
+      this.reportBackupProblem("backup", error, `Failed to back up ${this.filePath}`);
     }
+  }
+
+  /**
+   * Every operation gets the warning, but a lasting problem is written to stderr only once: a
+   * command may save many times.
+   */
+  private reportBackupProblem(kind: "backup" | "deletion", error: unknown, summary: string): void {
+    if (error === undefined) {
+      this.loggedBackupProblems.delete(kind);
+      return;
+    }
+    // Node appends the failed call and a file name that differs each time: "EACCES: ..., open '...'"
+    const reason = (error instanceof Error ? error.message : String(error)).split(", ")[0];
+    const place = `${kind === "backup" ? "to" : "in"} ${this.backupSettings?.directory}`;
+    const consequence = kind === "backup" ? ". The change is saved without a backup" : "";
+    reportWarning(`${summary} ${place}: ${reason}${consequence}`, {
+      log: !this.loggedBackupProblems.has(kind),
+    });
+    this.loggedBackupProblems.add(kind);
   }
 
   /**

@@ -3,7 +3,7 @@
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../config/schema.js";
@@ -123,6 +123,11 @@ describe("loadConfigWithOverrides", () => {
     const directory = await loadConfigWithOverrides({ backup: true, backupDir: "/custom" });
     expect(directory.backup.enabled).toBe(true);
     expect(directory.backup.overriddenByCli).toBe(true);
+  });
+
+  it("should expand ~ in --backup-dir, which the shell leaves alone after =", async () => {
+    const config = await loadConfigWithOverrides({ backupDir: "~/my-backups" });
+    expect(config.backup.directory).toBe(join(homedir(), "my-backups"));
   });
 
   it("should override attachments directory", async () => {

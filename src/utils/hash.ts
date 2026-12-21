@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 
 /**
- * Compute SHA-256 hash of a string
+ * Compute SHA-256 hash of a string (as UTF-8) or of raw bytes
  */
-export function computeHash(input: string): string {
-  return createHash("sha256").update(input, "utf-8").digest("hex");
+export function computeHash(input: string | Uint8Array): string {
+  return createHash("sha256").update(input).digest("hex");
 }
 
 /**

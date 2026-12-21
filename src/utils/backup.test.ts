@@ -6,12 +6,13 @@ import {
   readdirSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type BackupSettings,
   backupLibraryFile,
@@ -144,13 +145,85 @@ describe("backup", () => {
       for (const bad of ["[{ first", "[{ second"]) {
         writeFileSync(libraryPath, bad);
         const result = backupLibraryFile(libraryPath, settings);
-        expect(result.status).toBe("invalid");
         if (result.status !== "invalid") throw new Error("unreachable");
         expect(readFileSync(result.path, "utf-8")).toBe(bad);
       }
       const dir = getLibraryBackupDirectory(libraryPath, settings.directory);
       expect(readdirSync(dir).filter((f) => f.includes("invalid"))).toHaveLength(1);
       expect(backups()).toHaveLength(0);
+    });
+
+    it("asks the caller whether content is a readable library", () => {
+      writeFileSync(libraryPath, "[1,2,3]");
+      const isReadable = vi.fn(() => false);
+      const result = backupLibraryFile(libraryPath, settings, { isReadable });
+      expect(result.status).toBe("invalid");
+      expect(isReadable).toHaveBeenCalledWith("[1,2,3]");
+      expect(backups()).toHaveLength(0);
+    });
+
+    it("keeps old good generations after the library was emptied and refilled", () => {
+      const limits = { ...settings, maxAgeDays: 30 };
+      const steps: [string, number][] = [
+        [lib("good1"), NOW - 60 * DAY],
+        [lib("good2"), NOW - 50 * DAY],
+        [lib("good3"), NOW - 40 * DAY],
+        ["[]", NOW],
+        [lib("new"), NOW + MINUTE],
+      ];
+      for (const [content, now] of steps) {
+        writeFileSync(libraryPath, content);
+        backupLibraryFile(libraryPath, limits, { now });
+      }
+      expect(contents()).toEqual([lib("new"), lib("good3"), lib("good2"), lib("good1")]);
+    });
+
+    it("keeps real timestamps after a backup was dated in the future", () => {
+      writeFileSync(libraryPath, lib("future"));
+      backupLibraryFile(libraryPath, settings, { now: NOW + 365 * DAY });
+      for (let i = 0; i < 72; i++) {
+        writeFileSync(libraryPath, lib(`v${i}`));
+        backupLibraryFile(libraryPath, settings, { now: NOW + i * HOUR });
+      }
+      const times = backups().map((b) => b.time);
+      expect(times).toHaveLength(51);
+      expect(times[1]).toBe(NOW + 71 * HOUR);
+    });
+
+    it("reports a deletion error apart from the backup, and still deletes the others", () => {
+      const limits = { ...settings, maxGenerations: 1 };
+      const dir = getLibraryBackupDirectory(libraryPath, settings.directory);
+      // A directory cannot be deleted like a file; stands in for a locked file
+      mkdirSync(join(dir, "20200101T000000000Z-0123456789ab.json.gz"), { recursive: true });
+      for (const [i, id] of ["a", "b"].entries()) {
+        writeFileSync(libraryPath, lib(id));
+        const result = backupLibraryFile(libraryPath, limits, { now: NOW + i });
+        expect(result).toMatchObject({ status: "created", deletionError: expect.any(Error) });
+      }
+      const names = readdirSync(dir).filter((f) => f.endsWith(".json.gz"));
+      expect(names).toHaveLength(2);
+    });
+
+    it("removes temporary files left by a killed process, but not recent ones", () => {
+      writeFileSync(libraryPath, lib("a"));
+      const dir = getLibraryBackupDirectory(libraryPath, settings.directory);
+      mkdirSync(dir, { recursive: true });
+      const stale = join(dir, "20260101T000000000Z-0123456789ab.json.gz.123.tmp");
+      const staleInvalid = join(dir, "last-invalid.json.123.tmp");
+      const recent = join(dir, "20260101T000000001Z-0123456789ab.json.gz.456.tmp");
+      const other = join(dir, "mine.tmp");
+      const old = new Date(Date.now() - 2 * HOUR);
+      for (const file of [stale, staleInvalid, recent, other]) writeFileSync(file, "x");
+      for (const file of [stale, staleInvalid, other]) utimesSync(file, old, old);
+
+      backupLibraryFile(libraryPath, settings);
+
+      expect([stale, staleInvalid, recent, other].map((f) => existsSync(f))).toEqual([
+        false,
+        false,
+        true,
+        true,
+      ]);
     });
 
     it("applies max generations", () => {
@@ -196,11 +269,24 @@ describe("backup", () => {
       return all.filter((b) => !deleted.has(b)).map((b) => b.time);
     };
 
-    it("deletes backups beyond the age limit", () => {
-      expect(kept([NOW, NOW - 2 * DAY], { maxGenerations: 50, maxAgeDays: 1 })).toEqual([NOW]);
+    it("deletes backups beyond the age limit, but never the newest 10", () => {
+      const daily = Array.from({ length: 15 }, (_, i) => NOW - i * DAY);
+      expect(kept(daily, { maxGenerations: 50, maxAgeDays: 1 })).toEqual(daily.slice(0, 10));
+      expect(kept(daily, { maxGenerations: 50, maxAgeDays: 12 })).toEqual(daily.slice(0, 13));
     });
 
-    it("keeps the newest 10 of a burst and the state before the burst", () => {
+    it("keeps expired backups when there are no newer ones", () => {
+      const old = [NOW - 400 * DAY, NOW - 401 * DAY, NOW - 402 * DAY];
+      expect(kept([NOW, ...old])).toEqual([NOW, ...old]);
+    });
+
+    it("does not let future-dated backups take the place of others", () => {
+      const future = [NOW + 30 * DAY, NOW + 29 * DAY];
+      const daily = Array.from({ length: 60 }, (_, i) => NOW - i * DAY);
+      expect(kept([...future, ...daily])).toEqual([...future, ...daily.slice(0, 50)]);
+    });
+
+    it("keeps the newest 10 of a burst and its oldest state", () => {
       const burst = Array.from({ length: 100 }, (_, i) => NOW - i * 1000);
       const result = kept(burst);
       expect(result.slice(0, 10)).toEqual(burst.slice(0, 10));

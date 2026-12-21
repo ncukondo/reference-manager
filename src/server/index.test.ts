@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Config } from "../config/schema.js";
 import { Library } from "../core/library.js";
 import { getLibraryBackupDirectory, listBackups } from "../utils/backup.js";
+import { readWarningsHeader } from "../utils/warnings.js";
 import { createServer, startServerWithFileWatcher } from "./index.js";
 
 /**
@@ -201,6 +202,38 @@ describe("startServerWithFileWatcher", () => {
       expect(listBackups(backupDir)).toHaveLength(1);
     } finally {
       await result.dispose();
+    }
+  });
+
+  it("should return backup warnings in a header and leave the body alone", async () => {
+    vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const item = { id: "a", type: "book", title: "Before" };
+    await fs.writeFile(libraryPath, JSON.stringify([item]), "utf-8");
+    const blocked = path.join(tempDir, "ファイル");
+    await fs.writeFile(blocked, "");
+    config.backup.directory = blocked;
+    const result = await startServerWithFileWatcher(libraryPath, config);
+
+    try {
+      const update = (title: string) =>
+        result.app.request("/api/references/id/a", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ updates: { title } }),
+        });
+      for (const title of ["First", "Second"]) {
+        const response = await update(title);
+        expect(response.status).toBe(200);
+        expect(Object.keys(await response.json())).not.toContain("warnings");
+        expect(readWarningsHeader(response.headers)).toEqual([
+          expect.stringContaining(`Failed to back up ${libraryPath} to ${blocked}`),
+        ]);
+      }
+      const list = await result.app.request("/api/references");
+      expect(readWarningsHeader(list.headers)).toEqual([]);
+    } finally {
+      await result.dispose();
+      vi.restoreAllMocks();
     }
   });
 

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getLibraryBackupDirectory, listBackups } from "../utils/backup";
+import { collectWarnings } from "../utils/warnings";
 import * as validator from "./csl-json/validator";
 import { Library } from "./library";
 
@@ -111,6 +112,57 @@ describe("Library backup on save", () => {
     expect(readFileSync(libraryPath, "utf-8")).toContain("Second");
     expect(stderr).toHaveBeenCalledTimes(1);
     expect(String(stderr.mock.calls[0]?.[0])).toMatch(/^Warning: .*backup/i);
+  });
+
+  it.each(["[1,2,3]", "[null]", '[{"id":null}]', '[{"id":"a","type":"book","page":null}]'])(
+    "does not make a generation of %s, which could not be loaded",
+    async (unreadable) => {
+      vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      const library = await Library.load(libraryPath, { backup });
+      writeFileSync(libraryPath, unreadable);
+      await library.update("a", { title: "Mine" });
+      await library.save();
+
+      expect(contents()).toEqual([]);
+      const dir = getLibraryBackupDirectory(libraryPath, backup.directory);
+      expect(readFileSync(join(dir, "last-invalid.json"), "utf-8")).toBe(unreadable);
+    }
+  );
+
+  it("does not trust content that was not the content it parsed", async () => {
+    // The file changes between parsing and any later read during load()
+    vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const parse = JSON.parse;
+    vi.spyOn(JSON, "parse").mockImplementationOnce((text) => {
+      writeFileSync(libraryPath, "[1,2,3]");
+      return parse(text);
+    });
+    const library = await Library.load(libraryPath, { backup });
+    vi.mocked(JSON.parse).mockRestore();
+    await library.update("a", { title: "Mine" });
+    await library.save();
+
+    expect(contents()).toEqual([]);
+  });
+
+  it("passes a warning to the operation that caused it, every time", async () => {
+    vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const blocked = join(testDir, "file");
+    writeFileSync(blocked, "");
+    const library = await Library.load(libraryPath, { backup: { ...backup, directory: blocked } });
+
+    const [first, second] = await Promise.all(
+      ["First", "Second"].map((title) =>
+        collectWarnings(async () => {
+          await library.update("a", { title });
+          await library.save();
+        })
+      )
+    );
+
+    expect(first?.warnings).toHaveLength(1);
+    expect(first?.warnings[0]).toMatch(/^Failed to back up .*library\.json/);
+    expect(second?.warnings).toEqual(first?.warnings);
   });
 
   it("reports where invalid on-disk content was kept", async () => {

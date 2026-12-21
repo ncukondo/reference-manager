@@ -27,6 +27,7 @@ export default defineConfig({
     },
     rollupOptions: {
       external: [
+        "node:async_hooks",
         "node:fs",
         "node:fs/promises",
         "node:path",

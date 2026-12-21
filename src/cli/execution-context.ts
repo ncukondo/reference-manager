@@ -65,13 +65,8 @@ export async function createExecutionContext(
   const server = await getServerConnection(config.library, connectionConfig);
 
   if (server) {
-    if (backupFlagsGiven) {
-      process.stderr.write(
-        "Warning: --no-backup and --backup-dir have no effect while a server is running for this library; its own backup settings apply. Run `ref server stop` first to use them.\n"
-      );
-    }
     // Server is available - use ServerClient to avoid loading library
-    const client = new ServerClient(server.baseUrl);
+    const client = new ServerClient(server.baseUrl, { backupFlagsGiven });
     return {
       mode: "server",
       library: client,
