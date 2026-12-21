@@ -171,6 +171,11 @@ function checkIsbnMatch(item: CslItem, existing: CslItem): DuplicateMatch | null
   };
 }
 
+/** Versions of an arXiv ID are the same work: 2301.00001v2 -> 2301.00001 */
+export function stripArxivVersion(id: string): string {
+  return id.replace(/v\d+$/, "");
+}
+
 /**
  * Check for arXiv ID match
  */
@@ -182,9 +187,7 @@ function checkArxivMatch(item: CslItem, existing: CslItem): DuplicateMatch | nul
     return null;
   }
 
-  // Compare base IDs (strip version suffix for matching)
-  const stripVersion = (id: string): string => id.replace(/v\d+$/, "");
-  if (stripVersion(itemArxivId) === stripVersion(existingArxivId)) {
+  if (stripArxivVersion(itemArxivId) === stripArxivVersion(existingArxivId)) {
     return {
       type: "arxiv",
       existing,
@@ -288,8 +291,10 @@ function checkTitleAuthorYearMatch(item: CslItem, existing: CslItem): DuplicateM
 /**
  * Check if an item is a duplicate of an existing item
  * Returns the first match found (highest priority)
+ *
+ * A new rule also needs a key in `DuplicateIndex`.
  */
-function checkSingleDuplicate(item: CslItem, existing: CslItem): DuplicateMatch | null {
+export function checkSingleDuplicate(item: CslItem, existing: CslItem): DuplicateMatch | null {
   // Priority 1: DOI matching (highest priority)
   const doiMatch = checkDoiMatch(item, existing);
   if (doiMatch) {
