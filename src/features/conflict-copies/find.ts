@@ -7,15 +7,19 @@ import {
   readFile,
   lstat as readStats,
   readdir,
-  realpath,
   rename,
   rm,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { CslItem } from "../../core/csl-json/types";
 import { withLibraryLock } from "../../core/library-lock";
-import { getLibraryBackupDirectory, listBackups } from "../../utils/backup";
+import {
+  getBackupDirectoryOfRealPath,
+  getLibraryBackupDirectory,
+  listBackups,
+  resolveLibraryPath,
+} from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
 import { isClientMarkedName, isConflictCopyName } from "./names";
 
@@ -41,12 +45,12 @@ export interface ConflictCopy {
   /** By `ref conflicts ignore --by-name`: whatever the content, as long as the mark holds */
   ignoredByName: boolean;
   /**
-   * Ignored by name, but the mark no longer holds: the file now shares at least half of the larger of
-   * the two (it or the library), which it did not when it was ignored. A sync client may have reused
+   * Ignored by name, but the mark no longer holds: at least half of the library's references are now
+   * in the file, which was not so when it was ignored. A sync client may have reused
    * the name for a copy
    */
   nameMarkLapsed: boolean;
-  /** It shares at least half of the larger of the two, it or the library: a copy of the whole library */
+  /** At least half of the library's references are in it: a copy of the whole library */
   likeLibrary: boolean;
   /** Its name has a mark that only a sync client gives, such as `conflicted copy` (`isClientMarkedName`) */
   clientMarked: boolean;
@@ -97,7 +101,7 @@ interface CacheEntry {
   hash: string;
   /** Absent if it must be found again next time */
   verdict?: ConflictCopyVerdict;
-  /** With the verdict: it shares at least half of the larger of the two, it or the library */
+  /** With the verdict: at least half of the library's references are in it */
   likeLibrary?: boolean;
   ignoredHash?: string;
   ignoredByName?: boolean;
@@ -108,20 +112,6 @@ interface CacheEntry {
 type Cache = Record<string, CacheEntry>;
 
 const VERDICTS = new Set<string>(["known-state", "unreadable", "not-a-library", "has-changes"]);
-
-/** The library's real path: copies lie beside the real file, also of a missing one. */
-async function resolveRealPath(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch {
-    const absolute = resolve(path);
-    try {
-      return join(await realpath(dirname(absolute)), basename(absolute));
-    } catch {
-      return absolute;
-    }
-  }
-}
 
 function getCachePath(options: FindConflictCopiesOptions): string {
   return join(
@@ -232,17 +222,16 @@ const SMALL_LIBRARY = 5;
  *   is enough. The smaller of the two, because a copy can have far more references than the library
  *   (the other computer imported many) or far fewer (it deleted many). A library made from some of this
  *   one's references passes too; such a file is ignored by name.
- * - `likeLibrary`: at least half of the larger of the two is shared, as with a copy of the whole
+ * - `likeLibrary`: at least half of the library's references are in it, as with a copy of the whole
  *   library rather than a library made from part of it.
  */
 function compareWithLibrary(items: unknown[], keys: LibraryKeys) {
   const smaller = Math.min(items.length, keys.count);
-  const larger = Math.max(items.length, keys.count);
   const shared = items.filter((item) => isShared(item, keys)).length;
   const required = smaller < SMALL_LIBRARY ? 1 : Math.ceil(smaller / 2);
   return {
     isVersion: smaller > 0 && shared >= required,
-    likeLibrary: larger > 0 && shared >= Math.ceil(larger / 2),
+    likeLibrary: keys.count > 0 && shared >= Math.ceil(keys.count / 2),
   };
 }
 
@@ -258,7 +247,10 @@ class Judge {
   private libraryKeys: LibraryKeys | undefined;
   private backupHashes: Set<string> | undefined;
 
-  constructor(private readonly options: FindConflictCopiesOptions) {}
+  constructor(
+    private readonly options: FindConflictCopiesOptions,
+    private readonly backupDir: string
+  ) {}
 
   /** Whether the library has had this content on this computer: then nothing in it can be missing */
   isKnownState(hash: string): boolean {
@@ -292,11 +284,7 @@ class Judge {
   private getBackupHashes(): Set<string> {
     if (!this.backupHashes) {
       try {
-        const backupDir = getLibraryBackupDirectory(
-          this.options.libraryPath,
-          this.options.backupDirectory
-        );
-        this.backupHashes = new Set(listBackups(backupDir).map((backup) => backup.hash));
+        this.backupHashes = new Set(listBackups(this.backupDir).map((backup) => backup.hash));
       } catch {
         this.backupHashes = new Set();
       }
@@ -326,18 +314,21 @@ interface Candidate {
   clientMarked: boolean;
 }
 
+/**
+ * @param realPath - The library's real path: copies lie beside the real file, also of a missing one
+ * @returns undefined if the library's folder is missing
+ */
 async function listCandidates(
-  libraryPath: string,
+  realPath: string,
   fs: ConflictCopyFileSystem
-): Promise<Candidate[]> {
-  const realPath = await resolveRealPath(libraryPath);
+): Promise<Candidate[] | undefined> {
   const folder = dirname(realPath);
   const libraryName = basename(realPath);
   let names: string[];
   try {
     names = await fs.readdir(folder);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
 
@@ -403,19 +394,27 @@ export async function findConflictCopies(
   options: FindConflictCopiesOptions
 ): Promise<ConflictCopy[]> {
   const fs = options.fs ?? defaultFileSystem;
-  const candidates = await listCandidates(options.libraryPath, fs);
-  if (candidates.length === 0) return [];
+  const realPath = resolveLibraryPath(options.libraryPath);
+  const candidates = await listCandidates(realPath, fs);
+  // A folder that is missing, such as on a drive not mounted now, changes nothing that is known
+  if (!candidates) return [];
 
-  const cachePath = getCachePath(options);
+  const backupDir = getBackupDirectoryOfRealPath(realPath, options.backupDirectory);
+  const cachePath = join(backupDir, CACHE_FILE_NAME);
+  // Read also without candidates, to forget name marks of files that are gone: one local file
   const cache = await readCache(cachePath, fs);
-  const judge = new Judge(options);
+  const judge = new Judge(options, backupDir);
   const copies: ConflictCopy[] = [];
   const next: Cache = {};
 
   for (const candidate of candidates) {
     const known = cache[candidate.name];
     const judged = await judgeCandidate(candidate, known, fs, judge);
-    if (!judged) continue;
+    if (!judged) {
+      // Not readable at the moment, but there: what is known of it stays
+      if (known) next[candidate.name] = known;
+      continue;
+    }
     const { hash, verdict, cacheable, likeLibrary } = judged;
 
     // A name mark is for another library; a file that has come to hold most of this one may be a copy
@@ -466,10 +465,16 @@ function withoutMarks(entry: CacheEntry): CacheEntry {
   return rest;
 }
 
-/** A mark to ignore a file stays while the file is away, as a sync client may bring it back */
+/**
+ * A mark to ignore a content stays while the file is away, as a sync client may bring it back. A mark
+ * to ignore a name goes: a client may give the name to a new copy.
+ */
 function keepMarksOfAbsentFiles(next: Cache, cache: Cache): void {
   for (const [name, entry] of Object.entries(cache)) {
-    if (!next[name] && (entry.ignoredHash || entry.ignoredByName)) next[name] = entry;
+    if (!next[name] && entry.ignoredHash) {
+      const { ignoredByName: _name, ignoredLikeLibrary: _like, ...kept } = entry;
+      next[name] = kept;
+    }
   }
 }
 
@@ -536,12 +541,14 @@ export async function ignoreConflictCopy(
         ? withoutMarks(saved)
         : { size: copy.size, mtimeMs: copy.mtimeMs, hash: copy.hash };
     let marks: CacheEntry | undefined;
-    if (flags.byName) {
+    if (flags.undo) {
+      // Both marks go, with or without byName
+    } else if (flags.byName) {
       // Renewed if it lapsed: the user has seen that it holds most of the library
       const { ignoredLikeLibrary: _like, ...kept } = takeMarks(saved);
       marks = { ...entry, ...kept, ignoredByName: true };
       if (copy.likeLibrary) marks.ignoredLikeLibrary = true;
-    } else if (!flags.undo) {
+    } else {
       marks = { ...entry, ...takeMarks(saved), ignoredHash: copy.hash };
     }
     cache[copy.name] = marks ?? entry;

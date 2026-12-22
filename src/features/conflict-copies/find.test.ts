@@ -110,14 +110,15 @@ describe("findConflictCopies", () => {
     rmSync(testDir, { recursive: true, force: true });
   });
 
-  it("finds nothing in a folder without candidates, with one readdir and nothing else", async () => {
+  it("finds nothing in a folder without candidates, with one readdir there and one local read", async () => {
     writeFileSync(join(folder, "notes.txt"), "x");
     const { fs, calls } = countingFileSystem();
 
     expect(await findConflictCopies(options({ fs }))).toEqual([]);
     expect(calls.readdir).toEqual([folder]);
     expect(calls.lstat).toEqual([]);
-    expect(calls.readFile).toEqual([]);
+    // The cache, in the backup directory on this computer
+    expect(calls.readFile).toEqual([cachePath()]);
   });
 
   it("calls a copy with a changed reference has-changes", async () => {
@@ -493,20 +494,71 @@ describe("findConflictCopies", () => {
 
       await ignoreConflictCopy(copy, options(), { byName: true });
       writeFileSync(path, serialize([item("a", "uuid-a", "Thesis, changed")]));
-      expect(await findConflictCopies(options())).toMatchObject([
-        { ignored: true, ignoredByName: true },
-      ]);
-      rmSync(path);
-      await findConflictCopies(options());
-      writeFileSync(path, serialize([item("a", "uuid-a", "Back")]));
-      expect(await findConflictCopies(options())).toMatchObject([{ ignored: true }]);
-
       const [changed] = await findConflictCopies(options());
+      expect(changed).toMatchObject({ ignored: true, ignoredByName: true });
+
       if (!changed) throw new Error("no copy");
       await ignoreConflictCopy(changed, options(), { undo: true });
       expect(await findConflictCopies(options())).toMatchObject([
         { ignored: false, ignoredByName: false },
       ]);
+    });
+
+    it("takes both marks back with undo, also given byName", async () => {
+      writeFileSync(join(folder, "library-thesis.json"), serialize([item("a", "uuid-a", "T")]));
+      const [copy] = await findConflictCopies(options());
+      if (!copy) throw new Error("no copy");
+      await ignoreConflictCopy(copy, options(), { byName: true });
+      await ignoreConflictCopy(copy, options());
+
+      await ignoreConflictCopy(copy, options(), { byName: true, undo: true });
+
+      expect(await findConflictCopies(options())).toMatchObject([
+        { ignored: false, ignoredByName: false },
+      ]);
+    });
+
+    it("forgets a mark to ignore by name once the file is gone, but not one by content", async () => {
+      const thesis = join(folder, "library-thesis.json");
+      const old = join(folder, "library-old.json");
+      writeFileSync(thesis, serialize([item("a", "uuid-a", "Thesis")]));
+      writeFileSync(old, serialize([item("a", "uuid-a", "Old")]));
+      const copies = await findConflictCopies(options());
+      for (const copy of copies) {
+        await ignoreConflictCopy(copy, options(), { byName: copy.name === "library-thesis.json" });
+      }
+      const contents = [readFileSync(thesis), readFileSync(old)];
+      rmSync(thesis);
+      rmSync(old);
+      await findConflictCopies(options());
+
+      // A sync client may give the name to a new copy
+      writeFileSync(thesis, contents[0] ?? "");
+      writeFileSync(old, contents[1] ?? "");
+      const found = await findConflictCopies(options());
+      expect(found.find((copy) => copy.name === "library-thesis.json")?.ignored).toBe(false);
+      expect(found.find((copy) => copy.name === "library-old.json")?.ignored).toBe(true);
+    });
+
+    it("keeps the marks of a file that cannot be read at the moment", async () => {
+      const path = join(folder, "library-thesis.json");
+      writeFileSync(path, serialize([item("a", "uuid-a", "Thesis")]));
+      const [copy] = await findConflictCopies(options());
+      if (!copy) throw new Error("no copy");
+      await ignoreConflictCopy(copy, options(), { byName: true });
+      // Changed, and being replaced by the sync client while it is read
+      writeFileSync(path, serialize([item("a", "uuid-a", "Thesis, changed")]));
+      const { fs } = countingFileSystem();
+      const busy: ConflictCopyFileSystem = {
+        ...fs,
+        readFile: async (file) => {
+          if (file === path) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+          return fs.readFile(file);
+        },
+      };
+      expect(await findConflictCopies(options({ fs: busy }))).toEqual([]);
+
+      expect(await findConflictCopies(options())).toMatchObject([{ ignored: true }]);
     });
 
     it("tells again about a file ignored by name once it holds most of the library", async () => {
@@ -520,8 +572,9 @@ describe("findConflictCopies", () => {
       writeFileSync(path, serialize(items("r0", "r1", "x")));
       expect(await findConflictCopies(options())).toMatchObject([{ ignored: true }]);
 
-      // A sync client reused the name for a copy of the library
-      writeFileSync(path, serialize(items(...letters(10), "x")));
+      // A sync client reused the name for a copy of the library, from which the other computer had
+      // deleted 5 of its 10 references and added 6: half of the library's references are there
+      writeFileSync(path, serialize(items(...letters(5), "x1", "x2", "x3", "x4", "x5", "x6")));
       const [lapsed] = await findConflictCopies(options());
       expect(lapsed).toMatchObject({
         verdict: "has-changes",
@@ -537,6 +590,20 @@ describe("findConflictCopies", () => {
       expect(await findConflictCopies(options())).toMatchObject([
         { ignored: true, nameMarkLapsed: false },
       ]);
+    });
+
+    it("keeps a name mark while less than half of the library's references are in the file", async () => {
+      writeLibrary(items(...letters(10)));
+      const path = join(folder, "library-thesis.json");
+      writeFileSync(path, serialize(items("r0")));
+      const [copy] = await findConflictCopies(options());
+      if (!copy) throw new Error("no copy");
+      await ignoreConflictCopy(copy, options(), { byName: true });
+
+      // Such as a copy from which the other computer deleted most references (ADR-019)
+      writeFileSync(path, serialize(items("r0", "r1", "r2", "r3")));
+
+      expect(await findConflictCopies(options())).toMatchObject([{ ignored: true }]);
     });
 
     it("keeps the name mark of a file that held most of the library when it was ignored", async () => {

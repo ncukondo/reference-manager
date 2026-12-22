@@ -31,16 +31,29 @@ export function isConflictCopyName(libraryName: string, name: string): boolean {
   return SEPARATORS.has(candidate.charAt(stem.length));
 }
 
-/** What only a sync client puts between the stem and the extension (ADR-019, section 1) */
+/**
+ * What only a sync client puts between the stem and the extension, case-folded (ADR-019, section 1).
+ * Only in the forms that the clients give, so that a user's name such as `library_conflicts_notes.json`
+ * is not taken for one.
+ */
 const CLIENT_MARKS = [
-  // Dropbox, Nextcloud, Syncthing, Google Drive's [Conflict]; Dropbox in Japanese
-  /conflict/,
-  /競合/,
+  // Dropbox ("library (Taro's conflicted copy 2026-12-22).json") and Nextcloud
+  // ("library (conflicted copy 2026-12-22 093612).json")
+  /^ \(.*conflicted copy.*\)$/,
+  // Dropbox in Japanese: "library (Taro の競合したコピー 2026-12-22).json"
+  /^ \(.*競合したコピー.*\)$/,
+  // Google Drive: "library [Conflict].json"
+  /^ \[conflict\]$/,
+  // Syncthing: "library.sync-conflict-20261222-093612-ABCDEFG.json"
+  /^\.sync-conflict-\d{8}-\d{6}(-[0-9a-z]+)?$/,
   // iCloud Drive on a Mac: "library 2.json"; a year such as "library 2024.json" is not one
   /^ \d{1,3}$/,
   // iCloud for Windows and Google Drive: "library (1).json"
   /^ ?\(\d{1,3}\)$/,
 ];
+
+/** What `set-aside` adds while it holds a copy (`set-aside.ts`) */
+const HELD_SUFFIX = /\.set-aside-\d+-\d+$/;
 
 /**
  * Whether a candidate's name has a mark that only a sync client gives: then it is a copy, whatever its
@@ -53,6 +66,9 @@ export function isClientMarkedName(libraryName: string, name: string): boolean {
   const extension = extname(library);
   const stem = library.slice(0, library.length - extension.length);
   const candidate = fold(name);
-  const mark = candidate.slice(stem.length, candidate.length - extension.length);
+  // A copy held by a set-aside that stopped keeps the mark of its name
+  const mark = candidate
+    .slice(stem.length, candidate.length - extension.length)
+    .replace(HELD_SUFFIX, "");
   return CLIENT_MARKS.some((pattern) => pattern.test(mark));
 }

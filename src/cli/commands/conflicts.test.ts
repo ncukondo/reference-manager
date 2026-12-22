@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withLibraryLock } from "../../core/library-lock";
 import { getLibraryBackupDirectory } from "../../utils/backup";
+import { displayWidth } from "../../utils/display-width";
 import {
   handleConflictsIgnoreAction,
   handleConflictsListAction,
@@ -107,7 +108,7 @@ describe("ref conflicts", () => {
       expect(text).toMatch(/library 2\.json +known state +2026-12-21 10:31/);
       expect(text).toMatch(/library-2024\.json +not a library +2026-12-22 10:31/);
       expect(text).toContain("ref conflicts set-aside --force <file>");
-      expect(text).toContain("Do not set aside a file that is another library");
+      expect(text).toContain("Do not set aside a file that you named yourself");
       expect(text).toContain("ref conflicts ignore --by-name <file>");
       expect(text.indexOf("DESKTOP")).toBeLessThan(text.indexOf("library 2.json"));
       expect(err()).toBe("");
@@ -160,6 +161,31 @@ describe("ref conflicts", () => {
       expect(process.exitCode).toBe(4);
     });
 
+    it("lines up names with wide characters", async () => {
+      writeCopy("library-山田のノートPC.json", JSON.stringify([reference("Changed")]), 20);
+      writeCopy("library-DESKTOP.json", JSON.stringify([reference("Changed 2")]), 21);
+
+      await handleConflictsListAction({}, globalOpts());
+
+      const rows = out()
+        .split("\n")
+        .filter((line) => line.startsWith("  library-"));
+      const columnOfVerdict = (row: string) =>
+        displayWidth(row.slice(0, row.indexOf("has changes")));
+      expect(rows).toHaveLength(2);
+      expect(columnOfVerdict(rows[0] ?? "")).toBe(columnOfVerdict(rows[1] ?? ""));
+    });
+
+    it("advises no ignoring by name for a copy that a sync client named", async () => {
+      writeCopy("library (1).json", JSON.stringify([reference("Changed")]), 20);
+
+      await handleConflictsListAction({}, globalOpts());
+
+      expect(out()).toContain("give\nit a name of your own, or set it aside");
+      expect(out()).not.toContain("--by-name");
+      expect(out()).not.toContain("ignore it by name");
+    });
+
     it("rejects an unknown output format", async () => {
       await handleConflictsListAction({ output: "yaml" }, globalOpts());
 
@@ -179,6 +205,17 @@ describe("ref conflicts", () => {
       expect(existsSync(changed)).toBe(true);
       expect(readdirSync(setAsideDir())).toEqual([expect.stringMatching(/-library 2\.json\.gz$/)]);
       expect(out()).toMatch(/^Set aside library 2\.json: .+library 2\.json\.gz\n$/);
+      expect(process.exitCode).toBe(0);
+    });
+
+    it("sets aside only copies in a known state with --force and without files", async () => {
+      const known = writeCopy("library 2.json", readFileSync(libraryPath, "utf-8"), 20);
+      const changed = writeCopy("library-PC.json", JSON.stringify([reference("Changed")]), 21);
+
+      await handleConflictsSetAsideAction([], { force: true }, globalOpts());
+
+      expect(existsSync(known)).toBe(false);
+      expect(existsSync(changed)).toBe(true);
       expect(process.exitCode).toBe(0);
     });
 
@@ -299,6 +336,54 @@ describe("ref conflicts", () => {
       expect(out()).toMatch(/library-thesis\.json +has changes, ignored by name/);
       expect(out()).not.toContain("set-aside --force");
       expect(process.exitCode).toBe(0);
+    });
+
+    it("takes both marks back with --by-name --undo, also for a name that a sync client gives", async () => {
+      writeCopy("library-thesis.json", JSON.stringify([reference("Thesis")]), 20);
+      writeCopy("library (1).json", JSON.stringify([reference("Changed")]), 21);
+      await handleConflictsIgnoreAction(["library-thesis.json"], { byName: true }, globalOpts());
+      await handleConflictsIgnoreAction(["library (1).json"], {}, globalOpts());
+      stdout.mockClear();
+
+      await handleConflictsIgnoreAction(
+        ["library-thesis.json", "library (1).json"],
+        { byName: true, undo: true },
+        globalOpts()
+      );
+
+      expect(out()).toBe(
+        "No longer ignoring library-thesis.json.\nNo longer ignoring library (1).json.\n"
+      );
+      expect(err()).toBe("");
+      expect(process.exitCode).toBe(0);
+      stdout.mockClear();
+      await handleConflictsListAction({ output: "json" }, globalOpts());
+      expect(JSON.parse(out()).copies).toMatchObject([
+        { name: "library-thesis.json", ignored: false, ignoredByName: false },
+        { name: "library (1).json", ignored: false, ignoredByName: false },
+      ]);
+    });
+
+    it("takes a mark by name back with --undo alone", async () => {
+      writeCopy("library-thesis.json", JSON.stringify([reference("Thesis")]), 20);
+      await handleConflictsIgnoreAction(["library-thesis.json"], { byName: true }, globalOpts());
+
+      await handleConflictsIgnoreAction(["library-thesis.json"], { undo: true }, globalOpts());
+
+      stdout.mockClear();
+      await handleConflictsListAction({ output: "json" }, globalOpts());
+      expect(JSON.parse(out()).copies[0]).toMatchObject({ ignored: false, ignoredByName: false });
+    });
+
+    it("quotes a name in a suggested command so that the shell takes it as it is", async () => {
+      const name = "library (Taro's conflicted copy 2026-12-22).json";
+      writeCopy(name, JSON.stringify([reference("Changed")]), 20);
+
+      await handleConflictsIgnoreAction([name], { byName: true }, globalOpts());
+
+      expect(err()).toContain(
+        "ref conflicts ignore 'library (Taro'\\''s conflicted copy 2026-12-22).json'"
+      );
     });
 
     it("refuses --by-name for a name that a sync client gives", async () => {

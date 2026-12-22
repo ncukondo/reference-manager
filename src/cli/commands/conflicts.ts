@@ -14,6 +14,7 @@ import {
   ignoreConflictCopy,
 } from "../../features/conflict-copies/find.js";
 import { setAsideConflictCopy } from "../../features/conflict-copies/set-aside.js";
+import { displayWidth, padEndToWidth } from "../../utils/display-width.js";
 import { ExitCode, exitWithError, loadConfigWithOverrides, setExitCode } from "../helpers.js";
 import { interruptionSignal } from "../interruption.js";
 
@@ -102,25 +103,47 @@ const ADVICE_WITHOUT_LIBRARY = [
   "damaged file, and then run 'ref conflicts' again. A copy may hold a recent good state.",
 ];
 
+/**
+ * A file name for a command line: as it is if the shell takes it so, otherwise in single quotes, in
+ * which nothing is expanded (`library (Taro's conflicted copy).json`)
+ */
+export function quoteFileName(name: string): string {
+  if (/^[\w.@%+,:=/-]+$/.test(name)) return name;
+  return `'${name.replaceAll("'", "'\\''")}'`;
+}
+
 /** What the user can do about the copies listed */
 function formatAdvice(copies: ConflictCopy[]): string[] {
   const lines: string[] = [];
-  if (copies.some((copy) => copy.verdict === "has-changes" && !copy.ignored)) {
+  const withChanges = copies.filter((copy) => copy.verdict === "has-changes" && !copy.ignored);
+  if (withChanges.length > 0) {
     lines.push(
       "",
       "A copy with changes may hold what another computer saved while this one saved too, which",
       "is not in the library. Merging copies is not available yet. Until then, compare the copy",
       "with the library, add what is missing with 'ref update' or 'ref edit', and then run:",
-      "  ref conflicts set-aside --force <file>",
-      "Do not set aside a file that is another library kept there on purpose: ignore it by name."
+      "  ref conflicts set-aside --force <file>"
     );
+    if (withChanges.some((copy) => !copy.clientMarked)) {
+      lines.push(
+        "Do not set aside a file that you named yourself and keep there on purpose, such as another",
+        "library: ignore it by name (below)."
+      );
+    }
+    if (withChanges.some((copy) => copy.clientMarked)) {
+      lines.push(
+        "A file with a name that a sync client gives, such as 'library (1).json', is not ignored by",
+        "name: the client reuses such names for new copies. If you keep one there on purpose, give",
+        "it a name of your own, or set it aside."
+      );
+    }
   }
   if (copies.some((copy) => copy.nameMarkLapsed && !copy.ignored)) {
     lines.push(
       "",
-      "A file ignored by name is named again once it holds most of the library: a sync client may",
-      "have reused the name for a copy. If it is still the file that you keep there, ignore it by",
-      "name again."
+      "A file ignored by name is named again once it holds at least half of the library's",
+      "references: a sync client may have reused the name for a copy. If it is still the file that",
+      "you keep there, ignore it by name again."
     );
   }
   if (copies.some((copy) => copy.verdict === "unreadable" && !copy.ignored)) {
@@ -161,11 +184,12 @@ export function formatConflictsList(
   options: { libraryAvailable?: boolean } = {}
 ): string {
   if (copies.length === 0) return `No conflict copies beside ${libraryPath}.`;
-  const nameWidth = Math.max(...copies.map((copy) => copy.name.length));
+  // By columns on the terminal: names can hold wide characters, such as a Japanese computer name
+  const nameWidth = Math.max(...copies.map((copy) => displayWidth(copy.name)));
   const verdictWidth = Math.max(...copies.map((copy) => describeVerdict(copy).length));
   const rows = copies.map((copy) =>
     [
-      `  ${copy.name.padEnd(nameWidth)}`,
+      `  ${padEndToWidth(copy.name, nameWidth)}`,
       describeVerdict(copy).padEnd(verdictWidth),
       formatTime(copy.mtimeMs),
       formatSize(copy.size),
@@ -315,7 +339,7 @@ async function setAsideAll(copies: ConflictCopy[], context: Context): Promise<bo
         // A new copy under the name would not be told about if it was ignored
         const reason = error instanceof Error ? error.message : String(error);
         process.stderr.write(
-          `Warning: what ref knew of ${copy.name}, such as a mark to ignore it, could not be removed: ${reason}. Run 'ref conflicts ignore --undo "${copy.name}"' once a new copy has that name.\n`
+          `Warning: what ref knew of ${copy.name}, such as a mark to ignore it, could not be removed: ${reason}. Once a new copy has that name, run: ref conflicts ignore --undo ${quoteFileName(copy.name)}\n`
         );
       });
     } catch (error) {
@@ -353,7 +377,7 @@ function refuseClientNames(copies: ConflictCopy[]): boolean {
   const refused = copies.filter((copy) => copy.clientMarked);
   for (const copy of refused) {
     process.stderr.write(
-      `Error: ${copy.name} has a name that a sync client gives to conflict copies, and reuses for new ones. --by-name is for files that you named yourself; 'ref conflicts ignore "${copy.name}"' ignores it until it changes.\n`
+      `Error: ${copy.name} has a name that a sync client gives to conflict copies, and reuses for new ones: --by-name is for files that you named yourself. If you keep it there on purpose, give it a name of your own, or set it aside. To ignore it until it changes: ref conflicts ignore ${quoteFileName(copy.name)}\n`
     );
   }
   if (refused.length > 0) setExitCode(ExitCode.ERROR);

@@ -65,6 +65,7 @@ describe("isClientMarkedName", () => {
     ["iCloud for Windows", "library(1).json"],
     ["Nextcloud", "library (conflicted copy 2026-12-22 093612).json"],
     ["Syncthing", "library.sync-conflict-20261222-093612-ABCDEFG.json"],
+    ["a copy held by an interrupted set-aside", "library (1).set-aside-4242-1766395000000.json"],
   ])("marks %s: %s", (_client, name) => {
     expect(isClientMarkedName("library.json", name)).toBe(true);
   });
@@ -75,6 +76,12 @@ describe("isClientMarkedName", () => {
     ["Box (an address)", "library (user@example.com).json"],
     ["a year", "library 2024.json"],
     ["a word", "library-thesis.json"],
+    ["the word conflict in a user's name", "library_conflicts_notes.json"],
+    ["the word conflict after other words", "library-notes-on-conflict.json"],
+    [
+      "a copy of a user's file held by set-aside",
+      "library-thesis.set-aside-4242-1766395000000.json",
+    ],
     ["not a candidate", "references (1).json"],
   ])("does not mark %s: %s", (_case, name) => {
     expect(isClientMarkedName("library.json", name)).toBe(false);

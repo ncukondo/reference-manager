@@ -62,7 +62,8 @@ const TEMPORARY_FILE_PATTERN =
   /^(\d{8}T\d{9}Z-[0-9a-f]{12}\.json\.gz|last-invalid\.json)\.\d+\.tmp$/;
 
 /** The real path, also of a missing file: its backups are looked for when it has disappeared. */
-function resolveLibraryPath(libraryPath: string): string {
+/** The library's real path, also of a missing file: the real folder and its name */
+export function resolveLibraryPath(libraryPath: string): string {
   try {
     return realpathSync.native(libraryPath);
   } catch {
@@ -77,7 +78,11 @@ function resolveLibraryPath(libraryPath: string): string {
  * The path hash keeps libraries with the same file name apart.
  */
 export function getLibraryBackupDirectory(libraryPath: string, directory: string): string {
-  const realPath = resolveLibraryPath(libraryPath);
+  return getBackupDirectoryOfRealPath(resolveLibraryPath(libraryPath), directory);
+}
+
+/** `getLibraryBackupDirectory()` for a path from `resolveLibraryPath()`, without resolving it again */
+export function getBackupDirectoryOfRealPath(realPath: string, directory: string): string {
   const name = basename(realPath, extname(realPath));
   return join(directory, `${name}-${computeHash(realPath).slice(0, 8)}`);
 }
