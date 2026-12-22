@@ -121,7 +121,8 @@ function getAllFulltextPaths(
   for (const file of fulltextFiles) {
     const ext = file.filename.split(".").pop() || "";
     const format = extensionToFormat(ext);
-    if (format) {
+    // A list of an earlier version may record two of a format: the first is the fulltext
+    if (format && !paths[format]) {
       const filePath = buildFilePath(fulltextDirectory, attachments.directory, file.filename);
       paths[format] = filePath;
     }
