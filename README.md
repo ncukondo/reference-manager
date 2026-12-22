@@ -435,7 +435,7 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # Also delete f
 ```
 
 **Available Roles:**
-- `fulltext` — Primary document (PDF or Markdown)
+- `fulltext` — Primary document (one PDF and one Markdown at most)
 - `supplement` — Supplementary materials, datasets
 - `notes` — Research notes
 - `draft` — Draft versions
@@ -444,6 +444,13 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # Also delete f
 1. `ref attach open smith2024` — Opens folder in your file manager
 2. Drag and drop files into the folder
 3. `ref attach sync smith2024 --yes` — Updates metadata to include new files
+
+`attach sync` suggests roles for files with other names (`mmc1.pdf`) and renames them to match
+(`supplement-mmc1.pdf`). A PDF becomes `fulltext` only if no fulltext PDF is recorded; otherwise it becomes
+`supplement`, also when it is named `fulltext-….pdf` (of `fulltext.pdf` and `fulltext-v2.pdf`, `fulltext.pdf`
+is the fulltext). With `--yes`, it reports each file as recorded:
+`supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`. Run it without `--yes` to see the
+suggestions first, or with `--no-rename` to keep the names.
 
 Files are organized by reference in directories named `Author-Year-ID-UUID` under the attachments directory.
 

@@ -367,7 +367,7 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # ファイル�
 ```
 
 **利用可能なロール：**
-- `fulltext` — メイン文書（PDFまたはMarkdown）
+- `fulltext` — メイン文書（PDF と Markdown が 1 つずつまで）
 - `supplement` — 補足資料、データセット
 - `notes` — 研究ノート
 - `draft` — 下書き版
@@ -376,6 +376,13 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # ファイル�
 1. `ref attach open smith2024` — ファイルマネージャでフォルダを開く
 2. フォルダにファイルをドラッグ＆ドロップ
 3. `ref attach sync smith2024 --yes` — メタデータを更新して新しいファイルを含める
+
+`attach sync` は、規則に合わない名前のファイル（`mmc1.pdf`）に役割を勧め、それに合う名前に変えます
+（`supplement-mmc1.pdf`）。PDF を `fulltext` にするのは、全文の PDF がまだ記録されていないときだけです。
+記録されていれば `supplement` にします（`fulltext-….pdf` という名前でも同じです。`fulltext.pdf` と
+`fulltext-v2.pdf` がともに新しいときは `fulltext.pdf` を全文にします）。`--yes` のときは、
+記録したとおりに表示します: `supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`。
+`--yes` なしで先に勧めを確かめられます。名前を変えないときは `--no-rename` を付けます。
 
 ファイルは添付ファイルディレクトリ配下の`著者-年-ID-UUID`形式のディレクトリに整理されます。
 
