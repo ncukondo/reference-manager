@@ -51,12 +51,7 @@ export async function readJsonInput(file?: string): Promise<string> {
     }
   }
 
-  // Read from stdin
-  const chunks: Buffer[] = [];
-  for await (const chunk of stdin) {
-    chunks.push(chunk as Buffer);
-  }
-  return Buffer.concat(chunks).toString("utf-8");
+  return (await readStdinBuffer()).toString("utf-8");
 }
 
 /**
@@ -205,18 +200,14 @@ function refStdin(): void {
 }
 
 /**
- * Read confirmation from user (y/N)
- * @param prompt - Confirmation prompt message
- * @returns True if user confirmed (y/yes), false otherwise
+ * Ask a question on stderr and read one line of the answer from the terminal.
+ * Callers check first that there is a terminal (isTTY).
+ * @returns The answer, or undefined when no answer will come: Ctrl+D, Ctrl+C, or a stdin that has
+ *   ended (Ctrl+D at an earlier prompt, or a file given as stdin)
  */
-export async function readConfirmation(prompt: string): Promise<boolean> {
-  // If not TTY, auto-confirm
-  if (!isTTY()) {
-    return true;
-  }
-  // Ctrl+D at an earlier prompt, or a file given as stdin: no answer will come
+export async function readAnswer(prompt: string): Promise<string | undefined> {
   if (process.stdin.readableEnded) {
-    return false;
+    return undefined;
   }
 
   // Ensure stdin is in normal mode (Ink may leave it in raw mode)
@@ -234,26 +225,40 @@ export async function readConfirmation(prompt: string): Promise<boolean> {
     output: process.stderr,
   });
 
-  return new Promise<boolean>((resolve) => {
+  return new Promise<string | undefined>((resolve) => {
     let resolved = false;
 
-    rl.question(`${prompt} (y/N) `, (answer) => {
+    rl.question(prompt, (answer) => {
       if (!resolved) {
         resolved = true;
         rl.close();
-        const normalized = answer.trim().toLowerCase();
-        resolve(normalized === "y" || normalized === "yes");
+        resolve(answer);
       }
     });
 
-    // Handle Ctrl+C or unexpected close
+    // Handle Ctrl+C, Ctrl+D or unexpected close
     rl.on("close", () => {
       if (!resolved) {
         resolved = true;
-        resolve(false);
+        resolve(undefined);
       }
     });
   });
+}
+
+/**
+ * Read confirmation from user (y/N)
+ * @param prompt - Confirmation prompt message
+ * @returns True if user confirmed (y/yes), false otherwise
+ */
+export async function readConfirmation(prompt: string): Promise<boolean> {
+  // If not TTY, auto-confirm
+  if (!isTTY()) {
+    return true;
+  }
+  const answer = await readAnswer(`${prompt} (y/N) `);
+  const normalized = answer?.trim().toLowerCase();
+  return normalized === "y" || normalized === "yes";
 }
 
 /**
@@ -308,20 +313,6 @@ export async function readChoice(
     return getDefault();
   }
 
-  // Ensure stdin is in normal mode (Ink may leave it in raw mode)
-  if (process.stdin.isTTY && process.stdin.isRaw) {
-    process.stdin.setRawMode(false);
-  }
-
-  // Resume stdin and ref it to keep the event loop alive
-  process.stdin.resume();
-  refStdin();
-
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stderr,
-  });
-
   // Display prompt and choices on stderr
   process.stderr.write(`${prompt}\n`);
   for (let i = 0; i < choices.length; i++) {
@@ -331,25 +322,8 @@ export async function readChoice(
     process.stderr.write(`  ${i + 1}) ${choice.label}${marker}\n`);
   }
 
-  return new Promise<string>((resolve) => {
-    let resolved = false;
-
-    rl.question("Enter number: ", (answer) => {
-      if (!resolved) {
-        resolved = true;
-        rl.close();
-        resolve(parseAnswer(answer));
-      }
-    });
-
-    // Handle Ctrl+C or unexpected close
-    rl.on("close", () => {
-      if (!resolved) {
-        resolved = true;
-        resolve(getDefault());
-      }
-    });
-  });
+  const answer = await readAnswer("Enter number: ");
+  return answer === undefined ? getDefault() : parseAnswer(answer);
 }
 
 /**
@@ -374,11 +348,7 @@ export async function readStdinInputs(): Promise<string[]> {
  * @returns Raw stdin content as string
  */
 export async function readStdinContent(): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stdin) {
-    chunks.push(chunk as Buffer);
-  }
-  return Buffer.concat(chunks).toString("utf-8").trim();
+  return (await readStdinBuffer()).toString("utf-8").trim();
 }
 
 /**
@@ -387,11 +357,39 @@ export async function readStdinContent(): Promise<string> {
  * @returns Raw stdin content as Buffer
  */
 export async function readStdinBuffer(): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stdin) {
-    chunks.push(chunk as Buffer);
+  return readStream(process.stdin);
+}
+
+/**
+ * Read a stream to its end with its events. Not with `for await`: in the Bun binary (1.3.10) it
+ * gives nothing when stdin is a file (`ref update <id> < file`, #158).
+ */
+export function readStream(input: NodeJS.ReadableStream): Promise<Buffer> {
+  if ((input as { readableEnded?: boolean }).readableEnded) {
+    return Promise.resolve(Buffer.alloc(0));
   }
-  return Buffer.concat(chunks);
+  return new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    const onData = (chunk: Buffer | string) => {
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+    };
+    const onEnd = () => {
+      cleanUp();
+      resolve(Buffer.concat(chunks));
+    };
+    const onError = (error: Error) => {
+      cleanUp();
+      reject(error);
+    };
+    const cleanUp = () => {
+      input.off("data", onData);
+      input.off("end", onEnd);
+      input.off("error", onError);
+    };
+    input.on("data", onData);
+    input.once("end", onEnd);
+    input.once("error", onError);
+  });
 }
 
 // ============================================================================
