@@ -4,6 +4,7 @@
  * Synchronizes metadata with files on disk:
  * - Detects new files not in metadata
  * - Detects missing files (in metadata but not on disk)
+ * - Detects files whose names changed only in letter case or Unicode form
  * - Infers role/label from filename pattern
  */
 
@@ -32,6 +33,7 @@ import {
   isReservedRole,
 } from "../../attachments/types.js";
 import type { AttachmentFile, Attachments } from "../../attachments/types.js";
+import { type ChangedName, findChangedNames, nameKey } from "./changed-names.js";
 import { type AttachmentsOutcome, describeAttachmentsProblem, updateAttachments } from "./save.js";
 
 /**
@@ -44,6 +46,8 @@ export interface SyncAttachmentOptions {
   yes?: boolean;
   /** Remove missing files from metadata */
   fix?: boolean;
+  /** Record the names that files have in the folder (`changedNames`). Default: the value of `yes` */
+  correctNames?: boolean;
   /** Identifier type */
   idType?: IdentifierType;
   /** Base directory for attachments */
@@ -84,6 +88,11 @@ export interface SyncAttachmentResult {
   newFiles: InferredFile[];
   /** Files in metadata but not on disk */
   missingFiles: string[];
+  /**
+   * Recorded files whose names in the folder differ only in letter case or Unicode form. They are
+   * neither new nor missing.
+   */
+  changedNames?: ChangedName[];
   /** Whether changes were applied */
   applied: boolean;
   /** The files that the list recorded when sync read it */
@@ -95,6 +104,11 @@ export interface SyncAttachmentResult {
    * have removed the others meanwhile. Without `fix`, the entries of missing files are kept.
    */
   removedFiles?: string[];
+  /**
+   * If names were corrected (`correctNames`): those that were. Another command may have corrected
+   * the others meanwhile.
+   */
+  correctedNames?: ChangedName[];
   error?: string;
 }
 
@@ -271,13 +285,28 @@ class ChangedMeanwhileError extends NothingChangedError {
 /** What the change of the list does, for the checks under the lock. */
 interface SyncPlan {
   /** The names recorded when the list was changed */
-  recorded: Set<string>;
+  recorded: string[];
   /** The new files that are recorded, under the names they have in the folder */
   added: string[];
   /** The missing files whose entries are removed */
   removed: string[];
   /** The new files as they are recorded */
   addedFiles: AddedFile[];
+  /** The entries that get the names of their files */
+  corrected: ChangedName[];
+}
+
+/**
+ * The names that are still to be corrected in the list as it is now: another command may have done
+ * it meanwhile.
+ * @throws ChangedMeanwhileError if the list says something else now
+ */
+function stillToCorrect(changedNames: ChangedName[], recorded: string[]): ChangedName[] {
+  return changedNames.filter(({ filename, recordedAs }) => {
+    const [hasOld, hasNew] = [recorded.includes(recordedAs), recorded.includes(filename)];
+    if (hasOld === hasNew) throw new ChangedMeanwhileError(recordedAs);
+    return hasOld;
+  });
 }
 
 /**
@@ -383,6 +412,65 @@ async function prepareRenames(
   return prepared;
 }
 
+/** The names in the folder, which may be gone */
+async function listNames(dirPath: string): Promise<string[]> {
+  try {
+    return await readdir(dirPath);
+  } catch (error) {
+    if (codeOf(error) === "ENOENT") return [];
+    throw error;
+  }
+}
+
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Under the lock: check that the names in the folder still say what sync saw. The names are compared
+ * as the folder lists them: a file system that ignores case finds a file under other names too.
+ */
+async function checkNames(dirPath: string, renamed: Set<string>, plan: SyncPlan): Promise<void> {
+  const { added, removed, corrected } = plan;
+  const touched = [...added, ...removed, ...corrected.map((c) => c.recordedAs)];
+  if (touched.length === 0) return;
+  const names = await listNames(dirPath);
+  for (const name of added) {
+    if (!renamed.has(name) && !names.includes(name)) throw new ChangedMeanwhileError(name);
+  }
+  for (const name of removed) {
+    if (names.includes(name)) throw new ChangedMeanwhileError(name);
+  }
+  const keys = new Set(touched.map(nameKey));
+  const files: string[] = [];
+  for (const name of names.filter((name) => keys.has(nameKey(name)))) {
+    if (await isFile(join(dirPath, name))) files.push(name);
+  }
+  checkChangedNames(findChangedNames(plan.recorded, files), plan);
+}
+
+/**
+ * Check that the same files have changed names as before, given those found under the lock.
+ * @throws ChangedMeanwhileError
+ */
+function checkChangedNames(changed: ChangedName[], plan: SyncPlan): void {
+  const { added, removed, corrected } = plan;
+  for (const { filename, recordedAs } of corrected) {
+    if (!changed.some((c) => c.recordedAs === recordedAs && c.filename === filename)) {
+      throw new ChangedMeanwhileError(recordedAs);
+    }
+  }
+  for (const { filename, recordedAs } of changed) {
+    if (removed.includes(recordedAs) || added.includes(filename)) {
+      throw new ChangedMeanwhileError(recordedAs);
+    }
+  }
+}
+
 /**
  * Under the lock: check that the files are still those that sync saw. Another command may have
  * recorded a new file, put another file in its place, deleted it, or put a missing file back.
@@ -393,17 +481,11 @@ async function checkUnchanged(
   plan: SyncPlan
 ): Promise<void> {
   for (const r of prepared) {
-    if (plan.recorded.has(r.oldName) || (await fileIdentity(r.from)) !== r.identity) {
+    if (plan.recorded.includes(r.oldName) || (await fileIdentity(r.from)) !== r.identity) {
       throw new ChangedMeanwhileError(r.oldName);
     }
   }
-  const renamed = new Set(prepared.map((r) => r.oldName));
-  for (const name of plan.added.filter((name) => !renamed.has(name))) {
-    if (!(await fileIdentity(join(dirPath, name)))) throw new ChangedMeanwhileError(name);
-  }
-  for (const name of plan.removed) {
-    if (await fileIdentity(join(dirPath, name))) throw new ChangedMeanwhileError(name);
-  }
+  await checkNames(dirPath, new Set(prepared.map((r) => r.oldName)), plan);
 }
 
 /**
@@ -469,10 +551,12 @@ interface SyncChanges {
   attachments: Attachments;
   newFiles: InferredFile[];
   missingFiles: string[];
+  /** The names to correct in the list */
+  namesToCorrect: ChangedName[];
   shouldApplyNew: boolean;
   shouldApplyFix: boolean;
   roleOverrides: Record<string, { role: string; label?: string }> | undefined;
-  renames: Record<string, string> | undefined;
+  renames: Record<string, string>;
 }
 
 /**
@@ -483,12 +567,18 @@ async function applySync(
   library: LibraryAccess,
   item: CslItem,
   changes: SyncChanges
-): Promise<{ error: string } | { addedFiles: AddedFile[]; removedFiles: string[] }> {
+): Promise<
+  | { error: string }
+  | { addedFiles: AddedFile[]; removedFiles: string[]; correctedNames: ChangedName[] }
+> {
   const { identifier, dirPath, attachments, newFiles, missingFiles, roleOverrides } = changes;
-  const { shouldApplyNew, shouldApplyFix, renames } = changes;
-  const prepared = shouldApplyNew && renames ? await prepareRenames(dirPath, renames) : [];
+  const { shouldApplyNew, shouldApplyFix, renames, namesToCorrect } = changes;
+  const prepared = shouldApplyNew ? await prepareRenames(dirPath, renames) : [];
   const appliedRenames = Object.fromEntries(prepared.map((r) => [r.oldName, r.newName]));
-  const readNames = new Set((attachments.files ?? []).map((f) => f.filename));
+  const readNames = new Set([
+    ...(attachments.files ?? []).map((f) => f.filename),
+    ...namesToCorrect.map((c) => c.filename),
+  ]);
   const limit = new TimeLimit(dirPath);
 
   // Change the list as it is now: another command may have changed it since it was read
@@ -499,11 +589,17 @@ async function applySync(
       item,
       (current) => {
         const base = current ?? { ...attachments, files: [] };
-        const recorded = new Set(base.files.map((f) => f.filename));
-        const added = shouldApplyNew ? newFiles.filter((f) => !recorded.has(f.filename)) : [];
+        const recorded = base.files.map((f) => f.filename);
+        const corrected = stillToCorrect(namesToCorrect, recorded);
+        const newNames = new Map(corrected.map((c) => [c.recordedAs, c.filename]));
+        const added = shouldApplyNew ? newFiles.filter((f) => !recorded.includes(f.filename)) : [];
         const addedFiles = added.map((f) => recordedAs(f, roleOverrides, appliedRenames));
-        const removed = shouldApplyFix ? missingFiles.filter((name) => recorded.has(name)) : [];
-        const kept = base.files.filter((f) => !removed.includes(f.filename));
+        const removed = shouldApplyFix
+          ? missingFiles.filter((name) => recorded.includes(name))
+          : [];
+        const kept = base.files
+          .filter((f) => !removed.includes(f.filename))
+          .map((f) => ({ ...f, filename: newNames.get(f.filename) ?? f.filename }));
         checkFulltexts(kept, addedFiles, readNames);
         const files = [...kept, ...addedFiles.map(({ renamedFrom: _, ...entry }) => entry)];
         const plan: SyncPlan = {
@@ -511,6 +607,7 @@ async function applySync(
           added: added.map((f) => f.filename),
           removed,
           addedFiles,
+          corrected,
         };
         return { attachments: { ...base, files }, result: plan };
       },
@@ -531,7 +628,36 @@ async function applySync(
   if (limit.hasTimedOut) return { error: limit.createError().message };
   await removeCopies(prepared);
   if (saved.problem) return { error: describeAttachmentsProblem(identifier, saved) };
-  return { addedFiles: saved.result.addedFiles, removedFiles: saved.result.removed };
+  const { addedFiles, removed: removedFiles, corrected: correctedNames } = saved.result;
+  return { addedFiles, removedFiles, correctedNames };
+}
+
+/**
+ * Compare the list with the folder. A file whose name changed only in case or Unicode form is neither
+ * new nor missing.
+ */
+function findDifferences(
+  metadataFiles: AttachmentFile[],
+  diskFiles: string[]
+): Required<Pick<SyncAttachmentResult, "newFiles" | "missingFiles" | "changedNames">> {
+  const recorded = metadataFiles.map((f) => f.filename);
+  const changedNames = findChangedNames(recorded, diskFiles);
+  const known = new Set([...recorded, ...changedNames.map((c) => c.filename)]);
+  const present = new Set([...diskFiles, ...changedNames.map((c) => c.recordedAs)]);
+  return {
+    newFiles: findNewFiles(diskFiles, known),
+    missingFiles: findMissingFiles(metadataFiles, present),
+    changedNames,
+  };
+}
+
+/** The caller may have seen a file as new whose name changed only in case: it is not renamed. */
+function withoutChanged(
+  renames: Record<string, string> | undefined,
+  changedNames: ChangedName[]
+): Record<string, string> {
+  const changed = new Set(changedNames.map((c) => c.filename));
+  return Object.fromEntries(Object.entries(renames ?? {}).filter(([name]) => !changed.has(name)));
 }
 
 /**
@@ -545,6 +671,7 @@ export async function syncAttachments(
     identifier,
     yes = false,
     fix = false,
+    correctNames = yes,
     idType = "id",
     attachmentsDirectory,
     roleOverrides,
@@ -574,21 +701,16 @@ export async function syncAttachments(
 
   // Get files from metadata and disk
   const metadataFiles = attachments.files || [];
-  const metadataFilenames = new Set(metadataFiles.map((f) => f.filename));
   const diskFiles = await getFilesOnDisk(dirPath);
-  const diskFilenames = new Set(diskFiles);
-
-  // Find differences
-  const newFiles = findNewFiles(diskFiles, metadataFilenames);
-  const missingFiles = findMissingFiles(metadataFiles, diskFilenames);
+  const { newFiles, missingFiles, changedNames } = findDifferences(metadataFiles, diskFiles);
 
   // Determine if we should apply changes
   const shouldApplyNew = yes && newFiles.length > 0;
   const shouldApplyFix = fix && missingFiles.length > 0;
-  const shouldApply = shouldApplyNew || shouldApplyFix;
+  const shouldCorrect = correctNames && changedNames.length > 0;
+  const shouldApply = shouldApplyNew || shouldApplyFix || shouldCorrect;
 
-  let addedFiles: AddedFile[] | undefined;
-  let removedFiles: string[] | undefined;
+  let done: Pick<SyncAttachmentResult, "addedFiles" | "removedFiles" | "correctedNames"> = {};
   if (shouldApply) {
     const applied = await applySync(library, item, {
       identifier,
@@ -596,23 +718,27 @@ export async function syncAttachments(
       attachments,
       newFiles,
       missingFiles,
+      namesToCorrect: shouldCorrect ? changedNames : [],
       shouldApplyNew,
       shouldApplyFix,
       roleOverrides,
-      renames,
+      renames: withoutChanged(renames, changedNames),
     });
     if ("error" in applied) return errorResult(applied.error);
-    addedFiles = applied.addedFiles;
-    if (shouldApplyFix) removedFiles = applied.removedFiles;
+    done = {
+      addedFiles: applied.addedFiles,
+      ...(shouldApplyFix && { removedFiles: applied.removedFiles }),
+      ...(shouldCorrect && { correctedNames: applied.correctedNames }),
+    };
   }
 
   return {
     success: true,
     newFiles,
     missingFiles,
+    changedNames,
     applied: shouldApply,
     existingFiles: metadataFiles,
-    ...(addedFiles && { addedFiles }),
-    ...(removedFiles && { removedFiles }),
+    ...done,
   };
 }
