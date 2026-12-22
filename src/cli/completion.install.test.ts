@@ -118,6 +118,38 @@ describe("completion install for a shell other than $SHELL (#178)", () => {
     expect(process.exitCode).toBeUndefined();
   });
 
+  it("names the shell of each uninstall", async () => {
+    await install(["fish", "y"]);
+    await install(["zsh", "y"]);
+    output = "";
+
+    await uninstallCompletion();
+
+    expect(output).toContain("=> Uninstalled completion for ref in zsh");
+    expect(output).toContain("=> Uninstalled completion for ref in fish");
+    expect(output).not.toContain("for ref package");
+  });
+
+  it("says in words why one shell failed, and still uninstalls the others", async () => {
+    await install(["fish", "y"]);
+    await install(["zsh", "y"]);
+    // tabtab reads the file that loads the scripts of fish after removing ref.fish
+    rmSync(join(tabtabDir(), "__tabtab.fish"));
+    output = "";
+
+    await uninstallCompletion();
+
+    const missing = join(tabtabDir(), "__tabtab.fish");
+    expect(output).toContain(
+      `Error: could not uninstall completion for fish: ${missing} does not exist`
+    );
+    expect(output).not.toContain("ENOENT");
+    expect(output).toContain("=> Uninstalled completion for ref in zsh");
+    expect(existsSync(join(tabtabDir(), "ref.zsh"))).toBe(false);
+    expect(process.exitCode).toBe(1);
+    expect(process.env.SHELL).toBe("/bin/bash");
+  });
+
   it("says so when there is nothing to uninstall", async () => {
     await uninstallCompletion();
 

@@ -235,7 +235,8 @@ Add completion to ~/.bashrc? (Y/n)
 `~/.config/tabtab` (`ref.bash`, `ref.zsh`, `ref.fish`), not only that of `$SHELL` (#178). tabtab removes the
 line that loads it from the default file of that shell (`~/.bashrc`, `~/.zshrc`,
 `~/.config/fish/config.fish`); a line added to another file stays, and then loads nothing. With none
-installed, it says `Shell completion for ref is not installed.` and exits with 0.
+installed, it says `Shell completion for ref is not installed.` and exits with 0. tabtab's closing line names
+the shell: `=> Uninstalled completion for ref in fish`.
 
 ## Error Handling
 
@@ -244,7 +245,7 @@ installed, it says `Shell completion for ref is not installed.` and exits with 0
 | Library not found | Return empty completions (no error) |
 | Library read error | Return empty completions (no error) |
 | tabtab install fails | Show error message, exit code 1 |
-| tabtab uninstall fails for a shell | `Error: could not uninstall completion for <shell>: ...`, exit code 1; the other shells are still done |
+| tabtab uninstall fails for a shell | `Error: could not uninstall completion for <shell>: <file> does not exist` (the reason in words, not Node's `ENOENT`), exit code 1; the other shells are still done |
 | `install` without a terminal | Error message, exit code 1, asks nothing |
 | `install` cancelled (Ctrl+D, Ctrl+C) | `Cancelled.`, exit code 2 |
 | Unsupported shell | tabtab handles gracefully |

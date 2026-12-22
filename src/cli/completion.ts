@@ -9,6 +9,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
+import { format } from "node:util";
 import type { Command, Option } from "commander";
 import type { CompletionItem, TabtabEnv } from "tabtab";
 import { BUILTIN_STYLES } from "../config/csl-styles.js";
@@ -545,13 +546,53 @@ export async function uninstallCompletion(): Promise<void> {
   const installer = await import("tabtab/lib/installer.js");
   for (const shell of shells) {
     try {
-      await withShell(shell, () => installer.uninstall({ name: "ref" }));
+      await withShell(shell, () => namingShell(shell, () => installer.uninstall({ name: "ref" })));
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      process.stderr.write(`Error: could not uninstall completion for ${shell}: ${reason}\n`);
+      process.stderr.write(
+        `Error: could not uninstall completion for ${shell}: ${describeFileError(error)}\n`
+      );
       setExitCode(ExitCode.ERROR);
     }
   }
+}
+
+/**
+ * Run tabtab's uninstall with its closing line naming the shell: for several shells it printed
+ * "=> Uninstalled completion for ref package" once for each, without saying which.
+ */
+async function namingShell<T>(shell: Shell, run: () => Promise<T>): Promise<T> {
+  const log = console.log;
+  console.log = (...args: unknown[]) => {
+    const line = format(...args);
+    log(
+      /^=> Uninstalled completion for /.test(line)
+        ? `=> Uninstalled completion for ref in ${shell}`
+        : line
+    );
+  };
+  try {
+    return await run();
+  } finally {
+    console.log = log;
+  }
+}
+
+/** Problems of the file system in words: Node's messages name the system call and the code */
+const FILE_PROBLEMS: Record<string, string> = {
+  ENOENT: "does not exist",
+  ENOTDIR: "is inside something that is not a folder",
+  EISDIR: "is a folder, not a file",
+  EACCES: "cannot be changed: permission denied",
+  EPERM: "cannot be changed: permission denied",
+  EROFS: "is on a read-only drive",
+};
+
+function describeFileError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const { code, path } = error as NodeJS.ErrnoException;
+  if (code === undefined) return error.message;
+  const problem = FILE_PROBLEMS[code] ?? `could not be used (system error ${code})`;
+  return path ? `${path} ${problem}` : `a file ${problem}`;
 }
 
 /**
