@@ -21,7 +21,8 @@ function mapEntryType(cslType: string): string {
 }
 
 /**
- * Format a single author as "Family, Given"
+ * Format a single author as "Family, Given", or an organization in braces, without which BibTeX
+ * reads its last word as the family name
  */
 function formatBibtexAuthor(author: {
   family?: string | undefined;
@@ -29,7 +30,7 @@ function formatBibtexAuthor(author: {
   literal?: string | undefined;
 }): string {
   if (author.literal) {
-    return author.literal;
+    return `{${author.literal}}`;
   }
   const family = author.family || "";
   const given = author.given || "";
@@ -37,7 +38,7 @@ function formatBibtexAuthor(author: {
 }
 
 /**
- * Format authors for BibTeX as "Family1, Given1 and Family2, Given2"
+ * Format authors or editors for BibTeX as "Family1, Given1 and Family2, Given2"
  */
 function formatBibtexAuthors(
   authors: Array<{
@@ -71,6 +72,11 @@ function addBasicFields(lines: string[], item: CslItem): void {
   // Authors
   if (item.author && item.author.length > 0) {
     lines.push(formatField("author", formatBibtexAuthors(item.author)));
+  }
+
+  // Editors
+  if (item.editor && item.editor.length > 0) {
+    lines.push(formatField("editor", formatBibtexAuthors(item.editor)));
   }
 
   // Year

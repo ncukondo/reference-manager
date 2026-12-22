@@ -111,6 +111,14 @@ describe("BibTeX Output Formatter", () => {
       expect(result).toContain("author = {Smith, John and Doe, Alice}");
     });
 
+    it("should write organizations in braces, also among persons and editors (#187)", () => {
+      const names = [{ literal: "World Health Organization" }, { family: "Doe", given: "Alice" }];
+      const result = formatBibtex([{ ...book, author: names, editor: names }]);
+
+      expect(result).toContain("author = {{World Health Organization} and Doe, Alice}");
+      expect(result).toContain("editor = {{World Health Organization} and Doe, Alice}");
+    });
+
     it("should format single author", () => {
       const result = formatBibtex([book]);
 
