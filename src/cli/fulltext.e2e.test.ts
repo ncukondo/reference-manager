@@ -99,6 +99,41 @@ describe("Fulltext Command E2E", () => {
       expect(files[0]).toBe("fulltext.pdf");
     });
 
+    it("should attach a Markdown file to a list with two fulltext PDFs, as attach sync does (#180)", async () => {
+      // A list written by attach sync of an earlier version
+      const directory = "Smith-2024-123e4567";
+      const twoPdfs = [
+        { filename: "fulltext.pdf", role: "fulltext" },
+        { filename: "fulltext-alt.pdf", role: "fulltext" },
+      ];
+      const library = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
+      library[0].custom.attachments = { directory, files: twoPdfs };
+      await fs.writeFile(libraryPath, JSON.stringify(library, null, 2), "utf-8");
+      await fs.mkdir(path.join(fulltextDir, directory));
+      for (const { filename } of twoPdfs) {
+        await fs.writeFile(path.join(fulltextDir, directory, filename), "PDF", "utf-8");
+      }
+      const mdPath = path.join(testDir, "paper.md");
+      await fs.writeFile(mdPath, "# Paper", "utf-8");
+
+      const result = await runWithFulltext([
+        "fulltext",
+        "attach",
+        "Smith-2024",
+        mdPath,
+        "--library",
+        libraryPath,
+      ]);
+
+      expect(result.stderr).not.toContain("max 2 files");
+      expect(result.exitCode).toBe(0);
+      const saved = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
+      expect(saved[0].custom.attachments.files).toEqual([
+        ...twoPdfs,
+        { filename: "fulltext.md", role: "fulltext" },
+      ]);
+    });
+
     it("should attach a Markdown file to a reference", async () => {
       const mdPath = path.join(testDir, "notes.md");
       await fs.writeFile(mdPath, "# Notes\n\nSome content", "utf-8");

@@ -18,6 +18,7 @@ import { generateFilename } from "../../attachments/filename.js";
 import {
   type AttachmentFile,
   type Attachments,
+  findFulltextOfFormat,
   getExtension,
   isValidFulltextFiles,
 } from "../../attachments/types.js";
@@ -102,6 +103,13 @@ async function exists(path: string): Promise<boolean> {
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** The first fulltext file of each format: the one that commands use */
+function firstFulltextOfEachFormat(fulltexts: AttachmentFile[]): AttachmentFile[] {
+  return fulltexts.filter(
+    (f, i) => findFulltextOfFormat(fulltexts.slice(0, i), f.filename) === undefined
+  );
+}
+
 /**
  * Validate fulltext constraints
  */
@@ -124,8 +132,9 @@ function validateFulltextConstraint(
     }
   }
 
-  // Check total count constraint
-  const testFiles = [...existingFiles, newFile];
+  // Check total count constraint. Lists of earlier versions may record two fulltext files of a
+  // format: the first is the fulltext, as for `attach sync`, so a fulltext of another format is allowed
+  const testFiles = [...firstFulltextOfEachFormat(existingFulltexts), newFile];
   if (!isValidFulltextFiles(testFiles)) {
     return "fulltext role allows max 2 files (1 PDF + 1 Markdown)";
   }

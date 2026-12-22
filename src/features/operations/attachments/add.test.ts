@@ -290,6 +290,75 @@ describe("addAttachment", () => {
     });
   });
 
+  describe("a list of an earlier version with two fulltext PDFs (#180)", () => {
+    const withFiles = (files: { filename: string; role: string }[]) =>
+      new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            uuid: "123e4567-e89b-42d3-a456-426614174000",
+            attachments: { directory: "Smith-2024-123e4567", files },
+          },
+        },
+      ]);
+    const twoPdfs = [
+      { filename: "fulltext.pdf", role: "fulltext" },
+      { filename: "fulltext-alt.pdf", role: "fulltext" },
+    ];
+
+    it("should record a fulltext Markdown, as attach sync does", async () => {
+      library = withFiles(twoPdfs);
+      const mdFile = join(tempDir, "source", "paper.md");
+      await writeFile(mdFile, "# Markdown content");
+
+      const result = await addAttachment(library, {
+        identifier: "Smith-2024",
+        filePath: mdFile,
+        role: "fulltext",
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result).toEqual(expect.objectContaining({ success: true, filename: "fulltext.md" }));
+      expect(saved()?.custom?.attachments?.files).toEqual([
+        ...twoPdfs,
+        { filename: "fulltext.md", role: "fulltext" },
+      ]);
+    });
+
+    it("should still refuse a third fulltext PDF", async () => {
+      library = withFiles(twoPdfs);
+      const pdfFile = join(tempDir, "source", "other.pdf");
+      await writeFile(pdfFile, "PDF");
+
+      const result = await addAttachment(library, {
+        identifier: "Smith-2024",
+        filePath: pdfFile,
+        role: "fulltext",
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/fulltext PDF already exists/);
+      expect(saved()?.custom?.attachments?.files).toEqual(twoPdfs);
+    });
+
+    it("should still refuse a fulltext of a third format", async () => {
+      library = withFiles([{ filename: "fulltext.pdf", role: "fulltext" }]);
+      const docFile = join(tempDir, "source", "paper.docx");
+      await writeFile(docFile, "DOCX");
+
+      const result = await addAttachment(library, {
+        identifier: "Smith-2024",
+        filePath: docFile,
+        role: "fulltext",
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe("fulltext role allows max 2 files (1 PDF + 1 Markdown)");
+    });
+  });
+
   describe("overwrite with --force", () => {
     it("should fail when file exists without force", async () => {
       // Mock reference with existing attachment
