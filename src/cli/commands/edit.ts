@@ -328,8 +328,11 @@ function formatUpdatedItems(
 ): void {
   if (updatedResults.length > 0) {
     for (const r of updatedResults) {
-      const displayId =
-        r.idChanged && r.newId ? `${r.newId} (ID collision resolved: ${r.id} → ${r.newId})` : r.id;
+      // `id` is the one asked for: a free one is shown among the changed fields
+      const collided = r.idChanged && r.newId && r.newId !== r.id;
+      const displayId = collided
+        ? `${r.newId} (ID collision resolved: ${r.id} → ${r.newId})`
+        : r.id;
       lines.push(`  - ${displayId}`);
       if (r.oldItem && r.item) {
         lines.push(...formatChangeDetails(r.oldItem, r.item).map((l) => `  ${l}`));

@@ -32,7 +32,16 @@ ref config <subcommand> [options]
 
 ### `ref config show`
 
-Display the effective (merged) configuration.
+Display the effective (merged) configuration: every key that `ref config keys` lists (a key that is not set
+as `# key = (not set)` in TOML; left out of JSON), and the custom converters.
+
+- **Order**: that of the key registry (`src/config/key-parser.ts`): top-level keys first, then the sections
+  with their main keys first, as before the output listed every key. Not alphabetical: `library` and
+  `citation.default_style` should be near the top, and the keys of a section together
+- **Secrets** (`pubmed.api_key`, `fulltext.sources.core_api_key`; `secret` in the registry) are hidden, as
+  the output is often pasted into issues and chats: `"****abcd"` (the last 4 characters) for a value of 12
+  characters or more, `"****"` for a shorter one, so that it shows whether a key is set and which one.
+  `ref config get <key>` gives the whole value, as it is asked for by name
 
 **Options:**
 
@@ -97,6 +106,10 @@ Get a specific configuration value.
 - Returns the effective value (environment variables take precedence)
 - Exit code 0: Value found and printed
 - Exit code 1: Key not found or value not set
+  - An unknown key: `Error: Unknown configuration key: '<key>'` and a pointer to `ref config keys`, on stderr
+  - A key of a removed feature (`mcp.*`, `server.*`, `watch.*`): `Error: Configuration key '<key>' was
+    removed and has no effect`, on stderr
+  - A key that is not set: nothing, so that `|| echo "not set"` works
 
 **Examples:**
 
@@ -228,6 +241,10 @@ List all available configuration keys with their types and descriptions.
 | Flag | Description |
 |------|-------------|
 | `--section <name>` | List keys only in a specific section |
+
+`--section` of `show` and `keys` accepts the sections of the keys (`attachments`, `backup`, `citation`,
+`cli`, `fulltext`, `pubmed`, `url`), which shell completion offers. Any other name is an error that lists
+them, exit code 1.
 
 **Output:**
 

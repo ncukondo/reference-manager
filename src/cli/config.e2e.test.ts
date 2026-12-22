@@ -106,6 +106,31 @@ describe("Config Command E2E", () => {
       expect(parsed).toHaveProperty("log_level");
     });
 
+    it.each([
+      ["show", "nope"],
+      ["keys", "nope"],
+      ["show", "server"],
+    ])(
+      "config %s --section %s fails for a section that does not exist (#160)",
+      async (sub, section) => {
+        const result = await runCli(["config", sub, "--section", section]);
+
+        expect(result.exitCode).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toContain(`Error: Unknown section: '${section}'`);
+        expect(result.stderr).toContain(
+          "attachments, backup, citation, cli, fulltext, pubmed, url"
+        );
+      }
+    );
+
+    it("should show the url section with --section", async () => {
+      const result = await runCli(["config", "show", "--section", "url"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("[url]");
+    });
+
     it("should show only citation section with --section", async () => {
       const result = await runCli(["config", "show", "--section", "citation"]);
 
@@ -138,10 +163,32 @@ describe("Config Command E2E", () => {
       expect(result.stdout.trim()).toBe("apa");
     });
 
-    it("should exit with code 1 for nonexistent key", async () => {
+    it("should exit with code 1 for nonexistent key, and say so (#160)", async () => {
       const result = await runCli(["config", "get", "nonexistent.key"]);
 
       expect(result.exitCode).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("Error: Unknown configuration key: 'nonexistent.key'");
+      expect(result.stderr).toContain("ref config keys");
+    });
+
+    it("should say that a removed key was removed (#160)", async () => {
+      const result = await runCli(["config", "get", "mcp.default_limit"]);
+
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(
+        "Error: Configuration key 'mcp.default_limit' was removed and has no effect"
+      );
+    });
+
+    it("should exit with code 1 without a word for a key that is not set", async () => {
+      const result = await runCli(["config", "get", "pubmed.api_key"]);
+
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout).toBe("");
+      // Node 22.13 may add a deprecation warning of a dependency (punycode)
+      expect(result.stderr).not.toContain("pubmed.api_key");
+      expect(result.stderr).not.toContain("Error");
     });
 
     it("should return environment value when override is set", async () => {

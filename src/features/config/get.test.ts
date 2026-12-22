@@ -100,6 +100,20 @@ describe("getConfigValue", () => {
       expect(result.found).toBe(false);
       expect(result.error).toContain("Unknown");
     });
+
+    it("says that the key is unknown, so that the command can tell (#160)", () => {
+      const result = getConfigValue(mockConfig, "invalid.key", {});
+      expect(result.reason).toBe("unknown_key");
+    });
+
+    it("says that a key of a removed feature was removed (#160)", () => {
+      const result = getConfigValue(mockConfig, "server.port", {});
+      expect(result).toEqual({
+        found: false,
+        reason: "removed_key",
+        error: "Configuration key 'server.port' was removed and has no effect",
+      });
+    });
   });
 
   describe("unset values", () => {
@@ -107,6 +121,20 @@ describe("getConfigValue", () => {
       const result = getConfigValue(mockConfig, "pubmed.api_key", {});
       expect(result.found).toBe(false);
       expect(result.error).toContain("not set");
+      expect(result.reason).toBe("not_set");
+    });
+  });
+
+  describe("secret values", () => {
+    it("returns an API key in full when it is asked for by name", () => {
+      const config = {
+        ...mockConfig,
+        pubmed: { ...mockConfig.pubmed, apiKey: "pubmed-secret-1234" },
+      };
+      expect(getConfigValue(config, "pubmed.api_key", {})).toEqual({
+        found: true,
+        value: "pubmed-secret-1234",
+      });
     });
   });
 

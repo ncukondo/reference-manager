@@ -9,6 +9,7 @@ import {
   executeInteractiveSearch,
   executeSearch,
   executeSideEffectAction,
+  formatSearchNotice,
   formatSearchOutput,
 } from "./search.js";
 
@@ -297,6 +298,63 @@ describe("search command", () => {
       const output = formatSearchOutput(result, { query: "" });
 
       expect(output).toContain("# Showing 1-1 of 2 references");
+    });
+
+    describe("pagination header (#177)", () => {
+      const page = (
+        items: CslItem[],
+        total: number,
+        limit: number,
+        offset = 0
+      ): SearchCommandResult => ({
+        items,
+        total,
+        limit,
+        offset,
+        nextOffset: offset + items.length < total ? offset + items.length : null,
+      });
+
+      it("is not shown when all results are shown", () => {
+        const result = page(mockItems, 2, 10);
+        expect(formatSearchOutput(result, { query: "" })).not.toContain("# Showing");
+        expect(formatSearchNotice(result, { query: "", idsOnly: true })).toBeUndefined();
+      });
+
+      it("is shown after an offset, without a limit", () => {
+        const result = page([mockItems[1]], 2, 0, 1);
+        expect(formatSearchOutput(result, { query: "" })).toContain(
+          "# Showing 2-2 of 2 references"
+        );
+      });
+
+      it.each([
+        ["--ids-only", { idsOnly: true }, "ref1"],
+        ["--uuid-only", { uuidOnly: true }, "uuid-1"],
+        ["--pandoc-key", { pandocKey: true }, "@ref1"],
+        ["--latex-key", { latexKey: true }, "\\cite{ref1}"],
+        ["--output ids", { output: "ids" as const }, "ref1"],
+      ])("is kept out of the output of %s, and goes to stderr", (_flag, flags, expected) => {
+        const result = page([mockItems[0]], 2, 1);
+        const options = { query: "", ...flags };
+        expect(formatSearchOutput(result, options)).toBe(expected);
+        expect(formatSearchNotice(result, options)).toBe("# Showing 1-1 of 2 references");
+      });
+
+      it("is kept out of BibTeX output", () => {
+        const result = page([mockItems[0]], 2, 1);
+        const output = formatSearchOutput(result, { query: "", bibtex: true });
+        expect(output).not.toContain("# Showing");
+        expect(output.startsWith("@")).toBe(true);
+        expect(formatSearchNotice(result, { query: "", bibtex: true })).toBe(
+          "# Showing 1-1 of 2 references"
+        );
+      });
+
+      it("goes to stdout only in pretty output, and not to stderr in JSON", () => {
+        const result = page([mockItems[0]], 2, 1);
+        expect(formatSearchNotice(result, { query: "" })).toBeUndefined();
+        expect(formatSearchNotice(result, { query: "", json: true })).toBeUndefined();
+      });
     });
   });
 

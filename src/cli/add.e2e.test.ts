@@ -379,6 +379,29 @@ ER  - `;
     });
   });
 
+  describe("--verbose (#160)", () => {
+    // A file that does not exist is taken for an identifier: a long error, cut without --verbose
+    const missing = () => path.join(testDir, "missing-file.json");
+
+    it("cuts a long error without --verbose", async () => {
+      const result = await runCli(["add", "--library", libraryPath, missing()]);
+
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain("...");
+      expect(result.stderr).not.toContain("Hint: If this is a file path");
+    });
+
+    it.each([
+      ["after the subcommand", (args: string[]) => ["add", "--verbose", ...args]],
+      ["before the subcommand", (args: string[]) => ["--verbose", "add", ...args]],
+    ])("keeps the whole error with --verbose %s", async (_, build) => {
+      const result = await runCli(build(["--library", libraryPath, missing()]));
+
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain("Hint: If this is a file path, check that the file exists.");
+    });
+  });
+
   describe("duplicate handling", () => {
     it("should skip duplicates by default", async () => {
       // Add first reference
