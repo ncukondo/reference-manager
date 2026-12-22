@@ -63,13 +63,22 @@ Run the eight scripts of the issue that make no network request, and check that 
 create is inside their temporary HOME / test directory. `test-check-metadata.sh` queries Crossref
 and is not run.
 
+- [x] Each script ran inside an outer temporary HOME / XDG / TMPDIR / lock directory, from a copy of
+      `test-fixtures/` whose `lib/isolation.sh` listed `TEST_DIR` before removing it. Afterwards the
+      outer directories were empty: every file was in the script's `TEST_DIR`
+- [x] `test-binary-distribution.sh` (binary built with Bun 1.3.10), `test-citation-key-format.sh`,
+      `test-id-collision-resolution.sh`, `test-install-skills.sh`, `test-superseded.sh`,
+      `test-sync-role-assignment.sh` (also with `REF_SKIP_TTY_CHECK=1` inherited), `test-url-command.sh`
+- [x] The other six scripts, changed to the shared file, as well
+- [ ] `test-check-metadata.sh`: not run (network)
+
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] Manual verification of the scripts
-- [ ] CHANGELOG.md updated
+- [x] All tests pass (`npm run test`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] Manual verification of the scripts
+- [x] CHANGELOG.md updated
 - [ ] Close linked issue (include `Closes #155` in PR description)
 - [ ] Move this file to `spec/tasks/completed/`
