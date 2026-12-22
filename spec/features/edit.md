@@ -220,8 +220,10 @@ be parsed. It is deleted when the editor exits with an error or the user aborts 
 
 A hand-edited or merged library can have one uuid several times. The text is still matched with the opened
 references (`src/features/edit/match-originals.ts`), but a reference whose uuid several references have, when
-it was opened or now, is not saved: which one is meant would be a guess. It is reported as `ambiguous`; give
-one of them another uuid in the library file, or delete the copy.
+it was opened or now, is not saved: which one is meant would be a guess. It is reported as
+`Not saved: References <id>, <id> have the same uuid (<uuid>), ...`, which says how to tell them apart:
+`ref remove <id>` for the copy that is not needed, or delete the `"uuid"` line of one of them in the library
+file, which gives it a new uuid. `ref add` no longer creates such copies (`spec/features/add.md`).
 
 ### Protected Fields
 

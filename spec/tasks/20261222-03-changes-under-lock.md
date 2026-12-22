@@ -68,6 +68,28 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 - [x] Specs, READMEs (English and Japanese), CHANGELOG; shell completion has nothing new (no new options)
 
+### Step 7: Review of #150
+
+- [x] `edit` adds a note after the current one on a new line, also if that one does not end a line
+- [x] A refused reference with a shared uuid or id: the message names the references and how to tell them
+  apart; `check` lists the results it could not save
+- [x] `add` gives a new uuid to a reference whose uuid the library has
+- [x] `attach detach --remove-files` deletes files only after the list is saved
+- [x] `No fix was saved.` when `--fix` stops before any fix; no re-export between imports in `update.ts`
+- [x] Two edits started in the same millisecond get their own temporary files (found while testing)
+
+## Left for Later Steps
+
+- `attach add`: when the reference is ambiguous, the copied file stays in the attachment folder (step 5)
+- `edit`: if only the order of the tags was changed and another command changes the tags meanwhile, the new
+  order is dropped
+- The kept text of `edit` stays in the temporary folder forever; to reuse it, the user copies it by hand
+- `attach open`: the folder that is recorded can differ from the folder that is opened
+- 8 scripts in `test-fixtures/` do not point HOME and XDG_* to a temporary folder
+- `ID collision resolved: x → x` is printed (from main)
+- `edit` saves an invalid `type` (from main)
+- `spec/features/attachments.md` shows `--delete` in its examples of `detach`; the option is `--remove-files`
+
 ## Completion Checklist
 
 - [ ] All tests pass (`npm run test`)

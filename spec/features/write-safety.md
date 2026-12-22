@@ -29,7 +29,13 @@ See: `src/core/library.ts` (`write`, `writeUnderLock`), `src/core/replace-librar
 - To find a reference that was read earlier, give the reference itself: it is found by uuid, or by id if the
   file has no uuid for it. A uuid that several references have, now or in an earlier read of the process, is
   refused, and so is an id that occurs twice: which one is meant would be a guess. `findAgain()` tells whether
-  such a reference was removed or is ambiguous
+  such a reference was removed or is ambiguous, and for the latter which references share the uuid or id. The
+  message (`features/operations/ambiguity.ts`) names them and how to tell them apart: `ref remove <id>` for an
+  unneeded copy, or deleting the `"uuid"` line of one of them in the library file, which gives it a new uuid
+- `add()` gives a new uuid to a reference whose uuid the draft already has, so adding an edited export does not
+  make a uuid occur twice
+- Work outside the lock that cannot be undone (deleting attachment files) comes after the write that may refuse
+  it
 - Writes within a process run one after another. A change must not wait for another write
 
 ### What a Change Computes From the Draft

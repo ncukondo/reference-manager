@@ -120,12 +120,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `ref edit` names a reference by the id it has now, also if another command has changed it meanwhile
   - Each fix of `check --fix` starts from the reference as the fix before has left it, so two tags of one
     reference are both kept. If a fix cannot be saved (for example, the lock is not free), `--fix` stops, says
-    that the fixes applied before were saved and the others were not, and exits with 1
+    that the fixes applied before were saved and the others were not (or `No fix was saved.`), and exits with 1
   - `fulltext fetch` says that the PDF was saved if saving the Markdown fails
 
 - **A reference whose uuid occurs twice is not written by `edit`, `attach`, `fulltext` or `check`** (#135):
   which one is meant would be a guess, so they refuse it and say so, as `remove` does. Before, `edit` and the
-  others chose by the id. Give one of them another uuid in the library file, or remove the copy
+  others chose by the id
+  - The message names the references that have the uuid and how to tell them apart: `ref remove <id>` for a
+    copy that is not needed, or delete the `"uuid"` line of one of them in the library file (it gets a new
+    uuid). The same applies to an id that occurs twice in a file without uuids
+  - `check` lists the results it could not save under `Not saved:`, with the reason (the reference was
+    removed meanwhile, or it is not certain which one is meant). Before, they were dropped without a word
+  - `attach detach --remove-files` (and `fulltext detach`) deletes the files only after the list is saved,
+    so a refused change deletes nothing
+
+- **`ref add` gives a new uuid to a reference whose uuid the library already has** (#135): adding an edited
+  export of the library created a second reference with the same uuid, which later commands could not tell
+  apart. The same holds for the published version that `check --fix` adds. A uuid that is not taken is kept
 
 ### Fixed
 
@@ -146,6 +157,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - On Windows, saving is tried again for up to 2 s while another program has the library open
   - `ref edit` writes only the fields that were edited, so it keeps what other commands have saved while the
     editor was open. If some references could not be saved, it exits with 1 (0 before)
+  - Two `ref edit` started in the same millisecond no longer share one temporary file, where one could read or
+    delete the other's text
   - `update --set custom.tags+=...` (and `-=`), `attach add`, `detach`, `sync` and `open`, and
     `fulltext attach`, `detach` and `fetch` change the list as it is when they write: of several simultaneous
     ones on one reference, all entries are kept. Before, some were lost
