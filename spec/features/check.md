@@ -350,6 +350,8 @@ Each fix is one write, computed from the reference as it is then (ADR-018, secti
 `check` itself saves all results in one write, setting only `custom.check` of the current references. The
 results of a reference removed since the check began, or of one that is not certain, are not saved. The text
 output lists them (`Not saved: the result of 1 reference`, then `  <id>: <reason>`); JSON has them in `notSaved`.
+The exit code stays 0: the check itself ran and its results are shown, and the reasons say what to do. Unlike
+`--fix`, nothing the user chose was lost.
 
 See: `src/features/check/fix-actions.ts`, `src/features/operations/user-changes.ts`
 

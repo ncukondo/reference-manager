@@ -133,6 +133,28 @@ describe("attachment operations after another command has changed the list", () 
     expect(result).toMatchObject({ success: false, error: expect.stringContaining("removed") });
   });
 
+  it("add ends each sentence once when the reference is ambiguous", async () => {
+    const source = join(base, "source.md");
+    await writeFile(source, "x");
+    // A library that has the uuid twice, as `ref add` of an export did before
+    library = new InMemoryLibrary([
+      ...library.items,
+      { id: "copy", type: "book", custom: { uuid: UUID } },
+    ]);
+
+    const result = await addAttachment(library, {
+      identifier: "a",
+      filePath: source,
+      role: "notes",
+      attachmentsDirectory: base,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("References a, copy have the same uuid");
+    expect(result.error).toContain("it gets a new uuid. The file is at ");
+    expect(result.error).not.toContain("..");
+  });
+
   it("detach keeps a file that was added meanwhile", async () => {
     library.changeAfterFind(setList(listOf(file("notes-old.md"), file("notes-theirs.md"))));
 

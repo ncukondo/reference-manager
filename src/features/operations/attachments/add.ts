@@ -157,6 +157,14 @@ function buildUpdatedFiles(
 }
 
 /**
+ * Tell where the copied file is after a message that may or may not end with a full stop.
+ */
+function withFileLocation(message: string, path: string): string {
+  const sentence = message.endsWith(".") ? message : `${message}.`;
+  return `${sentence} The file is at ${path}`;
+}
+
+/**
  * Add an attachment to a reference
  */
 export async function addAttachment(
@@ -247,7 +255,7 @@ export async function addAttachment(
   );
   const outcome = saved.problem ? describeAttachmentsProblem(identifier, saved) : saved.result;
   if (typeof outcome === "string") {
-    return { success: false, error: `${outcome}. The file is at ${destPath}` };
+    return { success: false, error: withFileLocation(outcome, destPath) };
   }
 
   return {

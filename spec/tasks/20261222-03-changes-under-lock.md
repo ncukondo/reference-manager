@@ -88,7 +88,15 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 - 8 scripts in `test-fixtures/` do not point HOME and XDG_* to a temporary folder
 - `ID collision resolved: x → x` is printed (from main)
 - `edit` saves an invalid `type` (from main)
-- `spec/features/attachments.md` shows `--delete` in its examples of `detach`; the option is `--remove-files`
+- `--delete` in the examples of `detach` should be `--remove-files`: `spec/features/attachments.md`, and two
+  places each in `README.md` and `README_ja.md`
+- Before the release: duplicate detection leaves out references with the same uuid, so adding one's own export
+  again is not a duplicate even with the same DOI. Proposal: treat it as a duplicate in `add`
+- Before the release: an added export keeps `custom.attachments`, so the copy shares the attachment folder of the
+  original, and `detach --remove-files` on the copy deletes the original's files. Proposal: drop `attachments`
+  when `add` gives a new uuid
+- `detach --remove-files`: if `attach add` saves a file of the same name after the list was saved and before
+  the files are deleted, the new file is deleted (step 5)
 
 ## Completion Checklist
 
