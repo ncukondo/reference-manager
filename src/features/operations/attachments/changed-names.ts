@@ -33,6 +33,17 @@ function groupByKey(names: string[]): Map<string, string[]> {
 }
 
 /**
+ * Find the files in the folder whose names differ from missing ones only in letter case or Unicode
+ * form, though they are not taken for the same files (`findChangedNames`).
+ */
+export function findSimilarFiles(missingNames: string[], fileNames: string[]): ChangedName[] {
+  const files = groupByKey(fileNames);
+  return [...new Set(missingNames)].flatMap((recordedAs) =>
+    (files.get(nameKey(recordedAs)) ?? []).map((filename) => ({ filename, recordedAs }))
+  );
+}
+
+/**
  * Find the recorded files that have another name in the folder. Only a single recorded name and a
  * single file that fit each other are the same file: with more, they are different files. The rule
  * does not depend on the file system.

@@ -460,6 +460,21 @@ function formatNewFilesSection(
 }
 
 /**
+ * A note on a missing file if the folder has files whose names differ only in letter case or Unicode
+ * form: they are not taken for the same file, but may be it
+ */
+function describeSimilarFiles(result: SyncAttachmentResult, missing: string): string {
+  const similar = (result.similarFiles ?? [])
+    .filter((s) => s.recordedAs === missing)
+    .map((s) => s.filename);
+  if (similar.length === 0) return "";
+  const isRenamed = result.addedFiles?.some((f) => similar.includes(f.renamedFrom ?? ""));
+  const names = `the folder ${isRenamed ? "had" : "has"} ${similar.join(", ")}`;
+  const verb = similar.length > 1 ? "differ" : "differs";
+  return ` (${names}, which ${verb} only in letter case or Unicode form)`;
+}
+
+/**
  * Format missing files section
  */
 function formatMissingFilesSection(result: SyncAttachmentResult, lines: string[]): void {
@@ -475,7 +490,7 @@ function formatMissingFilesSection(result: SyncAttachmentResult, lines: string[]
   lines.push(header);
 
   for (const filename of files) {
-    lines.push(`  ${filename}`);
+    lines.push(`  ${filename}${describeSimilarFiles(result, filename)}`);
   }
   lines.push("");
 }
@@ -692,6 +707,21 @@ export function formatSyncPreviewWithSuggestions(
   return lines.join("\n").trimEnd();
 }
 
+/** Say which flags make the changes that were not made */
+function formatSyncHints(result: SyncAttachmentResult, isAdded: boolean, lines: string[]): void {
+  const { hasNewFiles, hasMissingFiles, hasChangedNames } = changesOf(result);
+  const withYes = [
+    ...(hasNewFiles && !isAdded ? ["add new files"] : []),
+    ...(hasChangedNames && !result.correctedNames ? ["update the names in metadata"] : []),
+  ];
+  if (withYes.length > 0) {
+    lines.push(`Run with --yes to ${withYes.join(" and ")}`);
+  }
+  if (hasMissingFiles && result.removedFiles === undefined) {
+    lines.push("Run with --fix to remove missing files from metadata");
+  }
+}
+
 /**
  * Format attach sync output
  * @param asked - What the sync was asked to change. Without it, a sync that applied changes is taken
@@ -708,9 +738,7 @@ export function formatAttachSyncOutput(
     return `Error: ${result.error}`;
   }
 
-  const { hasNewFiles, hasMissingFiles, hasChangedNames, hasAny } = changesOf(result);
-
-  if (!hasAny) {
+  if (!changesOf(result).hasAny) {
     return "Already in sync.";
   }
 
@@ -730,15 +758,7 @@ export function formatAttachSyncOutput(
     lines.push("(dry-run: no changes made)");
   }
   if (!hasHints) return lines.join("\n").trimEnd();
-  if (hasNewFiles && !isAdded) {
-    lines.push("Run with --yes to add new files");
-  }
-  if (hasChangedNames && result.correctedNames === undefined) {
-    lines.push("Run with --yes to update the names in metadata");
-  }
-  if (hasMissingFiles && result.removedFiles === undefined) {
-    lines.push("Run with --fix to remove missing files from metadata");
-  }
+  formatSyncHints(result, isAdded, lines);
 
   return lines.join("\n").trimEnd();
 }
@@ -1014,7 +1034,7 @@ export async function syncNewFilesWithRolePrompt(
       identifier,
       attachmentsDirectory,
       yes: shouldAdd,
-      ...(hasChangedNames && { correctNames: shouldCorrect }),
+      correctNames: shouldCorrect,
       ...(idType && { idType }),
       ...(shouldAdd && hasOverrides && { roleOverrides }),
       ...(shouldAdd && hasRenames && { renames: acceptedRenames }),
@@ -1479,7 +1499,7 @@ async function runInteractiveSyncMode(
     attachmentsDirectory,
     ...(shouldApplyNew && { yes: true }),
     ...(shouldApplyFix && { fix: true }),
-    ...(hasChangedNames && { correctNames: shouldCorrect }),
+    correctNames: shouldCorrect,
     ...(idType && { idType }),
     ...(shouldApplyNew && Object.keys(roleOverrides).length > 0 && { roleOverrides }),
     ...(shouldApplyNew && hasRenames && { renames: acceptedRenames }),

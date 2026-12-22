@@ -33,7 +33,7 @@ import {
   isReservedRole,
 } from "../../attachments/types.js";
 import type { AttachmentFile, Attachments } from "../../attachments/types.js";
-import { type ChangedName, findChangedNames, nameKey } from "./changed-names.js";
+import { type ChangedName, findChangedNames, findSimilarFiles, nameKey } from "./changed-names.js";
 import { type AttachmentsOutcome, describeAttachmentsProblem, updateAttachments } from "./save.js";
 
 /**
@@ -93,6 +93,11 @@ export interface SyncAttachmentResult {
    * neither new nor missing.
    */
   changedNames?: ChangedName[];
+  /**
+   * Files in the folder whose names differ from those of missing files only in letter case or Unicode
+   * form, but that are not taken for the same files, as several entries or files fit.
+   */
+  similarFiles?: ChangedName[];
   /** Whether changes were applied */
   applied: boolean;
   /** The files that the list recorded when sync read it */
@@ -639,15 +644,19 @@ async function applySync(
 function findDifferences(
   metadataFiles: AttachmentFile[],
   diskFiles: string[]
-): Required<Pick<SyncAttachmentResult, "newFiles" | "missingFiles" | "changedNames">> {
+): Required<
+  Pick<SyncAttachmentResult, "newFiles" | "missingFiles" | "changedNames" | "similarFiles">
+> {
   const recorded = metadataFiles.map((f) => f.filename);
   const changedNames = findChangedNames(recorded, diskFiles);
   const known = new Set([...recorded, ...changedNames.map((c) => c.filename)]);
   const present = new Set([...diskFiles, ...changedNames.map((c) => c.recordedAs)]);
+  const missingFiles = findMissingFiles(metadataFiles, present);
   return {
     newFiles: findNewFiles(diskFiles, known),
-    missingFiles: findMissingFiles(metadataFiles, present),
+    missingFiles,
     changedNames,
+    similarFiles: findSimilarFiles(missingFiles, diskFiles),
   };
 }
 
@@ -702,7 +711,8 @@ export async function syncAttachments(
   // Get files from metadata and disk
   const metadataFiles = attachments.files || [];
   const diskFiles = await getFilesOnDisk(dirPath);
-  const { newFiles, missingFiles, changedNames } = findDifferences(metadataFiles, diskFiles);
+  const differences = findDifferences(metadataFiles, diskFiles);
+  const { newFiles, missingFiles, changedNames } = differences;
 
   // Determine if we should apply changes
   const shouldApplyNew = yes && newFiles.length > 0;
@@ -734,9 +744,7 @@ export async function syncAttachments(
 
   return {
     success: true,
-    newFiles,
-    missingFiles,
-    changedNames,
+    ...differences,
     applied: shouldApply,
     existingFiles: metadataFiles,
     ...done,

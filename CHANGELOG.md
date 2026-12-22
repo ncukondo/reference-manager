@@ -16,7 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only in Unicode form (NFC/NFD). In a terminal, `attach sync` and `attach open` ask first. `--fix` alone
   keeps such an entry and points to `--yes`
 - `ref attach sync --fix` no longer fails with "changed meanwhile" each time on macOS and Windows when an
-  entry differs only in case from another file in the folder (#188)
+  entry differs only in case from another file in the folder (#188). It removes that entry, and the list of
+  missing or removed entries now says that the folder has such a file
+  - If you ran `ref attach sync --yes --no-rename` of 0.39.0 or earlier after such a rename, the list has the
+    file twice: `fulltext.pdf` as fulltext (missing) and `Fulltext.pdf` as supplement. `--fix` would remove the
+    fulltext entry. To keep it, remove the supplement entry instead (without `--remove-files`, so the file
+    stays), then record the new name: `ref attach detach <id> Fulltext.pdf`, `ref attach sync <id> --yes`
 
 ## [0.39.0] - 2026-12-23
 

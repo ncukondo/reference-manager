@@ -483,8 +483,9 @@ ref attach sync --all                        # Sync all references
 
 **Behavior:**
 
-1. Scan directory for files not in metadata, and for recorded files under a changed name (see below). Files that other commands are adding or deleting
-   (`.refmgr-<uuid>.tmp`, `.refmgr-<uuid>.deleted`) are ignored; those older than a day are deleted
+1. Scan directory for files not in metadata, and for recorded files under a changed name (see below).
+   Files that other commands are adding or deleting (`.refmgr-<uuid>.tmp`, `.refmgr-<uuid>.deleted`) are
+   ignored; those older than a day are deleted
 2. Infer role/label from filename pattern
 3. For ambiguous files (role = "other"), apply context-based role suggestion; a file named as the
    fulltext of a format that has one gets another role (see below)
@@ -510,11 +511,17 @@ and the list takes the name that the folder gives. The file is not renamed, what
 
 - The rule is the same on every file system. It applies only if exactly one recorded name and exactly one
   file fit each other. If both names are in the folder, or several files or entries fit, they are different
-  files: new, missing or recorded, each for itself
+  files: new, missing or recorded, each for itself. Two entries with exactly the same name count as several
+- Letter case is compared with `toLowerCase()` after NFC normalization, not with full case folding, so a few
+  names are not matched, such as Greek ones that end with a sigma (`notes-οδος.md`, `notes-ΟΔΟΣ.md`)
+- Where they are different files, `--fix` removes the entries of the missing names. The list of missing or
+  removed entries then says which file is there:
+  `fulltext.pdf (the folder has Fulltext.pdf, which differs only in letter case or Unicode form)`
 - `--yes` corrects the name. `--fix` alone does not: it only removes entries of missing files, so it keeps
   this one, lists the change and names `--yes`
 - In TTY mode, sync shows the names and asks `Update these names in metadata?`, after the question about
-  missing files and before those about new files. `attach open` asks the same. Each answer counts for itself
+  missing files and before those about new files. `attach open` asks the same. Each answer counts for
+  itself: a name that changes while a question is open is not corrected without being asked about
 - Output: `Changed 1 name (only in letter case or Unicode form):` in the preview, `Updated 1 name in
   metadata:` after the change, with a line `  fulltext.pdf → Fulltext.pdf` for each. `(Unicode form)` is
   added if the names differ only in that, because they look the same
@@ -666,7 +673,8 @@ Changes applied.
 `removedFiles`, and the list as it read it as `existingFiles`. The names that changed only in case or
 Unicode form are `changedNames` (`filename`, the name in the folder; `recordedAs`, the name in the list), and
 those that were corrected `correctedNames`. The option `correctNames` corrects them, or not, independently of
-`yes`, which is its default.
+`yes`, which is its default. `similarFiles` has the same form, for files whose names differ only so from a
+missing entry but that are not taken for the same file.
 
 **Role overrides (programmatic):**
 

@@ -170,6 +170,79 @@ describe("attach sync and a name that changed only in case", () => {
     expect(filenames()).toEqual(["fulltext.pdf", "notes.md"]);
   });
 
+  it("names --yes once for new files and changed names", async () => {
+    await writeFile(join(folder(), "notes.md"), "new");
+    await handleAttachSyncAction("a", { fix: true }, {});
+    expect(stderr.match(/Run with/g)).toHaveLength(1);
+    expect(stderr).toContain("Run with --yes to add new files and update the names in metadata\n");
+  });
+
+  describe("if a file is renamed while a question is open", () => {
+    beforeEach(async () => {
+      await rename(join(folder(), "Fulltext.pdf"), join(folder(), "fulltext.pdf"));
+      await writeFile(join(folder(), "notes.md"), "new");
+      mockAskConfirmation.mockImplementation(async () => {
+        await rename(join(folder(), "fulltext.pdf"), join(folder(), "Fulltext.pdf"));
+        return true;
+      });
+    });
+
+    it("does not correct the name without asking (attach sync)", async () => {
+      mockIsTTY.mockReturnValue(true);
+      await handleAttachSyncAction("a", {}, {});
+      expect(asked()).toEqual(["Add new files to metadata?"]);
+      expect(filenames()).toEqual(["fulltext.pdf", "notes.md"]);
+    });
+
+    it("does not correct the name without asking (attach open)", async () => {
+      await syncNewFilesWithRolePrompt("a", base, undefined, { library } as never);
+      expect(asked()).toEqual(["Add new files to metadata?"]);
+      expect(filenames()).toEqual(["fulltext.pdf", "notes.md"]);
+    });
+  });
+
+  describe("if another entry has the name of the file", () => {
+    const NOTE =
+      "  fulltext.pdf (the folder has Fulltext.pdf, which differs only in letter case or Unicode form)\n";
+
+    beforeEach(() => {
+      const files = [FULLTEXT, { filename: "Fulltext.pdf", role: "supplement" }];
+      library = new InMemoryLibrary([{ id: "a", type: "book", ...list(files) }]);
+      mockCreateExecutionContext.mockResolvedValue({ library });
+    });
+
+    it("says so in the dry run", async () => {
+      await handleAttachSyncAction("a", {}, {});
+      expect(stderr).toContain(`Missing 1 file (in metadata but not on disk):\n${NOTE}`);
+    });
+
+    it("says so before the question in a terminal", async () => {
+      mockIsTTY.mockReturnValue(true);
+      mockAskConfirmation.mockResolvedValue(false);
+      await handleAttachSyncAction("a", {}, {});
+      expect(asked()).toEqual(["Remove missing files from metadata?"]);
+      expect(stderr).toContain(NOTE);
+    });
+
+    it.each([{ fix: true }, { yes: true, fix: true }])(
+      "says so when the entry is removed with %o",
+      async (options) => {
+        await handleAttachSyncAction("a", options, {});
+        expect(stderr).toContain(`Removed 1 missing file from metadata:\n${NOTE}`);
+        expect(filenames()).toEqual(["Fulltext.pdf"]);
+      }
+    );
+  });
+
+  it("tells of a similar file that it renamed itself", async () => {
+    const files = [FULLTEXT, { filename: "FULLTEXT.pdf", role: "other" }];
+    library = new InMemoryLibrary([{ id: "a", type: "book", ...list(files) }]);
+    mockCreateExecutionContext.mockResolvedValue({ library });
+    await handleAttachSyncAction("a", { yes: true }, {});
+    expect(stderr).toContain("supplement-Fulltext.pdf (renamed from Fulltext.pdf)");
+    expect(stderr).toContain("  fulltext.pdf (the folder had Fulltext.pdf, which differs only");
+  });
+
   describe("after `attach open`", () => {
     const open = () => syncNewFilesWithRolePrompt("a", base, undefined, { library } as never);
 
