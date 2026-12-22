@@ -634,9 +634,14 @@ export function formatSyncPreviewWithSuggestions(
 
   formatMissingFilesSection(result, lines);
 
-  lines.push(`To apply: ref attach sync ${identifier} --yes`);
+  if (hasNewFiles) {
+    lines.push(`To apply: ref attach sync ${identifier} --yes`);
+  }
   if (hasRenames) {
     lines.push(`To apply without renaming: ref attach sync ${identifier} --yes --no-rename`);
+  }
+  if (hasMissingFiles) {
+    lines.push(`To remove missing files: ref attach sync ${identifier} --fix`);
   }
 
   return lines.join("\n").trimEnd();
@@ -646,8 +651,14 @@ export function formatSyncPreviewWithSuggestions(
  * Format attach sync output
  * @param asked - What the sync was asked to change. Without it, a sync that applied changes is taken
  *   as asked for both, and one that did not as a dry run
+ * @param hasHints - Whether to say which flags make the other changes: not after the questions of a
+ *   terminal
  */
-export function formatAttachSyncOutput(result: SyncAttachmentResult, asked?: SyncAsked): string {
+export function formatAttachSyncOutput(
+  result: SyncAttachmentResult,
+  asked?: SyncAsked,
+  hasHints = true
+): string {
   if (!result.success) {
     return `Error: ${result.error}`;
   }
@@ -673,6 +684,7 @@ export function formatAttachSyncOutput(result: SyncAttachmentResult, asked?: Syn
   } else {
     lines.push("(dry-run: no changes made)");
   }
+  if (!hasHints) return lines.join("\n").trimEnd();
   if (hasNewFiles && !isAdded) {
     lines.push("Run with --yes to add new files");
   }
@@ -937,7 +949,7 @@ export async function syncNewFilesWithRolePrompt(
   // Confirm
   const shouldApply = await askConfirmation("\nAdd new files to metadata?");
   if (!shouldApply) {
-    process.stderr.write("No changes applied.\n");
+    process.stderr.write("No changes made.\n");
     return;
   }
 
@@ -1389,7 +1401,7 @@ async function runInteractiveSyncMode(
   const shouldApplyNew = hasNewFiles && (await askConfirmation("Add new files to metadata?"));
 
   if (!shouldApplyNew && !shouldApplyFix) {
-    process.stderr.write("No changes applied.\n");
+    process.stderr.write("No changes made.\n");
     return;
   }
 
@@ -1406,7 +1418,7 @@ async function runInteractiveSyncMode(
   };
   const result = await executeAttachSync(applyOptions, context);
   const asked = { yes: shouldApplyNew, fix: shouldApplyFix };
-  process.stderr.write(`${formatAttachSyncOutput(result, asked)}\n`);
+  process.stderr.write(`${formatAttachSyncOutput(result, asked, false)}\n`);
 }
 
 /**

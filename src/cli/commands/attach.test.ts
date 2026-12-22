@@ -1355,7 +1355,7 @@ describe("attach command", () => {
 
       await handleAttachSyncAction("Smith-2024", {}, {});
 
-      expect(write.mock.calls.map((c) => String(c[0])).join("")).toContain("No changes applied.");
+      expect(write.mock.calls.map((c) => String(c[0])).join("")).toContain("No changes made.");
       expect(mockSetExitCode).toHaveBeenCalledWith(0);
     });
 
@@ -1440,6 +1440,62 @@ describe("attach command", () => {
         []
       );
       expect(overrides).toEqual({ "fulltext-v2.pdf": { role: "supplement", label: "v2" } });
+    });
+
+    it("should hint at --fix in the preview when files are missing (#180)", async () => {
+      mockSyncAttachments.mockResolvedValueOnce(
+        dryRun([], [{ filename: "gone.pdf", role: "supplement" }], ["gone.pdf"])
+      );
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await handleAttachSyncAction("Smith-2024", {}, {});
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      expect(output).toContain("To remove missing files: ref attach sync Smith-2024 --fix");
+    });
+
+    it("should print no flag hints in the questions of a terminal (#180)", async () => {
+      mockIsTTY.mockReturnValue(true);
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun(
+            [{ filename: "notes.md", role: "notes" }],
+            [{ filename: "gone.pdf", role: "supplement" }],
+            ["gone.pdf"]
+          )
+        )
+        .mockResolvedValueOnce({
+          success: true,
+          newFiles: [{ filename: "notes.md", role: "notes" }],
+          missingFiles: ["gone.pdf"],
+          applied: true,
+          addedFiles: [],
+          removedFiles: ["gone.pdf"],
+        });
+      // Remove the missing entry, do not add the new file
+      mockReadConfirmation.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await handleAttachSyncAction("Smith-2024", {}, {});
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      expect(output).toContain("Removed 1 missing file from metadata");
+      expect(output).toContain("Changes applied.");
+      expect(output).not.toContain("Run with");
+    });
+
+    it("should say No changes made. when every question is declined (attach open) (#180)", async () => {
+      mockSyncAttachments.mockResolvedValueOnce(
+        dryRun([{ filename: "notes.md", role: "notes" }], [])
+      );
+      mockReadConfirmation.mockResolvedValue(false);
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await syncNewFilesWithRolePrompt("Smith-2024", attachmentsDirectory, undefined, localContext);
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      expect(output).toContain("No changes made.");
+      expect(output).not.toContain("No changes applied.");
     });
 
     it("should suggest notes for .md and .txt files with unknown names (#179)", () => {
