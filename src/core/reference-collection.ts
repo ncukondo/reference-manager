@@ -121,6 +121,8 @@ export class ReferenceCollection implements LibraryDraft {
   /** Ids that several references may have; see `locateById()` */
   private repeatedIds = new Set<string>();
   private changed = false;
+  /** See `LibraryDraft.version`; given by whoever makes a draft with `copy()` */
+  version = "";
 
   /**
    * @param generatedUuids - Uuids that are not in the file but were made up when it was read, each
@@ -140,9 +142,13 @@ export class ReferenceCollection implements LibraryDraft {
     }
   }
 
-  /** An independent copy, not changed yet. */
-  copy(): ReferenceCollection {
+  /**
+   * An independent copy, not changed yet.
+   * @param version - Of the content that the copy starts from; see `LibraryDraft.version`
+   */
+  copy(version = this.version): ReferenceCollection {
     const copy = new ReferenceCollection([], this.generatedUuids);
+    copy.version = version;
     copy.references = [...this.references];
     copy.uuidIndex = new Map(this.uuidIndex);
     copy.idIndex = new Map(this.idIndex);
@@ -202,11 +208,13 @@ export class ReferenceCollection implements LibraryDraft {
    */
   add(requested: CslItem): CslItem {
     // A uuid that another reference has would make the two impossible to tell apart, as after
-    // `ref export`, a change and `ref add`. A new one is made up below
+    // `ref export`, a change and `ref add`. A new one is made up below. The attachments belong to
+    // the uuid they were recorded with: a copy that kept them would share the folder of the
+    // original, and deleting its files would delete those of the original
     const uuid = requested?.custom?.uuid;
     const item =
-      uuid && this.uuidIndex.has(uuid)
-        ? { ...requested, custom: { ...requested.custom, uuid: undefined } }
+      requested?.custom && (!uuid || this.uuidIndex.has(uuid))
+        ? { ...requested, custom: { ...requested.custom, uuid: undefined, attachments: undefined } }
         : requested;
     // Check now, to tell which item is invalid. The id may be absent here; it is generated below.
     assertValidCslItem(

@@ -2,11 +2,17 @@
  * Attachment detach operation
  */
 
-import { stat, unlink } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import type { CslItem } from "../../../core/csl-json/types.js";
 import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
-import { deleteDirectoryIfEmpty } from "../../attachments/directory-manager.js";
+import {
+  type KeptAttachment,
+  type UnverifiedAttachment,
+  cleanUpAttachments,
+} from "../../attachments/cleanup.js";
 import type { AttachmentFile } from "../../attachments/types.js";
+import { checkingTheCurrentLibrary } from "./current-library.js";
 import { describeAttachmentsProblem, updateAttachments } from "./save.js";
 
 /**
@@ -27,6 +33,10 @@ export interface DetachAttachmentOptions {
   idType?: IdentifierType;
   /** Base directory for attachments */
   attachmentsDirectory: string;
+  /** Files beside the library file are never deleted */
+  libraryPath?: string;
+  /** Backups are never deleted */
+  backupDirectory?: string;
 }
 
 /**
@@ -36,6 +46,10 @@ export interface DetachAttachmentResult {
   success: boolean;
   detached: string[];
   deleted: string[];
+  /** Detached files that were to be deleted and are still there, with the reason */
+  kept?: KeptAttachment[];
+  /** Detached files that were to be deleted and could not be confirmed, with the reason */
+  unverified?: UnverifiedAttachment[];
   directoryDeleted?: boolean;
   error?: string;
 }
@@ -61,37 +75,10 @@ function findFilesToDetach(
   return [];
 }
 
-/**
- * Delete files from disk
- */
-async function deleteFiles(dirPath: string, filenames: string[]): Promise<string[]> {
-  const deleted: string[] = [];
-
-  for (const filename of filenames) {
-    try {
-      await unlink(join(dirPath, filename));
-      deleted.push(filename);
-    } catch {
-      // Ignore errors (file might not exist on disk)
-    }
-  }
-
-  return deleted;
-}
-
-/**
- * Try to delete directory if empty
- */
-async function tryDeleteEmptyDirectory(dirPath: string): Promise<boolean> {
+async function exists(path: string): Promise<boolean> {
   try {
-    await deleteDirectoryIfEmpty(dirPath);
-    // Check if directory was actually deleted
-    try {
-      await stat(dirPath);
-      return false;
-    } catch {
-      return true;
-    }
+    await stat(path);
+    return true;
   } catch {
     return false;
   }
@@ -111,15 +98,7 @@ export async function detachAttachment(
   library: LibraryAccess,
   options: DetachAttachmentOptions
 ): Promise<DetachAttachmentResult> {
-  const {
-    identifier,
-    filename,
-    role,
-    all = false,
-    removeFiles = false,
-    idType = "id",
-    attachmentsDirectory,
-  } = options;
+  const { identifier, filename, role, all = false, removeFiles = false, idType = "id" } = options;
 
   // Validate options
   if (!filename && !role) {
@@ -149,7 +128,6 @@ export async function detachAttachment(
   }
 
   const detachedFilenames = filesToDetach.map((f) => f.filename);
-  const dirPath = join(attachmentsDirectory, attachments.directory);
 
   // Remove the entries from the list as it is now: another command may have added others
   const saved = await updateAttachments(library, item, (current) => {
@@ -165,17 +143,48 @@ export async function detachAttachment(
   if (saved.problem === "ambiguous") {
     return errorResult(describeAttachmentsProblem(identifier, saved));
   }
-
-  const deletedFiles = removeFiles ? await deleteFiles(dirPath, detachedFilenames) : [];
-
-  // Try to delete directory if empty and files were deleted
-  const directoryDeleted =
-    removeFiles && !saved.result ? await tryDeleteEmptyDirectory(dirPath) : false;
-
+  if (!removeFiles) {
+    return { success: true, detached: detachedFilenames, deleted: [] };
+  }
   return {
     success: true,
     detached: detachedFilenames,
-    deleted: deletedFiles,
-    directoryDeleted,
+    ...(await deleteDetachedFiles(item, attachments.directory, filesToDetach, options, library)),
   };
+}
+
+/**
+ * Delete detached files with the checks of `remove` (#137), against the library as it is now:
+ * another command may have recorded a file of that name again meanwhile (ADR-018, section 4).
+ */
+async function deleteDetachedFiles(
+  item: CslItem,
+  directory: string,
+  files: AttachmentFile[],
+  { attachmentsDirectory, libraryPath = "", backupDirectory = "" }: DetachAttachmentOptions,
+  library: LibraryAccess
+): Promise<Pick<DetachAttachmentResult, "deleted" | "kept" | "unverified" | "directoryDeleted">> {
+  const filenames = files.map((f) => f.filename);
+  const detached = { ...item, custom: { ...item.custom, attachments: { directory, files } } };
+  // The reference itself counts only if it records one of the files again
+  const isLeftOut = (other: CslItem) =>
+    isSameReference(other, item) &&
+    !other.custom?.attachments?.files.some((f) => filenames.includes(f.filename));
+  const result = await cleanUpAttachments(detached as CslItem, {
+    locations: { attachmentsDirectory, libraryPath, backupDirectory },
+    deleteFiles: true,
+    ...checkingTheCurrentLibrary(library, isLeftOut),
+  });
+  const isDetached = (file: { filename: string }) => filenames.includes(file.filename);
+  return {
+    deleted: result?.deleted ?? [],
+    kept: result?.kept.filter(isDetached) ?? [],
+    unverified: result?.unverified.filter(isDetached) ?? [],
+    directoryDeleted: !(await exists(join(attachmentsDirectory, directory))),
+  };
+}
+
+function isSameReference(a: CslItem, b: CslItem): boolean {
+  const uuid = b.custom?.uuid;
+  return uuid ? a.custom?.uuid === uuid : a.id === b.id;
 }

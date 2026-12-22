@@ -53,6 +53,10 @@ export interface FulltextAttachResult {
   overwritten?: boolean | undefined;
   existingFile?: string | undefined;
   requiresConfirmation?: boolean | undefined;
+  /** The file of that name is in the folder, but the reference does not record it */
+  isUnrecorded?: boolean | undefined;
+  /** Something the user should know about a success */
+  warning?: string | undefined;
   error?: string | undefined;
 }
 
@@ -150,6 +154,7 @@ function convertResult(result: AddAttachmentResult, fileType: FulltextType): Ful
       filename: result.filename,
       type: fileType,
       overwritten: result.overwritten,
+      ...(result.warning && { warning: result.warning }),
     };
   }
 
@@ -158,6 +163,7 @@ function convertResult(result: AddAttachmentResult, fileType: FulltextType): Ful
       success: false,
       existingFile: result.existingFile,
       requiresConfirmation: true,
+      ...(result.isUnrecorded && { isUnrecorded: true }),
     };
   }
 

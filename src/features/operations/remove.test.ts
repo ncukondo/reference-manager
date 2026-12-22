@@ -233,8 +233,8 @@ describe("removeReference with attachments on disk", () => {
   it("deletes the files only after the removal is in the file", async () => {
     const write = library.write.bind(library);
     const seen: string[][] = [];
-    vi.spyOn(library, "write").mockImplementation(async (change) => {
-      const result = await write(change);
+    vi.spyOn(library, "write").mockImplementation(async (change, steps) => {
+      const result = await write(change, steps);
       seen.push(await idsInFile(), await filesOnDisk());
       return result;
     });
@@ -245,7 +245,9 @@ describe("removeReference with attachments on disk", () => {
       deleteAttachments: true,
     });
 
-    expect(seen).toEqual([["b"], ["fulltext.pdf", "supplement-data.csv"]]);
+    // The removal, then the current file is read, and the files are set aside under the lock
+    expect(seen.slice(0, 2)).toEqual([["b"], ["fulltext.pdf", "supplement-data.csv"]]);
+    await expect(fs.readdir(folder)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("deletes nothing when saving fails", async () => {

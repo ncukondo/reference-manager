@@ -33,6 +33,8 @@ import {
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
+  asArgument,
+  describeUnrecordedFile,
   isTTY,
   loadConfigWithOverrides,
   readIdentifierFromStdin,
@@ -273,9 +275,14 @@ export async function executeFulltextConvert(
 /**
  * Format fulltext attach output
  */
-export function formatFulltextAttachOutput(result: FulltextAttachResult): string {
+export function formatFulltextAttachOutput(
+  result: FulltextAttachResult,
+  identifier = "<id>"
+): string {
   if (result.requiresConfirmation) {
-    return `File already attached: ${result.existingFile}\nUse --force to overwrite.`;
+    return result.isUnrecorded
+      ? describeUnrecordedFile(result.existingFile, identifier)
+      : `File already attached: ${result.existingFile}\nUse --force to overwrite.`;
   }
 
   if (!result.success) {
@@ -288,6 +295,7 @@ export function formatFulltextAttachOutput(result: FulltextAttachResult): string
   } else {
     parts.push(`Attached ${result.type}: ${result.filename}`);
   }
+  if (result.warning) parts.push(`Warning: ${result.warning}`);
 
   return parts.join("\n");
 }
@@ -562,7 +570,7 @@ export async function handleFulltextAttachAction(
     };
 
     const result = await executeFulltextAttach(attachOptions, context);
-    const output = formatFulltextAttachOutput(result);
+    const output = formatFulltextAttachOutput(result, asArgument(identifier, options.uuid));
     process.stderr.write(`${output}\n`);
     setExitCode(getFulltextExitCode(result));
   } catch (error) {

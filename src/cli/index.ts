@@ -71,6 +71,7 @@ import { buildNoResultsHintText, buildSearchHelpText } from "./help/search-help.
 import type { CliOptions } from "./helpers.js";
 import {
   ExitCode,
+  endIfFilesDoNotAnswer,
   exitWithError,
   loadConfigWithOverrides,
   readStdinContent,
@@ -1081,4 +1082,5 @@ export async function main(argv: string[]): Promise<void> {
   });
 
   await program.parseAsync(normalizedArgv);
+  endIfFilesDoNotAnswer();
 }

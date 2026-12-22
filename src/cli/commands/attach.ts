@@ -35,12 +35,15 @@ import {
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
+  asArgument,
+  describeUnrecordedFile,
   isTTY,
   loadConfigWithOverrides,
   readChoice,
   readConfirmation,
   readIdentifierFromStdin,
   setExitCode,
+  setExitCodeAfterSave,
 } from "../helpers.js";
 
 // ============================================================================
@@ -107,6 +110,9 @@ export interface AttachDetachOptions {
   removeFiles?: boolean;
   idType?: IdentifierType;
   attachmentsDirectory: string;
+  /** Files beside the library file and backups are never deleted */
+  libraryPath?: string;
+  backupDirectory?: string;
 }
 
 /**
@@ -230,6 +236,8 @@ export async function executeAttachDetach(
     ...(options.all !== undefined && { all: options.all }),
     ...(options.removeFiles !== undefined && { removeFiles: options.removeFiles }),
     ...(options.idType !== undefined && { idType: options.idType }),
+    ...(options.libraryPath !== undefined && { libraryPath: options.libraryPath }),
+    ...(options.backupDirectory !== undefined && { backupDirectory: options.backupDirectory }),
   };
 
   return detachAttachment(context.library, operationOptions);
@@ -277,20 +285,21 @@ export function formatAttachOpenOutput(result: OpenAttachmentResult): string {
 /**
  * Format attach add output
  */
-export function formatAttachAddOutput(result: AddAttachmentResult): string {
+export function formatAttachAddOutput(result: AddAttachmentResult, identifier = "<id>"): string {
   if (result.requiresConfirmation) {
-    return `File already exists: ${result.existingFile}\nUse --force to overwrite.`;
+    return result.isUnrecorded
+      ? describeUnrecordedFile(result.existingFile, identifier)
+      : `File already exists: ${result.existingFile}\nUse --force to overwrite.`;
   }
 
   if (!result.success) {
     return `Error: ${result.error}`;
   }
 
-  if (result.overwritten) {
-    return `Added (overwritten): ${result.filename}`;
-  }
-
-  return `Added: ${result.filename}`;
+  const added = result.overwritten
+    ? `Added (overwritten): ${result.filename}`
+    : `Added: ${result.filename}`;
+  return result.warning ? `${added}\nWarning: ${result.warning}` : added;
 }
 
 /**
@@ -356,9 +365,13 @@ export function formatAttachDetachOutput(result: DetachAttachmentResult): string
   }
 
   const lines: string[] = [];
+  const notDeleted = [...(result.kept ?? []), ...(result.unverified ?? [])];
   for (const filename of result.detached) {
+    const reason = notDeleted.find((file) => file.filename === filename)?.reason;
     if (result.deleted.includes(filename)) {
       lines.push(`Detached and deleted: ${filename}`);
+    } else if (reason) {
+      lines.push(`Detached: ${filename} (not deleted: ${reason})`);
     } else {
       lines.push(`Detached: ${filename}`);
     }
@@ -957,7 +970,7 @@ export async function handleAttachAddAction(
     };
 
     const result = await executeAttachAdd(addOptions, context);
-    const output = formatAttachAddOutput(result);
+    const output = formatAttachAddOutput(result, asArgument(identifier, options.uuid));
     process.stderr.write(`${output}\n`);
     setExitCode(getAttachExitCode(result));
   } catch (error) {
@@ -1083,6 +1096,8 @@ export async function handleAttachDetachAction(
     const detachOptions: AttachDetachOptions = {
       identifier,
       attachmentsDirectory: config.attachments.directory,
+      libraryPath: config.library,
+      backupDirectory: config.backup.directory,
       ...(filenameArg && { filename: filenameArg }),
       ...(options.role && { role: options.role }),
       ...(options.all && { all: options.all }),
@@ -1093,7 +1108,8 @@ export async function handleAttachDetachAction(
     const result = await executeAttachDetach(detachOptions, context);
     const output = formatAttachDetachOutput(result);
     process.stderr.write(`${output}\n`);
-    setExitCode(getAttachExitCode(result));
+    // The files are deleted after the save
+    setExitCodeAfterSave(getAttachExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
     setExitCode(ExitCode.INTERNAL_ERROR);

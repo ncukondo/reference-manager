@@ -288,6 +288,28 @@ describe("fulltextAttach", () => {
       expect(result.existingFile).toBe("fulltext.pdf");
     });
 
+    it("should pass on that the file is not recorded, and a warning", async () => {
+      vi.mocked(mockLibrary.find).mockResolvedValue(createItem("test-id"));
+      const options = { identifier: "test-id", filePath: "/f.pdf", fulltextDirectory: "/ft" };
+      mockedAddAttachment.mockResolvedValueOnce({
+        success: false,
+        existingFile: "fulltext.pdf",
+        requiresConfirmation: true,
+        isUnrecorded: true,
+      });
+      expect(await fulltextAttach(mockLibrary, options)).toMatchObject({ isUnrecorded: true });
+
+      mockedAddAttachment.mockResolvedValueOnce({
+        success: true,
+        filename: "fulltext.pdf",
+        warning: "The source /f.pdf was not deleted: busy",
+      });
+      expect(await fulltextAttach(mockLibrary, { ...options, move: true })).toMatchObject({
+        success: true,
+        warning: "The source /f.pdf was not deleted: busy",
+      });
+    });
+
     it("should return overwritten=true when force overwrites", async () => {
       const item = createItem("test-id");
       vi.mocked(mockLibrary.find).mockResolvedValue(item);

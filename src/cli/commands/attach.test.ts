@@ -33,6 +33,7 @@ import {
   formatSyncPreviewWithSuggestions,
   generateRenameMap,
   getAttachExitCode,
+  handleAttachDetachAction,
   handleAttachSyncAction,
   syncNewFilesWithRolePrompt,
 } from "./attach.js";
@@ -64,6 +65,7 @@ vi.mock("../../features/operations/attachments/sync.js", () => ({
 const mockLoadConfigWithOverrides = vi.fn();
 const mockIsTTY = vi.fn();
 const mockSetExitCode = vi.fn();
+const mockSetExitCodeAfterSave = vi.fn();
 const mockCreateExecutionContext = vi.fn();
 const mockReadChoice = vi.fn();
 const mockReadConfirmation = vi.fn();
@@ -75,6 +77,7 @@ vi.mock("../helpers.js", async (importOriginal) => {
     loadConfigWithOverrides: (...args: unknown[]) => mockLoadConfigWithOverrides(...args),
     isTTY: () => mockIsTTY(),
     setExitCode: (...args: unknown[]) => mockSetExitCode(...args),
+    setExitCodeAfterSave: (...args: unknown[]) => mockSetExitCodeAfterSave(...args),
     readChoice: (...args: unknown[]) => mockReadChoice(...args),
     readConfirmation: (...args: unknown[]) => mockReadConfirmation(...args),
   };
@@ -636,6 +639,29 @@ describe("attach command", () => {
         "File already exists: fulltext.pdf\nUse --force to overwrite."
       );
     });
+
+    it("should point to sync for a file of that name that is not recorded", () => {
+      const result: AddAttachmentResult = {
+        success: false,
+        existingFile: "fulltext.pdf",
+        requiresConfirmation: true,
+        isUnrecorded: true,
+      };
+      expect(formatAttachAddOutput(result, "Smith-2024")).toBe(
+        "fulltext.pdf is in the folder but not recorded: `ref attach sync Smith-2024` records it; --force replaces it."
+      );
+    });
+
+    it("should add a warning to success", () => {
+      const result: AddAttachmentResult = {
+        success: true,
+        filename: "fulltext.pdf",
+        warning: "The source /a.pdf was not deleted: busy",
+      };
+      expect(formatAttachAddOutput(result)).toBe(
+        "Added: fulltext.pdf\nWarning: The source /a.pdf was not deleted: busy"
+      );
+    });
   });
 
   describe("formatAttachListOutput", () => {
@@ -1051,6 +1077,29 @@ describe("attach command", () => {
         localContext.library,
         expect.objectContaining({ roleOverrides: overrides })
       );
+    });
+  });
+
+  describe("handleAttachDetachAction", () => {
+    it("sets its code as work after the save, which an interruption stops", async () => {
+      mockLoadConfigWithOverrides.mockResolvedValue({
+        attachments: { directory: attachmentsDirectory },
+        library: "/library.json",
+        backup: { directory: "/backups" },
+      });
+      mockCreateExecutionContext.mockResolvedValue(localContext);
+      vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      mockDetachAttachment.mockResolvedValue({
+        success: true,
+        detached: ["fulltext.pdf"],
+        deleted: [],
+        directoryDeleted: false,
+      });
+
+      await handleAttachDetachAction("Smith-2024", "fulltext.pdf", { removeFiles: true }, {});
+
+      expect(mockSetExitCodeAfterSave).toHaveBeenCalledWith(0);
+      expect(mockSetExitCode).not.toHaveBeenCalled();
     });
   });
 

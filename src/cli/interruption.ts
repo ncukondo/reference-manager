@@ -5,6 +5,7 @@
  * must look at this signal (ADR-018).
  */
 
+import { InterruptedError } from "../core/interrupted-error.js";
 import { ExitCode } from "./helpers.js";
 
 const EXIT_CODES = { SIGINT: ExitCode.SIGINT, SIGTERM: ExitCode.SIGTERM } as const;
@@ -21,7 +22,7 @@ function interrupt(signal: InterruptingSignal): void {
   // The next one ends the process at once, wherever it is. The library stays complete also then
   stopHandlingInterruptions();
   process.exitCode = EXIT_CODES[signal];
-  controller.abort(new Error(`Interrupted by ${signal}. The change was not saved`));
+  controller.abort(new InterruptedError(signal));
 }
 
 export function handleInterruptions(): void {

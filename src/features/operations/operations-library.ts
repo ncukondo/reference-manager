@@ -7,7 +7,7 @@
 
 import type { CitationConfig } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { FindOptions, LibraryDraft } from "../../core/library-interface.js";
+import type { FileSteps, FindOptions, LibraryDraft } from "../../core/library-interface.js";
 import type { Library } from "../../core/library.js";
 import type { AddReferencesOptions, AddReferencesResult } from "./add.js";
 import type {
@@ -54,8 +54,8 @@ export class OperationsLibrary {
     return this.library.getAll();
   }
 
-  write<T>(change: (draft: LibraryDraft) => T): Promise<T> {
-    return this.library.write(change);
+  write<T>(change: (draft: LibraryDraft) => T, steps?: FileSteps<T>): Promise<T> {
+    return this.library.write(change, steps);
   }
 
   // High-level operations

@@ -321,7 +321,7 @@ ref search "review" --format ids-only | xargs -I{} ref fulltext open {}
 
 # ファイルを切り離す
 ref fulltext detach smith2024 --pdf
-ref fulltext detach smith2024 --pdf --delete      # ファイルも削除
+ref fulltext detach smith2024 --pdf --remove-files  # ファイルも削除
 ```
 
 ### 添付ファイル管理
@@ -338,7 +338,7 @@ ref attach add smith2024 supplement.xlsx --role supplement
 ref attach add smith2024 notes.md --role notes
 ref attach add smith2024 draft-v1.docx --role draft --label v1
 ref attach add smith2024 file.pdf --move    # コピーではなく移動
-ref attach add smith2024 file.pdf --force   # 既存を上書き
+ref attach add smith2024 file.pdf --force   # 既存を上書き（手で置いた同じ名前のファイルも）
 
 # 添付ファイル一覧
 ref attach list smith2024                # すべての添付ファイルを表示
@@ -354,7 +354,7 @@ ref attach sync smith2024 --fix          # 欠落ファイルもメタデータ�
 
 # ファイルを切り離す
 ref attach detach smith2024 supplement-data.xlsx
-ref attach detach smith2024 supplement-data.xlsx --delete  # ファイルも削除
+ref attach detach smith2024 supplement-data.xlsx --remove-files  # ファイルも削除
 ```
 
 **利用可能なロール：**
@@ -639,7 +639,8 @@ ref config edit --local           # プロジェクトローカル設定を編�
 
 - `--set custom.tags+=...`で加えたタグと`ref attach add`で加えた添付ファイルは、その時点の一覧に加わるので、すべて残ります。
 - `ref edit`と`ref check --fix`は、表示した後にほかのコマンドが変更した項目を上書きしません。その文献には書き込まず、項目の名前を表示します。タグとノートは上書きせずに追加します。`ref edit`はこのとき編集した文章を残してパスを表示するので、入力した内容は失われません。
-- ほかの文献と同じuuidを持つ文献は、どちらを指すのか決められないので、`edit`・`attach`・`fulltext`・`check`は変更しません。表示には両方の文献と見分け方を示します。不要な複製は`ref remove <id>`で削除するか、ライブラリファイルをテキストエディタで開いて片方の`"uuid"`の行を削除してください。`ref add`は、ライブラリにすでにあるuuidを持つ文献に新しいuuidを付けるので、書き出したものを編集して加えても、このような複製はできません。
+- ほかの文献と同じuuidを持つ文献は、どちらを指すのか決められないので、`edit`・`attach`・`fulltext`・`check`は変更しません。表示には両方の文献と見分け方を示します。不要な複製は`ref remove <id>`で削除するか、ライブラリファイルをテキストエディタで開いて片方の`"uuid"`の行を削除してください。`ref add`は、ライブラリにすでにあるuuidを持つ文献もほかの文献と同じように比べるので、書き出したものをもう一度加えると重複になり（`--force`のときは新しいuuidを付け、元の文献の添付ファイルは引き継がずに加えます）、このような複製はできません。
+- 添付ファイルはロックの外でコピーし、一覧への記録と同時に所定の名前にするので、途中で何が失敗してもファイルは失われません。`ref remove --force`と`ref attach detach --remove-files`は、その時点でどの文献も記録していないファイルだけを削除し、ほかは残して表示します。記録されていない同じ名前のファイルは、`--force`のときだけ置き換えます。ライブラリのロック中に添付ファイルのフォルダ（クラウドドライブなど）が5秒以内に応答しないときは、結果が分からないと表示して終了し、ほかのコマンドは書き込みを続けられます。ロックの前のコピーと後の削除には、この制限はありません。応答しないフォルダがそのコマンドを止めることはありますが、ほかのコマンドは止めません。
 
 - 待っているコマンドは、2秒後にそのことを表示します。ほかの1つのコマンドがロックを30秒間持ち続けると、あきらめて終了します。Ctrl+Cでこの待ちをやめると、何も変更しません。通信やパイプからの入力を待っているときは、Ctrl+Cを2回押してください。
 - 保護が働くのは、同じコンピューターの同じユーザーアカウントで、この機能のある版どうしを使う場合だけです。**まだ動いている古い版は終了してください**。特にMCPクライアントと拡張機能に注意してください。

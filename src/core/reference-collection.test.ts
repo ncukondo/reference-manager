@@ -57,6 +57,27 @@ describe("ReferenceCollection", () => {
       const collection = new ReferenceCollection([item("a", UUIDS[0])]);
       expect(collection.add(item("b", UUIDS[1])).custom?.uuid).toBe(UUIDS[1]);
     });
+
+    // Otherwise the copy would share the folder of the original, and detaching its files with
+    // --remove-files would delete the files of the original
+    it("should drop the attachments of a reference that gets a new uuid", () => {
+      const attachments = {
+        directory: "a-11111111",
+        files: [{ filename: "a.pdf", role: "fulltext" }],
+      };
+      const withFiles = (id: string, uuid?: string) => {
+        const base = item(id, uuid ?? "");
+        const custom = { ...base.custom, attachments };
+        if (!uuid) custom.uuid = undefined as unknown as string;
+        return { ...base, custom } as CslItem;
+      };
+      const collection = new ReferenceCollection([withFiles("a", UUIDS[0])]);
+
+      expect(collection.add(withFiles("b", UUIDS[0])).custom?.attachments).toBeUndefined();
+      expect(collection.add(withFiles("c")).custom?.attachments).toBeUndefined();
+      expect(collection.add(withFiles("d", UUIDS[1])).custom?.attachments).toEqual(attachments);
+      expect(collection.find("a")?.custom?.attachments).toEqual(attachments);
+    });
   });
 
   describe("isChanged", () => {

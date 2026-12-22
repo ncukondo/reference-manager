@@ -318,4 +318,71 @@ describe("detachAttachment", () => {
       expect(saved()?.custom?.attachments?.files).toHaveLength(3);
     });
   });
+  // ADR-018, section 4: files are deleted only if nobody records them when they are set aside
+  describe("--remove-files while others write", () => {
+    const detach = () =>
+      detachAttachment(library, {
+        identifier: "Smith-2024",
+        filename: "notes.md",
+        removeFiles: true,
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+    it("should keep a file that `attach add` saved again under the same name meanwhile", async () => {
+      // After the list is saved, before the files are checked
+      const write = library.write.bind(library);
+      let writes = 0;
+      library.write = (async (change, steps) => {
+        const result = await write(change, steps);
+        if (++writes === 1) {
+          library.changeExternally((draft) => {
+            const item = draft.find("Smith-2024") as CslItem;
+            const attachments = item.custom?.attachments;
+            const files = [...(attachments?.files ?? []), { filename: "notes.md", role: "notes" }];
+            draft.update("Smith-2024", {
+              custom: { attachments: { ...attachments, files } },
+            } as Partial<CslItem>);
+          });
+        }
+        return result;
+      }) as typeof library.write;
+
+      const result = await detach();
+
+      expect(result.success).toBe(true);
+      expect(result.deleted).toEqual([]);
+      expect(result.kept).toEqual([
+        { filename: "notes.md", reason: "the folder is also used by [Smith-2024]" },
+      ]);
+      expect(await readdir(attachDir)).toContain("notes.md");
+    });
+
+    it("should keep the files of a folder that another reference uses", async () => {
+      library = new InMemoryLibrary([
+        mockReference,
+        {
+          id: "Other",
+          type: "book",
+          custom: {
+            uuid: "223e4567-e89b-42d3-a456-426614174000",
+            attachments: { directory: "Smith-2024-123e4567", files: [] },
+          },
+        },
+      ]);
+
+      const result = await detach();
+
+      expect(result.deleted).toEqual([]);
+      expect(result.kept).toEqual([
+        { filename: "notes.md", reason: "the folder is also used by [Other]" },
+      ]);
+      expect(await readdir(attachDir)).toContain("notes.md");
+    });
+
+    it("should delete a detached file that nobody records", async () => {
+      const result = await detach();
+      expect(result).toMatchObject({ success: true, deleted: ["notes.md"], kept: [] });
+      expect(await readdir(attachDir)).not.toContain("notes.md");
+    });
+  });
 });

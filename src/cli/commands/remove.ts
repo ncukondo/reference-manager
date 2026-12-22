@@ -25,6 +25,7 @@ import {
   readConfirmation,
   readIdentifierFromStdin,
   setExitCode,
+  setExitCodeAfterSave,
 } from "../helpers.js";
 
 // Re-export for convenience
@@ -298,7 +299,8 @@ export async function handleRemoveAction(
       context
     );
     outputResult(result, label, outputFormat, options.full, formatRemoveJsonOutput);
-    setExitCode(result.removed ? ExitCode.SUCCESS : ExitCode.ERROR);
+    // The files are deleted after the save
+    setExitCodeAfterSave(result.removed ? ExitCode.SUCCESS : ExitCode.ERROR);
   } catch (error) {
     handleRemoveError(error, identifierArg, outputFormat);
   }

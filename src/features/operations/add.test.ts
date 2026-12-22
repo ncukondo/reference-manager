@@ -143,6 +143,44 @@ describe("addReferences", () => {
       expect(result.added.map(({ uuid }) => uuid)).toEqual(uuids.slice(1));
     });
 
+    // Before, a reference with the uuid of one in the library was never its duplicate
+    it("should treat one's own export as a duplicate by its identifiers", async () => {
+      library = new InMemoryLibrary([createItem("Smith-2020", { doi: "10.1234/a" })]);
+      const exported = createItem("Smith-2020", { doi: "10.1234/a" });
+      mockedImportFromInputs.mockResolvedValue({
+        results: [{ success: true, item: exported, source: "export.json" }],
+      });
+
+      const result = await addReferences(["export.json"], library, {});
+
+      expect(result.added).toHaveLength(0);
+      expect(result.skipped).toEqual([
+        { source: "export.json", existingId: "Smith-2020", duplicateType: "doi" },
+      ]);
+      expect(library.items).toHaveLength(1);
+    });
+
+    it("should add one's own export with --force, without the attachments of the original", async () => {
+      const attachments = {
+        directory: "Smith-2020-aaaa",
+        files: [{ filename: "a.pdf", role: "fulltext" }],
+      };
+      const original = createItem("Smith-2020", { doi: "10.1234/a" });
+      library = new InMemoryLibrary([{ ...original, custom: { ...original.custom, attachments } }]);
+      const exported = library.items[0] as CslItem;
+      mockedImportFromInputs.mockResolvedValue({
+        results: [{ success: true, item: exported, source: "export.json" }],
+      });
+
+      const result = await addReferences(["export.json"], library, { force: true });
+
+      expect(result.added).toHaveLength(1);
+      const [kept, copy] = library.items;
+      expect(kept?.custom?.attachments).toEqual(attachments);
+      expect(copy?.custom?.uuid).not.toBe(kept?.custom?.uuid);
+      expect(copy?.custom?.attachments).toBeUndefined();
+    });
+
     it("should add multiple references successfully", async () => {
       const item1 = createItem("Smith-2020", { doi: "10.1234/a" });
       const item2 = createItem("Jones-2021", { doi: "10.1234/b" });

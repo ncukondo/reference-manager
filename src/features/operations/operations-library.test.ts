@@ -86,9 +86,10 @@ describe("OperationsLibrary", () => {
       const change = () => "result";
 
       const ops = new OperationsLibrary(mockLibrary);
-      const result = await ops.write(change);
+      const steps = { afterSave: async () => {} };
+      const result = await ops.write(change, steps);
 
-      expect(mockLibrary.write).toHaveBeenCalledWith(change);
+      expect(mockLibrary.write).toHaveBeenCalledWith(change, steps);
       expect(result).toBe("result");
     });
   });

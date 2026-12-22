@@ -2,11 +2,18 @@
  * Attachment add operation
  */
 
-import { copyFile, rename, stat, unlink } from "node:fs/promises";
+import { lstat, rename, rmdir, stat, unlink } from "node:fs/promises";
 import { extname, join } from "node:path";
-import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
-import { ensureDirectory } from "../../attachments/directory-manager.js";
+import type { CslItem } from "../../../core/csl-json/types.js";
+import type { FileSteps, IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import { generateDirectoryName } from "../../attachments/directory.js";
+import {
+  FilesNotAnsweringError,
+  TimeLimit,
+  copyIntoFolder,
+  isSameFile,
+  renameIfFree,
+} from "../../attachments/file-steps.js";
 import { generateFilename } from "../../attachments/filename.js";
 import {
   type AttachmentFile,
@@ -14,7 +21,12 @@ import {
   getExtension,
   isValidFulltextFiles,
 } from "../../attachments/types.js";
-import { type AttachmentsChange, describeAttachmentsProblem, updateAttachments } from "./save.js";
+import {
+  type AttachmentsChange,
+  type AttachmentsOutcome,
+  describeAttachmentsProblem,
+  updateAttachments,
+} from "./save.js";
 
 /**
  * Options for addAttachment operation
@@ -48,6 +60,10 @@ export interface AddAttachmentResult {
   overwritten?: boolean;
   existingFile?: string;
   requiresConfirmation?: boolean;
+  /** The file of that name is in the folder, but the reference does not record it */
+  isUnrecorded?: boolean;
+  /** Something the user should know about a success */
+  warning?: string;
   error?: string;
 }
 
@@ -74,6 +90,17 @@ async function checkSourceFile(filePath: string): Promise<string | null> {
     return `Source file not found: ${filePath}`;
   }
 }
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * Validate fulltext constraints
@@ -114,35 +141,6 @@ function findExistingFile(files: AttachmentFile[], filename: string): Attachment
 }
 
 /**
- * Copy or move file to destination
- */
-async function copyOrMoveFile(
-  sourcePath: string,
-  destPath: string,
-  move: boolean
-): Promise<string | null> {
-  try {
-    if (move) {
-      try {
-        await rename(sourcePath, destPath);
-      } catch (renameError: unknown) {
-        if (renameError instanceof Error && "code" in renameError && renameError.code === "EXDEV") {
-          await copyFile(sourcePath, destPath);
-          await unlink(sourcePath);
-        } else {
-          throw renameError;
-        }
-      }
-    } else {
-      await copyFile(sourcePath, destPath);
-    }
-    return null;
-  } catch (error) {
-    return `Failed to ${move ? "move" : "copy"} file: ${error instanceof Error ? error.message : String(error)}`;
-  }
-}
-
-/**
  * Build updated files list
  */
 function buildUpdatedFiles(
@@ -156,12 +154,25 @@ function buildUpdatedFiles(
   return [...existingFiles, newFile];
 }
 
-/**
- * Tell where the copied file is after a message that may or may not end with a full stop.
- */
-function withFileLocation(message: string, path: string): string {
-  const sentence = message.endsWith(".") ? message : `${message}.`;
-  return `${sentence} The file is at ${path}`;
+/** Whether the list as it was read allows the new file. */
+function checkRecordedFiles(
+  existingFiles: AttachmentFile[],
+  newFile: AttachmentFile,
+  existingFile: AttachmentFile | undefined,
+  force: boolean
+): AddAttachmentResult | undefined {
+  // Validate fulltext constraints first (provides better error messages)
+  if (!existingFile || !force) {
+    const constraintError = validateFulltextConstraint(existingFiles, newFile);
+    if (constraintError) {
+      return { success: false, error: constraintError };
+    }
+  }
+  // Check if file with same name exists (non-fulltext case)
+  if (existingFile && !force) {
+    return { success: false, existingFile: newFile.filename, requiresConfirmation: true };
+  }
+  return undefined;
 }
 
 /**
@@ -218,52 +229,242 @@ export async function addAttachment(
   // Check if file with same name exists
   const existingFile = findExistingFile(existingFiles, filename);
 
-  // Validate fulltext constraints first (provides better error messages)
-  if (!existingFile || !force) {
-    const constraintError = validateFulltextConstraint(existingFiles, newFile);
-    if (constraintError) {
-      return { success: false, error: constraintError };
-    }
-  }
+  const refusal = checkRecordedFiles(existingFiles, newFile, existingFile, force);
+  if (refusal) return refusal;
 
-  // Check if file with same name exists (non-fulltext case)
-  if (existingFile && !force) {
+  const ref = item as ReferenceForAttachments;
+  const directory =
+    existingAttachments?.directory ??
+    generateDirectoryName(ref as Parameters<typeof generateDirectoryName>[0]);
+  const folder = join(attachmentsDirectory, directory);
+  const destPath = join(folder, filename);
+
+  // An unrecorded file of that name, perhaps put there by hand, is replaced only with --force
+  const isDestinationTaken = !existingFile && (await exists(destPath));
+  if (isDestinationTaken && !force) {
     return {
       success: false,
       existingFile: filename,
       requiresConfirmation: true,
+      isUnrecorded: true,
     };
   }
 
-  // Ensure directory exists
-  const ref = item as ReferenceForAttachments;
-  const dirPath = await ensureDirectory(ref, attachmentsDirectory);
-  const dirName =
-    existingAttachments?.directory ??
-    generateDirectoryName(ref as Parameters<typeof generateDirectoryName>[0]);
+  return placeFile(library, item, {
+    identifier,
+    newFile,
+    directory,
+    folder,
+    sourcePath: filePath,
+    move,
+    isReplacing: existingFile !== undefined || isDestinationTaken,
+  });
+}
 
-  // Copy or move file
-  const destPath = join(dirPath, filename);
-  const copyError = await copyOrMoveFile(filePath, destPath, move);
-  if (copyError) {
-    return { success: false, error: copyError };
+interface Placement {
+  identifier: string;
+  newFile: AttachmentFile;
+  /** Relative to the attachments directory */
+  directory: string;
+  /** Absolute path of the folder */
+  folder: string;
+  sourcePath: string;
+  move: boolean;
+  /** A file of that name is there: it is replaced */
+  isReplacing: boolean;
+}
+
+/**
+ * Copy the file into the folder, record it, and put it in place, in the order of ADR-018, section 4:
+ * whatever fails, no file is lost, and no reference is left without its file.
+ *
+ * - Add: copy to a temporary name; under the lock check the list, rename, save. If saving fails, the
+ *   new file is removed again
+ * - Replace: copy to a temporary name; under the lock save, then rename over the old file. If that
+ *   fails, the old file stays, and the new one is kept beside it
+ * - `--move`: the source is deleted last, after the save and the rename, and never if it is the
+ *   destination file itself
+ */
+async function placeFile(
+  library: LibraryAccess,
+  item: CslItem,
+  placement: Placement
+): Promise<AddAttachmentResult> {
+  const { identifier, newFile, directory, folder, sourcePath, isReplacing } = placement;
+  const destPath = join(folder, newFile.filename);
+  const isSourceTheDestination = await isSameFile(sourcePath, destPath);
+  const wasFolderThere = await exists(folder);
+
+  let copy: string;
+  try {
+    copy = await copyIntoFolder(sourcePath, folder);
+  } catch (error) {
+    return { success: false, error: `Failed to copy file: ${reasonOf(error)}` };
   }
 
-  // Add to the list as it is now: another command may have changed it since it was read
-  const saved = await updateAttachments(library, item, (current) =>
-    addToList(current, newFile, dirName)
-  );
+  const limit = new TimeLimit(folder);
+  const steps = isReplacing
+    ? replacingSteps(limit, copy, destPath)
+    : addingSteps(limit, copy, destPath);
+  let saved: AttachmentsOutcome<{ overwritten: boolean } | string>;
+  try {
+    saved = await updateAttachments(
+      library,
+      item,
+      (current) => addToList(current, newFile, directory),
+      steps
+    );
+  } catch (error) {
+    // After a time-out, no more files are touched
+    if (limit.hasTimedOut) return { success: false, error: describeTimeOut(limit, copy, destPath) };
+    await removeCopy(copy, folder, wasFolderThere);
+    if (!(error instanceof AttachmentFileError)) throw error;
+    if (codeOf(error.cause) === "EEXIST") {
+      return {
+        success: false,
+        existingFile: newFile.filename,
+        requiresConfirmation: true,
+        isUnrecorded: true,
+      };
+    }
+    return { success: false, error: error.message };
+  }
+  if (limit.hasTimedOut) return { success: false, error: describeTimeOut(limit, copy, destPath) };
+
   const outcome = saved.problem ? describeAttachmentsProblem(identifier, saved) : saved.result;
   if (typeof outcome === "string") {
-    return { success: false, error: withFileLocation(outcome, destPath) };
+    await removeCopy(copy, folder, wasFolderThere);
+    const sentence = outcome.endsWith(".") ? outcome : `${outcome}.`;
+    return { success: false, error: `${sentence} Nothing was added.` };
   }
+  return finishPlacing(placement, steps.replaceError(), {
+    copy,
+    destPath,
+    isSourceTheDestination,
+    // Also a file that was not recorded
+    overwritten: outcome.overwritten || isReplacing,
+  });
+}
 
-  return {
-    success: true,
-    filename,
-    directory: dirName,
-    overwritten: outcome.overwritten,
+/** After the save: report a failed replacement, or delete the source of --move. */
+async function finishPlacing(
+  { newFile, directory, sourcePath, move }: Placement,
+  replaceError: unknown,
+  placed: { copy: string; destPath: string; isSourceTheDestination: boolean; overwritten: boolean }
+): Promise<AddAttachmentResult> {
+  const { copy, destPath } = placed;
+  if (replaceError !== undefined) {
+    const kept = await keepBeside(copy, destPath);
+    return {
+      success: false,
+      error: `Cannot replace ${destPath}: ${reasonOf(replaceError)}. The old file stays; the new one is at ${kept}`,
+    };
+  }
+  const result = { success: true, filename: newFile.filename, directory };
+  const added = { ...result, overwritten: placed.overwritten };
+  if (move && !placed.isSourceTheDestination) {
+    try {
+      await unlink(sourcePath);
+    } catch (error) {
+      if (codeOf(error) !== "ENOENT") {
+        return {
+          ...added,
+          warning: `The source ${sourcePath} was not deleted: ${reasonOf(error)}`,
+        };
+      }
+    }
+  }
+  return added;
+}
+
+/** A failed file operation, to be reported without a stack trace. */
+class AttachmentFileError extends Error {}
+
+const codeOf = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code;
+
+const isRecorded = (outcome: AttachmentsOutcome<{ overwritten: boolean } | string>) =>
+  !outcome.problem && typeof outcome.result !== "string";
+
+interface PlacingSteps extends FileSteps<AttachmentsOutcome<{ overwritten: boolean } | string>> {
+  /** Why the rename over the old file failed, if it did */
+  replaceError(): unknown;
+}
+
+/** Add: rename the copy to its name before the save, and back if it is not saved. */
+function addingSteps(limit: TimeLimit, copy: string, destPath: string): PlacingSteps {
+  let isPlaced = false;
+  const takeBack = async () => {
+    if (!isPlaced) return;
+    await limit.run(() => rename(destPath, copy));
+    isPlaced = false;
   };
+  return {
+    beforeSave: async (outcome) => {
+      if (!isRecorded(outcome)) return;
+      try {
+        await limit.run(() => renameIfFree(copy, destPath));
+      } catch (error) {
+        if (error instanceof FilesNotAnsweringError) throw error;
+        throw new AttachmentFileError(`Cannot put the file in place: ${reasonOf(error)}`, {
+          cause: error,
+        });
+      }
+      isPlaced = true;
+    },
+    undo: takeBack,
+    // A later run of the change may have refused it
+    afterSave: async (outcome) => {
+      if (!isRecorded(outcome)) await takeBack();
+    },
+    replaceError: () => undefined,
+  };
+}
+
+/** Replace: rename the copy over the old file after the save. */
+function replacingSteps(limit: TimeLimit, copy: string, destPath: string): PlacingSteps {
+  let failure: unknown;
+  return {
+    afterSave: async (outcome) => {
+      if (!isRecorded(outcome)) return;
+      try {
+        await limit.run(() => rename(copy, destPath));
+      } catch (error) {
+        if (error instanceof FilesNotAnsweringError) throw error;
+        failure = error;
+      }
+    },
+    replaceError: () => failure,
+  };
+}
+
+function describeTimeOut(limit: TimeLimit, copy: string, destPath: string): string {
+  return `${limit.createError().message}. The new file is ${destPath} or ${copy}`;
+}
+
+/** Remove a copy that is not recorded, and the folder if it was created for it and is empty. */
+async function removeCopy(copy: string, folder: string, wasFolderThere: boolean): Promise<void> {
+  await unlink(copy).catch(() => {});
+  if (!wasFolderThere) await rmdir(folder).catch(() => {});
+}
+
+/**
+ * Give a new file that could not replace the old one a name of its own beside it. The temporary name
+ * would be deleted by `attach sync` after a day.
+ * @returns Where the file is
+ */
+async function keepBeside(copy: string, destPath: string): Promise<string> {
+  const extension = extname(destPath);
+  const stem = destPath.slice(0, destPath.length - extension.length);
+  for (let n = 1; n <= 9; n++) {
+    const name = `${stem}.new${n > 1 ? `-${n}` : ""}${extension}`;
+    try {
+      await renameIfFree(copy, name);
+      return name;
+    } catch {
+      // Taken, or the folder refuses renames now
+    }
+  }
+  return copy;
 }
 
 /**

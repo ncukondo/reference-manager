@@ -33,9 +33,13 @@ See: `src/core/library.ts` (`write`, `writeUnderLock`), `src/core/replace-librar
   message (`features/operations/ambiguity.ts`) names them and how to tell them apart: `ref remove <id>` for an
   unneeded copy, or deleting the `"uuid"` line of one of them in the library file, which gives it a new uuid
 - `add()` gives a new uuid to a reference whose uuid the draft already has, so adding an edited export does not
-  make a uuid occur twice
+  make a uuid occur twice; such a reference does not keep `custom.attachments`
 - Work outside the lock that cannot be undone (deleting attachment files) comes after the write that may refuse
   it
+- `write(change, steps)` runs steps on files under the lock: `beforeSave` once, after the first run of the change
+  and before anything is saved; `afterSave` after the save, with the last result; `undo` if `beforeSave` ran and
+  the change was not saved. The draft's `version` names the content it starts from, to tell whether the library
+  changed between two writes. Attachment files use them (`spec/features/attachments.md`, "Files and the lock")
 - Writes within a process run one after another. A change must not wait for another write
 
 ### What a Change Computes From the Draft

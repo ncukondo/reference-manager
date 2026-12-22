@@ -540,6 +540,140 @@ describe("Library.write", () => {
     expect(read().map(({ title }) => title)).toEqual(["a"]);
   });
 
+  // ADR-018, section 4: renames of attachment files happen under the lock, around the save
+  describe("with steps on files", () => {
+    const isLocked = async () => {
+      const options = { signal: new AbortController().signal, timeoutMs: 0 };
+      await expect(withLibraryLock(file, options, () => undefined)).rejects.toThrow("lock");
+    };
+
+    it("should run them under the lock: beforeSave before the save, afterSave after it", async () => {
+      const library = await Library.load(file);
+      const steps: string[] = [];
+      const result = await library.write(
+        (draft) => {
+          steps.push("change");
+          draft.add(book("d"));
+          return "result";
+        },
+        {
+          beforeSave: async (result) => {
+            await isLocked();
+            steps.push(`beforeSave ${result} ${idsInFile().join("")}`);
+          },
+          afterSave: async (result) => {
+            await isLocked();
+            steps.push(`afterSave ${result} ${idsInFile().join("")}`);
+          },
+          undo: async () => {
+            steps.push("undo");
+          },
+        }
+      );
+      expect(result).toBe("result");
+      expect(steps).toEqual(["change", "beforeSave result abc", "afterSave result abcd"]);
+    });
+
+    it("should run them also if nothing is to be saved", async () => {
+      const library = await Library.load(file);
+      const steps: string[] = [];
+      await library.write(() => "unchanged", {
+        beforeSave: async (result) => {
+          steps.push(`beforeSave ${result}`);
+        },
+        afterSave: async (result) => {
+          steps.push(`afterSave ${result}`);
+        },
+      });
+      expect(steps).toEqual(["beforeSave unchanged", "afterSave unchanged"]);
+    });
+
+    it("should run beforeSave once when the write starts again; afterSave gets the last result", async () => {
+      const library = await Library.load(file);
+      const steps: string[] = [];
+      vi.mocked(fs.fsyncSync).mockImplementationOnce(() => write([book("external")]));
+      let run = 0;
+      await library.write(
+        (draft) => {
+          draft.add(book("ours"));
+          return ++run;
+        },
+        {
+          beforeSave: async (result) => {
+            steps.push(`beforeSave ${result}`);
+          },
+          afterSave: async (result) => {
+            steps.push(`afterSave ${result}`);
+          },
+        }
+      );
+      expect(steps).toEqual(["beforeSave 1", "afterSave 2"]);
+      expect(idsInFile()).toEqual(["external", "ours"]);
+    });
+
+    it("should undo beforeSave if the change is not saved, and then fail", async () => {
+      const library = await Library.load(file);
+      const steps: string[] = [];
+      vi.mocked(fs.fsyncSync).mockImplementationOnce(() => {
+        throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+      });
+      const written = library.write((draft) => draft.remove("a"), {
+        beforeSave: async () => {
+          steps.push("beforeSave");
+        },
+        undo: async () => {
+          await isLocked();
+          steps.push("undo");
+        },
+        afterSave: async () => {
+          steps.push("afterSave");
+        },
+      });
+      await expect(written).rejects.toThrow("ENOSPC");
+      expect(steps).toEqual(["beforeSave", "undo"]);
+      expect(idsInFile()).toEqual(["a", "b", "c"]);
+    });
+
+    it("should save nothing and undo nothing if beforeSave fails", async () => {
+      const library = await Library.load(file);
+      const undo = vi.fn(async () => {});
+      const written = library.write((draft) => draft.remove("a"), {
+        beforeSave: async () => {
+          throw new Error("rename failed");
+        },
+        undo,
+      });
+      await expect(written).rejects.toThrow("rename failed");
+      expect(undo).not.toHaveBeenCalled();
+      expect(idsInFile()).toEqual(["a", "b", "c"]);
+      expect(await idsIn(library)).toEqual(["a", "b", "c"]);
+    });
+
+    it("should keep the saved change if afterSave fails, and throw its error", async () => {
+      const library = await Library.load(file);
+      const written = library.write((draft) => draft.remove("a"), {
+        afterSave: async () => {
+          throw new Error("rename failed");
+        },
+      });
+      await expect(written).rejects.toThrow("rename failed");
+      expect(idsInFile()).toEqual(["b", "c"]);
+      expect(await idsIn(library)).toEqual(["b", "c"]);
+    });
+  });
+
+  it("should tell in the draft the version of the content it starts from", async () => {
+    const library = await Library.load(file);
+    const versionOf = () => library.write((draft) => draft.version);
+    const first = await versionOf();
+    expect(await versionOf()).toBe(first);
+    write([book("external")]);
+    const second = await versionOf();
+    expect(second).not.toBe(first);
+    await library.write((draft) => draft.add(book("ours")));
+    expect(await versionOf()).not.toBe(second);
+  });
+
   describe("notice about old versions", () => {
     it("should appear after the first change that is saved, only once", async () => {
       const library = await Library.load(file);

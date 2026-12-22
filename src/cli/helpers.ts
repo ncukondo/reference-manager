@@ -7,6 +7,7 @@ import { stdin, stdout } from "node:process";
 import * as readline from "node:readline";
 import { expandTilde, loadConfig } from "../config/loader.js";
 import type { BackupConfig, Config } from "../config/schema.js";
+import { hasPendingFileOperation } from "../features/attachments/file-steps.js";
 import { InputParseError } from "../utils/errors.js";
 
 /**
@@ -417,6 +418,27 @@ export function setExitCode(code: number): void {
 }
 
 /**
+ * Set the exit code of a command that goes on working after its change is saved, such as deleting
+ * files. An interruption stops that work, so the code that tells about it stays, even on success.
+ */
+export function setExitCodeAfterSave(code: number): void {
+  const { SIGINT, SIGTERM } = ExitCode;
+  if (process.exitCode === SIGINT || process.exitCode === SIGTERM) return;
+  process.exitCode = code;
+}
+
+/**
+ * End the process if an attachment folder did not answer in time (ADR-018, section 4). The command
+ * has reported the result as unknown, but the operation that hangs would keep the process alive
+ * until the drive answers. Call when the command is done.
+ */
+export function endIfFilesDoNotAnswer(): void {
+  if (!hasPendingFileOperation()) return;
+  const code = Number(process.exitCode ?? ExitCode.ERROR);
+  process.exit(code === ExitCode.SUCCESS ? ExitCode.ERROR : code);
+}
+
+/**
  * Write error message to stderr and set exit code.
  * @param message - Error message to display
  * @param code - Exit code (defaults to 1)
@@ -496,4 +518,14 @@ export async function writeOutputWithClipboard(
 export function exitWithOutput(output: string): void {
   process.stdout.write(`${output}\n`);
   setExitCode(ExitCode.SUCCESS);
+}
+
+/** In `attach add` and `fulltext attach`: a file of the name is in the folder but not recorded, for example one put there by hand. */
+export function describeUnrecordedFile(filename: string | undefined, identifier: string): string {
+  return `${filename} is in the folder but not recorded: \`ref attach sync ${identifier}\` records it; --force replaces it.`;
+}
+
+/** The identifier as an argument of a command, such as `ref attach sync`. */
+export function asArgument(identifier: string, isUuid?: boolean): string {
+  return isUuid ? `${identifier} --uuid` : identifier;
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ExitCode, exitWithError, setExitCode } from "./helpers.js";
+import { ExitCode, exitWithError, setExitCode, setExitCodeAfterSave } from "./helpers.js";
 
 describe("interruption", () => {
   let interruption: typeof import("./interruption.js");
@@ -40,6 +40,29 @@ describe("interruption", () => {
   it("reports success if the command had already done its work", () => {
     process.emit("SIGINT", "SIGINT");
     setExitCode(ExitCode.SUCCESS);
+    expect(process.exitCode).toBe(0);
+  });
+
+  it("aborts with an InterruptedError that names the signal", async () => {
+    process.emit("SIGTERM", "SIGTERM");
+    // The module is loaded again for each test, as is what it imports
+    const { InterruptedError } = await import("../core/interrupted-error.js");
+    const reason = interruption.interruptionSignal.reason;
+    expect(reason).toBeInstanceOf(InterruptedError);
+    expect(reason).toMatchObject({ signal: "SIGTERM" });
+  });
+
+  it.each([
+    ["SIGINT", ExitCode.SIGINT],
+    ["SIGTERM", ExitCode.SIGTERM],
+  ] as const)("keeps %s's code for work that continues after the save", (signal, exitCode) => {
+    process.emit(signal, signal);
+    setExitCodeAfterSave(ExitCode.SUCCESS);
+    expect(process.exitCode).toBe(exitCode);
+  });
+
+  it("sets the code after the save if there was no interruption", () => {
+    setExitCodeAfterSave(ExitCode.SUCCESS);
     expect(process.exitCode).toBe(0);
   });
 
