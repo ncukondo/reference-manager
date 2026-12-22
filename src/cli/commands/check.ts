@@ -3,8 +3,8 @@ import { type SerializedCslItem, toSerializableCslItem } from "../../core/csl-js
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
 import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
+import { findingLabel, mostSevereType } from "../../features/check/finding-types.js";
 import type { FixInteractionResult } from "../../features/check/fix-interaction.js";
-import { mostSevereType } from "../../features/check/saved-check.js";
 import type { CheckFinding, CheckResult } from "../../features/check/types.js";
 import {
   type Selection,
@@ -99,22 +99,7 @@ function getStatusLabel(result: CheckResult): string {
   if (result.status === "skipped") return "[SKIPPED]";
   if (result.status === "ok") return "[OK]";
   if (result.status === "unverified") return "[UNVERIFIED]";
-  if (result.findings.length === 0) return "[WARNING]";
-
-  switch (mostSevereType(result.findings)) {
-    case "retracted":
-      return "[RETRACTED]";
-    case "concern":
-      return "[CONCERN]";
-    case "version_changed":
-      return "[VERSION]";
-    case "metadata_mismatch":
-      return "[MISMATCH]";
-    case "metadata_outdated":
-      return "[OUTDATED]";
-    default:
-      return "[WARNING]";
-  }
+  return `[${findingLabel(mostSevereType(result.findings))}]`;
 }
 
 /**

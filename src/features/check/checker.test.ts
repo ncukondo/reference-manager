@@ -108,7 +108,7 @@ describe("checkReference", () => {
       success: true,
       updates: [
         {
-          type: "expression-of-concern",
+          type: "expression_of_concern",
           doi: "10.1234/concern",
           date: "2024-03-15",
         },
@@ -236,7 +236,7 @@ describe("checkReference", () => {
           date: "2024-06-01",
         },
         {
-          type: "expression-of-concern",
+          type: "expression_of_concern",
           doi: "10.1234/concern",
           date: "2024-03-01",
         },

@@ -1,8 +1,15 @@
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { CrossrefUpdateInfo, RemoteMetadata } from "./crossref-client.js";
+import type { RemoteMetadata } from "./crossref-client.js";
 import type { PubmedResult } from "./pubmed-client.js";
 import { PUBMED_MESSAGES } from "./types.js";
-import type { CheckFinding, CheckPart, CheckResult, CheckSource, Unverified } from "./types.js";
+import type {
+  CheckFinding,
+  CheckNotice,
+  CheckPart,
+  CheckResult,
+  CheckSource,
+  Unverified,
+} from "./types.js";
 import {
   checkFailed,
   checkedParts,
@@ -22,6 +29,7 @@ export interface CheckConfig {
 interface SourceResult {
   source: CheckSource;
   findings: CheckFinding[];
+  notices?: CheckNotice[];
   /** What the source should have checked, but did not */
   unverified: Unverified[];
   /** Whether it checked anything */
@@ -51,11 +59,13 @@ export async function checkReference(item: CslItem, config?: CheckConfig): Promi
   if (item.PMID) results.push(await checkPubmed(item, item.PMID, config));
 
   const findings = mergeFindings(results, { crossref: item.DOI ?? "", pubmed: item.PMID ?? "" });
+  const notices = results.flatMap((result) => result.notices ?? []);
   const unverified = results.flatMap((result) => result.unverified);
   return {
     ...reference,
     status: findings.length > 0 ? "warning" : unverified.length > 0 ? "unverified" : "ok",
     findings,
+    ...(notices.length > 0 && { notices }),
     ...(unverified.length > 0 && { unverified }),
     checkedAt,
     checkedSources: results.filter(({ answered }) => answered).map(({ source }) => source),
@@ -101,9 +111,10 @@ async function checkCrossref(
     return { source: "crossref", findings: [], unverified: [unverified], answered: false };
   }
 
+  const { interpretUpdates } = await import("./crossref-updates.js");
   const result: SourceResult = {
     source: "crossref",
-    findings: response.updates.flatMap((update) => mapCrossrefUpdate(update) ?? []),
+    ...interpretUpdates(response.updates, response.publishedDois),
     unverified: [],
     answered: true,
   };
@@ -293,42 +304,4 @@ async function comparePubmedMetadata(
       ? notFound("pubmed", ["metadata"], error)
       : serviceFailed("pubmed", ["metadata"], error)
   );
-}
-
-/**
- * Map a Crossref update-to entry to a CheckFinding.
- */
-function mapCrossrefUpdate(update: CrossrefUpdateInfo): CheckFinding | null {
-  const doiDetail = update.doi ? { retractionDoi: update.doi } : {};
-  const dateDetail = update.date ? { retractionDate: update.date } : {};
-  const newDoiDetail = update.doi ? { newDoi: update.doi } : {};
-
-  switch (update.type) {
-    case "retraction":
-      return {
-        type: "retracted",
-        message: update.date
-          ? `This article was retracted on ${update.date}`
-          : "This article was retracted",
-        details: { ...doiDetail, ...dateDetail },
-      };
-    case "expression-of-concern":
-      return {
-        type: "concern",
-        message: update.date
-          ? `Expression of concern issued on ${update.date}`
-          : "Expression of concern issued",
-        details: { ...doiDetail, ...dateDetail },
-      };
-    case "new_version":
-      return {
-        type: "version_changed",
-        message: update.doi
-          ? `Published version available: ${update.doi}`
-          : "Published version available",
-        details: newDoiDetail,
-      };
-    default:
-      return null;
-  }
 }

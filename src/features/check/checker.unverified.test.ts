@@ -323,16 +323,16 @@ it.each([
   ["no fields to compare", { DOI: JALC_DOI }, ["metadata"], "unverified"],
   [
     "updates that are a text",
-    { title: ["Title"], type: "journal-article", "update-to": "x" },
+    { title: ["Title"], type: "journal-article", "updated-by": "x" },
     ["updates"],
     "unverified",
   ],
   [
-    "updates that are a text beside a retraction",
+    "relations that are a text beside a retraction",
     {
       title: ["Title"],
       type: "journal-article",
-      "update-to": "x",
+      relation: "x",
       "updated-by": [{ type: "retraction" }],
     },
     ["updates"],

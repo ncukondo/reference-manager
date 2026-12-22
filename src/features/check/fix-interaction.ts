@@ -8,6 +8,7 @@ import type { ContactOptions } from "../import/fetcher.js";
 import { restoreStdinAfterInk } from "../interactive/alternate-screen.js";
 import { Select } from "../interactive/components/index.js";
 import type { SelectOption } from "../interactive/components/index.js";
+import { findingLabel } from "./finding-types.js";
 import { type FixActionType, applyFixAction, getFixActionsForFinding } from "./fix-actions.js";
 import type { CheckFinding, CheckResult } from "./types.js";
 
@@ -55,23 +56,6 @@ function selectFixAction(
   });
 }
 
-function getStatusLabel(type: string): string {
-  switch (type) {
-    case "retracted":
-      return "RETRACTED";
-    case "concern":
-      return "CONCERN";
-    case "version_changed":
-      return "VERSION";
-    case "metadata_mismatch":
-      return "MISMATCH";
-    case "metadata_outdated":
-      return "OUTDATED";
-    default:
-      return "WARNING";
-  }
-}
-
 function buildSelectOptions(finding: CheckFinding): SelectOption<FixActionType>[] {
   return getFixActionsForFinding(finding).map((a) => ({
     label: a.label,
@@ -96,7 +80,7 @@ async function processFinding(
   const options = buildSelectOptions(finding);
   if (options.length === 0) return item;
 
-  const label = getStatusLabel(finding.type);
+  const label = findingLabel(finding.type);
   const message = `[${label}] ${resultId}: ${finding.message}`;
   const selectedAction = await selectFixAction(message, options);
 
