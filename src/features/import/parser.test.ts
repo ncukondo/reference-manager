@@ -714,3 +714,105 @@ OT  - 1,2-Dichloroethane`;
     });
   });
 });
+
+describe("line endings", () => {
+  // The inputs are written with LF and converted here, so that git cannot change them
+  const crlf = (text: string) => text.replace(/\n/g, "\r\n");
+  const cr = (text: string) => text.replace(/\n/g, "\r");
+  // Every second line ends with CRLF, the others with LF
+  const mixed = (text: string) =>
+    text
+      .split("\n")
+      .map((line, index) => (index % 2 === 0 ? `${line}\r` : line))
+      .join("\n");
+
+  // citation-js gives NBIB and RIS items a random temporary id
+  const withoutIds = (result: ParseResult) => result.items.map(({ id: _id, ...rest }) => rest);
+
+  const nbib = `PMID- 12345678
+OWN - NLM
+TI  - A study of line endings in
+      exported files.
+FAU - Smith, John
+AU  - Smith J
+JT  - Journal of Tests
+DP  - 2020 Jan
+AID - 10.1000/xyz [doi]
+MH  - Keyword One
+PT  - Journal Article
+
+PMID- 87654321
+TI  - Second article
+FAU - Doe, Jane
+DP  - 2021
+`;
+
+  const ris = `TY  - JOUR
+TI  - A RIS article
+AU  - Doe, Jane
+PY  - 2019
+KW  - first, with comma
+KW  - second
+ER  - 
+
+TY  - BOOK
+TI  - A RIS book
+ER  - 
+`;
+
+  const bibtex = `@article{doe2018,
+  title = {A BibTeX article},
+  author = {Doe, Jane and Roe, Richard},
+  journal = {Journal of Tests},
+  year = {2018},
+  keywords = {x, y}
+}
+
+@book{roe2017,
+  title = {A BibTeX book},
+  year = {2017}
+}
+`;
+
+  const cases = [
+    { name: "NBIB", parse: parseNbib, content: nbib, count: 2 },
+    { name: "RIS", parse: parseRis, content: ris, count: 2 },
+    { name: "BibTeX", parse: parseBibtex, content: bibtex, count: 2 },
+  ];
+  const endings = [
+    { name: "CRLF", convert: crlf },
+    { name: "CR", convert: cr },
+    { name: "mixed CRLF and LF", convert: mixed },
+  ];
+
+  for (const { name, parse, content, count } of cases) {
+    for (const ending of endings) {
+      it(`should read ${name} with ${ending.name} line endings like LF`, () => {
+        const expected = parse(content);
+        expect(expected.success).toBe(true);
+        expect(expected.items).toHaveLength(count);
+
+        const result = parse(ending.convert(content));
+
+        expect(result.success).toBe(true);
+        expect(withoutIds(result)).toEqual(withoutIds(expected));
+      });
+    }
+  }
+
+  it("should keep no carriage return in NBIB values", () => {
+    const result = parseNbib(crlf(nbib));
+
+    expect(result.items[0]?.title).toBe("A study of line endings in exported files.");
+    expect(result.items[0]?.author).toEqual([
+      { family: "Smith", given: "John" },
+      { literal: "Smith J" },
+    ]);
+    expect(result.items[0]?.DOI).toBe("10.1000/xyz");
+    expect(JSON.stringify(result.items)).not.toContain("\\r");
+  });
+
+  it("should convert NBIB with CRLF line endings to the same RIS as LF", () => {
+    expect(convertNbibToRis(crlf(nbib))).toBe(convertNbibToRis(nbib));
+  });
+});

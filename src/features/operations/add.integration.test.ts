@@ -549,7 +549,7 @@ ER  - `,
       expect(result.failed[0].error).toBe("DOI not found");
     });
 
-    it("should handle empty JSON file", async () => {
+    it("should add nothing, without failure, from a JSON file with an empty array", async () => {
       const jsonPath = path.join(testDir, "empty.json");
       await fs.writeFile(jsonPath, "[]", "utf-8");
 
@@ -557,6 +557,47 @@ ER  - `,
 
       expect(result.added).toHaveLength(0);
       expect(result.failed).toHaveLength(0);
+    });
+
+    it.each(["empty.json", "empty.bib", "empty.ris", "empty.nbib"])(
+      "should fail on an empty file (%s)",
+      async (name) => {
+        const filePath = path.join(testDir, name);
+        await fs.writeFile(filePath, "\r\n", "utf-8");
+
+        const result = await addReferences([filePath], library, {});
+
+        expect(result.added).toHaveLength(0);
+        expect(result.failed).toHaveLength(1);
+        expect(result.failed[0]?.error).toMatch(/^No .* entries found$/);
+      }
+    );
+
+    it("should add an NBIB file with CRLF line endings", async () => {
+      const nbibPath = path.join(testDir, "pubmed.nbib");
+      // Written here, so that git cannot convert the line endings
+      const nbib = [
+        "PMID- 12345678",
+        "TI  - Line endings of a PubMed export",
+        "FAU - Smith, John",
+        "JT  - Journal of Tests",
+        "DP  - 2024 Jan",
+        "AID - 10.1000/crlf [doi]",
+        "",
+      ].join("\r\n");
+      await fs.writeFile(nbibPath, nbib, "utf-8");
+
+      const result = await addReferences([nbibPath], library, {});
+
+      expect(result.failed).toHaveLength(0);
+      expect(result.added).toHaveLength(1);
+      expect(result.added[0]?.title).toBe("Line endings of a PubMed export");
+      const [saved] = await (await Library.load(libraryPath)).getAll();
+      expect(saved).toMatchObject({
+        title: "Line endings of a PubMed export",
+        author: [{ family: "Smith", given: "John" }],
+        DOI: "10.1000/crlf",
+      });
     });
 
     it("should handle malformed JSON file", async () => {

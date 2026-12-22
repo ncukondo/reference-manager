@@ -34,7 +34,7 @@ import type { InputFormat } from "./detector.js";
 import { fetchArxiv, fetchDoi, fetchIsbn, fetchPmids } from "./fetcher.js";
 import type { ContactOptions, FailureReason, PubmedConfig } from "./fetcher.js";
 import { normalizeArxiv, normalizeDoi, normalizePmid, parseIsbnInput } from "./normalizer.js";
-import { parseBibtex, parseNbib, parseRis } from "./parser.js";
+import { type ParseResult, parseBibtex, parseNbib, parseRis } from "./parser.js";
 import type { ArchiveResult } from "./url-archive.js";
 import { fetchUrl, fetchUrls } from "./url-fetcher.js";
 
@@ -277,10 +277,15 @@ async function fetchArxivsWithCache(arxivIds: string[]): Promise<ImportItemResul
  * Parse JSON content and return import result
  */
 function parseJsonContent(content: string): ImportResult {
+  if (!content.trim()) {
+    return noEntriesFound("CSL-JSON", "json");
+  }
+
   try {
     const parsed = JSON.parse(content);
     const items: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
 
+    // `[]` is a well-formed document with no references, such as an export of an empty library
     if (items.length === 0) {
       return { results: [] };
     }
@@ -316,50 +321,42 @@ function parseJsonContent(content: string): ImportResult {
 }
 
 /**
- * Parse BibTeX content and return import result
+ * Fields that every converted entry gets, whether or not anything was read from it
  */
-function parseBibtexContent(content: string): ImportResult {
-  const parseResult = parseBibtex(content);
+const FIELDS_OF_EVERY_ENTRY = new Set(["id", "type", "citation-key", "custom"]);
 
-  if (!parseResult.success) {
-    return {
-      results: [
-        {
-          success: false,
-          error: parseResult.error ?? "Failed to parse BibTeX",
-          source: "bibtex",
-          reason: "parse_error",
-        },
-      ],
-    };
-  }
+/**
+ * Whether a converted entry has a field read from the input
+ */
+function hasReadableFields(item: CslItem): boolean {
+  return Object.keys(item).some((key) => !FIELDS_OF_EVERY_ENTRY.has(key));
+}
 
-  if (parseResult.items.length === 0) {
-    return { results: [] };
-  }
-
+/**
+ * Failure for content from which no entry could be read
+ */
+function noEntriesFound(label: string, source: string): ImportResult {
   return {
-    results: parseResult.items.map((item) => ({
-      success: true as const,
-      item,
-      source: "bibtex",
-    })),
+    results: [
+      { success: false, error: `No ${label} entries found`, source, reason: "parse_error" },
+    ],
   };
 }
 
 /**
- * Parse RIS content and return import result
+ * Turn the result of a BibTeX, RIS or NBIB parser into an import result
+ *
+ * Content without entries, and each entry without a field that could be read, is a failure:
+ * otherwise a file the parser cannot read (#152) would be reported as imported.
  */
-function parseRisContent(content: string): ImportResult {
-  const parseResult = parseRis(content);
-
+function toImportResult(parseResult: ParseResult, label: string, source: string): ImportResult {
   if (!parseResult.success) {
     return {
       results: [
         {
           success: false,
-          error: parseResult.error ?? "Failed to parse RIS",
-          source: "ris",
+          error: parseResult.error ?? `Failed to parse ${label}`,
+          source,
           reason: "parse_error",
         },
       ],
@@ -367,47 +364,21 @@ function parseRisContent(content: string): ImportResult {
   }
 
   if (parseResult.items.length === 0) {
-    return { results: [] };
+    return noEntriesFound(label, source);
   }
 
   return {
-    results: parseResult.items.map((item) => ({
-      success: true as const,
-      item,
-      source: "ris",
-    })),
-  };
-}
-
-/**
- * Parse NBIB content and return import result
- */
-function parseNbibContent(content: string): ImportResult {
-  const parseResult = parseNbib(content);
-
-  if (!parseResult.success) {
-    return {
-      results: [
-        {
-          success: false,
-          error: parseResult.error ?? "Failed to parse NBIB",
-          source: "nbib",
-          reason: "parse_error",
-        },
-      ],
-    };
-  }
-
-  if (parseResult.items.length === 0) {
-    return { results: [] };
-  }
-
-  return {
-    results: parseResult.items.map((item) => ({
-      success: true as const,
-      item,
-      source: "nbib",
-    })),
+    results: parseResult.items.map(
+      (item, index): ImportItemResult =>
+        hasReadableFields(item)
+          ? { success: true, item, source }
+          : {
+              success: false,
+              error: `${label} entry ${index + 1} has no fields that could be read`,
+              source,
+              reason: "parse_error",
+            }
+    ),
   };
 }
 
@@ -449,11 +420,11 @@ export async function importFromContent(
     case "json":
       return parseJsonContent(content);
     case "bibtex":
-      return parseBibtexContent(content);
+      return toImportResult(parseBibtex(content), "BibTeX", "bibtex");
     case "ris":
-      return parseRisContent(content);
+      return toImportResult(parseRis(content), "RIS", "ris");
     case "nbib":
-      return parseNbibContent(content);
+      return toImportResult(parseNbib(content), "NBIB", "nbib");
     default:
       return {
         results: [

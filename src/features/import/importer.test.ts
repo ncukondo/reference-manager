@@ -58,6 +58,82 @@ describe("importer", () => {
   });
 
   describe("importFromContent", () => {
+    describe("inputs with nothing to import", () => {
+      const failureOf = async (content: string, format: "json" | "bibtex" | "ris" | "nbib") => {
+        const { results } = await importFromContent(content, format, {});
+        expect(results).toHaveLength(1);
+        const [result] = results;
+        expect(result?.success).toBe(false);
+        if (result?.success !== false) throw new Error("expected a failure");
+        expect(result.reason).toBe("parse_error");
+        return result.error;
+      };
+
+      it.each([
+        ["json", "  \n"],
+        ["bibtex", ""],
+        ["bibtex", "% only a comment\n"],
+        ["ris", "\r\n"],
+        ["nbib", " \n\n "],
+      ] as const)("should fail on %s content without entries (%j)", async (format, content) => {
+        expect(await failureOf(content, format)).toMatch(/^No .* entries found$/);
+      });
+
+      it.each([
+        ["ris", "TY  - JOUR\nER  - "],
+        ["ris", "TY  - JOUR\rER  - "],
+        // Relies on the NBIB import losing the PMID (citation-js drops the RIS `AN` it becomes).
+        // Once the PMID is kept, this entry has a readable field: use one without a PMID here.
+        ["nbib", "PMID- 12345678\nOWN - NLM\nSTAT- MEDLINE"],
+        ["bibtex", "@article{key2024,\n}"],
+      ] as const)(
+        "should fail on %s with only an entry without fields (%j)",
+        async (format, content) => {
+          expect(await failureOf(content, format)).toMatch(
+            /entry 1 has no fields that could be read/
+          );
+        }
+      );
+
+      it("should keep the readable entries and fail each entry without fields", async () => {
+        const content = "TY  - JOUR\nER  - \n\nTY  - JOUR\nTI  - Readable\nER  - \n";
+
+        const { results } = await importFromContent(content, "ris", {});
+
+        expect(results).toHaveLength(2);
+        expect(results[0]).toMatchObject({ success: false, reason: "parse_error", source: "ris" });
+        if (results[0]?.success === false) {
+          expect(results[0].error).toBe("RIS entry 1 has no fields that could be read");
+        }
+        expect(results[1]).toMatchObject({ success: true, source: "ris" });
+        if (results[1]?.success) {
+          expect(results[1].item.title).toBe("Readable");
+        }
+      });
+
+      it("should keep a CSL-JSON item with only an id and a type", async () => {
+        const { results } = await importFromContent('{"id":"x","type":"book"}', "json", {});
+
+        expect(results).toEqual([
+          { success: true, item: { id: "x", type: "book" }, source: "json" },
+        ]);
+      });
+
+      it("should read NBIB with CRLF line endings", async () => {
+        const content =
+          "PMID- 12345678\r\nTI  - Test Article\r\nFAU - Smith, John\r\nDP  - 2024\r\n";
+
+        const { results } = await importFromContent(content, "auto", {});
+
+        expect(results).toHaveLength(1);
+        expect(results[0]).toMatchObject({
+          success: true,
+          source: "nbib",
+          item: { title: "Test Article", author: [{ family: "Smith", given: "John" }] },
+        });
+      });
+    });
+
     describe("JSON format", () => {
       it("should parse valid CSL-JSON array", async () => {
         const content = JSON.stringify([
@@ -153,7 +229,7 @@ describe("importer", () => {
         }
       });
 
-      it("should handle empty JSON array", async () => {
+      it("should import nothing, without failure, from an empty JSON array", async () => {
         const content = "[]";
 
         const result = await importFromContent(content, "json", {});
@@ -197,12 +273,13 @@ describe("importer", () => {
         expect(result.results[1].success).toBe(true);
       });
 
-      it("should handle empty BibTeX", async () => {
+      it("should fail on empty BibTeX", async () => {
         const content = "";
 
         const result = await importFromContent(content, "bibtex", {});
 
-        expect(result.results).toHaveLength(0);
+        expect(result.results).toHaveLength(1);
+        expect(result.results[0]).toMatchObject({ success: false, reason: "parse_error" });
       });
     });
 
@@ -223,12 +300,13 @@ ER  - `;
         }
       });
 
-      it("should handle empty RIS", async () => {
+      it("should fail on empty RIS", async () => {
         const content = "";
 
         const result = await importFromContent(content, "ris", {});
 
-        expect(result.results).toHaveLength(0);
+        expect(result.results).toHaveLength(1);
+        expect(result.results[0]).toMatchObject({ success: false, reason: "parse_error" });
       });
     });
 
@@ -266,12 +344,13 @@ DP  - 2023`;
         expect(result.results[1].success).toBe(true);
       });
 
-      it("should handle empty NBIB", async () => {
+      it("should fail on empty NBIB", async () => {
         const content = "";
 
         const result = await importFromContent(content, "nbib", {});
 
-        expect(result.results).toHaveLength(0);
+        expect(result.results).toHaveLength(1);
+        expect(result.results[0]).toMatchObject({ success: false, reason: "parse_error" });
       });
 
       it("should auto-detect NBIB format by PMID- prefix", async () => {

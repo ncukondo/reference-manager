@@ -243,6 +243,7 @@ ref export --all -o bibtex                    # BibTeX形式
 ref add paper.json                    # CSL-JSONファイルから
 ref add references.bib                # BibTeXから
 ref add export.ris                    # RISから
+ref add pubmed.nbib                   # PubMed（MEDLINE形式 .nbib）から
 ref add "10.1038/nature12373"         # DOIから
 ref add pmid:25056061                 # PubMed IDから
 ref add "ISBN:978-4-00-000000-0"      # ISBNから
@@ -297,6 +298,8 @@ ref cite smith2024 --in-text                 # 文中引用: (Smith, 2024)
 ref cite smith2024 --csl-file ./custom.csl   # カスタムCSLファイルを使用
 ref cite smith2024 --locale ja-JP            # 日本語ロケール
 ```
+
+ファイルの改行は LF・CRLF・CR のどれでも読み込めます。文献を1件も読み取れない入力（空のファイルや、中身のない項目だけのファイル）は失敗として報告されます。1件も追加されず、失敗した入力があるとき、`ref add` は終了コード 1 で終わります。`[]` だけの CSL-JSON ファイルは、何も追加せず、失敗にもなりません。
 
 ### フルテキスト管理
 
