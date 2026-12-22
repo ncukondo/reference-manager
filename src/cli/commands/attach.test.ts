@@ -795,6 +795,31 @@ describe("attach command", () => {
       expect(output).toContain("Added 1 file");
     });
 
+    it("should not print two blank lines in a row (#180)", () => {
+      const missingOnly: SyncAttachmentResult = {
+        success: true,
+        newFiles: [],
+        missingFiles: ["old-file.pdf"],
+        applied: false,
+      };
+      const newOnly: SyncAttachmentResult = {
+        success: true,
+        newFiles: [{ filename: "notes.md", role: "notes" }],
+        missingFiles: [],
+        applied: false,
+      };
+      expect(formatAttachSyncOutput(missingOnly)).toBe(
+        [
+          "Missing 1 file (in metadata but not on disk):",
+          "  old-file.pdf",
+          "",
+          "(dry-run: no changes made)",
+          "Run with --fix to remove missing files from metadata",
+        ].join("\n")
+      );
+      expect(formatAttachSyncOutput(newOnly)).not.toContain("\n\n\n");
+    });
+
     it("should format already in sync", () => {
       const result: SyncAttachmentResult = {
         success: true,
@@ -1272,6 +1297,100 @@ describe("attach command", () => {
         (mockReadChoice.mock.calls[call][1] as { value: string }[]).map((c) => c.value);
       expect(values(0)).toContain("fulltext");
       expect(values(1)).not.toContain("fulltext");
+    });
+
+    it("should suggest notes for .md and .txt files with unknown names (#179)", () => {
+      const newFiles: InferredFile[] = [
+        { filename: "fulltext.md", role: "fulltext" },
+        { filename: "memo.txt", role: "other", label: "memo" },
+        { filename: "readme.md", role: "other", label: "readme" },
+      ];
+      const overrides = buildRoleOverridesFromSuggestions(newFiles, []);
+      expect(overrides).toEqual({
+        "memo.txt": { role: "notes" },
+        "readme.md": { role: "notes" },
+      });
+      expect(generateRenameMap(newFiles, overrides)).toEqual({
+        "memo.txt": "notes-memo.txt",
+        "readme.md": "notes-readme.md",
+      });
+    });
+
+    it("should suggest notes, not fulltext, for an unknown .md beside a fulltext PDF (#179)", () => {
+      const overrides = buildRoleOverridesFromSuggestions(
+        [{ filename: "summary.md", role: "other", label: "summary" }],
+        [{ filename: "fulltext.pdf", role: "fulltext" }]
+      );
+      expect(overrides).toEqual({ "summary.md": { role: "notes" } });
+    });
+
+    it("should default to notes for an unknown .md (TTY) (#179)", async () => {
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun([{ filename: "readme.md", role: "other", label: "readme" }], [])
+        )
+        .mockResolvedValueOnce(applied);
+      mockReadChoice.mockImplementation(async (_q, choices, index) => choices[index].value);
+      mockReadConfirmation.mockResolvedValue(true);
+
+      await syncNewFilesWithRolePrompt("Smith-2024", attachmentsDirectory, undefined, localContext);
+
+      const values = (mockReadChoice.mock.calls[0][1] as { value: string }[]).map((c) => c.value);
+      expect(values).toContain("fulltext");
+      expect(mockSyncAttachments.mock.calls[1][1]).toEqual(
+        expect.objectContaining({ roleOverrides: { "readme.md": { role: "notes" } } })
+      );
+    });
+
+    it("should preview the role without the label inferred from the old name (TTY sync) (#180)", async () => {
+      mockIsTTY.mockReturnValue(true);
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun([{ filename: "paper.pdf", role: "other", label: "paper" }], [])
+        )
+        .mockResolvedValueOnce(applied);
+      mockReadChoice.mockImplementation(async (_q, choices, index) => choices[index].value);
+      // Decline the rename, then add
+      mockReadConfirmation.mockResolvedValueOnce(false).mockResolvedValue(true);
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await handleAttachSyncAction("Smith-2024", {}, {});
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      expect(output).toContain("paper.pdf → role: fulltext\n");
+      expect(output).not.toContain('label: "paper"');
+      expect(mockSyncAttachments.mock.calls[1][1]).toEqual(
+        expect.objectContaining({ roleOverrides: { "paper.pdf": { role: "fulltext" } } })
+      );
+    });
+
+    it("should preview the label that is recorded (attach open) (#180)", async () => {
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun(
+            [
+              { filename: "paper.pdf", role: "other", label: "paper" },
+              { filename: "fulltext-v2.pdf", role: "fulltext", label: "v2" },
+              { filename: "slides-talk.pdf", role: "other", label: "slides-talk" },
+            ],
+            [{ filename: "fulltext.pdf", role: "fulltext" }]
+          )
+        )
+        .mockResolvedValueOnce(applied);
+      // paper.pdf: supplement; fulltext-v2.pdf: supplement (keeps "v2"); slides-talk.pdf: other
+      mockReadChoice
+        .mockResolvedValueOnce("supplement")
+        .mockResolvedValueOnce("supplement")
+        .mockResolvedValueOnce("other");
+      mockReadConfirmation.mockResolvedValue(false);
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await syncNewFilesWithRolePrompt("Smith-2024", attachmentsDirectory, undefined, localContext);
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      expect(output).toContain("paper.pdf → role: supplement\n");
+      expect(output).toContain('fulltext-v2.pdf → role: supplement, label: "v2"\n');
+      expect(output).toContain('slides-talk.pdf → role: other, label: "slides-talk"\n');
     });
   });
 

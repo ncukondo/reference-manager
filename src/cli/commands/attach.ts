@@ -650,8 +650,7 @@ export function formatAttachSyncOutput(result: SyncAttachmentResult): string {
       lines.push("Run with --fix to remove missing files from metadata");
     }
   } else {
-    // Show clear dry-run message for non-TTY mode
-    lines.push("");
+    // Show clear dry-run message for non-TTY mode; the sections above end with a blank line
     lines.push("(dry-run: no changes made)");
     if (hasNewFiles) {
       lines.push("Run with --yes to add new files");
@@ -841,7 +840,8 @@ function showFilePreview(
 }
 
 /**
- * Build preview files with overrides applied.
+ * Build preview files with overrides applied: the role and label that are recorded. A file whose
+ * role is given is recorded with the label given with it, not the one inferred from its name.
  */
 function buildPreviewFiles(
   newFiles: InferredFile[],
@@ -850,7 +850,8 @@ function buildPreviewFiles(
   return newFiles.map((file) => {
     const override = roleOverrides[file.filename];
     if (override) {
-      return { ...file, role: override.role, ...(override.label && { label: override.label }) };
+      const { filename } = file;
+      return { filename, role: override.role, ...(override.label && { label: override.label }) };
     }
     return file;
   });

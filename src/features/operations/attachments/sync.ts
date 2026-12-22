@@ -121,10 +121,15 @@ export function suggestRoleFromContext(
     return "supplement";
   }
 
-  // PDF or Markdown: suggest fulltext if there is none of its format, otherwise supplement
-  const isDocumentLike = ext.endsWith(".pdf") || ext.endsWith(".md");
-  if (isDocumentLike) {
+  // PDF: suggest fulltext if there is no fulltext PDF, otherwise supplement
+  if (ext.endsWith(".pdf")) {
     return findFulltextOfFormat(existingFiles, filename) ? "supplement" : "fulltext";
+  }
+
+  // Markdown or text with an unknown name: the user's notes. This tool writes a fulltext
+  // Markdown as `fulltext.md`, which is named by the convention and gets no suggestion.
+  if (ext.endsWith(".md") || ext.endsWith(".txt")) {
+    return "notes";
   }
 
   return null;

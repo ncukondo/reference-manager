@@ -341,9 +341,9 @@ describe("syncAttachments", () => {
       expect(suggestRoleFromContext("paper.pdf", existingFiles)).toBe("fulltext");
     });
 
-    it("should suggest fulltext for .md when no fulltext exists", () => {
+    it("should suggest notes for .md with an unknown name when no fulltext exists (#179)", () => {
       const existingFiles: InferredFile[] = [];
-      expect(suggestRoleFromContext("paper.md", existingFiles)).toBe("fulltext");
+      expect(suggestRoleFromContext("paper.md", existingFiles)).toBe("notes");
     });
 
     it("should suggest supplement for .pdf when fulltext already exists", () => {
@@ -351,9 +351,9 @@ describe("syncAttachments", () => {
       expect(suggestRoleFromContext("mmc1.pdf", existingFiles)).toBe("supplement");
     });
 
-    it("should suggest supplement for .md when fulltext already exists", () => {
+    it("should suggest notes for .md when a fulltext Markdown exists (#179)", () => {
       const existingFiles: InferredFile[] = [{ filename: "fulltext.md", role: "fulltext" }];
-      expect(suggestRoleFromContext("readme.md", existingFiles)).toBe("supplement");
+      expect(suggestRoleFromContext("readme.md", existingFiles)).toBe("notes");
     });
 
     it("should suggest fulltext for .pdf when only a fulltext Markdown exists (#154)", () => {
@@ -361,9 +361,15 @@ describe("syncAttachments", () => {
       expect(suggestRoleFromContext("paper.pdf", existingFiles)).toBe("fulltext");
     });
 
-    it("should suggest fulltext for .md when only a fulltext PDF exists (#154)", () => {
+    it("should suggest notes for .md when only a fulltext PDF exists (#179)", () => {
       const existingFiles: InferredFile[] = [{ filename: "fulltext.pdf", role: "fulltext" }];
-      expect(suggestRoleFromContext("summary.md", existingFiles)).toBe("fulltext");
+      expect(suggestRoleFromContext("summary.md", existingFiles)).toBe("notes");
+    });
+
+    it("should suggest notes for .txt and for upper-case extensions (#179)", () => {
+      expect(suggestRoleFromContext("readme.txt", [])).toBe("notes");
+      expect(suggestRoleFromContext("MEMO.TXT", [])).toBe("notes");
+      expect(suggestRoleFromContext("Summary.MD", [])).toBe("notes");
     });
 
     it("should suggest supplement for data-like extensions (.xlsx)", () => {
@@ -393,7 +399,7 @@ describe("syncAttachments", () => {
 
     it("should return null for unknown extensions", () => {
       const existingFiles: InferredFile[] = [];
-      expect(suggestRoleFromContext("readme.txt", existingFiles)).toBeNull();
+      expect(suggestRoleFromContext("readme.xyz", existingFiles)).toBeNull();
     });
 
     it("should consider fulltext from existing files (not just metadata)", () => {
