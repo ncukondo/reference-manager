@@ -44,4 +44,4 @@ Builds on #190/#186 (`20261223-02`), which rewrote the RIS and NBIB reading in `
 
 - [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
 - [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
-- [ ] PR created
+- [x] PR created
