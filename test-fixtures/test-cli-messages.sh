@@ -76,6 +76,11 @@ check "unknown section: exit 1" [ "$STATUS" -eq 1 ]
 check "unknown section: lists sections" err_has "attachments, backup, citation, cli, fulltext, pubmed, url"
 run ref config show --section url
 check "url section is shown" out_has "archive_format"
+PUBMED_API_KEY=pubmed-secret-1234 run ref config show
+check "show hides an API key" out_has 'api_key = "****1234"'
+check "show does not print it" lacks "pubmed-secret"
+PUBMED_API_KEY=pubmed-secret-1234 run ref config get pubmed.api_key
+check "get gives it when asked by name" out_has "pubmed-secret-1234"
 
 echo "=== 5: library that is a folder (#160) ==="
 mkdir "$TEST_DIR/folder"
@@ -97,6 +102,7 @@ if script --version 2>/dev/null | grep -q util-linux; then
   SHELL=/bin/bash run ref completion uninstall
   check "uninstall with \$SHELL=bash removes ref.fish" [ ! -f "$HOME/.config/tabtab/ref.fish" ]
   check "uninstall cleans config.fish" bash -c "! grep -q tabtab '$HOME/.config/fish/config.fish'"
+  check "uninstall names the shell" out_has "=> Uninstalled completion for ref in fish"
 else
   echo "  SKIP: no util-linux script for a terminal"
 fi

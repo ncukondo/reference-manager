@@ -241,7 +241,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Shell completion for the chosen shell** (#178): `ref completion install` wrote the script of `$SHELL`,
   so choosing fish in bash put a bash script into `config.fish`. It now writes that of the chosen shell, and
   says when `$SHELL` is another. `ref completion uninstall` removes the completion of every shell that has
-  it, not only that of `$SHELL`, and says when none is installed
+  it, not only that of `$SHELL`, names the shell of each, and says when none is installed or why one failed
 - **Messages that told something else than what happened** (#160)
   - `ref update <id> --set id=<new id>` and `ref edit` reported `ID collision resolved` for a free id. The
     change is now shown as `id: "old" → "new"`; a collision names the requested and the given id
@@ -251,6 +251,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `ref config show` lists every setting: `email`, `fulltext.*`, `url.*`, `citation.default_key_format`
     and `cli.tui.clipboard_auto_copy` were missing. `--section` of `show` and `keys` refuses a section that
     does not exist instead of printing nothing, and its shell completion offers `attachments` and `url`
+  - `ref config show` hides API keys (`pubmed.api_key`, `fulltext.sources.core_api_key`): `****abcd`, only
+    the last 4 characters, or `****` for a short one. `ref config get <key>` still gives the whole value
   - A library path that is a folder, or cannot be read, is named with the reason in words instead of
     Node's `EISDIR: illegal operation on a directory, read`
 
