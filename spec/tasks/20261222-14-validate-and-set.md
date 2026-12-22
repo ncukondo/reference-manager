@@ -67,16 +67,16 @@ Fix #157 and #176.
 
 ### Step 5: e2e, specs, README (en/ja), CHANGELOG
 
-- [ ] e2e test of several `--set` and rejected values through the CLI
-- [ ] Specs, README.md, README_ja.md, CHANGELOG.md
+- [x] e2e test of several `--set` and rejected values through the CLI
+- [x] Specs, README.md, README_ja.md, CHANGELOG.md
 
 ## Manual Verification
 
 **Script**: `test-fixtures/test-validate-and-set.sh` (isolated with `test-fixtures/lib/isolation.sh`)
 
-- [ ] `--set "custom.tags-=a" --set "custom.tags+=z"` on `[a, b]` gives `[b, z]`
-- [ ] `--set type=nonsense`, `--set issued.raw=2021-13-45`, `--set id=` are refused; nothing changes
-- [ ] `--set custom.tags=` and `--set keyword=` remove the field
+- [x] `--set "custom.tags-=a" --set "custom.tags+=z"` on `[a, b]` gives `[b, z]`
+- [x] `--set type=nonsense`, `--set issued.raw=2021-13-45`, `--set id=` are refused; nothing changes
+- [x] `--set custom.tags=` and `--set keyword=` remove the field
 
 ## Completion Checklist
 

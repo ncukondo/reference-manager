@@ -145,8 +145,9 @@ interface UpdateResult {
 
 In an update, `null` (or `undefined`) removes the field together with its key, both at the top level
 and directly under `custom`. This is done in the `update` of the draft that `Library.write()` changes, so
-`update` and `check --fix` behave alike. `edit` cannot remove a field: it rejects `null` when it validates the
-edited text, a deleted line leaves the field unchanged, and `""` is stored as an empty string.
+`update`, `edit` and `check --fix` behave alike. `update --set field=` (an empty value) removes the field
+(`spec/architecture/cli.md`). In `edit`, deleting a field's line or leaving its value empty (`null`) removes
+it (`spec/features/edit.md`); `""` is stored as an empty string.
 
 - `null` is user input. It is a validation error for `id`, `type`, `custom` as a whole, and the
   managed `custom` fields that `--set` refuses (`MANAGED_CUSTOM_FIELDS`: `uuid`, `attachments`,
@@ -157,6 +158,24 @@ edited text, a deleted line leaves the field unchanged, and `""` is stored as an
 - `keyword` accepts the semicolon-separated string form and an array, as the library file does; no keyword left (`""`, `[]`) removes it
 - `null` deeper inside a value is not a removal and is validated like any other value
 - A `null` already stored in an unknown field is kept when an update sends it back unchanged
+
+### Values Checked Before Saving
+
+The schema lets some values through that no reference should get. `add`, `update`, `edit` and `check --fix`
+refuse them (#157), with the item, the field and the reason, and change nothing:
+
+| Field | Refused |
+|---|---|
+| `type` | Anything but a CSL 1.0.2 type (`article-journal`, `book`, `chapter`, ...) |
+| `id` | Empty or only spaces (`add` makes up an id for an empty one instead) |
+| `issued`, `accessed` | A date that does not exist: a number that is not whole, a month outside 1–12, a day outside the month (leap years count), more than year, month and day. A `raw` date of the form `YYYY-MM[-DD]` likewise; other `raw` forms are left to the citation processor |
+
+They are checked for what `add` adds and for the fields that an update gives another value, not when the
+library file is read: a library with such values, written by another tool or an older version, stays readable,
+and a field that a change leaves as it is is not checked again. `add` reports such an item as failed
+(`validation_error`) and adds the others.
+
+See: `src/core/csl-json/value-checks.ts`
 
 ### Change Detection
 

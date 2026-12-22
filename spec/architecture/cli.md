@@ -246,8 +246,8 @@ ref update [identifier] [file] [options]
 | Pattern | Description | Example |
 |---------|-------------|---------|
 | `field=value` | Set simple field | `--set "title=New Title"` |
-| `field=` | Clear field | `--set "abstract="` |
-| `field=a,b,c` | Replace array | `--set "custom.tags=a,b,c"` |
+| `field=` | Remove the field (any settable field, lists included) | `--set "abstract="`, `--set "custom.tags="` |
+| `field=a,b,c` | Replace array; empty elements are dropped | `--set "custom.tags=a,b,c"` |
 | `keyword=a; b` | Replace keywords (`;`-separated, a comma is part of a keyword) | `--set "keyword=AI; Diabetes Mellitus, Type 2"` |
 | `field+=value` | Add to array | `--set "custom.tags+=urgent"` |
 | `field-=value` | Remove from array | `--set "custom.tags-=done"` |
@@ -262,6 +262,23 @@ ref update [identifier] [file] [options]
   `+=`/`-=` take one or more keywords; see `spec/features/metadata.md`)
 - Name: `author`, `editor` (simple format only)
 - Date: `issued.raw`, `accessed.raw`
+
+**Empty values (#157):** an empty value after `=` removes the field, as `null` does in a JSON file: `title=`,
+`keyword=`, `custom.tags=`, `author=`, `issued.raw=`. A list whose elements are all empty (`custom.tags= , `)
+is removed too. `id=` and `type=` are refused, as these fields are required. `+=`/`-=` with nothing to add or
+remove (`custom.tags+=`, `keyword-=;`) and `+=`/`-=` on a field that is not a list (`title+=x`) are errors.
+Errors in `--set` exit with 1 and change nothing.
+
+**Several `--set` on one field (#176)** are applied in the order given:
+- `=` replaces; for a field that is not a list, the last `=` wins
+- After an `=` on a list, the following `+=`/`-=` are applied to it at once:
+  `--set "custom.tags=a,b" --set "custom.tags+=c"` gives `[a, b, c]`
+- `+=`/`-=` without an `=` are applied in order to the list as it is under the lock (ADR-018, section 3), so a
+  simultaneous command's change stays: on `[a, b]`, `--set "custom.tags-=a" --set "custom.tags+=z"` gives
+  `[b, z]`
+
+**Checked values:** `type`, `id` and dates are checked before saving (`spec/core/data-model.md`, Values Checked
+Before Saving): `--set type=nonsense` and `--set issued.raw=2021-13-45` are refused.
 
 **Not settable via --set:**
 - `custom.uuid`, `custom.created_at`, `custom.timestamp`

@@ -98,6 +98,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`ref edit` removes a field whose line you delete** (#157), or whose value you leave empty (`volume:`, or
+  `null` in JSON). Before, a deleted line was ignored, so a field could not be removed, nor an unknown field
+  that holds `null`. `id` and `type` cannot be removed. A date that holds more than `YYYY-MM-DD` can show (a
+  season, the end of a range, unknown keys) is now shown as its object, so each part can be changed or
+  deleted; before, those parts were hidden and could not be removed
+
+- **`ref update --set` with an empty value removes the field, for every field** (#157): `custom.tags=` and
+  `custom.additional_urls=` stored an empty entry (`[""]`), `author=` an author without a name, and
+  `issued.raw=` an empty date. Empty elements of a list are dropped (`custom.tags=a,,b`). `+=`/`-=` with
+  nothing to add or remove, and `+=`/`-=` on a field that is not a list, are errors: `title+=x` used to set the
+  title to `x`. Errors in `--set` exit with 1 instead of 4
+
 - **BREAKING: `keyword` is given as the CSL-JSON string in every JSON output** (#153): `list`/`search -o json`,
   `show -o json`/`-o yaml`, `add`/`update`/`remove`/`deprecate`/`check -o json --full` and the CSL-JSON/YAML export of
   `search -t` gave `keyword` as an array (`["a", "b"]`), which pandoc and other CSL-JSON readers reject.
@@ -205,6 +217,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     such, and point to `ref attach sync`. A source of `--move` that cannot be deleted is reported as a warning
 
 ### Fixed
+
+- **Several `--set` on one field are all applied, in the order given** (#176): only the last one took effect.
+  `ref update <id> --set "custom.tags-=a" --set "custom.tags+=z"` on `[a, b]` now gives `[b, z]`, not
+  `[a, b, z]`. `+=` and `-=` without an `=` are applied to the list as it is when the change is written, so a
+  tag that another command adds meanwhile stays; after an `=`, the list is computed at once. The same holds for
+  `keyword` and `custom.additional_urls`
+
+- **An invalid `type`, an empty `id` and dates that do not exist are no longer saved** (#157): `add`, `update`,
+  `edit` and `check --fix` accepted `type: nonsense`, `id: ""` and `2021-13-45`. They now refuse them, naming
+  the reference, the field and the reason, and change nothing; `add` reports such an item as failed and adds the
+  others. `ref edit` shows the errors in the text and lets you edit again. Values already in the library are not
+  checked again, so a library written by another tool stays readable
+
+- **`ref check --fix` goes on after a fix whose value is refused** (#157): such a fix ended the session, and
+  the remaining findings were not offered. It is now reported as `Not applied:` with the reason
+
+- **`ref edit` says `Edit aborted.`** when you abort after a validation error, instead of `Error: Edit failed`
 
 - **The binary reads stdin given as a file** (#158): `ref update <id> < file` failed with "Empty input",
   and `ref add < file`, `ref remove < file` and `ref fulltext attach <id> --markdown < file` read nothing.

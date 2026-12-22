@@ -63,11 +63,11 @@ Editor resolution order (same as Git):
 3. **Write**: Create temporary file with appropriate extension (`.yaml` or `.json`)
 4. **Edit**: Open editor synchronously and wait for exit
 5. **Parse**: Read and parse edited content
-6. **Validate**: Two-stage validation (see Validation Pipeline)
+6. **Validate**: Three-stage validation (see Validation Pipeline)
 7. **On error**: Insert error details into file, prompt user (see Validation Error Handling)
    - Re-edit → go to step 4
    - Restore original → go to step 2
-   - Abort → go to step 8
+   - Abort → go to step 9 without saving; the command prints `Edit aborted.` and exits with 1
 8. **Update**: If all valid, write the fields that the user changed (see Changed Fields)
 9. **Cleanup**: Delete temporary file
 
@@ -128,8 +128,21 @@ The following fields are transformed for better editability:
 - Year-month: `"2024-03"`
 - Full date: `"2024-03-15"`
 
-The editor shows only the first date. A date left as shown keeps its stored value, including what is
-not shown (season, end of a range, unknown keys); an edited date replaces it as a whole.
+A date is shown in this form only if the form says all that it holds and reads back as the same date: one
+date of whole numbers that exists, with a year from 1000 to 9999, and no other key. Any other date (a season,
+the end of a range, `circa`, `raw`, `literal`, unknown keys, a month 13) is shown as its object, so that each
+part can be changed or deleted (#157):
+
+```yaml
+  issued:
+    date-parts:
+      - - 2020
+        - 3
+    season: spring
+```
+
+An edited date replaces the stored one as a whole: what was deleted from the object is gone. A date left as
+shown keeps its stored value.
 
 On save, these are converted back to their internal/file formats.
 
@@ -151,15 +164,25 @@ See: `src/features/edit/yaml-deserializer.ts`
 
 ### Validation Pipeline
 
-Two-stage validation is applied after parsing edited content:
+Validation in three stages is applied after parsing edited content:
 
 **Stage 1 — Edit-format validation (pre-transform):**
 - Date fields (`issued`, `accessed`): if present and string, must match `ISO_DATE_REGEX` (`/^\d{4}(-\d{2})?(-\d{2})?$/`)
 - Error message: `"Invalid date format (use YYYY, YYYY-MM, or YYYY-MM-DD)"`
 
 **Stage 2 — CSL schema validation (post-transform):**
-- After date transformation, validate each item against `CslItemSchema` (Zod)
-- Reports Zod error paths and messages (e.g., `author: Expected array, received string`)
+- After date transformation, validate each item against `CslItemSchema` (Zod). A field left empty (`null`)
+  is a removal (see Removing Fields), so it is not validated
+- Reports Zod error paths and messages (e.g., `author: Expected array, received string`). A deleted or empty
+  `id` or `type` is reported as `required; it cannot be removed`
+
+**Stage 3 — Values that can be saved (#157):**
+- The fields that the user changed (see Changed Fields) must pass the checks of `spec/core/data-model.md`
+  (Values Checked Before Saving): a CSL type, an `id` that is not empty, dates that exist
+  (e.g., `issued: month 13 is not between 1 and 12`)
+- A value that was shown and left as it is is not checked again; an item that matches none of the opened
+  references is checked as a whole
+- Stages 2 and 3 are reported together
 
 Validation is per-item. If ANY item fails, all items are blocked until errors are resolved or user aborts.
 
@@ -196,7 +219,8 @@ other commands may have saved while the editor was open.
 - The text is compared with the original after the same conversion to text and back, so what the format
   cannot show is not taken for a change
 - The unit is a field, or a key directly under `custom`. A list such as `author` or `custom.tags` counts as one
-- A deleted line is not a change: the field stays
+- A field that was shown and is no longer there (its line was deleted), or whose value was left empty (`null`),
+  is removed; see Removing Fields
 - Without any change, nothing is written, and the lock is not taken
 - If another command has changed a field that the user changed too, so that it no longer has the value that the
   editor showed, the reference is not saved: it is reported as `conflict` with the fields, for example
@@ -208,6 +232,23 @@ other commands may have saved while the editor was open.
 - A reference is named by the id it has now, also if another command has changed it
 
 See: `src/features/edit/user-changes.ts`, `src/features/operations/user-changes.ts`
+
+### Removing Fields
+
+To remove a field, delete its line (in JSON, its key) or leave its value empty: `volume:` or `volume: null`
+in YAML, `"volume": null` in JSON (#157).
+
+- This holds at the top level and directly under `custom` (`custom.tags`, `custom.rating`, ...). Deleting the
+  whole `custom:` block, or all its lines, removes each field that it showed; the managed fields
+  (`uuid`, `attachments`, `superseded_*`, ...) are never shown and stay
+- A part of a date is removed by deleting it from the date's object (see Field Transformations)
+- An unknown field that holds `null` is shown as `null`; deleting its line removes it. Leaving it as `null` is
+  not a change
+- `id` and `type` cannot be removed: Stage 2 reports them, and the user can edit again
+- A removal is a change like any other: if another command has changed the field meanwhile, the reference is
+  not saved (`conflict`). Removing `custom.tags` removes the tags that were shown and keeps those that another
+  command has added meanwhile
+- Deleting a whole reference from the text leaves it unchanged; `ref remove` removes references
 
 ### Keeping the Edited Text
 
