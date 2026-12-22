@@ -62,10 +62,15 @@ extension in lower case (`README.MD` → `notes-README.md`).
 
 **The fulltext limit:** `attach add`, `fulltext attach` and `attach sync` apply one rule (`checkFulltext`):
 a fulltext is a PDF or Markdown file, and a list records one of each format. Only the fulltext of the
-file's own format counts. `attach add --role fulltext` refuses another format
-(`A fulltext is a PDF or Markdown file (.pdf, .md)`); `fulltext attach --pdf`/`--markdown` names the file
-by the format given (`--pdf document.txt` → `fulltext.pdf`); `attach sync` infers `fulltext.<ext>` of
-another format as `other` and refuses it as fulltext given by `roleOverrides`.
+file's own format counts. `attach add --role fulltext` refuses another format, and says to use another
+role (`--role supplement`); it records `.markdown` as `fulltext.md`, as `fulltext attach` does.
+`attach sync` infers `fulltext.<ext>` of another format as `other` and refuses it as fulltext given by
+`roleOverrides`.
+
+**`--force` with a fulltext under another name:** a fulltext of the format may be recorded under a name
+other than `fulltext.<ext>` (`Fulltext.pdf`, `fulltext.PDF`, `fulltext-v2.pdf`, kept by `attach sync`).
+`fulltext attach --force` and `attach add --role fulltext --force` replace it under that name: the list
+keeps the entry, and the file of that name gets the new content.
 
 **More than one fulltext of a format:** the three commands never record a second fulltext file of a
 format. Lists written by `attach sync` of earlier versions may record two fulltext PDFs, or a fulltext of
@@ -190,6 +195,17 @@ cat paper.pdf | ref fulltext attach <ref-id> --pdf
 --move             Move file instead of copy (default: copy)
 --force            Overwrite existing attachment
 ```
+
+**The type given must be the file's:** `--pdf` and `--markdown` name the recorded file
+(`fulltext.pdf`, `fulltext.md`), so the file must hold that type. Refused, with nothing changed:
+
+| Given | Message |
+|-------|---------|
+| `--markdown paper.pdf`, `--pdf paper.md` (the extension names the other type) | `paper.pdf is a PDF file, not Markdown. Attach it without --markdown` |
+| `--pdf document.txt` that does not start with `%PDF-` | `document.txt is not a PDF file (it does not start with %PDF-)` |
+
+A PDF with another extension or none (`--pdf download`) is recorded as `fulltext.pdf`, and text with
+another extension as Markdown (`--markdown notes.txt` → `fulltext.md`). Content from stdin is not checked.
 
 #### `fulltext get`
 
@@ -609,7 +625,10 @@ with `--fix`, and only those whose entries were removed; without `--fix` they ar
 with the hint to run with `--fix`. Likewise, new files are listed as added only with `--yes`; with
 `--fix` alone they are listed as found, with the hint to run with `--yes`. When `--yes` or `--fix` had
 nothing to change (`--yes` with only missing files), the report ends with `No changes made.` instead of
-`Changes applied.`; `(dry-run: no changes made)` is printed only without either.
+`Changes applied.`. Without `--yes` and `--fix`, nothing is changed: without a terminal, the preview
+below shows what they would do (`To apply: … --yes` for new files, `To remove missing files: … --fix`).
+After the questions of a terminal, the report names no flags, and answering no to every question
+prints `No changes made.`
 
 ```
 $ ref attach sync Smith-2024 --yes
@@ -711,7 +730,7 @@ e2e tests start inherit it, and every `test-fixtures/*.sh` exports it (checked b
 | No attachments | `No attachments for reference: Smith-2024` |
 | No fulltext attached | `No fulltext attached to reference: Smith-2024` |
 | File not found | `Attachment file not found: fulltext.pdf` |
-| Fulltext of another format (`attach add`) | `A fulltext is a PDF or Markdown file (.pdf, .md)` |
+| Fulltext of another format (`attach add`) | `A fulltext is a PDF or Markdown file (.pdf, .md). Attach other files with another role, such as --role supplement` |
 | Second fulltext of a format (`attach add`) | `A fulltext PDF already exists. Use --force to overwrite.` |
 | Opener not available (WSL) | `wslview not found. Install with: sudo apt install wslu` |
 | Opener failed | `Failed to open: /path/to/file` |

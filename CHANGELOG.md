@@ -254,9 +254,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - a fulltext PDF beside a `fulltext.txt` that `attach sync` recorded (the others refused it)
   - **BREAKING:** `attach add --role fulltext` refuses a file of another format
     (`A fulltext is a PDF or Markdown file (.pdf, .md)`); it recorded one when no fulltext was recorded.
-    `attach sync` infers `fulltext.txt` and `fulltext-v2.docx` as `other` (so `.txt` gets `notes`), and
-    `ref fulltext attach --pdf document.txt` records `fulltext.pdf` (it recorded `fulltext.txt`, which the
-    fulltext commands did not use)
+    The message suggests another role (`--role supplement`). `attach sync` infers `fulltext.txt` and
+    `fulltext-v2.docx` as `other` (so `.txt` gets `notes`), and `attach add` records `.markdown` as
+    `fulltext.md`, as `fulltext attach` does
+  - **BREAKING:** `ref fulltext attach` refuses a type that the file does not hold: `--markdown paper.pdf`,
+    `--pdf paper.md`, and `--pdf` for a file that does not start with `%PDF-`. It recorded such a file
+    under its own extension (`--pdf document.txt` as `fulltext.txt`, which the fulltext commands did not
+    use). A PDF
+    with another extension (`--pdf download`) is recorded as `fulltext.pdf`, and `--markdown notes.txt`
+    as `fulltext.md`
+  - `--force` replaces a fulltext recorded under another name (`Fulltext.pdf`, `fulltext-v2.pdf`) under
+    that name; `ref fulltext attach --force` and `ref attach add --role fulltext --force` failed with
+    "Use --force to overwrite" even with it
 - **`ref attach sync` reads names of the convention in any case and renames with a lower-case
   extension** (#180): `FULLTEXT.pdf` and `Notes-x.md` are named by the convention; `README.MD` is renamed
   `notes-README.md`, as `attach add` names files
@@ -267,7 +276,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`ref attach sync` reports what `--yes` and `--fix` did not change** (#180): with only missing files,
   `--yes` called the run a dry run (`(dry-run: no changes made)`, after two blank lines); it now says
   `No changes made.`, as `--fix` with only new files does. `--fix` with new and missing files lists the new
-  files as found, with the hint to run with `--yes`
+  files as found, with the hint to run with `--yes`. The preview without a terminal hints at `--fix` for
+  missing files (it only suggested `--yes`). In a terminal, declining everything says `No changes made.`
+  (was `No changes applied.`), and the report after the questions names no flags
 
 - **The binary reads stdin given as a file** (#158): `ref update <id> < file` failed with "Empty input",
   and `ref add < file`, `ref remove < file` and `ref fulltext attach <id> --markdown < file` read nothing.

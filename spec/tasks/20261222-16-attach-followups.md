@@ -76,6 +76,17 @@ Small mismatches found while reviewing PR #173 (`attach sync` role suggestions):
 - [x] ADR-013 superseded note; `attach open` guide without `{custom}-{label}.ext`
 - [x] Renames with a lower-case extension; reserved roles in names in any case; spec on extension case
 
+### Step 7: Second review of PR #184
+
+- [x] `fulltext attach` refuses a type the file does not hold (`--markdown x.pdf`, `--pdf x.md`, `--pdf`
+      without `%PDF-`); `--markdown x.txt` → `fulltext.md` (e2e)
+- [x] `--force` replaces a fulltext under another name (`Fulltext.pdf`, `fulltext-v2.pdf`) under that name
+- [x] Sync preview without a terminal hints at `--fix`; spec on `(dry-run: …)` matches the output
+- [x] `attach add --role fulltext x.markdown` → `fulltext.md`, as `fulltext attach`
+- [x] `attach add` refusal of another format suggests `--role supplement`
+- [x] Terminal: `No changes made.` when everything is declined; no flag hints after the questions
+- Not in this PR: names whose case the user changed on a case-insensitive drive (follow-up issue)
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-sync-role-assignment.sh`
