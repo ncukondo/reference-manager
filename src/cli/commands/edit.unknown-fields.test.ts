@@ -89,10 +89,14 @@ describe.each(["yaml", "json"] as const)("edit (%s): unknown fields", (format) =
     expect(saved).toEqual(ITEM);
   });
 
-  it("replaces only the date that is edited", async () => {
-    const { saved } = await edit("2020-03", "2020-04");
+  // A date that holds more than YYYY-MM-DD is shown as its object (#157)
+  it("replaces only the date that is edited, with the parts that were left", async () => {
+    const { saved } =
+      format === "yaml"
+        ? await edit("season: spring", "season: summer")
+        : await edit('"season": "spring"', '"season": "summer"');
 
-    expect(saved.issued).toEqual({ "date-parts": [[2020, 4]] });
+    expect(saved.issued).toEqual({ ...ITEM.issued, season: "summer" });
     expect(saved.accessed).toEqual(ITEM.accessed);
   });
 });

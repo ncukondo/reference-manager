@@ -68,8 +68,10 @@ DOI/PMID/ISBN, `update` JSON, `edit`):
 An array in an existing library file is therefore kept, and written back as the string on the next save.
 
 `update --set` takes the string form too: `keyword=a; b` replaces, `keyword=` removes the field, and
-`keyword+=`/`keyword-=` add or remove one or more `;`-separated keywords. (`custom.tags` and
-`custom.additional_urls` are separated by commas.)
+`keyword+=`/`keyword-=` add or remove one or more `;`-separated keywords. Each field has one separator for
+every operator (#153): `custom.tags` is separated by commas with `=`, `+=` and `-=` (`custom.tags+=a,b` adds two
+tags). `custom.additional_urls` is separated by commas with `=`, but `+=`/`-=` take one URL, as a URL may hold
+a comma.
 
 BibTeX, RIS and NBIB imports use their own separators: see `spec/features/add.md`.
 See: `src/core/csl-json/keyword.ts`, `KeywordSchema` in `src/core/csl-json/types.ts`
@@ -147,4 +149,5 @@ See: `src/core/csl-json/keyword.ts`, `KeywordSchema` in `src/core/csl-json/types
   }
   ```
 - Search: Use `tag:` prefix or include in multi-field search (see `search.md`)
-- Empty arrays are omitted from serialized output
+- No tag left removes the field: `update` (`--set custom.tags=`, `-=` of the last tag, `[]` in a JSON
+  file), `edit` (deleting the tags) and `check --fix` do not store `[]` (#157)

@@ -98,6 +98,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING: `ref edit` removes a field whose line you delete** (#157), or whose value you leave empty
+  (`volume:`, or `null` in JSON). Before, a deleted line was ignored, so a field could not be removed, nor an
+  unknown field that holds `null`. **Do not delete lines just to shorten the text: that now removes the
+  fields.** `id` and `type` cannot be removed. A date that holds more than `YYYY-MM-DD` can show (a season, the
+  end of a range, unknown keys) is now shown as its object, so each part can be changed or deleted; before,
+  those parts were hidden and could not be removed. The change summary shows such a date as JSON, and a
+  removed `null` as `null → (removed)`
+
+- **BREAKING: `ref update --set` errors exit with 1 instead of 4** (#157): a wrong `--set` (syntax,
+  protected or unknown field, the cases below) is a user error, as the exit-code table says; 4 is for I/O
+  errors
+
+- **BREAKING: `+=`/`-=` on a field that is not a list is an error** (#157): `--set "title+=x"` used to set
+  the title to `x`. `+=`/`-=` with nothing to add or remove (`custom.tags+=`) is an error too
+
+- **BREAKING: `custom.tags+=` and `custom.tags-=` separate tags with commas** (#153, #157), as
+  `custom.tags=` does: `--set "custom.tags+=a,b"` adds two tags instead of one tag `a,b`. Values are trimmed
+  (`+= c ` adds `c`). `custom.additional_urls+=` still takes one URL, as a URL may hold a comma
+
+- **`ref update --set` with an empty value removes the field, for every field** (#157): `custom.tags=` and
+  `custom.additional_urls=` stored an empty entry (`[""]`), `author=` an author without a name, and
+  `issued.raw=` an empty date. Empty elements of a list are dropped (`custom.tags=a,,b`)
+
+- **No tag left removes `custom.tags`** (#157), as with `keyword`: `--set custom.tags-=` of the last tag, a
+  JSON update with `"tags": []` and deleting the tags in `ref edit` stored `"tags": []`
+
 - **BREAKING: `keyword` is given as the CSL-JSON string in every JSON output** (#153): `list`/`search -o json`,
   `show -o json`/`-o yaml`, `add`/`update`/`remove`/`deprecate`/`check -o json --full` and the CSL-JSON/YAML export of
   `search -t` gave `keyword` as an array (`["a", "b"]`), which pandoc and other CSL-JSON readers reject.
@@ -205,6 +231,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     such, and point to `ref attach sync`. A source of `--move` that cannot be deleted is reported as a warning
 
 ### Fixed
+
+- **Several `--set` on one field are all applied, in the order given** (#176): only the last one took effect.
+  `ref update <id> --set "custom.tags-=a" --set "custom.tags+=z"` on `[a, b]` now gives `[b, z]`, not
+  `[a, b, z]`. `+=` and `-=` without an `=` are applied to the list as it is when the change is written, so a
+  tag that another command adds meanwhile stays; after an `=`, the list is computed at once. The same holds for
+  `keyword` and `custom.additional_urls`
+
+- **An invalid `type`, an empty `id` and dates that do not exist are no longer saved** (#157): `add`, `update`,
+  `edit` and `check --fix` accepted `type: nonsense`, `id: ""` and `2021-13-45`. They now refuse them, naming
+  the reference, the field and the reason, and change nothing; `add` reports such an item as failed and adds the
+  others, named as it was given (an item without id by its title). `ref edit` shows the errors in the text and
+  lets you edit again. Values already in the library are not checked again, so a library written by another tool
+  stays readable. A season month without a day (13–16, 21–24, as citeproc-js reads them) is accepted, and leap
+  days of the years 0–99 count
+
+- **`ref check --fix` goes on after a fix whose value is refused** (#157): such a fix ended the session, and
+  the remaining findings were not offered. It is now reported as `Not applied:` with the reason
+
+- **`ref edit` says `Edit aborted.`** when you abort after a validation error, instead of `Error: Edit failed`,
+  and exits with 2 (cancelled by the user), as `remove` does, instead of 1
 
 - **The command examples of the Agent Skills and READMEs work** (#171, #170): AI agents copy the Skills
   that `ref install skills` writes, and their first command failed. Reinstall them with

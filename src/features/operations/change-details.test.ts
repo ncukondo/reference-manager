@@ -193,6 +193,28 @@ describe("change-details", () => {
       expect(result).toBe("author: -1 entry");
     });
 
+    // #157: what `edit` can now remove
+    it("should show a removed null as removed", () => {
+      expect(formatFieldChange("x-empty", null, undefined)).toBe("x-empty: null → (removed)");
+    });
+
+    it("should show the part of a date that the ISO form cannot show", () => {
+      const before = { "date-parts": [[2020, 3]], season: "spring" };
+      expect(formatFieldChange("issued", before, { "date-parts": [[2020, 3]] })).toBe(
+        'issued: {"date-parts":[[2020,3]],"season":"spring"} → "2020-03"'
+      );
+    });
+
+    it("should not show an empty date as undefined", () => {
+      expect(formatFieldChange("issued", undefined, { "date-parts": [[]] })).toBe(
+        'issued: → {"date-parts":[[]]}'
+      );
+    });
+
+    it("should show an object as JSON", () => {
+      expect(formatFieldChange("custom.x", { a: 1 }, { a: 2 })).toBe('custom.x: {"a":1} → {"a":2}');
+    });
+
     it("should format entries plural correctly", () => {
       const result = formatFieldChange("keyword", ["a"], ["a", "b"]);
       expect(result).toBe("keyword: +1 entry");
