@@ -10,13 +10,51 @@ import "@citation-js/plugin-doi";
 import "@citation-js/plugin-isbn";
 import packageJson from "../../../package.json" with { type: "json" };
 import { type CslItem, FetchedCslItemSchema } from "../../core/csl-json/types.js";
-
-// Set User-Agent for polite access to Crossref API (higher rate limits, no throttling)
-util.setUserAgent(
-  `reference-manager/${packageJson.version} (https://github.com/ncukondo/reference-manager; mailto:example@example.com)`
-);
 import { ARXIV_ID_PATTERN } from "./detector.js";
 import { getRateLimiter } from "./rate-limiter.js";
+
+/**
+ * Contact address of the user, from the `email` setting (env `REFERENCE_MANAGER_EMAIL`).
+ *
+ * Crossref (DOI) and Open Library (ISBN) ask for one in the User-Agent: with it, requests go to
+ * Crossref's polite pool and get higher rate limits. Neither requires it, so without one the
+ * requests carry no contact (#162).
+ */
+export interface ContactOptions {
+  email?: string | undefined;
+}
+
+/**
+ * User-Agent naming this tool, with the user's address as `mailto` when one is set.
+ */
+export function buildUserAgent(email?: string): string {
+  const contact = email?.trim();
+  const project = "https://github.com/ncukondo/reference-manager";
+  return contact
+    ? `reference-manager/${packageJson.version} (${project}; mailto:${contact})`
+    : `reference-manager/${packageJson.version} (${project})`;
+}
+
+/** Whether a contact address is set */
+export function hasContact(contact: ContactOptions): boolean {
+  return Boolean(contact.email?.trim());
+}
+
+/** Statuses a service answers when it limits or blocks a client */
+const LIMITED_STATUSES = new Set([403, 429]);
+
+/** Shown when a service limits a client that gave no contact address */
+const CONTACT_HINT =
+  'Setting your contact address with "email" in the config (or the REFERENCE_MANAGER_EMAIL environment variable) raises the rate limits of Crossref and Open Library.';
+
+/**
+ * Add how to set a contact address to an error, when the service limited a client without one.
+ */
+function withContactHint(message: string, status: unknown, contact: ContactOptions): string {
+  if (hasContact(contact)) return message;
+  if (typeof status !== "number" || !LIMITED_STATUSES.has(status)) return message;
+  return `${message}. ${CONTACT_HINT}`;
+}
 
 /** PMC Citation Exporter API base URL */
 const PMC_API_BASE = "https://pmc.ncbi.nlm.nih.gov/api/ctxp/v1/pubmed/";
@@ -245,12 +283,12 @@ function normalizeCrossrefToCsl(message: Record<string, unknown>): Record<string
  * Used when citation-js content negotiation fails (e.g. doi.org returns 500).
  * The REST API returns Crossref JSON which is close to CSL-JSON.
  */
-async function fetchDoiViaCrossrefApi(doi: string): Promise<FetchResult> {
+async function fetchDoiViaCrossrefApi(doi: string, contact: ContactOptions): Promise<FetchResult> {
   try {
     const url = `${CROSSREF_API_BASE}${encodeURIComponent(doi)}`;
     const response = await fetch(url, {
       headers: {
-        "User-Agent": `reference-manager/${packageJson.version} (https://github.com/ncukondo/reference-manager; mailto:example@example.com)`,
+        "User-Agent": buildUserAgent(contact.email),
       },
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
@@ -258,7 +296,11 @@ async function fetchDoiViaCrossrefApi(doi: string): Promise<FetchResult> {
     if (!response.ok) {
       return {
         success: false,
-        error: `Crossref API responded with status ${response.status} for DOI ${doi}`,
+        error: withContactHint(
+          `Crossref API responded with status ${response.status} for DOI ${doi}`,
+          response.status,
+          contact
+        ),
         reason: response.status === 404 ? "not_found" : "fetch_error",
       };
     }
@@ -299,7 +341,7 @@ async function fetchDoiViaCrossrefApi(doi: string): Promise<FetchResult> {
  * Uses @citation-js/plugin-doi for content negotiation,
  * with Crossref REST API as fallback.
  */
-export async function fetchDoi(doi: string): Promise<FetchResult> {
+export async function fetchDoi(doi: string, contact: ContactOptions = {}): Promise<FetchResult> {
   // Validate DOI format
   if (!DOI_PATTERN.test(doi)) {
     return {
@@ -314,6 +356,8 @@ export async function fetchDoi(doi: string): Promise<FetchResult> {
   await rateLimiter.acquire();
 
   try {
+    // citation-js keeps one User-Agent for all its requests: set it for this one
+    util.setUserAgent(buildUserAgent(contact.email));
     // Use citation-js Cite.async for DOI resolution
     const cite = await Cite.async(doi);
     const rawItems = cite.get({ format: "real", type: "json" });
@@ -339,7 +383,7 @@ export async function fetchDoi(doi: string): Promise<FetchResult> {
     return { success: true, item: parseResult.data };
   } catch {
     // Fallback to Crossref REST API (e.g. when doi.org content negotiation is down)
-    return fetchDoiViaCrossrefApi(doi);
+    return fetchDoiViaCrossrefApi(doi, contact);
   }
 }
 
@@ -355,7 +399,7 @@ const ISBN13_PATTERN = /^\d{13}$/;
  * @param isbn - Normalized ISBN (10 or 13 digits, no hyphens)
  * @returns FetchResult with CSL-JSON item or error
  */
-export async function fetchIsbn(isbn: string): Promise<FetchResult> {
+export async function fetchIsbn(isbn: string, contact: ContactOptions = {}): Promise<FetchResult> {
   // Validate ISBN format
   if (!ISBN10_PATTERN.test(isbn) && !ISBN13_PATTERN.test(isbn)) {
     return {
@@ -370,7 +414,9 @@ export async function fetchIsbn(isbn: string): Promise<FetchResult> {
   await rateLimiter.acquire();
 
   try {
-    // Use citation-js Cite.async for ISBN resolution
+    // citation-js keeps one User-Agent for all its requests: set it for this one
+    util.setUserAgent(buildUserAgent(contact.email));
+    // Use citation-js Cite.async for ISBN resolution (Google Books, then Open Library)
     const cite = await Cite.async(isbn);
     const rawItems = cite.get({ format: "real", type: "json" });
 
@@ -395,9 +441,10 @@ export async function fetchIsbn(isbn: string): Promise<FetchResult> {
     return { success: true, item: parseResult.data };
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
+    const status = (error as { status?: unknown } | null)?.status;
     return {
       success: false,
-      error: errorMsg,
+      error: withContactHint(errorMsg, status, contact),
       reason: "fetch_error",
     };
   }
