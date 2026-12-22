@@ -187,6 +187,7 @@ describe("checkReference", () => {
     mockQuery.mockResolvedValueOnce({
       success: false,
       error: "Network error",
+      reason: "fetch_error",
     } as CrossrefResult);
 
     const item: CslItem = {
@@ -198,9 +199,9 @@ describe("checkReference", () => {
 
     const result = await checkReference(item);
 
-    // Even with API errors, the check completes (it just reports ok with no findings)
-    expect(result.status).toBe("ok");
-    expect(result.checkedSources).toContain("crossref");
+    // The check completes, and says that it could not verify the reference
+    expect(result.status).toBe("unverified");
+    expect(result.checkedSources).toEqual([]);
   });
 
   it("should include correct id, uuid, and checkedAt", async () => {
@@ -341,6 +342,7 @@ describe("checkReference", () => {
       mockPubmed.mockResolvedValueOnce({
         success: false,
         error: "PubMed error",
+        reason: "fetch_error",
       });
 
       const item: CslItem = {
@@ -352,8 +354,8 @@ describe("checkReference", () => {
 
       const result = await checkReference(item);
 
-      expect(result.status).toBe("ok");
-      expect(result.checkedSources).toContain("pubmed");
+      expect(result.status).toBe("unverified");
+      expect(result.checkedSources).toEqual([]);
     });
   });
 

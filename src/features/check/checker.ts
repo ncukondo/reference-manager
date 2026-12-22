@@ -1,6 +1,7 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { CrossrefUpdateInfo, RemoteMetadata } from "./crossref-client.js";
-import type { CheckFinding, CheckResult } from "./types.js";
+import type { CheckFinding, CheckPart, CheckResult, CheckSource, Unverified } from "./types.js";
+import { checkFailed, checkedParts, notFound, otherAgency, serviceFailed } from "./unverified.js";
 
 export interface CheckConfig {
   email?: string;
@@ -8,113 +9,128 @@ export interface CheckConfig {
   metadata?: boolean;
 }
 
-interface CrossrefCheckResult {
+/** What one source says of a reference */
+interface SourceResult {
+  source: CheckSource;
   findings: CheckFinding[];
-  metadata?: RemoteMetadata;
+  /** What the source should have checked, but did not */
+  unverified: Unverified[];
+  /** Whether it checked anything */
+  answered: boolean;
 }
 
 /**
  * Check a single reference against external sources for status changes.
  *
+ * It is `ok` only if every source that should know it has answered (#192).
+ *
  * @param item - The CSL-JSON item to check
  * @param config - Optional config for API credentials
- * @returns Check result with findings
+ * @returns Check result with findings, and with what could not be checked
  */
 export async function checkReference(item: CslItem, config?: CheckConfig): Promise<CheckResult> {
-  const id = item.id;
-  const uuid = (item.custom?.uuid as string) ?? "";
+  const reference = { id: item.id, uuid: item.custom?.uuid ?? "" };
   const checkedAt = new Date().toISOString();
-  const findings: CheckFinding[] = [];
-  const checkedSources: string[] = [];
-
-  const hasDoi = !!item.DOI;
-  const hasPmid = !!item.PMID;
 
   // Skip references with neither DOI nor PMID
-  if (!hasDoi && !hasPmid) {
-    return { id, uuid, status: "skipped", findings: [], checkedAt, checkedSources: [] };
+  if (!item.DOI && !item.PMID) {
+    return { ...reference, status: "skipped", findings: [], checkedAt, checkedSources: [] };
   }
 
-  let crossrefMetadata: RemoteMetadata | undefined;
+  const results: SourceResult[] = [];
+  if (item.DOI) results.push(await checkCrossref(item, item.DOI, config));
+  if (item.PMID) results.push(await checkPubmed(item, item.PMID, config));
 
-  // Query Crossref if DOI is present
-  if (hasDoi) {
-    checkedSources.push("crossref");
-    const crossrefResult = await checkCrossref(item.DOI as string, config);
-    findings.push(...crossrefResult.findings);
-    crossrefMetadata = crossrefResult.metadata;
-  }
-
-  // Query PubMed if PMID is present
-  if (hasPmid) {
-    checkedSources.push("pubmed");
-    const pubmedFindings = await checkPubmed(item.PMID as string, config);
-    addUniqueFindings(findings, pubmedFindings);
-  }
-
-  // Metadata comparison (default: enabled)
-  const metadataFinding = await checkMetadata(item, config, crossrefMetadata, hasPmid, hasDoi);
-  if (metadataFinding) {
-    findings.push(metadataFinding);
-  }
-
-  const status = findings.length > 0 ? "warning" : "ok";
-  return { id, uuid, status, findings, checkedAt, checkedSources };
+  const findings = mergeFindings(results);
+  const unverified = results.flatMap((result) => result.unverified);
+  return {
+    ...reference,
+    status: findings.length > 0 ? "warning" : unverified.length > 0 ? "unverified" : "ok",
+    findings,
+    ...(unverified.length > 0 && { unverified }),
+    checkedAt,
+    checkedSources: results.filter(({ answered }) => answered).map(({ source }) => source),
+  };
 }
 
 /**
- * Add findings that aren't already present (by type) to the target list.
+ * The findings of all sources, updates before metadata. Of the findings of one type from two sources,
+ * the first is kept.
  */
-function addUniqueFindings(target: CheckFinding[], source: CheckFinding[]): void {
-  for (const finding of source) {
-    if (!target.some((f) => f.type === finding.type)) {
-      target.push(finding);
-    }
+function mergeFindings(results: SourceResult[]): CheckFinding[] {
+  const findings: CheckFinding[] = [];
+  for (const result of results) {
+    const known = new Set(findings.map(({ type }) => type));
+    findings.push(...result.findings.filter(({ type }) => !known.has(type)));
   }
+  const isMetadata = ({ type }: CheckFinding) =>
+    type === "metadata_mismatch" || type === "metadata_outdated";
+  return [...findings.filter((f) => !isMetadata(f)), ...findings.filter(isMetadata)];
 }
 
 /**
- * Perform metadata comparison if enabled.
+ * Check with Crossref: updates, and the metadata unless disabled.
  */
-async function checkMetadata(
+async function checkCrossref(
   item: CslItem,
-  config: CheckConfig | undefined,
-  crossrefMetadata: RemoteMetadata | undefined,
-  hasPmid: boolean,
-  hasDoi: boolean
-): Promise<CheckFinding | null> {
-  if (config?.metadata === false) return null;
-
-  if (crossrefMetadata) {
-    // DOI-based: compare against Crossref metadata
-    return compareItemMetadata(item, crossrefMetadata);
-  }
-
-  if (hasPmid && !hasDoi) {
-    // PubMed-only: fetch remote CSL-JSON via PubMed and compare
-    return comparePubmedMetadata(item, config);
-  }
-
-  return null;
-}
-
-/**
- * Query Crossref and return findings plus metadata.
- */
-async function checkCrossref(doi: string, config?: CheckConfig): Promise<CrossrefCheckResult> {
+  doi: string,
+  config?: CheckConfig
+): Promise<SourceResult> {
   const { queryCrossref } = await import("./crossref-client.js");
   const crossrefConfig = config?.email ? { email: config.email } : undefined;
-  const result = await queryCrossref(doi, crossrefConfig);
-  if (!result.success) return { findings: [] };
-
-  const findings: CheckFinding[] = [];
-  for (const update of result.updates) {
-    const finding = mapCrossrefUpdate(update);
-    if (finding) {
-      findings.push(finding);
-    }
+  const response = await queryCrossref(doi, crossrefConfig);
+  if (!response.success) {
+    const parts = checkedParts(config?.metadata !== false);
+    const unverified =
+      response.reason === "not_found"
+        ? await explainUnknownDoi(doi, parts)
+        : serviceFailed("crossref", parts, response.error);
+    return { source: "crossref", findings: [], unverified: [unverified], answered: false };
   }
-  return result.metadata ? { findings, metadata: result.metadata } : { findings };
+
+  const result: SourceResult = {
+    source: "crossref",
+    findings: response.updates.flatMap((update) => mapCrossrefUpdate(update) ?? []),
+    unverified: [],
+    answered: true,
+  };
+  if (config?.metadata !== false && response.metadata) {
+    await addMetadataComparison(result, item, response.metadata);
+  }
+  return result;
+}
+
+/** Why Crossref does not hold a DOI: doi.org knows its registration agency. */
+async function explainUnknownDoi(doi: string, parts: CheckPart[]): Promise<Unverified> {
+  const { fetchDoiRa } = await import("../import/fetcher.js");
+  const answer = await fetchDoiRa(doi);
+  if ("notRegistered" in answer) {
+    const why = `DOI ${doi} is not registered (doi.org: ${answer.notRegistered})`;
+    return notFound("crossref", parts, why);
+  }
+  if ("noAnswer" in answer) {
+    const error = `Crossref does not hold DOI ${doi}, and doi.org could not tell its registration agency (${answer.noAnswer})`;
+    return serviceFailed("crossref", parts, error, "doi.org");
+  }
+  if (answer.ra.toLowerCase() === "crossref") {
+    const error = `Crossref has no record of DOI ${doi}, although doi.org names Crossref as its agency`;
+    return serviceFailed("crossref", parts, error);
+  }
+  return otherAgency(parts, answer.ra);
+}
+
+/** Compare the metadata and add the finding. If that fails, the findings until now are kept. */
+async function addMetadataComparison(
+  result: SourceResult,
+  item: CslItem,
+  metadata: RemoteMetadata
+): Promise<void> {
+  try {
+    const finding = await compareItemMetadata(item, metadata);
+    if (finding) result.findings.push(finding);
+  } catch (error) {
+    result.unverified.push(checkFailed(["metadata"], error));
+  }
 }
 
 /**
@@ -145,28 +161,6 @@ async function compareItemMetadata(
       fieldDiffs: comparison.fieldDiffs,
     },
   };
-}
-
-/**
- * Fetch PubMed CSL-JSON and compare metadata for PMID-only references.
- */
-async function comparePubmedMetadata(
-  item: CslItem,
-  config?: CheckConfig
-): Promise<CheckFinding | null> {
-  const { fetchPmids } = await import("../import/fetcher.js");
-  const pubmedConfig = config?.pubmed ?? {};
-  const results = await fetchPmids([item.PMID as string], pubmedConfig);
-  const result = results[0];
-  if (!result || !result.success) {
-    console.error(
-      `PubMed metadata fetch failed for PMID ${item.PMID}: ${result?.error ?? "unknown error"}`
-    );
-    return null;
-  }
-
-  const remoteMetadata = cslItemToRemoteMetadata(result.item);
-  return compareItemMetadata(item, remoteMetadata);
 }
 
 /**
@@ -209,27 +203,68 @@ function extractLocalMetadata(
 }
 
 /**
- * Query PubMed and return findings.
+ * Check with PubMed: updates, and the metadata if the reference has no DOI (Crossref compares it
+ * otherwise).
  */
-async function checkPubmed(pmid: string, config?: CheckConfig): Promise<CheckFinding[]> {
+async function checkPubmed(
+  item: CslItem,
+  pmid: string,
+  config?: CheckConfig
+): Promise<SourceResult> {
   const { queryPubmed } = await import("./pubmed-client.js");
-  const result = await queryPubmed(pmid, config?.pubmed);
-  if (!result.success) return [];
+  const comparesMetadata = config?.metadata !== false && !item.DOI;
+  const result: SourceResult = { source: "pubmed", findings: [], unverified: [], answered: false };
 
-  const findings: CheckFinding[] = [];
-  if (result.isRetracted) {
-    findings.push({
-      type: "retracted",
-      message: "This article is marked as retracted in PubMed",
-    });
+  const response = await queryPubmed(pmid, config?.pubmed);
+  if (response.success) {
+    result.answered = true;
+    if (response.isRetracted) {
+      result.findings.push({
+        type: "retracted",
+        message: "This article is marked as retracted in PubMed",
+      });
+    }
+    if (response.hasConcern) {
+      result.findings.push({
+        type: "concern",
+        message: "Expression of concern noted in PubMed",
+      });
+    }
+  } else if (response.reason === "not_found") {
+    // No record to compare the metadata with either
+    const why = `PubMed has no record of PMID ${pmid}`;
+    result.unverified.push(notFound("pubmed", checkedParts(comparesMetadata), why));
+    return result;
+  } else {
+    result.unverified.push(serviceFailed("pubmed", ["updates"], response.error));
   }
-  if (result.hasConcern) {
-    findings.push({
-      type: "concern",
-      message: "Expression of concern noted in PubMed",
-    });
+
+  if (comparesMetadata) await comparePubmedMetadata(result, item, pmid, config);
+  return result;
+}
+
+/**
+ * Fetch PubMed CSL-JSON and compare metadata for PMID-only references.
+ */
+async function comparePubmedMetadata(
+  result: SourceResult,
+  item: CslItem,
+  pmid: string,
+  config?: CheckConfig
+): Promise<void> {
+  const { fetchPmids } = await import("../import/fetcher.js");
+  const [fetched] = await fetchPmids([pmid], config?.pubmed ?? {});
+  if (fetched?.success) {
+    result.answered = true;
+    await addMetadataComparison(result, item, cslItemToRemoteMetadata(fetched.item));
+    return;
   }
-  return findings;
+  const error = `The PubMed record of PMID ${pmid} could not be fetched: ${fetched?.error ?? "no answer"}`;
+  result.unverified.push(
+    fetched?.reason === "not_found"
+      ? notFound("pubmed", ["metadata"], error)
+      : serviceFailed("pubmed", ["metadata"], error)
+  );
 }
 
 /**
