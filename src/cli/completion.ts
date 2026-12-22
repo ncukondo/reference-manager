@@ -6,15 +6,16 @@
  * and existing type definitions to avoid duplication.
  */
 
+import { basename, isAbsolute } from "node:path";
 import type { Command, Option } from "commander";
 import type { CompletionItem, TabtabEnv } from "tabtab";
 import { BUILTIN_STYLES } from "../config/csl-styles.js";
 import { getAllConfigKeys } from "../config/key-parser.js";
-import { loadConfig } from "../config/loader.js";
+import { expandTilde, loadConfig } from "../config/loader.js";
 import type { LibraryAccess } from "../core/library-interface.js";
 import { Library } from "../core/library.js";
 import { searchSortFieldSchema, sortOrderSchema } from "../features/pagination/types.js";
-import { ExitCode, setExitCode } from "./helpers.js";
+import { ExitCode, readAnswer, setExitCode } from "./helpers.js";
 
 // Extract option values from existing schemas
 const SEARCH_SORT_FIELDS = searchSortFieldSchema.options;
@@ -400,15 +401,98 @@ export async function getIdCompletions(
   }
 }
 
-/**
- * Install shell completion for the CLI
- */
-export async function installCompletion(): Promise<void> {
-  const tabtab = await import("tabtab");
-  await tabtab.install({
-    name: "ref",
-    completer: "ref",
+/** The shell configuration files that tabtab offers */
+const SHELL_LOCATIONS = {
+  bash: "~/.bashrc",
+  zsh: "~/.zshrc",
+  fish: "~/.config/fish/config.fish",
+} as const;
+type Shell = keyof typeof SHELL_LOCATIONS;
+const SHELLS = Object.keys(SHELL_LOCATIONS) as Shell[];
+
+/** Ask again until the answer is known. Undefined when the user cancels (Ctrl+D). */
+async function askUntil<T>(
+  prompt: string,
+  parse: (answer: string) => T | undefined,
+  retry: string
+): Promise<T | undefined> {
+  for (;;) {
+    const answer = await readAnswer(prompt);
+    if (answer === undefined) return undefined;
+    const parsed = parse(answer.trim());
+    if (parsed !== undefined) return parsed;
+    process.stderr.write(`${retry}\n`);
+  }
+}
+
+/** The shell, by number or name; the default is that of $SHELL */
+async function askShell(): Promise<Shell | undefined> {
+  const fromEnv = basename(process.env.SHELL ?? "") as Shell;
+  const defaultShell = SHELLS.includes(fromEnv) ? fromEnv : "bash";
+  process.stderr.write("Which shell do you use?\n");
+  SHELLS.forEach((shell, i) => {
+    const marker = shell === defaultShell ? " (default)" : "";
+    process.stderr.write(`  ${i + 1}) ${shell}${marker}\n`);
   });
+  return askUntil<Shell>(
+    "Enter number: ",
+    (answer) => {
+      if (answer === "") return defaultShell;
+      const byNumber = SHELLS[Number(answer) - 1];
+      if (/^\d+$/.test(answer) && byNumber) return byNumber;
+      return SHELLS.find((shell) => shell === answer.toLowerCase());
+    },
+    `Enter a number from 1 to ${SHELLS.length}, or Ctrl+D to cancel.`
+  );
+}
+
+/** The file to add completion to: that of the shell, or another one */
+async function askLocation(): Promise<string | undefined> {
+  const shell = await askShell();
+  if (!shell) return undefined;
+  const location = SHELL_LOCATIONS[shell];
+  const accepted = await askUntil<boolean>(
+    `Add completion to ${location}? (Y/n) `,
+    (answer) => {
+      const normalized = answer.toLowerCase();
+      if (["", "y", "yes"].includes(normalized)) return true;
+      if (["n", "no"].includes(normalized)) return false;
+      return undefined;
+    },
+    "Answer y or n, or Ctrl+D to cancel."
+  );
+  if (accepted !== false) return accepted && location;
+  const other = await askUntil<string>(
+    "Which file then? (absolute path, empty to cancel) ",
+    (answer) => (answer === "" || isAbsolute(expandTilde(answer)) ? answer : undefined),
+    "The path must be absolute."
+  );
+  return other || undefined;
+}
+
+/**
+ * Install shell completion for the CLI.
+ *
+ * It asks which shell to install for, so it needs a terminal. It does not use tabtab's own prompt:
+ * at the end of input (Ctrl+D, or a stdin that is not a terminal) that one never ends, and loops in
+ * the Bun binary (#158).
+ */
+export async function installCompletion(commandName = "completion install"): Promise<void> {
+  if (!process.stdin.isTTY) {
+    process.stderr.write(
+      `Error: ref ${commandName} needs a terminal, to ask which shell you use. Run it in a terminal.\n`
+    );
+    setExitCode(ExitCode.ERROR);
+    return;
+  }
+  const location = await askLocation();
+  if (!location) {
+    process.stderr.write("Cancelled.\n");
+    setExitCode(ExitCode.CANCELLED);
+    return;
+  }
+  const installer = await import("tabtab/lib/installer.js");
+  await installer.install({ name: "ref", completer: "ref", location });
 }
 
 /**
@@ -471,9 +555,10 @@ export function registerCompletionCommand(program: Command): void {
     .command("completion")
     .description("Install or uninstall shell completion")
     .argument("[action]", "Action to perform (install or uninstall)", "install")
-    .action(async (action: string) => {
+    .action(async (action: string, _options: unknown, command: Command) => {
       if (action === "install") {
-        await installCompletion();
+        // `ref completion` installs too
+        await installCompletion(command.args.length > 0 ? "completion install" : "completion");
       } else if (action === "uninstall") {
         await uninstallCompletion();
       } else {

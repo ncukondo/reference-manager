@@ -52,6 +52,26 @@ NBIB is the tagged MEDLINE format exported from PubMed's "Send to: Citation mana
 
 **Note**: NBIB and RIS share similar tagged structure. Some MEDLINE-specific fields may not be fully preserved during conversion to CSL-JSON.
 
+Each entry (separated by a blank line) becomes one reference:
+
+| NBIB | CSL-JSON | Rule |
+|------|----------|------|
+| `PMID` | `PMID` | Set after citation-js, which drops every RIS tag it could become (#167). Duplicates are found by it |
+| `PMC` | `PMCID` | As `PMID`. `MID` (NIHMS manuscript ID) has no CSL-JSON field and is not kept |
+| `AID … [doi]`, else `LID … [doi]` | `DOI` | The space before `[doi]` is optional |
+| `FAU`, `AU` | `author` | One per person, see below (#168) |
+| `PT` | `type` | The first `PT` with a known type (`Journal Article`, `Book`, ...), else `article-journal`. PubMed writes several per entry |
+| `IS` | `ISSN` | The first, without `(Print)`, `(Electronic)` or `(Linking)` |
+| `DP` | `issued` | Year only |
+| `MH`, `OT` | `keyword` | See Keywords below |
+
+**Authors**: PubMed writes each author as `FAU` (full name, "Smith, John A") followed by `AU` (short form,
+"Smith JA"); records before 2002 have only `AU`. An `AU` belongs to the first earlier `FAU` that has no `AU`
+yet and whose family name (before the comma; letter case and accents ignored, so "Müller, Jörg" and
+"Muller J" match) starts it; that author is written once, with the
+`FAU` name. An `AU` without such an `FAU` is an author of its own, in its place, as a literal name. An `FAU`
+without `AU` is kept. `AD` (affiliation) is not kept. See: `src/features/import/parser.ts`.
+
 ### Line Endings
 
 Files and stdin in BibTeX, RIS and NBIB may use LF, CRLF (Windows) or CR line endings, also mixed. They are

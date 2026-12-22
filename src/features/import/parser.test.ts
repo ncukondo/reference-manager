@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { CslItemSchema } from "../../core/csl-json/types.js";
-import { type ParseResult, convertNbibToRis, parseBibtex, parseNbib, parseRis } from "./parser.js";
+import {
+  type ParseResult,
+  attachNbibIdentifiers,
+  convertNbibToRis,
+  parseBibtex,
+  parseNbib,
+  parseRis,
+} from "./parser.js";
 
 describe("parseBibtex", () => {
   describe("valid BibTeX parsing", () => {
@@ -282,11 +289,11 @@ describe("ParseResult type", () => {
 
 describe("convertNbibToRis", () => {
   describe("tag conversion", () => {
-    it("should convert PMID- tag to AN tag", () => {
+    it("should not write the PMID to RIS, which citation-js would drop", () => {
       const nbib = "PMID- 12345678";
       const ris = convertNbibToRis(nbib);
 
-      expect(ris).toContain("AN  - 12345678");
+      expect(ris).not.toContain("12345678");
     });
 
     it("should convert TI tag to TI tag (same, but with RIS spacing)", () => {
@@ -472,9 +479,7 @@ FAU - Williams, Bob`;
       const nbib = "PMID- 12345678";
       const ris = convertNbibToRis(nbib);
 
-      expect(ris).toContain("TY  - JOUR");
-      expect(ris).toContain("AN  - 12345678");
-      expect(ris).toContain("ER  -");
+      expect(ris).toBe("TY  - JOUR\nER  -");
     });
   });
 });
@@ -582,6 +587,405 @@ DP  - 2024`;
       expect(result.error).toBeDefined();
     });
   });
+});
+
+describe("parseNbib identifiers (#167)", () => {
+  const only = (nbib: string) => {
+    const result = parseNbib(nbib);
+    expect(result.error).toBeUndefined();
+    expect(result.items).toHaveLength(1);
+    return CslItemSchema.parse(result.items[0]);
+  };
+
+  it("should keep the PMID", () => {
+    expect(only("PMID- 12345678\nTI  - Test\nDP  - 2024").PMID).toBe("12345678");
+  });
+
+  it("should keep the PMID of an entry with no other field", () => {
+    const item = only("PMID- 12345678\nOWN - NLM\nSTAT- MEDLINE");
+
+    expect(item.PMID).toBe("12345678");
+    expect(item.type).toBe("article-journal");
+  });
+
+  it("should keep the PMCID", () => {
+    expect(only("PMID- 12345678\nTI  - Test\nPMC - PMC6543210").PMCID).toBe("PMC6543210");
+  });
+
+  it("should not take the NIHMS manuscript id (MID) as an identifier", () => {
+    const item = only("PMID- 12345678\nTI  - Test\nMID - NIHMS123456");
+
+    expect(item.PMCID).toBeUndefined();
+    expect(JSON.stringify(item)).not.toContain("NIHMS123456");
+  });
+
+  it("should take the DOI from LID when no AID has one", () => {
+    expect(only("PMID- 12345678\nTI  - Test\nLID - 10.1000/lid [doi]").DOI).toBe("10.1000/lid");
+  });
+
+  it("should prefer the DOI of AID to that of LID", () => {
+    const nbib = `PMID- 12345678
+TI  - Test
+LID - S0000-0000(19)00000-0 [pii]
+LID - 10.1000/lid [doi]
+AID - 10.1000/aid [doi]
+AID - S0000-0000(19)00000-0 [pii]`;
+
+    expect(only(nbib).DOI).toBe("10.1000/aid");
+  });
+
+  it.each([
+    ["AID", "AID - 10.1000/nospace[doi]"],
+    ["LID", "LID - 10.1000/nospace[doi]"],
+  ])("should read a DOI of %s without a space before [doi]", (_tag, line) => {
+    expect(only(`PMID- 12345678\nTI  - Test\n${line}`).DOI).toBe("10.1000/nospace");
+  });
+
+  it("should give each entry its own identifiers", () => {
+    const nbib = `PMID- 11111111
+TI  - First
+PMC - PMC1111111
+
+PMID- 22222222
+TI  - Second
+
+PMID- 33333333
+TI  - Third
+PMC - PMC3333333`;
+
+    const result = parseNbib(nbib);
+
+    expect(result.items.map(({ title, PMID, PMCID }) => ({ title, PMID, PMCID }))).toEqual([
+      { title: "First", PMID: "11111111", PMCID: "PMC1111111" },
+      { title: "Second", PMID: "22222222", PMCID: undefined },
+      { title: "Third", PMID: "33333333", PMCID: "PMC3333333" },
+    ]);
+  });
+});
+
+describe("parseNbib authors (#168)", () => {
+  const authorsOf = (tags: string) => {
+    const result = parseNbib(`PMID- 12345678\nTI  - Test\n${tags}\nDP  - 2024`);
+    expect(result.error).toBeUndefined();
+    expect(result.items).toHaveLength(1);
+    return result.items[0]?.author;
+  };
+
+  it("should add each author once, with the full name of FAU", () => {
+    const authors = authorsOf(`FAU - Smith, John A
+AU  - Smith JA
+AD  - Department of Testing, Example University.
+FAU - Doe, Jane
+AU  - Doe J
+AUID- ORCID: 0000-0000-0000-0000`);
+
+    expect(authors).toEqual([
+      { family: "Smith", given: "John A" },
+      { family: "Doe", given: "Jane" },
+    ]);
+  });
+
+  it("should use AU when the record has no FAU (records before 2002)", () => {
+    expect(authorsOf("AU  - Smith JA\nAU  - Doe J")).toEqual([
+      { literal: "Smith JA" },
+      { literal: "Doe J" },
+    ]);
+  });
+
+  it("should keep an FAU without AU", () => {
+    expect(authorsOf("FAU - Smith, John\nAU  - Smith J\nFAU - Doe, Jane")).toEqual([
+      { family: "Smith", given: "John" },
+      { family: "Doe", given: "Jane" },
+    ]);
+  });
+
+  it("should keep an AU whose family name matches no earlier FAU, in its place", () => {
+    const authors = authorsOf(`FAU - Smith, John
+AU  - Smith J
+AU  - Roe R
+FAU - Doe, Jane
+AU  - Doe J`);
+
+    expect(authors).toEqual([
+      { family: "Smith", given: "John" },
+      { literal: "Roe R" },
+      { family: "Doe", given: "Jane" },
+    ]);
+  });
+
+  it("should pair the AU of an author that comes after its FAU with another FAU between", () => {
+    const authors = authorsOf(`FAU - Smith, John
+FAU - Doe, Jane
+AU  - Smith J
+AU  - Doe J`);
+
+    expect(authors).toEqual([
+      { family: "Smith", given: "John" },
+      { family: "Doe", given: "Jane" },
+    ]);
+  });
+
+  it("should not pair an AU with a later FAU", () => {
+    const authors = authorsOf(`AU  - Smith J
+FAU - Smith, John`);
+
+    expect(authors).toEqual([{ literal: "Smith J" }, { family: "Smith", given: "John" }]);
+  });
+
+  it("should keep two authors of the same family name apart", () => {
+    const authors = authorsOf(`FAU - Wang, Li
+AU  - Wang L
+FAU - Wang, Wei
+AU  - Wang W`);
+
+    expect(authors).toEqual([
+      { family: "Wang", given: "Li" },
+      { family: "Wang", given: "Wei" },
+    ]);
+  });
+
+  it("should match family names whose accents differ", () => {
+    const authors = authorsOf(`FAU - Müller, Jörg
+AU  - Muller J
+FAU - Doe, Jane
+AU  - Doe J`);
+
+    expect(authors).toEqual([
+      { family: "Müller", given: "Jörg" },
+      { family: "Doe", given: "Jane" },
+    ]);
+  });
+
+  it("should match family names with particles, hyphens and other letter case", () => {
+    const authors = authorsOf(`FAU - van der Berg, Jan
+AU  - van der Berg J
+FAU - García-López, José
+AU  - GARCÍA-LÓPEZ J`);
+
+    expect(authors).toEqual([
+      { family: "van der Berg", given: "Jan" },
+      { family: "García-López", given: "José" },
+    ]);
+  });
+});
+
+describe("attachNbibIdentifiers", () => {
+  it("should fail when citation-js read another number of items than entries", () => {
+    const entries = [[{ tag: "PMID", value: "11111111" }], [{ tag: "PMID", value: "22222222" }]];
+
+    const result = attachNbibIdentifiers(entries, [{ id: "a", type: "article-journal" }]);
+
+    expect(result).toEqual({
+      success: false,
+      items: [],
+      error: "Failed to parse NBIB: 2 entries were read as 1",
+    });
+  });
+
+  it("should set the identifiers of each entry on the item in its place", () => {
+    const entries = [
+      [{ tag: "PMID", value: "11111111" }],
+      [
+        { tag: "PMID", value: "22222222" },
+        { tag: "PMC", value: "PMC2222222" },
+      ],
+    ];
+
+    const result = attachNbibIdentifiers(entries, [
+      { id: "a", type: "article-journal" },
+      { id: "b", type: "book" },
+    ]);
+
+    expect(result).toEqual({
+      success: true,
+      items: [
+        { id: "a", type: "article-journal", PMID: "11111111" },
+        { id: "b", type: "book", PMID: "22222222", PMCID: "PMC2222222" },
+      ],
+    });
+  });
+});
+
+describe("parseNbib publication type and ISSN", () => {
+  it("should read a record with several PT lines as one entry of the first known type", () => {
+    const nbib = `PMID- 12345678
+TI  - Test
+PT  - Research Support, Non-U.S. Gov't
+PT  - Review
+PT  - Book`;
+
+    const result = parseNbib(nbib);
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.type).toBe("article-journal");
+    expect(convertNbibToRis(nbib).match(/^TY {2}-/gm)).toHaveLength(1);
+  });
+
+  it("should read the type of a later PT when the earlier ones are unknown", () => {
+    const nbib = `PMID- 12345678
+TI  - Test
+PT  - Research Support, N.I.H., Extramural
+PT  - Book`;
+
+    expect(parseNbib(nbib).items.map((item) => item.type)).toEqual(["book"]);
+  });
+
+  it("should drop the (Electronic), (Print) or (Linking) suffix of the ISSN", () => {
+    const nbib = `PMID- 12345678
+TI  - Test
+IS  - 1234-5678 (Electronic)
+IS  - 1234-5679 (Linking)`;
+
+    expect(parseNbib(nbib).items[0]?.ISSN).toBe("1234-5678");
+  });
+});
+
+describe("parseNbib with a PubMed export", () => {
+  // Shaped like PubMed's "Send to: Citation manager" output, with names and addresses made up
+  const authorBlocks = Array.from({ length: 12 }, (_, i) => {
+    const n = i + 1;
+    return [
+      `FAU - Author${n}, Given Middle${n}`,
+      `AU  - Author${n} GM`,
+      n === 1 ? "AUID- ORCID: 0000-0000-0000-0001" : null,
+      `AD  - Department ${n}, Example University, Example City, Example Country.`,
+      n === 2
+        ? "AD  - Second affiliation of the second author, Example Institute, Example City,\n      Example Country. author2@example.com."
+        : null,
+    ]
+      .filter((line) => line !== null)
+      .join("\n");
+  }).join("\n");
+
+  const nbib = `PMID- 31415926
+OWN - NLM
+STAT- MEDLINE
+DCOM- 20200101
+LR  - 20200101
+IS  - 1234-5678 (Electronic)
+IS  - 1234-5679 (Linking)
+VI  - 10
+IP  - 2
+DP  - 2019 Feb
+TI  - A study of something important, with a title long enough to wrap onto a
+      second line.
+PG  - 100-110
+LID - 10.1000/abc.123 [doi]
+AB  - BACKGROUND: Something. METHODS: We did it. RESULTS: It worked.
+CI  - (c) 2019 The Authors.
+${authorBlocks}
+LA  - eng
+GR  - R01 XX000000/XX/NIH HHS/United States
+PT  - Journal Article
+PT  - Research Support, Non-U.S. Gov't
+DEP - 20190101
+PL  - England
+TA  - J Test
+JT  - Journal of Tests
+JID - 101234567
+SB  - IM
+MH  - Diabetes Mellitus, Type 2/*drug therapy
+MH  - Humans
+PMC - PMC6543210
+MID - NIHMS123456
+OTO - NOTNLM
+OT  - testing
+EDAT- 2019/01/02 06:00
+MHDA- 2020/01/02 06:00
+PHST- 2019/01/01 00:00 [received]
+AID - 10.1000/abc.123 [doi]
+AID - S0000-0000(19)00000-0 [pii]
+PST - ppublish
+SO  - J Test. 2019 Feb;10(2):100-110. doi: 10.1000/abc.123. Epub 2019 Jan 1.
+
+PMID- 27182818
+OWN - NLM
+STAT- In-Data-Review
+IS  - 2345-6789 (Print)
+VI  - 5
+DP  - 2018
+TI  - A second record.
+FAU - Doe, Jane
+AU  - Doe J
+AD  - Example Institute, Example City.
+FAU - Roe, Richard
+AU  - Roe R
+LA  - eng
+PT  - Journal Article
+PT  - Review
+TA  - Ex J
+JT  - Example Journal
+AID - 10.1000/def.456 [doi]
+PST - ppublish
+SO  - Ex J. 2018;5.
+
+PMID- 16180339
+OWN - NLM
+STAT- MEDLINE
+DP  - 1995 Mar
+TI  - An old record without full names.
+AU  - Old A
+AU  - Older B
+PT  - Journal Article
+JT  - Old Journal
+`;
+
+  const crlf = (text: string) => text.replace(/\n/g, "\r\n");
+
+  for (const [name, content] of [
+    ["LF", nbib],
+    ["CRLF", crlf(nbib)],
+  ] as const) {
+    it(`should read every record with its identifiers and each author once (${name})`, () => {
+      const result = parseNbib(content);
+
+      expect(result.error).toBeUndefined();
+      const items = result.items.map((item) => CslItemSchema.parse(item));
+      expect(items).toHaveLength(3);
+
+      const [first, second, third] = items;
+      expect(first).toMatchObject({
+        type: "article-journal",
+        PMID: "31415926",
+        PMCID: "PMC6543210",
+        DOI: "10.1000/abc.123",
+        ISSN: "1234-5678",
+        title:
+          "A study of something important, with a title long enough to wrap onto a second line.",
+        "container-title": "Journal of Tests",
+        volume: "10",
+        issue: "2",
+        page: "100-110",
+        issued: { "date-parts": [[2019]] },
+        keyword: ["Diabetes Mellitus, Type 2/*drug therapy", "Humans", "testing"],
+      });
+      expect(first?.author).toEqual(
+        Array.from({ length: 12 }, (_, i) => ({
+          family: `Author${i + 1}`,
+          given: `Given Middle${i + 1}`,
+        }))
+      );
+
+      expect(second).toMatchObject({
+        type: "article-journal",
+        PMID: "27182818",
+        DOI: "10.1000/def.456",
+        ISSN: "2345-6789",
+        author: [
+          { family: "Doe", given: "Jane" },
+          { family: "Roe", given: "Richard" },
+        ],
+      });
+      expect(second?.PMCID).toBeUndefined();
+
+      expect(third).toMatchObject({
+        PMID: "16180339",
+        author: [{ literal: "Old A" }, { literal: "Older B" }],
+      });
+
+      expect(JSON.stringify(items)).not.toMatch(/\\r|example\.com|NIHMS/);
+    });
+  }
 });
 
 describe("keywords", () => {
@@ -804,11 +1208,9 @@ ER  -
     const result = parseNbib(crlf(nbib));
 
     expect(result.items[0]?.title).toBe("A study of line endings in exported files.");
-    expect(result.items[0]?.author).toEqual([
-      { family: "Smith", given: "John" },
-      { literal: "Smith J" },
-    ]);
+    expect(result.items[0]?.author).toEqual([{ family: "Smith", given: "John" }]);
     expect(result.items[0]?.DOI).toBe("10.1000/xyz");
+    expect(result.items.map((item) => item.PMID)).toEqual(["12345678", "87654321"]);
     expect(JSON.stringify(result.items)).not.toContain("\\r");
   });
 

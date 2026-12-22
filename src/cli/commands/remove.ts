@@ -290,7 +290,7 @@ export async function handleRemoveAction(
     const confirmed = await confirmRemoveIfNeeded(item, force);
     if (!confirmed) {
       process.stderr.write("Cancelled.\n");
-      setExitCode(2);
+      setExitCode(ExitCode.CANCELLED);
       return;
     }
 
