@@ -54,7 +54,7 @@ Most severe first; `retracted`, `withdrawn` and `removed` are equally severe:
 | Source | Condition | Information |
 |--------|-----------|-------------|
 | **Crossref REST API** (`/works/{DOI}`) | DOI present | `updated-by` field (retraction, correction, version); `relation` (published version of a preprint); full metadata for comparison |
-| **PubMed E-utilities** | PMID present | Publication status, retraction notices |
+| **PubMed E-utilities** | PMID present | Whether the article is retracted |
 
 - DOI present → Crossref (primary)
 - PMID only → PubMed
@@ -130,7 +130,8 @@ stored retraction must not go because a service was down, nor behind a lesser fi
 - A check with `--no-metadata` also keeps the entry of a failed comparison of the metadata, so that the next
   run asks again
 - **Changed while the check ran**: if the reference has another DOI or PMID when the results are saved, the
-  result is not saved and is listed in `notSaved`. If another check has been saved meanwhile, all its findings stay
+  result is not saved and is listed in `notSaved`. If another check has been saved meanwhile, all its findings stay;
+  if this result has none of their type, `notSaved` names the types, as the output does not show them
 
 See: `src/features/check/saved-check.ts`
 
@@ -138,10 +139,12 @@ See: `src/features/check/saved-check.ts`
 
 Crossref links a work and the notice about it in both records (#199):
 
-- `updated-by`, in the record of the work: its updates, each with the DOI of the notice. **Only this field says
-  something about the reference**
-- `update-to`, in the record of the notice: the works that it is about. It is not read, so a retraction notice
-  in the library is not reported as retracted
+- `updated-by`, in the record of the work: its updates, each with the DOI of the notice
+- `update-to`, in the record of the notice: the works that it is about. An entry for another DOI is ignored, so a
+  retraction notice in the library is not reported as retracted
+- A work can also be updated under its own DOI, which Crossref discourages. Then `update-to` names the DOI of the
+  record itself (compared without regard to case and notation), and is read like `updated-by`
+- An `update-to` entry without a DOI is unreadable: it is not known whom it is about
 
 ```json
 {
@@ -164,7 +167,7 @@ Types are compared without regard to case, `_`, `-` and spaces. The 12 documente
 | `removal` | finding `removed` |
 | `partial_retraction` | finding `partially_retracted` |
 | `expression_of_concern` | finding `concern` |
-| `new_version`, `new_edition` | finding `version_changed` |
+| `new_version`, `new_edition` | finding `version_changed`; notice if under the same DOI, as there is no other work to go to |
 | `addendum`, `clarification`, `correction`, `corrigendum`, `erratum` | notice |
 | any other | notice, which names the type |
 
@@ -173,11 +176,16 @@ neither changes the status (`ok` stays `ok`) nor counts as a warning, which woul
 are far more common than retractions. It is shown under the reference, counted in the summary, and in the JSON
 output and `custom.check` as `notices`.
 
-The same type and DOI from the publisher and from Retraction Watch is one update.
+An unknown type is a notice even if its name speaks of a retraction, such as `retraction_and_replacement`.
+
+The same type and DOI from the publisher and from Retraction Watch, or in both fields, is one update, with the
+date of whichever entry has one. A date is shown as far as it is known: `on 2024-06-01`, `in 2024`.
 
 **Published version of a preprint**: the record of a preprint names it in a relation, not as an update:
 `"relation": { "is-preprint-of": [{ "id-type": "doi", "id": "10.5678/published" }] }`. It is a finding
-`version_changed`. Other relations, such as `has-preprint`, are ignored, and so are published versions without a DOI.
+`version_changed`. Other relations, such as `has-preprint`, are ignored, and so are published versions without a DOI. An entry
+without `id-type` is read if its `id` has the form of a DOI, and is unreadable otherwise. The published version is
+reported at every check, also when the preprint is already marked as superseded by it.
 
 Sources: Crossref's [list of types](https://www.crossref.org/documentation/crossmark/participating-in-crossmark/),
 [direction of the fields](https://www.crossref.org/documentation/retrieve-metadata/retraction-watch/),
@@ -186,6 +194,18 @@ Sources: Crossref's [list of types](https://www.crossref.org/documentation/cross
 **Note**: The Crossref REST API is queried directly, as citation-js does not expose these fields.
 
 See: `src/features/check/crossref-client.ts`, `src/features/check/crossref-updates.ts`
+
+### PubMed Publication Types
+
+Only `Retracted Publication` is a finding (`retracted`). According to NLM's
+[description of the types](https://www.nlm.nih.gov/mesh/pubtypes.html) and its
+[policy on errata and retractions](https://www.nlm.nih.gov/bsd/policy/errata.html), `Retraction of Publication`
+(now `Retraction Notice`) and `Expression of Concern` are the types of the notice, not of the article that it is about.
+
+- **A reference with only a PMID is not checked for expressions of concern**: the publication types of the article
+  do not tell. With a DOI, Crossref tells
+- NLM uses `Retracted Publication` also for an article retracted in part. So one that Crossref calls partially
+  retracted can have both findings, and is then `[RETRACTED]`
 
 ### Metadata Comparison (enabled by default)
 
@@ -553,6 +573,7 @@ Each fix is one write, computed from the reference as it is then (ADR-018, secti
 results of a reference that was removed or got another DOI or PMID since the check began, or of one that is not
 certain, are not saved. The text
 output lists them (`Not saved: the result of 1 reference`, then `  <id>: <reason>`); JSON has them in `notSaved`.
+A result that was saved together with a finding of another check that it does not show is listed there, too.
 The exit code stays 0: the check itself ran and its results are shown, and the reasons say what to do. Unlike
 `--fix`, nothing the user chose was lost.
 

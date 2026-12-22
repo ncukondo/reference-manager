@@ -423,7 +423,7 @@ ref check --all --fix
 
 照会先：
 - **Crossref**（DOIがある場合）: 撤回（一部撤回を含む）、取り下げ、削除、懸念表明、訂正、プレプリントの出版版、新しい版
-- **PubMed**（PMIDがある場合）: 撤回ステータス、懸念表明
+- **PubMed**（PMIDがある場合）: 撤回ステータス（懸念表明は対象外で、DOIがある場合だけ見つかります）
 
 **訂正**（correction、erratumなど）は、文献の下にお知らせ（`ℹ Correction published on ...`）として表示され、`with notices`として数えられます。警告にはならず、訂正のある文献も`[OK]`のままです。
 

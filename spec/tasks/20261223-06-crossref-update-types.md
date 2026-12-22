@@ -13,7 +13,8 @@ record was updated) are read alike, so a retraction notice itself is reported as
 - Types are compared without regard to case, `_` and `-`
 - `withdrawal` and `removal` are findings as severe as `retracted`; `partial_retraction` says that it is partial.
   The message names what happened
-- Only `updated-by` says something about the reference itself. `update-to` never makes it retracted. Check against
+- `updated-by` says something about the reference itself, and so does `update-to` if it names the reference's own
+  DOI (an update in place). An `update-to` for another DOI never makes it retracted. Check against
   Crossref's documentation, not against the live API, how a preprint names its published version, and keep that
   detection working
 - Corrections and unknown types are not errors: not silently dropped, and not a warning that hides real ones.
