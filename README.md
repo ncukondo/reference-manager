@@ -33,8 +33,8 @@ ref add exported-from-pubmed.nbib
 # AI-assisted screening (with Claude Code)
 # "Review the abstracts in my library and flag potentially relevant papers for my review on AI in medical education"
 
-# Export for analysis
-ref list --format json > references.json
+# Export for analysis (CSL-JSON array)
+ref export --all > references.json
 ```
 
 ### Manuscript Writing
@@ -53,9 +53,9 @@ ref cite smith2024 jones2023 --style apa
 # Attach and manage full-text PDFs
 ref fulltext attach smith2024 ~/papers/smith2024.pdf
 
-# Export for Pandoc
-ref list --format json > references.json
-pandoc manuscript.md --bibliography references.json -o manuscript.docx
+# Export for Pandoc (CSL-JSON array)
+ref export --all > references.json
+pandoc manuscript.md --citeproc --bibliography references.json -o manuscript.docx
 ```
 
 ### AI-Assisted Research
@@ -202,7 +202,7 @@ The MCP server (`ref mcp`) and its Claude Desktop extension have been removed. `
    - **Claude Desktop, extension**: uninstall it under **Settings** → **Extensions**. An installed extension does not update itself, so it keeps running the old version until you do
    - **Claude Desktop, manual configuration**: delete the `reference-manager` entry from `claude_desktop_config.json`
 3. [Install `ref`](#installation) if you have not: `npx` and the extension did not.
-4. If you noted a library in step 1, run `ref config set library <path>`, or pass `--library <path>` each time. Otherwise `ref` uses the default library.
+4. If you noted a library in step 1, run `ref config set library <path>` (an absolute path, or one that starts with `~/`), or pass `--library <path>` each time. Otherwise `ref` uses the default library.
 5. Let your agent use the CLI, as described above. An app without a terminal can no longer use reference-manager.
 
 Do not pin an old version to keep `ref mcp`. It saves its own copy of the whole library, so it can overwrite changes made by other `ref` commands.
@@ -273,8 +273,8 @@ This makes it easy to quickly find and act on references without remembering cit
 ```bash
 # List all references
 ref list
-ref list --format json
-ref list --format bibtex
+ref list -o json                     # { items, total, ... }; for CSL-JSON, use `ref export`
+ref list -o bibtex
 
 # List with sorting and pagination
 ref list --sort published --order desc          # Latest first
@@ -375,7 +375,7 @@ ref fulltext attach smith2024 paper.pdf --force   # Overwrite existing
 
 # Get attached files
 ref fulltext get smith2024 --pdf                  # Get PDF path
-ref fulltext get smith2024 --md                   # Get Markdown path
+ref fulltext get smith2024 --markdown             # Get Markdown path
 ref fulltext get smith2024 --pdf --stdout         # Output content to stdout
 ref fulltext get smith2024 jones2023              # Multiple IDs at once
 ref fulltext get smith2024 jones2023 -o json      # JSON output (array)
@@ -384,11 +384,11 @@ ref fulltext get smith2024 -o json                # JSON output (object)
 # Open files with default application
 ref fulltext open smith2024                       # Open PDF (or Markdown if no PDF)
 ref fulltext open smith2024 --pdf                 # Open PDF explicitly
-ref fulltext open smith2024 --md                  # Open Markdown explicitly
+ref fulltext open smith2024 --markdown            # Open Markdown explicitly
 
 # Open from search results (pipeline)
-ref search "cancer" --limit 1 --format ids-only | ref fulltext open
-ref search "review" --format ids-only | xargs -I{} ref fulltext open {}
+ref search "cancer" --ids-only | ref fulltext open                 # The first result
+ref search "review" --ids-only | xargs -I{} ref fulltext open {}
 
 # Detach files
 ref fulltext detach smith2024 --pdf
@@ -408,8 +408,8 @@ ref attach open smith2024 --print        # Print path only (for scripting)
 ref attach add smith2024 supplement.xlsx --role supplement
 ref attach add smith2024 notes.md --role notes
 ref attach add smith2024 draft-v1.docx --role draft --label v1
-ref attach add smith2024 file.pdf --move    # Move instead of copy
-ref attach add smith2024 file.pdf --force   # Overwrite existing (also a file of that name put there by hand)
+ref attach add smith2024 file.pdf --role supplement --move   # Move instead of copy
+ref attach add smith2024 file.pdf --role supplement --force  # Overwrite existing (also a file of that name put there by hand)
 
 # List attachments
 ref attach list smith2024                # List all attachments
@@ -421,7 +421,8 @@ ref attach get smith2024 supplement-data.xlsx
 # Sync metadata with filesystem (after manual file operations)
 ref attach sync smith2024                # Show pending changes (dry-run)
 ref attach sync smith2024 --yes          # Apply changes
-ref attach sync smith2024 --fix          # Also remove missing files from metadata
+ref attach sync smith2024 --fix          # Remove the entries of missing files
+ref attach sync smith2024 --yes --fix    # Both
 
 # Detach files
 ref attach detach smith2024 supplement-data.xlsx
@@ -445,6 +446,12 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # Also delete f
 is the fulltext). With `--yes`, it reports each file as recorded:
 `supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`. Run it without `--yes` to see the
 suggestions first, or with `--no-rename` to keep the names.
+
+Files that are recorded but no longer in the folder are listed as missing (`Missing 1 file (in metadata but not
+on disk)`), and their entries are kept. With `--fix`, sync removes those entries and lists them as removed
+(`Removed 1 missing file from metadata`). In a terminal, `ref attach sync smith2024` asks first whether to remove
+the entries of missing files, then for the roles of new files. Ctrl+C or Ctrl+D at a question cancels: nothing is
+changed, and the command prints `Cancelled.` and exits with code 2.
 
 Files are organized by reference in directories named `Author-Year-ID-UUID` under the attachments directory.
 
@@ -605,12 +612,18 @@ ref edit
 
 ### Output Formats
 
+For `list` and `search`:
+
 | Format | Flag | Description |
 |--------|------|-------------|
 | Pretty | (default) | Human-readable format |
-| JSON | `--format json` | CSL-JSON array |
-| BibTeX | `--format bibtex` | BibTeX format |
-| IDs only | `--format ids-only` | One ID per line |
+| JSON | `-o json` / `--json` | `{ items, total, limit, offset, nextOffset }`; the items are CSL-JSON |
+| BibTeX | `-o bibtex` / `--bibtex` | BibTeX format |
+| IDs only | `-o ids` / `--ids-only` | One ID per line |
+| Citation keys | `--pandoc-key` / `--latex-key` | `@smith2024` / `\cite{smith2024}` |
+
+`ref export` prints CSL-JSON as it is (an array for `--all`, `--search` or several IDs): use it for
+Pandoc and other tools that read CSL-JSON.
 
 ### JSON Output for Scripting
 
@@ -886,11 +899,12 @@ reference-manager uses [CSL-JSON](https://citeproc-js.readthedocs.io/en/latest/c
 ### Pandoc Integration
 
 ```bash
-# Export your library
-ref list --format json > references.json
+# Export your library (CSL-JSON array)
+ref export --all > references.json
 
 # Use with Pandoc
 pandoc manuscript.md \
+  --citeproc \
   --bibliography references.json \
   --csl apa.csl \
   -o manuscript.docx

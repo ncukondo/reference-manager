@@ -33,8 +33,8 @@ ref add exported-from-pubmed.nbib
 # AIによるスクリーニング支援（Claude Codeと連携）
 # 「ライブラリ内の抄録をレビューして、AI医学教育に関するレビューに関連しそうな論文にフラグを付けて」
 
-# 分析用にエクスポート
-ref list --format json > references.json
+# 分析用にエクスポート（CSL-JSONの配列）
+ref export --all > references.json
 ```
 
 ### 論文執筆
@@ -53,9 +53,9 @@ ref cite smith2024 jones2023 --style apa
 # フルテキストPDFを添付・管理
 ref fulltext attach smith2024 ~/papers/smith2024.pdf
 
-# Pandoc用にエクスポート
-ref list --format json > references.json
-pandoc manuscript.md --bibliography references.json -o manuscript.docx
+# Pandoc用にエクスポート（CSL-JSONの配列）
+ref export --all > references.json
+pandoc manuscript.md --citeproc --bibliography references.json -o manuscript.docx
 ```
 
 ### AI支援リサーチ
@@ -140,7 +140,7 @@ MCPサーバー（`ref mcp`）と、Claude Desktop用の拡張機能は廃止し
    - **Claude Desktop（拡張機能）**: **設定** → **拡張機能**からアンインストールします。インストール済みの拡張機能は自動では更新されず、外すまで古い版が動き続けます
    - **Claude Desktop（手動設定）**: `claude_desktop_config.json`から`reference-manager`の項目を削除します
 3. `ref`が未インストールなら、[インストール](#インストール)します。`npx`や拡張機能では、`ref`本体はインストールされていません。
-4. 手順1でライブラリの場所を控えた場合は、`ref config set library <path>`で設定するか、毎回`--library <path>`を付けます。何もしないと、`ref`は既定のライブラリを使います。
+4. 手順1でライブラリの場所を控えた場合は、`ref config set library <path>`（絶対パスか`~/`で始まるパス）で設定するか、毎回`--library <path>`を付けます。何もしないと、`ref`は既定のライブラリを使います。
 5. エージェントには、上のとおりCLIを使わせます。ターミナルを使えないアプリからは、reference-managerを利用できなくなりました。
 
 `ref mcp`を使い続けるために古い版を固定しないでください。古い版は自分が持つライブラリ全体の写しを保存するため、ほかの`ref`コマンドの変更を上書きすることがあります。
@@ -203,7 +203,6 @@ ref update                # 文献を選択 → 更新フロー
 ref fulltext attach       # 文献を選択 → ファイル添付
 ref fulltext open         # 文献を選択 → ファイルを開く
 ref attach open           # 文献を選択 → フォルダを開く
-ref attach add            # 文献を選択 → 添付ファイルを追加
 ```
 
 引用キーを覚えていなくても、素早く文献を見つけて操作できます。
@@ -213,8 +212,8 @@ ref attach add            # 文献を選択 → 添付ファイルを追加
 ```bash
 # すべての文献を一覧表示
 ref list
-ref list --format json
-ref list --format bibtex
+ref list -o json                     # { items, total, ... }。CSL-JSONは`ref export`で
+ref list -o bibtex
 
 # ソートとページネーション
 ref list --sort published --order desc          # 新しい順
@@ -312,17 +311,17 @@ ref fulltext attach smith2024 paper.pdf --force   # 既存を上書き
 
 # 添付ファイルを取得
 ref fulltext get smith2024 --pdf                  # PDFパスを取得
-ref fulltext get smith2024 --md                   # Markdownパスを取得
+ref fulltext get smith2024 --markdown             # Markdownパスを取得
 ref fulltext get smith2024 --pdf --stdout         # 内容を標準出力に
 
 # デフォルトアプリでファイルを開く
 ref fulltext open smith2024                       # PDFを開く（PDFがなければMarkdown）
 ref fulltext open smith2024 --pdf                 # PDFを明示的に開く
-ref fulltext open smith2024 --md                  # Markdownを明示的に開く
+ref fulltext open smith2024 --markdown            # Markdownを明示的に開く
 
 # 検索結果から開く（パイプライン）
-ref search "cancer" --limit 1 --format ids-only | ref fulltext open
-ref search "review" --format ids-only | xargs -I{} ref fulltext open {}
+ref search "cancer" --ids-only | ref fulltext open                 # 最初の結果
+ref search "review" --ids-only | xargs -I{} ref fulltext open {}
 
 # ファイルを切り離す
 ref fulltext detach smith2024 --pdf
@@ -342,8 +341,8 @@ ref attach open smith2024 --print        # パスのみ表示（スクリプト�
 ref attach add smith2024 supplement.xlsx --role supplement
 ref attach add smith2024 notes.md --role notes
 ref attach add smith2024 draft-v1.docx --role draft --label v1
-ref attach add smith2024 file.pdf --move    # コピーではなく移動
-ref attach add smith2024 file.pdf --force   # 既存を上書き（手で置いた同じ名前のファイルも）
+ref attach add smith2024 file.pdf --role supplement --move   # コピーではなく移動
+ref attach add smith2024 file.pdf --role supplement --force  # 既存を上書き（手で置いた同じ名前のファイルも）
 
 # 添付ファイル一覧
 ref attach list smith2024                # すべての添付ファイルを表示
@@ -355,7 +354,8 @@ ref attach get smith2024 supplement-data.xlsx
 # メタデータをファイルシステムと同期（手動ファイル操作後）
 ref attach sync smith2024                # 保留中の変更を表示（ドライラン）
 ref attach sync smith2024 --yes          # 変更を適用
-ref attach sync smith2024 --fix          # 欠落ファイルもメタデータから削除
+ref attach sync smith2024 --fix          # 欠落ファイルの記録をメタデータから削除
+ref attach sync smith2024 --yes --fix    # その両方
 
 # ファイルを切り離す
 ref attach detach smith2024 supplement-data.xlsx
@@ -379,6 +379,11 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # ファイル�
 `fulltext-v2.pdf` がともに新しいときは `fulltext.pdf` を全文にします）。`--yes` のときは、
 記録したとおりに表示します: `supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`。
 `--yes` なしで先に勧めを確かめられます。名前を変えないときは `--no-rename` を付けます。
+
+記録されているのにフォルダにないファイルは、欠落として表示し（`Missing 1 file (in metadata but not on disk)`）、
+記録は残します。`--fix` を付けるとその記録を削除し、削除したものを表示します（`Removed 1 missing file from metadata`）。
+端末で `ref attach sync smith2024` を実行すると、まず欠落ファイルの記録を削除するかを、次に新しいファイルの役割を尋ねます。
+質問の途中で Ctrl+C または Ctrl+D を押すと取り消します。何も変更せず、`Cancelled.` と表示して終了コード 2 で終わります。
 
 ファイルは添付ファイルディレクトリ配下の`著者-年-ID-UUID`形式のディレクトリに整理されます。
 
@@ -451,12 +456,18 @@ ref edit
 
 ### 出力フォーマット
 
+`list`と`search`の場合：
+
 | フォーマット | フラグ | 説明 |
 |--------------|--------|------|
 | Pretty | （デフォルト） | 人間が読みやすい形式 |
-| JSON | `--format json` | CSL-JSON配列 |
-| BibTeX | `--format bibtex` | BibTeX形式 |
-| IDのみ | `--format ids-only` | 1行に1つのID |
+| JSON | `-o json` / `--json` | `{ items, total, limit, offset, nextOffset }`。itemsはCSL-JSON |
+| BibTeX | `-o bibtex` / `--bibtex` | BibTeX形式 |
+| IDのみ | `-o ids` / `--ids-only` | 1行に1つのID |
+| 引用キー | `--pandoc-key` / `--latex-key` | `@smith2024` / `\cite{smith2024}` |
+
+`ref export`はCSL-JSONをそのまま出力します（`--all`・`--search`・複数のIDでは配列）。Pandocなど
+CSL-JSONを読むツールにはこちらを使います。
 
 ### スクリプト用JSON出力
 
@@ -729,11 +740,12 @@ reference-managerは[CSL-JSON](https://citeproc-js.readthedocs.io/en/latest/csl-
 ### Pandoc連携
 
 ```bash
-# ライブラリをエクスポート
-ref list --format json > references.json
+# ライブラリをエクスポート（CSL-JSONの配列）
+ref export --all > references.json
 
 # Pandocで使用
 pandoc manuscript.md \
+  --citeproc \
   --bibliography references.json \
   --csl apa.csl \
   -o manuscript.docx

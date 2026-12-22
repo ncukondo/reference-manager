@@ -32,11 +32,14 @@ ref add 10.1234/example --fetch-fulltext
 ```bash
 # Convert PDF to Markdown (requires external converter)
 ref fulltext convert <id>
+ref fulltext convert <id> --converter marker
 
-# Supported converters: marker, docling, mineru, pymupdf
-# Configure custom converter:
-ref config set fulltext.pdfConverter.command "marker"
-ref config set fulltext.pdfConverter.args "{input} --output {output_dir}"
+# Supported converters: marker, docling, mineru, pymupdf (auto: the first one installed)
+ref config set fulltext.pdf_converter marker
+
+# Configure a custom converter
+ref config set fulltext.converters.my-tool.command "my-tool {input} -o {output}"
+ref fulltext convert <id> --converter my-tool
 ```
 
 ## Retrieve Full Text
@@ -46,7 +49,7 @@ ref config set fulltext.pdfConverter.args "{input} --output {output_dir}"
 ref fulltext get <id>
 
 # Get Markdown content to stdout
-ref fulltext get <id> --stdout
+ref fulltext get <id> --markdown --stdout
 
 # Prefer specific format
 ref fulltext get <id> --markdown
@@ -68,11 +71,15 @@ ref fulltext discover <id>
 ```bash
 # Remove full-text association (file remains on disk)
 ref fulltext detach <id>
+ref fulltext detach <id> --pdf
+
+# Also delete the file
+ref fulltext detach <id> --pdf --remove-files
 ```
 
 ## Tips
 
-- Use `ref fulltext get <id> --stdout` to pipe content to other tools
+- Use `ref fulltext get <id> --markdown --stdout` to pipe content to other tools
 - Full-text files are stored in the attachments directory (see `ref config get attachments.directory`)
 - Use `ref show <id>` to see full-text status alongside metadata
 - Markdown is preferred for AI-readable content; use `ref fulltext convert` after attaching PDF

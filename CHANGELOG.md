@@ -223,6 +223,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Library API: `AmbiguousReferenceError` (`find()`, `update()` and `remove()` by id or uuid throw it), and
     `runFixInteraction()` passes the check result, not its id, to `findItem`
 
+- **The command examples of the Agent Skills and READMEs work** (#171, #170): AI agents copy the Skills
+  that `ref install skills` writes, and their first command failed. Reinstall them with
+  `ref install skills --force`
+  - Skills: `ref add … -o json` (not `--json`), tags in `custom.tags` (`--set "custom.tags+=x"`), Pandoc
+    keys with `ref search … --pandoc-key` (not `ref cite --key`), `ref check` without `--metadata` (the
+    default), `ref list --sort published --order desc`, `ref export --search … > included.json`, existing
+    config keys for PDF converters, BibTeX from stdin with `-i bibtex`; search fields that do not exist
+    (`type:`, `C/`) are gone, and `keyword` (`;`-separated) and the contact address (`email`) are explained
+  - README (en, ja): the Pandoc examples use `ref export --all > references.json`, a CSL-JSON array, with
+    `--citeproc` (`ref list --format json` does not exist, and `ref list -o json` wraps the items);
+    `-o json` / `--ids-only` instead of `--format`, `fulltext get|open --markdown` instead of `--md`, and
+    `--role` for `ref attach add`
+  - `llms-install.md`: `ref config set library …` and `citation.default_style`
+  - Tests parse every example with the CLI and run the ones that need no terminal, network or PDF
+    converter on a temporary library, so that a change of the CLI cannot leave an example behind; see
+    `spec/guidelines/testing.md`
+
 - **`ref attach sync --yes` no longer records a second fulltext PDF** (#154): it suggested `fulltext` for a
   new PDF while a fulltext PDF was recorded, and for each of two new PDFs with unknown names. Suggestions now
   count the recorded fulltext of the same format and the earlier suggestions: such a PDF gets `supplement`
