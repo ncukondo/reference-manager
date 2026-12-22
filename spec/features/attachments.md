@@ -57,7 +57,9 @@ Attachment information is stored in the `custom.attachments` field:
 
 **More than one fulltext of a format:** `attach add`, `fulltext attach` and `attach sync` never record a
 second fulltext file of a format. Lists written by `attach sync` of earlier versions may record two fulltext PDFs.
-Then the first one in the list (the one recorded first) is the fulltext: `fulltext get`, `fulltext open`,
+Then the first one in the list (the one recorded first) is the fulltext, and the others do not count towards
+the limit: the three commands alike record a fulltext Markdown there (a third PDF is refused as a second one).
+`fulltext get`, `fulltext open`,
 `fulltext detach --pdf`/`--markdown`, `attach open --role fulltext` and `attach get --role fulltext` use it.
 `fulltext detach` without a format detaches all of them, and names each file
 (`Detached pdf: fulltext.pdf`). Reach another one by its name
@@ -487,11 +489,16 @@ When filename inference yields `role: "other"`, the system suggests a more likel
 |-----------|---------------|
 | `.pdf` file, no fulltext PDF exists | fulltext |
 | `.pdf` file, a fulltext PDF already exists (recorded, or a new file of this sync) | supplement |
-| `.md`/`.txt` file | notes |
+| `.md`/`.txt` file (any extension case) | notes |
 | Data file (`.xlsx`, `.csv`, `.tsv`, `.zip`, `.tar.gz`) | supplement |
 | Otherwise | other (no suggestion) |
 
 Only a fulltext of the same format counts: a recorded `fulltext.md` leaves `fulltext` free for a PDF.
+A Markdown or text file gets `notes` whatever is recorded: this tool writes a fulltext Markdown as
+`fulltext.md` (`fulltext attach`, `fulltext fetch`, `fulltext convert`), which is named by the convention and keeps its
+role, so a `.md` or `.txt` with another name is most likely the user's notes. A fulltext Markdown with
+another name is recorded by choosing `fulltext` in TTY mode, by `roleOverrides`, or by
+`fulltext attach`.
 "Already exists" counts the files that the list records (without the missing ones that `--fix`
 removes), the new files named by the convention, and the roles suggested for the new files before.
 New files are taken in the order of their names, compared by UTF-16 code unit after NFC
@@ -546,6 +553,11 @@ Changes applied.
 ```
 
 Files matching the naming convention skip the prompt entirely.
+
+Before `Add new files to metadata?`, the preview shows each file with the role and label that are
+recorded (as the report after the changes does): a file whose role was chosen is recorded without the
+label inferred from its old name (`paper.pdf → role: fulltext`, not `label: "paper"`); a file kept as
+`other` keeps it. The same applies to the questions of `attach open`.
 
 Ctrl+D or Ctrl+C at any of these questions (in `attach sync` and in `attach open`) cancels: nothing is
 changed, and the command prints `Cancelled.` and exits with `2` (see `spec/architecture/cli.md`).

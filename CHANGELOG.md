@@ -240,6 +240,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the role and label applied (`supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`). Without
   `--fix`, missing files are no longer reported as removed; with it, only the entries removed are listed.
   The sync operation returns them as `addedFiles` and `removedFiles`
+- **`ref attach sync` suggests `notes` for Markdown and text files with other names** (#179), as the spec
+  says: it suggested `fulltext` or `supplement` for `readme.md`, and nothing for `memo.txt`. This tool
+  writes a fulltext Markdown as `fulltext.md`, so another `.md` or `.txt` is most likely the user's notes
+  (`notes-readme.md` with `--yes`). Files named by the convention (`fulltext.md`, `supplement-x.md`) keep
+  their roles
+- **`ref attach add --role fulltext` and `ref fulltext attach` accept a fulltext Markdown where a list
+  records two fulltext PDFs** (#180), as `attach sync` does: they refused it with "max 2 files". Such lists
+  were written by `attach sync` of earlier versions; the first PDF is the fulltext. A third PDF is still
+  refused
+- **The preview of `ref attach sync` (and `attach open`) in a terminal shows the label that is recorded**
+  (#180): for a file whose role was chosen, it showed the label inferred from its name
+  (`paper.pdf → role: fulltext, label: "paper"`), which is not recorded. `ref attach sync --yes` with only
+  missing files no longer prints two blank lines in a row
 
 - **The binary reads stdin given as a file** (#158): `ref update <id> < file` failed with "Empty input",
   and `ref add < file`, `ref remove < file` and `ref fulltext attach <id> --markdown < file` read nothing.

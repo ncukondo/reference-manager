@@ -443,7 +443,8 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # Also delete f
 `attach sync` suggests roles for files with other names (`mmc1.pdf`) and renames them to match
 (`supplement-mmc1.pdf`). A PDF becomes `fulltext` only if no fulltext PDF is recorded; otherwise it becomes
 `supplement`, also when it is named `fulltext-….pdf` (of `fulltext.pdf` and `fulltext-v2.pdf`, `fulltext.pdf`
-is the fulltext). With `--yes`, it reports each file as recorded:
+is the fulltext). A Markdown or text file with another name (`readme.md`, `memo.txt`) becomes `notes`
+(`notes-readme.md`): `fulltext.md` keeps its role. With `--yes`, it reports each file as recorded:
 `supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`. Run it without `--yes` to see the
 suggestions first, or with `--no-rename` to keep the names.
 
