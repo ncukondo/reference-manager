@@ -146,6 +146,28 @@ function mergeConfigs(
   return result;
 }
 
+/** An e-mail address: trimmed, undefined when blank */
+function address(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/**
+ * Resolve an e-mail address of a service (#162).
+ *
+ * A blank address is no address. A set environment variable wins even when empty, as the other
+ * variables do: `REFERENCE_MANAGER_EMAIL=` sends no address whatever the config says. A blank value in
+ * the config is unset, so the fallback applies.
+ */
+function resolveAddress(
+  envValue: string | undefined,
+  configValue: string | undefined,
+  fallback: string | undefined
+): string | undefined {
+  if (envValue !== undefined) return address(envValue);
+  return address(configValue) ?? address(fallback);
+}
+
 /**
  * Fill missing fields with defaults
  */
@@ -154,7 +176,11 @@ function fillDefaults(partial: DeepPartialConfig): Config {
   const library = envLibrary ?? partial.library ?? defaultConfig.library;
   // Not the general EMAIL variable: other programs read it, and an address set for them is not one
   // the user chose to send to the services (#162)
-  const email = process.env.REFERENCE_MANAGER_EMAIL ?? partial.email ?? defaultConfig.email;
+  const email = resolveAddress(
+    process.env.REFERENCE_MANAGER_EMAIL,
+    partial.email,
+    defaultConfig.email
+  );
   return {
     library: expandTilde(library),
     logLevel: partial.logLevel ?? defaultConfig.logLevel,
@@ -199,8 +225,11 @@ function fillPubmedDefaults(
   fallbackEmail?: string
 ): Config["pubmed"] {
   // Priority: PUBMED_EMAIL env > pubmed.email config > REFERENCE_MANAGER_EMAIL env / top-level email > undefined
-  const email =
-    process.env.PUBMED_EMAIL ?? partial?.email ?? fallbackEmail ?? defaultConfig.pubmed.email;
+  const email = resolveAddress(
+    process.env.PUBMED_EMAIL,
+    partial?.email,
+    fallbackEmail ?? defaultConfig.pubmed.email
+  );
   const apiKey = process.env.PUBMED_API_KEY ?? partial?.apiKey ?? defaultConfig.pubmed.apiKey;
 
   return {
@@ -218,20 +247,20 @@ function fillFulltextDefaults(
   fallbackEmail?: string
 ): Config["fulltext"] {
   // Priority: service-specific env > service-specific config > REFERENCE_MANAGER_EMAIL env / top-level email > undefined
-  const unpaywallEmail =
-    process.env.UNPAYWALL_EMAIL ??
-    partial?.sources?.unpaywallEmail ??
-    fallbackEmail ??
-    defaultConfig.fulltext.sources.unpaywallEmail;
+  const unpaywallEmail = resolveAddress(
+    process.env.UNPAYWALL_EMAIL,
+    partial?.sources?.unpaywallEmail,
+    fallbackEmail ?? defaultConfig.fulltext.sources.unpaywallEmail
+  );
   const coreApiKey =
     process.env.CORE_API_KEY ??
     partial?.sources?.coreApiKey ??
     defaultConfig.fulltext.sources.coreApiKey;
-  const ncbiEmail =
-    process.env.NCBI_EMAIL ??
-    partial?.sources?.ncbiEmail ??
-    fallbackEmail ??
-    defaultConfig.fulltext.sources.ncbiEmail;
+  const ncbiEmail = resolveAddress(
+    process.env.NCBI_EMAIL,
+    partial?.sources?.ncbiEmail,
+    fallbackEmail ?? defaultConfig.fulltext.sources.ncbiEmail
+  );
   const ncbiTool =
     process.env.NCBI_TOOL ?? partial?.sources?.ncbiTool ?? defaultConfig.fulltext.sources.ncbiTool;
 

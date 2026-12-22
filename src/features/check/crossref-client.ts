@@ -1,3 +1,4 @@
+import { buildUserAgent, contactAddress } from "../import/contact.js";
 import { getRateLimiter } from "../import/rate-limiter.js";
 
 const CROSSREF_API_BASE = "https://api.crossref.org/works";
@@ -103,15 +104,18 @@ export async function queryCrossref(
   doi: string,
   config?: { email?: string }
 ): Promise<CrossrefResult> {
-  const rateLimiter = getRateLimiter("crossref", config?.email ? { crossrefContact: true } : {});
+  const email = contactAddress({ email: config?.email });
+  const rateLimiter = getRateLimiter("crossref", email ? { crossrefContact: true } : {});
   await rateLimiter.acquire();
 
   try {
     const url = new URL(`${CROSSREF_API_BASE}/${encodeURIComponent(doi)}`);
-    if (config?.email) {
-      url.searchParams.set("mailto", config.email);
+    if (email) {
+      url.searchParams.set("mailto", email);
     }
-    const response = await fetch(url.toString());
+    const response = await fetch(url.toString(), {
+      headers: { "User-Agent": buildUserAgent(email) },
+    });
 
     if (!response.ok) {
       return {

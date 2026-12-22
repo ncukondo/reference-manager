@@ -823,6 +823,54 @@ apiKey = "my-api-key"
       expect(config.fulltext.sources.ncbiEmail).toBeUndefined();
     });
 
+    // A blank address is no address, whichever path reads it (#162)
+    it("should treat a blank email in the config as unset", () => {
+      const configPath = join(testDir, ".reference-manager.config.toml");
+      writeFileSync(
+        configPath,
+        `email = "   "\n\n[pubmed]\nemail = "  "\n\n[fulltext.sources]\nunpaywall_email = " "\nncbi_email = " "\n`
+      );
+
+      const config = loadTestConfig({ cwd: testDir });
+      expect(config.email).toBeUndefined();
+      expect(config.pubmed.email).toBeUndefined();
+      expect(config.fulltext.sources.unpaywallEmail).toBeUndefined();
+      expect(config.fulltext.sources.ncbiEmail).toBeUndefined();
+    });
+
+    it("should trim the addresses", () => {
+      process.env.REFERENCE_MANAGER_EMAIL = "  env-shared@example.com ";
+
+      const config = loadTestConfig({ cwd: testDir });
+      expect(config.email).toBe("env-shared@example.com");
+      expect(config.pubmed.email).toBe("env-shared@example.com");
+    });
+
+    it("should use the service's own address when the shared one is blank", () => {
+      const configPath = join(testDir, ".reference-manager.config.toml");
+      writeFileSync(configPath, `email = " "\n\n[pubmed]\nemail = "pubmed@example.com"\n`);
+
+      const config = loadTestConfig({ cwd: testDir });
+      expect(config.pubmed.email).toBe("pubmed@example.com");
+    });
+
+    // Like the other variables, a set REFERENCE_MANAGER_EMAIL wins over the config even when empty:
+    // it is how to send no address without editing the config
+    it.each(["", "  "])(
+      "should send no address when REFERENCE_MANAGER_EMAIL is %j, whatever the config says",
+      (value) => {
+        const configPath = join(testDir, ".reference-manager.config.toml");
+        writeFileSync(configPath, `email = "shared@example.com"\n`);
+        process.env.REFERENCE_MANAGER_EMAIL = value;
+
+        const config = loadTestConfig({ cwd: testDir });
+        expect(config.email).toBeUndefined();
+        expect(config.pubmed.email).toBeUndefined();
+        expect(config.fulltext.sources.unpaywallEmail).toBeUndefined();
+        expect(config.fulltext.sources.ncbiEmail).toBeUndefined();
+      }
+    );
+
     it("should keep the config email when EMAIL is set", () => {
       const configPath = join(testDir, ".reference-manager.config.toml");
       writeFileSync(configPath, `email = "shared@example.com"\n`);
