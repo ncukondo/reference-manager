@@ -250,7 +250,7 @@ async function fetchDoiViaCrossrefApi(doi: string): Promise<FetchResult> {
     const url = `${CROSSREF_API_BASE}${encodeURIComponent(doi)}`;
     const response = await fetch(url, {
       headers: {
-        "User-Agent": `reference-manager/${packageJson.version} (https://github.com/ncukondo/reference-manager; mailto:ncukondo@gmail.com)`,
+        "User-Agent": `reference-manager/${packageJson.version} (https://github.com/ncukondo/reference-manager; mailto:example@example.com)`,
       },
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
