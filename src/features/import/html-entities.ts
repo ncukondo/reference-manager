@@ -6,7 +6,8 @@
  * write; the longer HTML5 list is mostly symbols that no keyword needs.
  *
  * The table is Python's `html.entities.name2codepoint` (the HTML 4.01 list), except that `lang`
- * and `rang` take their HTML5 code points (U+27E8, U+27E9). To generate its entries again:
+ * and `rang` take their HTML5 code points (U+27E8, U+27E9). To generate its entries again (the
+ * output has the same entries as the table, in another order):
  *
  *   python3 -c 'from html.entities import name2codepoint as m; m.update(lang=0x27E8, rang=0x27E9); print("\n".join(f"  {n}: 0x{c:04x}," for n, c in m.items()))'
  */

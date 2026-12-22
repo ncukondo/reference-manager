@@ -121,7 +121,7 @@ In every format (#159):
     it the field or the record
   - In BibTeX, a character that LaTeX reads as syntax is written escaped (`&#123;` as `\{`, `&#92;` as
     `\textbackslash{}`, also `}`, `$`, `%`, `#`, `_`, `~`, `^`), so it is read as that character: a bare
-    `{` would make the whole file unreadable
+    `{` would make the whole file unreadable. A `\&` right before an entity is its `&` (`\&#123;`, `\&lt;`)
   - `&` with a name that is not in the table is not an entity and is left as written, so its `;` separates
     as on any other text: `AT&T;Verizon`, `R\&D; Innovation` and RIS `R&D;Innovation` are two keywords
   - A character reference that is not decoded (a surrogate such as `&#xD800;`, NUL or another control
@@ -132,8 +132,10 @@ In every format (#159):
 - **Duplicates** are dropped within each reference, ignoring letter case and Unicode form (NFC); the first
   form is kept. PubMed often gives a term both as a MeSH heading and an author keyword (`MH  - Humans`,
   `OT  - humans`)
-- **White space** inside a keyword is collapsed to one space (in RIS before citation-js reads the line,
-  which would end a value at `  - `)
+- **ASCII white space** (space, tab, line break) inside a keyword is collapsed to one space (in RIS before
+  citation-js reads the line, which would end a value at `  - `). Other spaces are kept: an ideographic space
+  (U+3000, `医療　安全`) or a no-break space (`&nbsp;`). In BibTeX, citation-js itself reads both as a
+  space in every field, except a no-break space written `~`, as which `&nbsp;` is written
 - **MeSH headings** are kept as written, with `*` for a major topic and `/` for a qualifier
   (`*Diabetes Mellitus, Type 2/drug therapy`): nothing is lost, and a heading reads the same from RIS and NBIB
 

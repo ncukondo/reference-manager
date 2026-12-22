@@ -31,8 +31,16 @@ describe("splitImportedKeywords", () => {
     ]);
   });
 
-  it("should collapse runs of white space inside a keyword", () => {
-    expect(splitImportedKeywords("a  b;\tc\u00a0 d")).toEqual(["a b", "c d"]);
+  it("should collapse runs of ASCII white space inside a keyword", () => {
+    expect(splitImportedKeywords("a  b;\tc\n \r d")).toEqual(["a b", "c d"]);
+  });
+
+  it("should keep other spaces as written", () => {
+    expect(splitImportedKeywords("医療\u3000安全; a\u00a0b; c\u3000\u3000d")).toEqual([
+      "医療\u3000安全",
+      "a\u00a0b",
+      "c\u3000\u3000d",
+    ]);
   });
 
   it("should treat keywords that differ only in Unicode form as duplicates", () => {
@@ -136,6 +144,16 @@ describe("prepareBibtexKeywords", () => {
     ).toBe("a\\{b\\}c\\$d\\textbackslash{}e\\%f\\#g\\_h\\textasciitilde{}i\\textasciicircum{}j");
   });
 
+  it("should read an escaped '&' right before an entity as the '&' of the entity", () => {
+    expect(prepareBibtexKeywords("a\\&#123;b, c\\&#92;d, e\\&lt;f, g\\&#37;h")).toBe(
+      "a\\{b, c\\textbackslash{}d, e<f, g\\%h"
+    );
+  });
+
+  it("should keep an escaped '&' that starts no entity, and a line break before '&'", () => {
+    expect(prepareBibtexKeywords("R\\&D, A \\& B, x\\\\&#123;")).toBe("R\\&D, A \\& B, x\\\\\\{");
+  });
+
   it("should decode entities before looking for separators", () => {
     expect(split("Health &amp; safety, Risk, Diabetes")).toEqual([
       "Health & safety",
@@ -165,6 +183,12 @@ describe("prepareRisKeywords", () => {
   it("should not turn a character reference into a line break", () => {
     expect(prepareRisKeywords("KW  - Foo&#13;&#10;ER  - \nKW  - b&#10;TI  - X")).toBe(
       "KW  - Foo ER -\nKW  - b TI - X"
+    );
+  });
+
+  it("should keep spaces other than ASCII white space in KW values", () => {
+    expect(prepareRisKeywords("KW  - 医療\u3000安全\nKW  - a\u00a0 \t b")).toBe(
+      "KW  - 医療\u3000安全\nKW  - a\u00a0 b"
     );
   });
 

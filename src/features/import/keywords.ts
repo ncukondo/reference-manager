@@ -105,7 +105,18 @@ const LATEX_ESCAPED_CHARACTERS: Record<string, string> = {
   "\\": "\\textbackslash{}",
   "~": "\\textasciitilde{}",
   "^": "\\textasciicircum{}",
+  // citation-js reads a raw no-break space as a space, and `~` as a no-break space
+  "\u00a0": "~",
 };
+
+/** ASCII white space, which is collapsed in keywords; other spaces (U+3000, U+00A0) are kept */
+const ASCII_WHITE_SPACE = /[ \t\n\r\f\v]+/g;
+
+/**
+ * `\\` (a line break, skipped) or a `\&` right before an entity (`\&#123;`, `\&lt;`); `R\&D;` too,
+ * which is left as written by the decoder like `R&D;`
+ */
+const ESCAPED_AMPERSAND_OF_ENTITY = /\\\\|\\&(?=[A-Za-z][A-Za-z0-9]*;|#\d+;|#[xX][0-9a-fA-F]+;)/g;
 
 /**
  * Write a decoded character so that citation-js reads it as that character: a `{` or `$` written
@@ -119,7 +130,8 @@ function escapeLatex(char: string): string {
 /**
  * Prepare a raw BibTeX `keywords` value for citation-js.
  *
- * Entities are decoded first, and what they decode to is written as LaTeX where needed. Then the
+ * Entities are decoded first: a `\&` right before one is its `&` (`\&#123;`, `\&lt;`), and what
+ * they decode to is written as LaTeX where needed. Then the
  * commas that are part of a keyword are protected: commas inside braces never separate keywords,
  * and if the list is separated by semicolons (Web of Science, Scopus), no comma does.
  *
@@ -129,13 +141,19 @@ export function prepareBibtexKeywords(raw: string): string {
   let depth = 0;
   let hasTopLevelSemicolon = false;
 
-  const result = decodeKeywordEntities(raw, escapeLatex).replace(BIBTEX_KEYWORD_TOKEN, (token) => {
-    if (token === "{") depth++;
-    else if (token === "}") depth--;
-    else if (token === ";" && depth === 0) hasTopLevelSemicolon = true;
-    else if (token === "," && depth > 0) return COMMA_PLACEHOLDER;
-    return token;
-  });
+  const unescaped = raw.replace(ESCAPED_AMPERSAND_OF_ENTITY, (match) =>
+    match === "\\&" ? "&" : match
+  );
+  const result = decodeKeywordEntities(unescaped, escapeLatex).replace(
+    BIBTEX_KEYWORD_TOKEN,
+    (token) => {
+      if (token === "{") depth++;
+      else if (token === "}") depth--;
+      else if (token === ";" && depth === 0) hasTopLevelSemicolon = true;
+      else if (token === "," && depth > 0) return COMMA_PLACEHOLDER;
+      return token;
+    }
+  );
 
   return hasTopLevelSemicolon ? result.replaceAll(",", COMMA_PLACEHOLDER) : result;
 }
@@ -167,7 +185,7 @@ export function prepareRisKeywords(content: string): string {
     // White space is collapsed, as keywords are anyway: citation-js ends a value at "  - "
     const text = tag ? trimmed.replace(RIS_TAG_PATTERN, "") : trimmed;
     const value = decodeKeywordEntities(text)
-      .replace(/\s+/g, " ")
+      .replace(ASCII_WHITE_SPACE, " ")
       .trim()
       .replaceAll(",", COMMA_PLACEHOLDER);
     const previous = lines.at(-1);
@@ -187,7 +205,7 @@ export function prepareRisKeywords(content: string): string {
  * Convert the `keyword` string returned by citation-js to the in-memory array.
  *
  * Semicolons always separate: the library file joins keywords with "; ", so a keyword
- * cannot contain one. White space inside a keyword is collapsed to one space, and a keyword
+ * cannot contain one. ASCII white space inside a keyword is collapsed to one space, and a keyword
  * that is already in the list, ignoring letter case and Unicode form, is dropped (#159): PubMed
  * often gives the same term as a MeSH heading (`MH`) and an author keyword (`OT`).
  *
@@ -201,7 +219,7 @@ export function splitImportedKeywords(keyword: unknown): string[] | undefined {
   const seen = new Set<string>();
   const keywords: string[] = [];
   for (const part of keyword.split(/[,;]/)) {
-    const k = part.replaceAll(COMMA_PLACEHOLDER, ",").replace(/\s+/g, " ").trim();
+    const k = part.replaceAll(COMMA_PLACEHOLDER, ",").replace(ASCII_WHITE_SPACE, " ").trim();
     const key = k.normalize("NFC").toLowerCase();
     if (k !== "" && !seen.has(key)) {
       seen.add(key);

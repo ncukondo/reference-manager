@@ -1066,7 +1066,7 @@ describe("keywords", () => {
 
     it("should not separate at the ';' of an entity it does not decode (#159)", () => {
       expect(parse("keywords = {Health&nbsp;care, Caf&eacute;, R&amp;amp;D, Risk}")).toEqual([
-        "Health care",
+        "Health\u00a0care",
         "Café",
         "R&D",
         "Risk",
@@ -1086,6 +1086,22 @@ describe("keywords", () => {
       expect(
         parse("keywords = {a&#123;b, c&#125;d, e&#36;f, g&#92;textbf{h}, i&amp;#123;j, k&#37;l}")
       ).toEqual(["a{b", "c}d", "e$f", "g\\textbfh", "i{j", "k%l"]);
+    });
+
+    it.each([
+      ["keywords = {a\\&#123;b, c\\&#125;d, e\\&#36;f}", ["a{b", "c}d", "e$f"]],
+      ["keywords = {a\\&#92;b, c\\&#126;d, e\\&#37;f, g\\&lt;h}", ["a\\b", "c~d", "e%f", "g<h"]],
+      ["keywords = {R\\&D; Innovation}", ["R&D", "Innovation"]],
+    ])("should read '\\&' before an entity as its '&' (#159): %s", (field, expected) => {
+      expect(parse(field)).toEqual(expected);
+    });
+
+    it("should read the other entries of a file with '\\&' before an entity", () => {
+      const result = parseBibtex(
+        "@article{a, title = {A}, keywords = {x\\&#123;y}}\n@article{b, title = {B}, keywords = {z}}"
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.items.map((item) => item.keyword)).toEqual([["x{y"], ["z"]]);
     });
 
     it("should read the other entries of a file with such a reference", () => {
@@ -1176,10 +1192,14 @@ describe("keywords", () => {
 
     it("should not separate at the ';' of an entity it does not decode (#159)", () => {
       expect(parse("KW  - Health&nbsp;care\nKW  - R&amp;amp;D\nKW  - Caf&eacute;")).toEqual([
-        "Health care",
+        "Health\u00a0care",
         "R&D",
         "Café",
       ]);
+    });
+
+    it("should keep an ideographic space in a keyword (#159)", () => {
+      expect(parse("KW  - 医療\u3000安全\nKW  - a  b")).toEqual(["医療\u3000安全", "a b"]);
     });
 
     it("should still separate at the ';' after an abbreviation with '&' (#159)", () => {
@@ -1263,6 +1283,11 @@ OT  - r&amp;d`;
   it("should still separate at the ';' after an abbreviation with '&'", () => {
     const nbib = "PMID- 1\nTI  - T\nOT  - R&D;x\nOT  - Line&#10;break";
     expect(parseNbib(nbib).items[0]?.keyword).toEqual(["R&D", "x", "Line break"]);
+  });
+
+  it("should keep an ideographic space in a keyword", () => {
+    const nbib = "PMID- 1\nTI  - T\nOT  - 医療\u3000安全";
+    expect(parseNbib(nbib).items[0]?.keyword).toEqual(["医療\u3000安全"]);
   });
 });
 
