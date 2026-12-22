@@ -33,8 +33,8 @@ ref add exported-from-pubmed.nbib
 # AIによるスクリーニング支援（Claude Codeと連携）
 # 「ライブラリ内の抄録をレビューして、AI医学教育に関するレビューに関連しそうな論文にフラグを付けて」
 
-# 分析用にエクスポート
-ref list --format json > references.json
+# 分析用にエクスポート（CSL-JSONの配列）
+ref export --all > references.json
 ```
 
 ### 論文執筆
@@ -53,9 +53,9 @@ ref cite smith2024 jones2023 --style apa
 # フルテキストPDFを添付・管理
 ref fulltext attach smith2024 ~/papers/smith2024.pdf
 
-# Pandoc用にエクスポート
-ref list --format json > references.json
-pandoc manuscript.md --bibliography references.json -o manuscript.docx
+# Pandoc用にエクスポート（CSL-JSONの配列）
+ref export --all > references.json
+pandoc manuscript.md --citeproc --bibliography references.json -o manuscript.docx
 ```
 
 ### AI支援リサーチ
@@ -203,7 +203,6 @@ ref update                # 文献を選択 → 更新フロー
 ref fulltext attach       # 文献を選択 → ファイル添付
 ref fulltext open         # 文献を選択 → ファイルを開く
 ref attach open           # 文献を選択 → フォルダを開く
-ref attach add            # 文献を選択 → 添付ファイルを追加
 ```
 
 引用キーを覚えていなくても、素早く文献を見つけて操作できます。
@@ -213,8 +212,8 @@ ref attach add            # 文献を選択 → 添付ファイルを追加
 ```bash
 # すべての文献を一覧表示
 ref list
-ref list --format json
-ref list --format bibtex
+ref list -o json                     # { items, total, ... }。CSL-JSONは`ref export`で
+ref list -o bibtex
 
 # ソートとページネーション
 ref list --sort published --order desc          # 新しい順
@@ -312,17 +311,17 @@ ref fulltext attach smith2024 paper.pdf --force   # 既存を上書き
 
 # 添付ファイルを取得
 ref fulltext get smith2024 --pdf                  # PDFパスを取得
-ref fulltext get smith2024 --md                   # Markdownパスを取得
+ref fulltext get smith2024 --markdown             # Markdownパスを取得
 ref fulltext get smith2024 --pdf --stdout         # 内容を標準出力に
 
 # デフォルトアプリでファイルを開く
 ref fulltext open smith2024                       # PDFを開く（PDFがなければMarkdown）
 ref fulltext open smith2024 --pdf                 # PDFを明示的に開く
-ref fulltext open smith2024 --md                  # Markdownを明示的に開く
+ref fulltext open smith2024 --markdown            # Markdownを明示的に開く
 
 # 検索結果から開く（パイプライン）
-ref search "cancer" --limit 1 --format ids-only | ref fulltext open
-ref search "review" --format ids-only | xargs -I{} ref fulltext open {}
+ref search "cancer" --limit 1 --ids-only | ref fulltext open
+ref search "review" --ids-only | xargs -I{} ref fulltext open {}
 
 # ファイルを切り離す
 ref fulltext detach smith2024 --pdf
@@ -342,8 +341,8 @@ ref attach open smith2024 --print        # パスのみ表示（スクリプト�
 ref attach add smith2024 supplement.xlsx --role supplement
 ref attach add smith2024 notes.md --role notes
 ref attach add smith2024 draft-v1.docx --role draft --label v1
-ref attach add smith2024 file.pdf --move    # コピーではなく移動
-ref attach add smith2024 file.pdf --force   # 既存を上書き（手で置いた同じ名前のファイルも）
+ref attach add smith2024 file.pdf --role supplement --move   # コピーではなく移動
+ref attach add smith2024 file.pdf --role supplement --force  # 既存を上書き（手で置いた同じ名前のファイルも）
 
 # 添付ファイル一覧
 ref attach list smith2024                # すべての添付ファイルを表示
@@ -442,12 +441,18 @@ ref edit
 
 ### 出力フォーマット
 
+`list`と`search`の場合：
+
 | フォーマット | フラグ | 説明 |
 |--------------|--------|------|
 | Pretty | （デフォルト） | 人間が読みやすい形式 |
-| JSON | `--format json` | CSL-JSON配列 |
-| BibTeX | `--format bibtex` | BibTeX形式 |
-| IDのみ | `--format ids-only` | 1行に1つのID |
+| JSON | `-o json` / `--json` | `{ items, total, limit, offset, nextOffset }`。itemsはCSL-JSON |
+| BibTeX | `-o bibtex` / `--bibtex` | BibTeX形式 |
+| IDのみ | `-o ids` / `--ids-only` | 1行に1つのID |
+| 引用キー | `--pandoc-key` / `--latex-key` | `@smith2024` / `\cite{smith2024}` |
+
+`ref export`はCSL-JSONをそのまま出力します（`--all`・`--search`・複数のIDでは配列）。Pandocなど
+CSL-JSONを読むツールにはこちらを使います。
 
 ### スクリプト用JSON出力
 
@@ -720,11 +725,12 @@ reference-managerは[CSL-JSON](https://citeproc-js.readthedocs.io/en/latest/csl-
 ### Pandoc連携
 
 ```bash
-# ライブラリをエクスポート
-ref list --format json > references.json
+# ライブラリをエクスポート（CSL-JSONの配列）
+ref export --all > references.json
 
 # Pandocで使用
 pandoc manuscript.md \
+  --citeproc \
   --bibliography references.json \
   --csl apa.csl \
   -o manuscript.docx

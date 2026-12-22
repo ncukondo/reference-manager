@@ -40,10 +40,10 @@ Ask the user which library file to use, then configure:
 
 ```bash
 # Set library path (required — ask the user for their preferred path)
-ref config set library.path ./references.json
+ref config set library ./references.json
 
 # Optional: set citation style
-ref config set citation.defaultStyle apa
+ref config set citation.default_style apa
 
 # Optional: set attachments directory for full-text files
 ref config set attachments.directory ./attachments
