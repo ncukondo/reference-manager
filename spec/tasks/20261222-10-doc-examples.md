@@ -36,18 +36,8 @@ Checks:
 1. **Parse** (unit, `src/doc-examples.test.ts`): every example is parsed by the real Commander program
    with the actions replaced: an unknown command, an unknown option, a missing or invalid option value
    or an excess argument fails
-2. **Run** (e2e, `src/doc-examples.e2e.test.ts`): every block example is run on a fresh copy of a
-   fixture library and must exit with 0, unless it
-   - needs a terminal (`ref` alone, `search -t`, `edit`, `completion`, `config edit`, `--fix`, an
-     omitted ID that selects interactively),
-   - queries a remote service (`check`, `upgrade`, `fulltext fetch|discover`, `add` of an identifier,
-     `--fetch-fulltext`), or
-   - needs an external program (`fulltext convert`).
-   Commands that attach files, and `remove` without `--force`, run on the library without attachments;
-   `update` may report "No changes". An example found in several documents runs once.
-   Input from `echo …` or `cat <file>` and from another `ref` in the pipeline is given on stdin. Output
-   redirected to a `.json` file must be a CSL-JSON array, to a `.bib` file BibTeX; output piped to `jq`
-   must be JSON
+2. **Run** (e2e, `src/doc-examples.e2e.test.ts`): see `spec/guidelines/testing.md` (Documentation
+   Examples) for which block examples run and what is checked besides the exit code
 
 ## Steps
 
@@ -82,6 +72,16 @@ Checks:
 - [x] Contact address: `email` / `REFERENCE_MANAGER_EMAIL`
 - [x] Spec (`spec/guidelines/testing.md`): the rules of the documentation examples
 - [x] Spec (`spec/features/check.md`): there is no `--metadata`, only `--no-metadata`
+
+### Step 5: Review of PR #175
+
+- [x] No network at the socket level: `test-fixtures/no-network.mjs` in `NODE_OPTIONS` (also child
+      processes), checked in `src/doc-examples.test.ts`; spec says what it does not cover (browsers)
+- [x] `llms-install.md`: `config set` with `~/` paths (a relative path is saved as it is)
+- [x] Extraction: `VAR=value ref`, `sudo ref`, `do ref`, `$(ref …)`, `(cd x && ref …)`, `\|` in tables
+- [x] `--fix` runs unless it needs a terminal (`duplicates`, `check`)
+- [x] `update` examples must change the reference (lists prepared before `+=`/`-=`), no "No changes"
+- [x] Reading commands must find something; fixture with `jones2024` and 40 filler references
 
 ## Completion Checklist
 

@@ -5,15 +5,20 @@
  *
  * Which examples:
  * - Block examples: the lines of fenced code blocks marked bash, sh or shell. A trailing `# comment` is
- *   dropped, and `\` at the end continues a line. Each pipeline segment whose command is `ref`, or
- *   `xargs … ref`, is an example.
- * - Inline examples: inline code spans outside fenced blocks that start with `ref ` (or are `ref`).
+ *   dropped, and `\` at the end continues a line. Each pipeline segment whose command is `ref` is an
+ *   example, also after variable assignments (`VAR=value ref …`), `do`, `then`, `else`, `time`, `env`,
+ *   `sudo` or `xargs …`, inside `$(…)` and in a subshell `(…)`. A `cd <dir>` before it on the line is
+ *   kept as its directory.
+ * - Inline examples: inline code spans outside fenced blocks that start with `ref ` (or are `ref`). In a
+ *   table row, `\|` is `|`.
  * - Placeholders (`<id>`, `<key>`, ...) are replaced by the values of PLACEHOLDERS; an unknown one is
  *   an error. A line with `<TAB>` shows key presses, and an example whose command name is a
  *   placeholder (`ref <command> --help`) stands for many: both are skipped.
  *
  * Which of them run: see classify().
  */
+import { posix, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Command } from "commander";
 import { MCP_COMMAND } from "../src/cli/commands/mcp.js";
 import { SERVER_COMMAND } from "../src/cli/commands/server-notice.js";
@@ -32,6 +37,12 @@ export const DOCUMENTS: string[] = [
   "llms-install.md",
 ];
 
+/**
+ * NODE_OPTIONS for the processes that run examples: test-fixtures/no-network.mjs makes every TCP
+ * connection and DNS lookup of Node fail, also in the Node processes that they start
+ */
+export const NO_NETWORK_OPTIONS = `--import=${pathToFileURL(resolve("test-fixtures/no-network.mjs")).href}`;
+
 /** Sample values of the placeholders. The IDs are those of the fixture library of the e2e test. */
 export const PLACEHOLDERS: Record<string, string> = {
   id: "smith2024",
@@ -43,7 +54,7 @@ export const PLACEHOLDERS: Record<string, string> = {
   key: "citation.default_style",
   value: "apa",
   query: "author:Smith",
-  path: "library.json",
+  path: "~/references/library.json",
   address: "user@example.com",
   アドレス: "user@example.com",
   bibtex: "@article{doe2020, title = {A Title}, year = {2020}}",
@@ -58,6 +69,10 @@ export type Token = { type: "word" | "op"; value: string };
 /** One command of a pipeline */
 export interface Segment {
   words: string[];
+  /** Index of `ref` in `words`, if the command is `ref`; the words before it are a prefix */
+  ref?: number;
+  /** Variables assigned before the command (`VAR=value ref …`) */
+  env?: Record<string, string>;
   /** File that stdout is redirected to */
   stdout?: string;
   /** File that stdin is read from */
@@ -77,80 +92,126 @@ export interface DocExample {
   segment: number;
   /** Arguments of `ref` */
   args: string[];
+  /** Directory of a `cd` before the example on its line, relative to the working directory */
+  cwd?: string;
 }
 
 export type Classification = { run: true } | { run: false; reason: string };
 
-const OPERATORS = ["2>&1", "&&", "||", ">>", "2>", "|", ";", "&", ">", "<"];
+const OPERATORS = ["2>&1", "&&", "||", ">>", "2>", "|", ";", "&", ">", "<", "(", ")"];
 const PLACEHOLDER = /^<[^\s<>]+>/;
 
 /** Text read from `start`, and the index after it */
 type Read = [value: string, next: number];
 
-function readSingleQuoted(line: string, start: number): Read {
-  const end = line.indexOf("'", start + 1);
-  if (end < 0) throw new Error(`Unterminated quote: ${line}`);
-  return [line.slice(start + 1, end), end + 1];
-}
+/** Reads a line of shell; the commands of `$(…)` are collected in `substitutions` */
+class Scanner {
+  readonly substitutions: string[] = [];
 
-function readDoubleQuoted(line: string, start: number): Read {
-  let value = "";
-  let i = start + 1;
-  while (i < line.length && line[i] !== '"') {
-    if (line[i] === "\\" && '"\\$`'.includes(line[i + 1] ?? "")) i++;
-    value += line[i];
-    i++;
+  constructor(private readonly line: string) {}
+
+  /** `$(…)`, kept as it is in the word; its command is collected */
+  readSubstitution(start: number): Read {
+    const { line } = this;
+    let depth = 0;
+    let quote: string | undefined;
+    for (let i = start + 1; i < line.length; i++) {
+      const c = line[i];
+      if (quote) {
+        if (c === quote) quote = undefined;
+      } else if (c === "'" || c === '"') {
+        quote = c;
+      } else if (c === "(") {
+        depth++;
+      } else if (c === ")" && --depth === 0) {
+        this.substitutions.push(line.slice(start + 2, i).trim());
+        return [line.slice(start, i + 1), i + 1];
+      }
+    }
+    throw new Error(`Unterminated $(: ${line}`);
   }
-  if (i >= line.length) throw new Error(`Unterminated quote: ${line}`);
-  return [value, i + 1];
-}
 
-/** A part of a word: quoted text, an escaped character, a placeholder or a character */
-function readWordPart(line: string, i: number): Read {
-  const c = line[i] as string;
-  if (c === "'") return readSingleQuoted(line, i);
-  if (c === '"') return readDoubleQuoted(line, i);
-  if (c === "\\") return [line[i + 1] ?? "", i + 2];
-  const placeholder = PLACEHOLDER.exec(line.slice(i))?.[0]; // not a redirection
-  if (placeholder) return [placeholder, i + placeholder.length];
-  return [c, i + 1];
-}
+  readSingleQuoted(start: number): Read {
+    const end = this.line.indexOf("'", start + 1);
+    if (end < 0) throw new Error(`Unterminated quote: ${this.line}`);
+    return [this.line.slice(start + 1, end), end + 1];
+  }
 
-function operatorAt(line: string, i: number, inWord: boolean): string | undefined {
-  if (PLACEHOLDER.test(line.slice(i)) || (inWord && line[i] === "2")) return undefined;
-  return OPERATORS.find((o) => line.startsWith(o, i));
+  readDoubleQuoted(start: number): Read {
+    const { line } = this;
+    let value = "";
+    let i = start + 1;
+    while (i < line.length && line[i] !== '"') {
+      if (line.startsWith("$(", i)) {
+        const [text, next] = this.readSubstitution(i);
+        value += text;
+        i = next;
+        continue;
+      }
+      if (line[i] === "\\" && '"\\$`'.includes(line[i + 1] ?? "")) i++;
+      value += line[i];
+      i++;
+    }
+    if (i >= line.length) throw new Error(`Unterminated quote: ${line}`);
+    return [value, i + 1];
+  }
+
+  /** A part of a word: quoted text, `$(…)`, an escaped character, a placeholder or a character */
+  readWordPart(i: number): Read {
+    const { line } = this;
+    const c = line[i] as string;
+    if (c === "'") return this.readSingleQuoted(i);
+    if (c === '"') return this.readDoubleQuoted(i);
+    if (line.startsWith("$(", i)) return this.readSubstitution(i);
+    if (c === "\\") return [line[i + 1] ?? "", i + 2];
+    const placeholder = PLACEHOLDER.exec(line.slice(i))?.[0]; // not a redirection
+    if (placeholder) return [placeholder, i + placeholder.length];
+    return [c, i + 1];
+  }
+
+  operatorAt(i: number, inWord: boolean): string | undefined {
+    const { line } = this;
+    if (PLACEHOLDER.test(line.slice(i)) || line.startsWith("$(", i)) return undefined;
+    if (inWord && line[i] === "2") return undefined;
+    return OPERATORS.find((o) => line.startsWith(o, i));
+  }
+
+  tokens(): Token[] {
+    const { line } = this;
+    const tokens: Token[] = [];
+    let current: string | undefined;
+    const flush = () => {
+      if (current !== undefined) tokens.push({ type: "word", value: current });
+      current = undefined;
+    };
+    let i = 0;
+    while (i < line.length) {
+      const c = line[i];
+      if (c === " " || c === "\t") {
+        flush();
+        i++;
+        continue;
+      }
+      if (c === "#" && current === undefined) break; // a comment
+      const operator = this.operatorAt(i, current !== undefined);
+      if (operator) {
+        flush();
+        tokens.push({ type: "op", value: operator });
+        i += operator.length;
+        continue;
+      }
+      const [value, next] = this.readWordPart(i);
+      current = (current ?? "") + value;
+      i = next;
+    }
+    flush();
+    return tokens;
+  }
 }
 
 /** Splits a line of shell into words and operators, as far as the documents need it */
 export function tokenize(line: string): Token[] {
-  const tokens: Token[] = [];
-  let current: string | undefined;
-  const flush = () => {
-    if (current !== undefined) tokens.push({ type: "word", value: current });
-    current = undefined;
-  };
-  let i = 0;
-  while (i < line.length) {
-    const c = line[i];
-    if (c === " " || c === "\t") {
-      flush();
-      i++;
-      continue;
-    }
-    if (c === "#" && current === undefined) break; // a comment
-    const operator = operatorAt(line, i, current !== undefined);
-    if (operator) {
-      flush();
-      tokens.push({ type: "op", value: operator });
-      i += operator.length;
-      continue;
-    }
-    const [value, next] = readWordPart(line, i);
-    current = (current ?? "") + value;
-    i = next;
-  }
-  flush();
-  return tokens;
+  return new Scanner(line).tokens();
 }
 
 const REDIRECTIONS = [">", ">>", "<", "2>"];
@@ -174,7 +235,7 @@ function toPipelines(tokens: Token[]): Segment[][] {
     if (token.type === "word") segment.words.push(token.value);
     else if (token.value === "|") endSegment();
     else if (REDIRECTIONS.includes(token.value)) redirect(segment, token.value, tokens[++i]);
-    else if (token.value !== "2>&1") endPipeline();
+    else if (token.value !== "2>&1") endPipeline(); // also `(` and `)` of a subshell
   }
   endPipeline();
   return pipelines;
@@ -186,11 +247,32 @@ function redirect(segment: Segment, operator: string, target: Token | undefined)
   else if (operator !== "2>") segment.stdout = target.value; // stderr is not looked at
 }
 
-/** Index of `ref` in a segment: 0, or after `xargs` and its options */
+const ASSIGNMENT = /^([A-Za-z_]\w*)=(.*)$/s;
+const PREFIXES = ["do", "then", "else", "time", "!", "env", "exec", "nohup", "command"];
+
+/**
+ * Index of `ref` in a segment, after assignments, PREFIXES, `sudo` and `xargs` with their options, or
+ * -1 if the command is not `ref`
+ */
 function refIndex(words: string[]): number {
-  if (words[0] === "ref") return 0;
-  if (words[0] === "xargs") return words.indexOf("ref");
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i] as string;
+    if (word === "ref") return i;
+    if (word === "xargs" || word === "sudo") {
+      const next = words.slice(i + 1).findIndex((w) => !w.startsWith("-"));
+      return words[i + 1 + next] === "ref" ? i + 1 + next : -1;
+    }
+    if (!ASSIGNMENT.test(word) && !PREFIXES.includes(word)) return -1;
+  }
   return -1;
+}
+
+function assignments(words: string[]): Record<string, string> | undefined {
+  const pairs = words.flatMap((w) => {
+    const match = ASSIGNMENT.exec(w);
+    return match ? [[match[1] as string, match[2] as string]] : [];
+  });
+  return pairs.length > 0 ? Object.fromEntries(pairs) : undefined;
 }
 
 /** `ref <command> …` stands for every command */
@@ -211,25 +293,47 @@ function substituteSegment(s: Segment, where: string): Segment {
   const segment: Segment = { words: s.words.map((w) => substitute(w, where)) };
   if (s.stdout !== undefined) segment.stdout = substitute(s.stdout, where);
   if (s.stdin !== undefined) segment.stdin = substitute(s.stdin, where);
+  const index = refIndex(segment.words);
+  if (index >= 0) {
+    segment.ref = index;
+    const env = assignments(segment.words.slice(0, index));
+    if (env) segment.env = env;
+  }
   return segment;
+}
+
+/** `cd <dir>`: the directory, relative to the one before */
+function changeDirectory(pipeline: Segment[], cwd: string | undefined): string | undefined {
+  const words = pipeline.length === 1 ? pipeline[0]?.words : undefined;
+  if (words?.[0] !== "cd" || words[1] === undefined) return cwd;
+  return cwd === undefined ? words[1] : posix.join(cwd, words[1]);
 }
 
 type Source = Pick<DocExample, "source" | "line" | "kind">;
 
 function examplesOf({ source, line, kind }: Source, file: string): DocExample[] {
   if (source.includes("<TAB>")) return [];
+  const scanner = new Scanner(source);
   const examples: DocExample[] = [];
-  for (const raw of toPipelines(tokenize(source))) {
+  let cwd: string | undefined;
+  for (const raw of toPipelines(scanner.tokens())) {
+    cwd = changeDirectory(raw, cwd);
     const refs = raw.map((s) => refIndex(s.words));
     const isRef = (n: number) => (refs[n] ?? -1) >= 0;
     if (!raw.some((_, n) => isRef(n))) continue;
     if (raw.some((s, n) => isRef(n) && hasCommandPlaceholder(s, refs[n] ?? 0))) continue;
     const pipeline = raw.map((s) => substituteSegment(s, `${file}:${line}`));
     pipeline.forEach((segment, n) => {
-      if (!isRef(n)) return;
-      const args = segment.words.slice((refs[n] ?? 0) + 1);
-      examples.push({ file, line, source, kind, pipeline, segment: n, args });
+      if (segment.ref === undefined) return;
+      const args = segment.words.slice(segment.ref + 1);
+      const example: DocExample = { file, line, source, kind, pipeline, segment: n, args };
+      if (cwd !== undefined) example.cwd = cwd;
+      examples.push(example);
     });
+  }
+  // The commands of `$(…)`
+  for (const command of scanner.substitutions) {
+    examples.push(...examplesOf({ source: command, line, kind }, file));
   }
   return examples;
 }
@@ -237,10 +341,12 @@ function examplesOf({ source, line, kind }: Source, file: string): DocExample[] 
 const SHELL_BLOCKS = ["bash", "sh", "shell"];
 const FENCE = /^\s*(`{3,}|~{3,})\s*([^\s`]*)/;
 
-/** Inline code that starts with `ref` */
+/** Inline code that starts with `ref`; in a table row, `\|` is `|` */
 function* inlineCode(text: string, line: number): Generator<Source> {
+  const inTable = text.trimStart().startsWith("|");
   for (const match of text.matchAll(/`([^`]+)`/g)) {
-    const source = (match[1] as string).trim();
+    const code = (match[1] as string).trim();
+    const source = inTable ? code.replaceAll("\\|", "|") : code;
     if (source === "ref" || source.startsWith("ref ")) yield { source, line, kind: "inline" };
   }
 }
@@ -377,58 +483,84 @@ const SELECTING = [
 const IDENTIFIER =
   /^(10\.\d{4,}\/|pmid:|pmcid:|isbn:|arxiv:|https?:\/\/|\d+$|97[89][\d-]+$|\d{4}\.\d{4,5}(v\d+)?$)/i;
 const REMOTE_FORMATS = ["pmid", "doi", "isbn", "arxiv"];
+const REMOTE = ["check", "upgrade", "fulltext fetch", "fulltext discover"];
+
+/** Options that need a terminal, by command */
+const TERMINAL_OPTIONS: [command: string, option: string][] = [
+  ["search", "tui"],
+  ["duplicates", "fix"],
+  ["check", "fix"],
+];
+
+/** The program that runs `ref` in the segment (`xargs`, `sudo`), if any */
+function runnerOf(segment: Segment): string | undefined {
+  if (segment.ref === undefined) return undefined;
+  return segment.words.slice(0, segment.ref).find((w) => w === "xargs" || w === "sudo");
+}
+
+const isPlainRef = (segment: Segment) => segment.ref !== undefined && !runnerOf(segment);
 
 /**
  * Whether the e2e test runs a block example, and why not. It does not run what
- * - needs a terminal: `ref` alone, `search -t`, `edit`, `completion`, `config edit`, `--fix`, and a
- *   command that selects a reference interactively because its ID is omitted;
+ * - needs a terminal: `ref` alone, `search -t`, `edit`, `completion`, `config edit`,
+ *   `duplicates --fix`, `check --fix`, and a command that selects a reference interactively because
+ *   its ID is omitted;
  * - queries a remote service: `check`, `upgrade`, `fulltext fetch|discover`, `--fetch-fulltext`, and
  *   `add` of a DOI, PMID, ISBN, arXiv ID or URL;
  * - needs an external program: `fulltext convert`;
- * - is run by another program (`xargs`), or reads the output of one other than `echo`, `cat` or `ref`.
+ * - is run by another program (`xargs`, `sudo`), or reads the output of one other than `echo`, `cat`
+ *   or `ref`;
+ * - uses a shell variable or `$(…)` (the command inside is an example of its own).
  * An example that the CLI rejects runs, to fail with its error.
  */
 export function classify(example: DocExample): Classification {
   if (example.kind === "inline") return { run: false, reason: "inline" };
-  const no = (reason: string): Classification => ({ run: false, reason });
-  const segment = example.pipeline[example.segment] as Segment;
-  if (segment.words[0] !== "ref") return no(`run by ${segment.words[0]}`);
-  const before = example.pipeline.slice(0, example.segment);
-  const other = before.find((s) => !["echo", "cat", "ref"].includes(s.words[0] ?? ""));
-  if (other) return no(`reads the output of ${other.words[0]}`);
+  const reason = shellReason(example) ?? commandReason(example);
+  return reason === undefined ? { run: true } : { run: false, reason };
+}
 
+/** Why the shell around `ref` keeps the example from running here */
+function shellReason(example: DocExample): string | undefined {
+  const segment = example.pipeline[example.segment] as Segment;
+  const runner = runnerOf(segment);
+  if (runner) return `run by ${runner}`;
+  const before = example.pipeline.slice(0, example.segment);
+  const other = before.find((s) => !["echo", "cat"].includes(s.words[0] ?? "") && !isPlainRef(s));
+  if (other) return `reads the output of ${runnerOf(other) ?? other.words[0]}`;
+  if (example.args.some((word) => /\$[\w({]/.test(word))) return "uses a shell variable or $(…)";
+  return undefined;
+}
+
+/** Why the command keeps the example from running here */
+function commandReason(example: DocExample): string | undefined {
   let parsed: ReturnType<typeof parseArgs>;
   try {
     parsed = parseArgs(example.args);
   } catch {
-    return { run: true }; // to fail with the error of the CLI
+    return undefined; // to fail with the error of the CLI
   }
-  if (parsed === "help") return { run: true };
+  if (parsed === "help") return undefined;
   const { path, operands, options } = parsed;
   const command = path.join(" ");
-  const fed = before.length > 0 || segment.stdin !== undefined;
+  const before = example.pipeline.slice(0, example.segment);
+  const fed = before.length > 0 || example.pipeline[example.segment]?.stdin !== undefined;
 
   if (
     path.length === 0 ||
     ["edit", "completion", "config edit"].includes(command) ||
-    (command === "search" && options.tui) ||
-    options.fix ||
+    TERMINAL_OPTIONS.some(([name, option]) => command === name && options[option]) ||
     (SELECTING.includes(command) && operands.length === 0 && !fed)
   ) {
-    return no("needs a terminal");
+    return "needs a terminal";
   }
-
   const echoed = before.flatMap((s) => (s.words[0] === "echo" ? s.words.slice(1) : []));
-  if (
-    ["check", "upgrade", "fulltext fetch", "fulltext discover"].includes(command) ||
-    options.fetchFulltext === true ||
-    (command === "add" &&
-      (REMOTE_FORMATS.includes(String(options.input)) ||
-        [...operands, ...echoed].some((input) => IDENTIFIER.test(input))))
-  ) {
-    return no("queries a remote service");
+  const addsRemote =
+    command === "add" &&
+    (REMOTE_FORMATS.includes(String(options.input)) ||
+      [...operands, ...echoed].some((input) => IDENTIFIER.test(input)));
+  if (REMOTE.includes(command) || options.fetchFulltext === true || addsRemote) {
+    return "queries a remote service";
   }
-
-  if (command === "fulltext convert") return no("needs a PDF converter");
-  return { run: true };
+  if (command === "fulltext convert") return "needs a PDF converter";
+  return undefined;
 }

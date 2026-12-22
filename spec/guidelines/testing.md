@@ -185,19 +185,33 @@ Users and AI agents copy the commands of the Agent Skills (`src/cli/commands/ins
 `README.md`, `README_ja.md` and `llms-install.md` as they are (#170, #171), so they are tested. The rules
 are in `test-fixtures/doc-examples.ts`:
 
-- **Examples**: each `ref` (also `xargs … ref`) of the lines of fenced blocks marked `bash`, `sh` or
-  `shell`, and inline code outside blocks that starts with `ref `. A fenced block without that mark
-  (output, a session with `$`) is not checked
+- **Examples**: each `ref` of the lines of fenced blocks marked `bash`, `sh` or `shell`, also after
+  `VAR=value`, `do`, `then`, `time`, `sudo` or `xargs …`, inside `$(…)` and in a subshell `(…)` (with
+  the directory of a `cd` before it on the line); and inline code outside blocks that starts with
+  `ref ` (`\|` in a table row is `|`). A fenced block without that mark (output, a session with `$`) is
+  not checked
 - **Placeholders** (`<id>`, `<key>`, …) get the values of `PLACEHOLDERS`; add a new one there. A line
   with `<TAB>` and `ref <command> …` are skipped
 - **Parse** (`src/doc-examples.test.ts`): every example goes through the real Commander program with its
   actions replaced; unknown commands and options, bad values and excess arguments fail. Inline code
   may leave out required arguments (it names a command)
-- **Run** (`src/doc-examples.e2e.test.ts`): block examples run on a copy of a fixture library and must
-  exit with 0 (`update` may report "No changes"), except those that need a terminal, query a remote
-  service or need a PDF converter (`classify()`). `fetch` throws in these processes. Output redirected
-  to `.json` must be a CSL-JSON array, to `.bib` BibTeX; output piped to `jq` must be JSON. A file that
-  an example names must be in `FILES` of the test
+- **Run** (`src/doc-examples.e2e.test.ts`): block examples run on a copy of a fixture library, with
+  the variables they assign, and must exit with 0. Not run (`classify()`): what needs a terminal (`ref`
+  alone, `search -t`, `edit`, `completion`, `config edit`, `duplicates --fix`, `check --fix`, an
+  omitted ID), queries a remote service (`check`, `upgrade`, `fulltext fetch|discover`, `add` of an
+  identifier or URL, `--fetch-fulltext`) or needs a PDF converter, what `xargs` or `sudo` runs, and
+  arguments with a shell variable or `$(…)`. Further checks:
+  - Output redirected to `.json` must be a CSL-JSON array, to `.bib` BibTeX; output piped to `jq` must
+    be JSON. `list`, `search`, `export`, `show`, `cite`, `url`, `fulltext get`, `attach list|get` must
+    find something (not empty, `[]` or `{ "items": [] }`): a search for a field that does not exist fails
+  - `update` must change the reference. Before `--set custom.tags+=x` (`keyword+=x`) the reference is
+    given no x, before `-=x` an x, so that the example changes it whatever the fixture
+  - A file that an example names must be in `FILES` of the test
+- **No network**: the processes run with `test-fixtures/no-network.mjs` in `NODE_OPTIONS`, which makes
+  every TCP connection and DNS lookup of Node fail (http, https, fetch, node-fetch), also in the Node
+  processes that they start (sync-fetch); `src/doc-examples.test.ts` checks this. Programs that are
+  not Node, such as the browser of Playwright, are not covered: examples that would start one (`ref add
+  <URL>`) are not run
 
 When an example cannot run here, write it so that `classify()` leaves it out (or use inline code),
 rather than adding an exception to the test.

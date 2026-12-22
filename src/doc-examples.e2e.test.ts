@@ -4,8 +4,16 @@
  * Which examples run is decided by classify() in test-fixtures/doc-examples.ts; the others are only
  * parsed, by src/doc-examples.test.ts.
  *
- * Nothing is sent over the network: the examples that query a remote service are not run, and in the
- * others `fetch` throws.
+ * Nothing is sent over the network: the examples that query a remote service are not run, and the
+ * others run with test-fixtures/no-network.mjs, which makes every connection of Node fail, also in the
+ * Node processes that they start (see that file for what it does not cover).
+ *
+ * Besides the exit code, an example is checked for
+ * - output: redirected to a .json file, a CSL-JSON array; to a .bib file, BibTeX; piped to jq, JSON;
+ *   and the commands that read (READING) must find something, so that a search for a field that does
+ *   not exist fails instead of printing nothing;
+ * - change: an `update` must change the reference. Before `--set custom.tags+=x` (`keyword+=x`) the
+ *   reference is given no x, before `-=x` an x, so that the example changes it whatever the fixture.
  */
 import { spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -16,15 +24,14 @@ import { isolateFrom } from "../test-fixtures/cli-process.js";
 import {
   DOCUMENTS,
   type DocExample,
+  NO_NETWORK_OPTIONS,
+  type Segment,
   classify,
   extractExamples,
   parseArgs,
 } from "../test-fixtures/doc-examples.js";
 
 const CLI = resolve("bin/cli.js");
-const NO_NETWORK = `data:text/javascript,${encodeURIComponent(
-  "globalThis.fetch = async () => { throw new Error('doc-examples: no network in this test'); };"
-)}`;
 
 const ITEMS = [
   {
@@ -48,6 +55,13 @@ const ITEMS = [
     issued: { "date-parts": [[2023]] },
     DOI: "10.1234/jones2023",
     custom: { tags: ["cited"] },
+  },
+  {
+    id: "jones2024",
+    type: "article-journal",
+    title: "Transformers in radiology",
+    author: [{ family: "Jones", given: "Ann" }],
+    issued: { "date-parts": [[2024]] },
   },
   {
     id: "lee2022",
@@ -79,6 +93,14 @@ const ITEMS = [
     author: [{ family: "Smith", given: "John" }],
     issued: { "date-parts": [[2025]] },
   },
+  // For the pages of `ref list -n 20 --offset 40`
+  ...Array.from({ length: 40 }, (_, n) => ({
+    id: `filler${n + 1}`,
+    type: "article-journal",
+    title: `Filler reference ${n + 1}`,
+    author: [{ family: "Filler", given: "F." }],
+    issued: { "date-parts": [[2000]] },
+  })),
 ];
 
 const PDF = "%PDF-1.4\n%%EOF\n";
@@ -156,30 +178,41 @@ async function limited<T>(task: () => Promise<T>): Promise<T> {
 /** Shared by the processes, so that each one starts faster */
 const compileCache = mkdtempSync(join(tmpdir(), "doc-examples-cache-"));
 
+interface RunOptions {
+  input?: string;
+  /** Working directory, if not `directory` */
+  cwd?: string;
+  /** Variables that the example assigns */
+  env?: Record<string, string>;
+}
+
 /**
  * Runs `ref` in the directory, with its config and library. An example that chooses its own config
  * (`--config`, `--local`) gets none: the environment keeps it in the directory all the same.
  */
-function ref(directory: string, args: string[], input?: string): Promise<Result> {
+function ref(directory: string, args: string[], options: RunOptions = {}): Promise<Result> {
   const ownConfig = args.includes("--config") || args.includes("--local");
   const fixed = [
     ...(ownConfig ? [] : ["--config", join(directory, "config.toml")]),
     ...["--library", join(directory, "library.json")],
   ];
-  return limited(() => spawnRef(directory, [...fixed, ...args], input));
+  return limited(() => spawnRef(directory, [...fixed, ...args], options));
 }
 
-function spawnRef(directory: string, args: string[], input?: string): Promise<Result> {
-  const child = spawn(process.execPath, ["--import", NO_NETWORK, CLI, ...args], {
-    cwd: directory,
+function spawnRef(directory: string, args: string[], options: RunOptions): Promise<Result> {
+  const child = spawn(process.execPath, [CLI, ...args], {
+    cwd: options.cwd ?? directory,
     env: {
       ...isolateFrom(directory),
+      ...options.env,
+      REFERENCE_MANAGER_NO_OPEN: "1", // start no viewer, browser or file manager
       REFERENCE_MANAGER_NO_UPDATE_CHECK: "1",
+      NODE_OPTIONS: NO_NETWORK_OPTIONS,
       NODE_COMPILE_CACHE: compileCache,
     },
   });
   child.stdin.on("error", () => {});
-  child.stdin.end(input ?? "");
+  child.stdin.end(options.input ?? "");
   let stdout = "";
   let stderr = "";
   child.stdout.setEncoding("utf-8").on("data", (text: string) => {
@@ -245,13 +278,101 @@ function needsBare(example: DocExample): boolean {
 const expandHome = (word: string, home: string) =>
   word === "~" || word.startsWith("~/") ? join(home, word.slice(1)) : word;
 
+const LIST_SET = /^(custom\.tags|keyword)([+-])=(.*)$/s;
+
+/** Removes the values from the list before they are added, adds them before they are removed */
+function prepareList(item: Record<string, unknown>, field: string, adding: boolean, text: string) {
+  const isKeyword = field === "keyword";
+  const values = text.split(isKeyword ? ";" : ",").map((v) => v.trim());
+  const custom = (item.custom ?? {}) as Record<string, unknown>;
+  const current = isKeyword
+    ? String(item.keyword ?? "")
+        .split(";")
+        .map((v) => v.trim())
+        .filter(Boolean)
+    : ((custom.tags ?? []) as string[]);
+  const next = adding
+    ? current.filter((v) => !values.includes(v))
+    : [...current, ...values.filter((v) => !current.includes(v))];
+  if (isKeyword) item.keyword = next.join("; ");
+  else item.custom = { ...custom, tags: next };
+}
+
 /**
- * `update` exits with 1 when the reference has the values already ("No changes"): the example works,
- * the fixture only happened to have them (e.g. `custom.tags-=x` and `custom.tags+=x` of one tag).
- * The message need not be the first line: Node 22.13 warns about `punycode` before it.
+ * Before `update <id> --set custom.tags+=x` the reference gets no x, before `-=x` an x (also for
+ * `keyword`, whose values are separated by `;`), so that the example changes it
  */
-function isUnchanged(args: string[], result: Result): boolean {
-  return args.includes("update") && result.code === 1 && /^No changes:/m.test(result.stderr);
+function prepareUpdate(example: DocExample, directory: string): void {
+  const parsed = parseArgs(example.args);
+  if (parsed === "help" || parsed.path.join(" ") !== "update") return;
+  const changes = ((parsed.options.set ?? []) as string[]).flatMap((set) => {
+    const match = LIST_SET.exec(set);
+    return match ? [match.slice(1) as [string, string, string]] : [];
+  });
+  if (changes.length === 0) return;
+  const file = join(directory, "library.json");
+  const items = JSON.parse(readFileSync(file, "utf-8")) as Record<string, unknown>[];
+  const item = items.find((i) => i.id === parsed.operands[0]);
+  if (!item) return; // the example then fails, as it should
+  for (const [field, operation, text] of changes) prepareList(item, field, operation === "+", text);
+  writeFileSync(file, JSON.stringify(items, null, 2));
+}
+
+/** Commands that print what they find: an example of them must find something */
+const READING = [
+  "list",
+  "search",
+  "export",
+  "show",
+  "cite",
+  "url",
+  "fulltext get",
+  "attach list",
+  "attach get",
+];
+
+function isReading(example: DocExample): boolean {
+  const parsed = parseArgs(example.args);
+  return parsed !== "help" && READING.includes(parsed.path.join(" "));
+}
+
+/** Runs the segments of the pipeline up to the example; returns its output, or a problem */
+async function runPipeline(
+  example: DocExample,
+  directory: string
+): Promise<{ output: string } | { problem: string }> {
+  const cwd = example.cwd === undefined ? directory : join(directory, example.cwd);
+  mkdirSync(cwd, { recursive: true });
+  let output: string | undefined;
+  for (const segment of example.pipeline.slice(0, example.segment + 1)) {
+    const words = segment.words.map((w) => expandHome(w, directory));
+    if (segment.stdin) output = readFileSync(join(cwd, segment.stdin), "utf-8");
+    if (segment.ref === undefined) {
+      output = textOf(words, cwd);
+    } else {
+      const args = words.slice((segment.ref ?? 0) + 1);
+      const env = expandEnv(segment, directory);
+      const result = await ref(directory, args, { input: output, cwd, ...(env && { env }) });
+      if (result.code !== 0) {
+        return { problem: `ref ${args.join(" ")} exited with ${result.code}: ${result.stderr}` };
+      }
+      output = result.stdout;
+    }
+  }
+  return { output: output ?? "" };
+}
+
+/** What `echo …` or `cat <file>…` prints; classify() lets no other command through */
+function textOf([command, ...words]: string[], cwd: string): string {
+  if (command === "echo") return `${words.join(" ")}\n`;
+  return words.map((file) => readFileSync(join(cwd, file), "utf-8")).join("");
+}
+
+function expandEnv(segment: Segment, home: string): Record<string, string> | undefined {
+  if (!segment.env) return undefined;
+  return Object.fromEntries(
+    Object.entries(segment.env).map(([name, value]) => [name, expandHome(value, home)])
+  );
 }
 
 /**
@@ -266,31 +387,28 @@ async function check(
   try {
     cpSync(needsBare(example) ? fixtures.bare : fixtures.full, directory, { recursive: true });
     writeConfig(directory);
-    const problems: string[] = [];
-    let output: string | undefined;
-    for (let n = 0; n <= example.segment; n++) {
-      const segment = example.pipeline[n] as DocExample["pipeline"][number];
-      const [command, ...words] = segment.words.map((w) => expandHome(w, directory));
-      if (segment.stdin) output = readFileSync(join(directory, segment.stdin), "utf-8");
-      if (command === "echo") {
-        output = `${words.join(" ")}\n`;
-      } else if (command === "cat") {
-        output = words.map((file) => readFileSync(join(directory, file), "utf-8")).join("");
-      } else {
-        const result = await ref(directory, words, output);
-        if (result.code !== 0 && !isUnchanged(words, result)) {
-          problems.push(`ref ${words.join(" ")} exited with ${result.code}: ${result.stderr}`);
-          return problems;
-        }
-        output = result.stdout;
-      }
-    }
-    const segment = example.pipeline[example.segment] as DocExample["pipeline"][number];
+    prepareUpdate(example, directory);
+    const result = await runPipeline(example, directory);
+    if ("problem" in result) return [result.problem];
+    const segment = example.pipeline[example.segment] as Segment;
     const next = example.pipeline[example.segment + 1]?.words[0];
-    problems.push(...checkOutput(output ?? "", segment.stdout, next));
+    const problems = checkOutput(result.output, segment.stdout, next);
+    if (isReading(example) && isEmpty(result.output)) problems.push("found nothing");
     return problems;
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+/** No output, or JSON without items: `[]`, `{ "items": [] }` */
+function isEmpty(output: string): boolean {
+  if (output.trim() === "") return true;
+  try {
+    const value = JSON.parse(output) as unknown;
+    const items = Array.isArray(value) ? value : (value as { items?: unknown[] })?.items;
+    return Array.isArray(items) && items.length === 0;
+  } catch {
+    return false;
   }
 }
 
@@ -321,7 +439,8 @@ function runnableExamples(): { example: DocExample; places: string[] }[] {
     for (const example of extractExamples(readFileSync(file, "utf-8"), file)) {
       if (!classify(example).run) continue;
       const { pipeline, segment } = example;
-      const key = JSON.stringify([pipeline.slice(0, segment + 1), pipeline[segment + 1]?.words[0]]);
+      const next = pipeline[segment + 1]?.words[0];
+      const key = JSON.stringify([pipeline.slice(0, segment + 1), next, example.cwd]);
       const place = `${file}:${example.line}`;
       const known = byPipeline.get(key);
       if (known) known.places.push(place);

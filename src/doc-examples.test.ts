@@ -4,11 +4,13 @@
  * that the CLI accepts; src/doc-examples.e2e.test.ts also runs them. The rules are in
  * test-fixtures/doc-examples.ts.
  */
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   DOCUMENTS,
   type DocExample,
+  NO_NETWORK_OPTIONS,
   checkParse,
   classify,
   extractExamples,
@@ -138,6 +140,56 @@ describe("extractExamples", () => {
     );
   });
 
+  it("should take ref after assignments, shell keywords, sudo and time", () => {
+    const markdown = block(
+      [
+        "REFERENCE_MANAGER_EMAIL=user@example.com ref add x.bib",
+        "for id in a b; do ref show $id; done",
+        "if true; then ref list; else ref list --json; fi",
+        "sudo -E ref install skills --user",
+        "time ref export --all",
+      ].join("\n")
+    );
+    const examples = extractExamples(markdown, "doc.md");
+    expect(examples.map((e) => e.args)).toEqual([
+      ["add", "x.bib"],
+      ["show", "$id"],
+      ["list"],
+      ["list", "--json"],
+      ["install", "skills", "--user"],
+      ["export", "--all"],
+    ]);
+    expect(examples[0]?.pipeline[0]?.env).toEqual({ REFERENCE_MANAGER_EMAIL: "user@example.com" });
+  });
+
+  it("should take ref in $(…), also in double quotes", () => {
+    const markdown = block('ref cite $(ref search x --ids-only)\necho "keys: $(ref list -k)"');
+    expect(extractExamples(markdown, "doc.md").map((e) => e.args)).toEqual([
+      ["cite", "$(ref search x --ids-only)"],
+      ["search", "x", "--ids-only"],
+      ["list", "-k"],
+    ]);
+  });
+
+  it("should take ref in a subshell, with the directory of cd", () => {
+    const examples = extractExamples(
+      block("(cd papers && ref fulltext attach a b.pdf) && ref list"),
+      "doc.md"
+    );
+    expect(examples.map((e) => [e.args, e.cwd])).toEqual([
+      [["fulltext", "attach", "a", "b.pdf"], "papers"],
+      [["list"], "papers"],
+    ]);
+  });
+
+  it("should read \\| in a table row as |", () => {
+    const markdown = "| Pipe | `ref search x --ids-only \\| ref fulltext open` |\n";
+    expect(extractExamples(markdown, "doc.md").map((e) => e.args)).toEqual([
+      ["search", "x", "--ids-only"],
+      ["fulltext", "open"],
+    ]);
+  });
+
   it("should skip an example whose command is a placeholder, and key presses", () => {
     const markdown = `\`ref <command> --help\`\n${block("ref list --<TAB>\nref <TAB>")}`;
     expect(extractExamples(markdown, "doc.md")).toEqual([]);
@@ -211,6 +263,22 @@ describe("classify", () => {
     }
   });
 
+  it("should run a --fix that needs no terminal", () => {
+    expect(reasonOf("ref attach sync smith2024 --fix")).toBe("run");
+  });
+
+  it("should run ref after assignments, and not what sudo runs", () => {
+    expect(reasonOf("REFERENCE_MANAGER_EMAIL=user@example.com ref list")).toBe("run");
+    expect(reasonOf("sudo ref install skills")).toMatch(/sudo/);
+  });
+
+  it("should not run an example with a shell variable or $(…), but the command inside", () => {
+    expect(reasonOf("for id in a b; do ref show $id; done")).toMatch(/variable/);
+    expect(reasonOf("ref cite $(ref search x --ids-only)", 0)).toMatch(/variable/);
+    const inner = extractExamples(block("ref cite $(ref search x --ids-only)"), "doc.md")[1];
+    expect(inner && classify(inner)).toEqual({ run: true });
+  });
+
   it("should not run what needs an external program", () => {
     expect(reasonOf("ref fulltext convert smith2024")).toBe("needs a PDF converter");
   });
@@ -261,6 +329,51 @@ describe("checkParse", () => {
     expect(await checkParse(["attach", "add"], { partial: true })).toBeUndefined();
     expect(await checkParse(["list", "--format", "json"], { partial: true })).toMatch(/unknown/);
     expect(await checkParse(["lst"], { partial: true })).toMatch(/unknown command/);
+  });
+});
+
+/**
+ * The e2e test runs examples with test-fixtures/no-network.mjs. Tried here with connections to a
+ * closed local port: they would fail anyway, but with the message of that file only if it took effect.
+ */
+describe("test-fixtures/no-network.mjs", () => {
+  const probe = `
+    import http from "node:http";
+    import https from "node:https";
+    import net from "node:net";
+    import dns from "node:dns";
+    import { execFileSync } from "node:child_process";
+    import { createRequire } from "node:module";
+    const require = createRequire(process.cwd() + "/");
+    const url = "http://127.0.0.1:65000/";
+    const message = (e) => String(e?.cause?.message ?? e?.message);
+    const attempt = (start) => new Promise((done) => {
+      try { start(done).on("error", (e) => done(message(e))); } catch (e) { done(message(e)); }
+    });
+    const syncFetch = () => { try { require("sync-fetch")(url); return "connected"; } catch (e) { return message(e); } };
+    const results = {
+      fetch: await fetch(url).then(() => "connected", message),
+      http: await attempt((done) => http.get(url, () => done("connected"))),
+      https: await attempt((done) => https.get("https://localhost:65000/", () => done("connected"))),
+      net: await attempt((done) => net.connect(65000, "127.0.0.1", () => done("connected"))),
+      dns: await new Promise((done) => dns.lookup("localhost", (e) => done(e ? message(e) : "resolved"))),
+      nodeFetch: await require("node-fetch")(url).then(() => "connected", message),
+      syncFetch: syncFetch(),
+      child: execFileSync(process.execPath, ["-e", "fetch('" + url + "').catch((e) => console.log(e.cause.message))"], { encoding: "utf-8" }).trim(),
+    };
+    console.log(JSON.stringify(results));
+  `;
+
+  it("should make connections and lookups of Node fail, also in child processes", () => {
+    const output = execFileSync(process.execPath, ["--input-type=module", "-e", probe], {
+      env: { ...process.env, NODE_OPTIONS: NO_NETWORK_OPTIONS },
+      encoding: "utf-8",
+    });
+    const results = JSON.parse(output) as Record<string, string>;
+    expect(Object.keys(results)).toHaveLength(8);
+    for (const [name, result] of Object.entries(results)) {
+      expect([name, result]).toEqual([name, expect.stringContaining("no-network.mjs")]);
+    }
   });
 });
 

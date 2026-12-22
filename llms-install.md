@@ -36,17 +36,18 @@ This creates:
 
 ## Step 3: Initial configuration
 
-Ask the user which library file to use, then configure:
+Ask the user which library file to use, then configure. Give paths as absolute paths or with `~/`:
+a relative path is saved as it is, and then means another file in each directory where `ref` runs.
 
 ```bash
 # Set library path (required — ask the user for their preferred path)
-ref config set library ./references.json
+ref config set library ~/references/library.json
 
 # Optional: set citation style
 ref config set citation.default_style apa
 
 # Optional: set attachments directory for full-text files
-ref config set attachments.directory ./attachments
+ref config set attachments.directory ~/references/attachments
 ```
 
 ## Step 4: Verify setup

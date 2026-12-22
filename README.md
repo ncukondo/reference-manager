@@ -202,7 +202,7 @@ The MCP server (`ref mcp`) and its Claude Desktop extension have been removed. `
    - **Claude Desktop, extension**: uninstall it under **Settings** → **Extensions**. An installed extension does not update itself, so it keeps running the old version until you do
    - **Claude Desktop, manual configuration**: delete the `reference-manager` entry from `claude_desktop_config.json`
 3. [Install `ref`](#installation) if you have not: `npx` and the extension did not.
-4. If you noted a library in step 1, run `ref config set library <path>`, or pass `--library <path>` each time. Otherwise `ref` uses the default library.
+4. If you noted a library in step 1, run `ref config set library <path>` (an absolute path, or one that starts with `~/`), or pass `--library <path>` each time. Otherwise `ref` uses the default library.
 5. Let your agent use the CLI, as described above. An app without a terminal can no longer use reference-manager.
 
 Do not pin an old version to keep `ref mcp`. It saves its own copy of the whole library, so it can overwrite changes made by other `ref` commands.
