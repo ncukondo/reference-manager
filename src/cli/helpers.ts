@@ -519,3 +519,13 @@ export function exitWithOutput(output: string): void {
   process.stdout.write(`${output}\n`);
   setExitCode(ExitCode.SUCCESS);
 }
+
+/** In `attach add` and `fulltext attach`: a file of the name is in the folder but not recorded, for example one put there by hand. */
+export function describeUnrecordedFile(filename: string | undefined, identifier: string): string {
+  return `${filename} is in the folder but not recorded: \`ref attach sync ${identifier}\` records it; --force replaces it.`;
+}
+
+/** The identifier as an argument of a command, such as `ref attach sync`. */
+export function asArgument(identifier: string, isUuid?: boolean): string {
+  return isUuid ? `${identifier} --uuid` : identifier;
+}

@@ -578,6 +578,32 @@ describe("fulltext command", () => {
       expect(output).toContain("--force");
     });
 
+    it("should point to sync for a file of that name that is not recorded", () => {
+      const result: FulltextAttachResult = {
+        success: false,
+        existingFile: "fulltext.pdf",
+        requiresConfirmation: true,
+        isUnrecorded: true,
+      };
+
+      expect(formatFulltextAttachOutput(result, "Smith-2024")).toBe(
+        "fulltext.pdf is in the folder but not recorded: `ref attach sync Smith-2024` records it; --force replaces it."
+      );
+    });
+
+    it("should add a warning to success", () => {
+      const result: FulltextAttachResult = {
+        success: true,
+        filename: "fulltext.pdf",
+        type: "pdf",
+        warning: "The source /a.pdf was not deleted: busy",
+      };
+
+      expect(formatFulltextAttachOutput(result)).toBe(
+        "Attached pdf: fulltext.pdf\nWarning: The source /a.pdf was not deleted: busy"
+      );
+    });
+
     it("should format error message", () => {
       const result: FulltextAttachResult = {
         success: false,

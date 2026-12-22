@@ -60,6 +60,10 @@ export interface AddAttachmentResult {
   overwritten?: boolean;
   existingFile?: string;
   requiresConfirmation?: boolean;
+  /** The file of that name is in the folder, but the reference does not record it */
+  isUnrecorded?: boolean;
+  /** Something the user should know about a success */
+  warning?: string;
   error?: string;
 }
 
@@ -238,7 +242,12 @@ export async function addAttachment(
   // An unrecorded file of that name, perhaps put there by hand, is replaced only with --force
   const isDestinationTaken = !existingFile && (await exists(destPath));
   if (isDestinationTaken && !force) {
-    return { success: false, existingFile: filename, requiresConfirmation: true };
+    return {
+      success: false,
+      existingFile: filename,
+      requiresConfirmation: true,
+      isUnrecorded: true,
+    };
   }
 
   return placeFile(library, item, {
@@ -311,7 +320,12 @@ async function placeFile(
     await removeCopy(copy, folder, wasFolderThere);
     if (!(error instanceof AttachmentFileError)) throw error;
     if (codeOf(error.cause) === "EEXIST") {
-      return { success: false, existingFile: newFile.filename, requiresConfirmation: true };
+      return {
+        success: false,
+        existingFile: newFile.filename,
+        requiresConfirmation: true,
+        isUnrecorded: true,
+      };
     }
     return { success: false, error: error.message };
   }
@@ -346,10 +360,21 @@ async function finishPlacing(
       error: `Cannot replace ${destPath}: ${reasonOf(replaceError)}. The old file stays; the new one is at ${kept}`,
     };
   }
+  const result = { success: true, filename: newFile.filename, directory };
+  const added = { ...result, overwritten: placed.overwritten };
   if (move && !placed.isSourceTheDestination) {
-    await unlink(sourcePath).catch(() => {});
+    try {
+      await unlink(sourcePath);
+    } catch (error) {
+      if (codeOf(error) !== "ENOENT") {
+        return {
+          ...added,
+          warning: `The source ${sourcePath} was not deleted: ${reasonOf(error)}`,
+        };
+      }
+    }
   }
-  return { success: true, filename: newFile.filename, directory, overwritten: placed.overwritten };
+  return added;
 }
 
 /** A failed file operation, to be reported without a stack trace. */

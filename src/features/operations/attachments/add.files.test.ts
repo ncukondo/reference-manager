@@ -15,7 +15,7 @@ import { type AddAttachmentOptions, addAttachment } from "./add.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...original, rename: vi.fn(original.rename) };
+  return { ...original, rename: vi.fn(original.rename), unlink: vi.fn(original.unlink) };
 });
 
 // A folder that does not answer gets 0.3 s here instead of 5 s
@@ -37,6 +37,7 @@ let folder: string;
 let source: string;
 let library: InMemoryLibrary;
 let actualRename: typeof fsPromises.rename;
+let actualUnlink: typeof fsPromises.unlink;
 
 const files = (...list: AttachmentFile[]) => ({ directory: DIRECTORY, files: list });
 const reference = (list: AttachmentFile[] = []): CslItem => ({
@@ -72,7 +73,9 @@ function onRenameTo(name: string, action: () => Promise<void>) {
 const failure = (code: string) => Object.assign(new Error(`${code}: refused`), { code });
 
 beforeEach(async () => {
-  actualRename = (await vi.importActual<typeof fsPromises>("node:fs/promises")).rename;
+  const actual = await vi.importActual<typeof fsPromises>("node:fs/promises");
+  actualRename = actual.rename;
+  actualUnlink = actual.unlink;
   base = fs.mkdtempSync(join(tmpdir(), "attach-add-files-"));
   folder = join(base, DIRECTORY);
   source = join(base, "source.pdf");
@@ -82,6 +85,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.mocked(fsPromises.rename).mockImplementation(actualRename);
+  vi.mocked(fsPromises.unlink).mockImplementation(actualUnlink);
   fs.rmSync(base, { recursive: true, force: true });
 });
 
@@ -126,6 +130,7 @@ describe("attach add: a new file", () => {
       success: false,
       requiresConfirmation: true,
       existingFile: "supplement.pdf",
+      isUnrecorded: true,
     });
     expect(recorded()).toEqual([]);
     expect(inFolder()).toEqual(["supplement.pdf"]);
@@ -137,7 +142,11 @@ describe("attach add: a new file", () => {
       throw failure("EEXIST");
     });
     const result = await add();
-    expect(result).toMatchObject({ success: false, requiresConfirmation: true });
+    expect(result).toMatchObject({
+      success: false,
+      requiresConfirmation: true,
+      isUnrecorded: true,
+    });
     expect(recorded()).toEqual([]);
     expect(inFolder()).toEqual([]);
   });
@@ -156,6 +165,18 @@ describe("attach add: a new file", () => {
     expect(result).toMatchObject({ success: true });
     expect(fs.existsSync(source)).toBe(false);
     expect(content("supplement.pdf")).toBe("new");
+  });
+
+  it("should say so if the source of --move cannot be deleted", async () => {
+    vi.mocked(fsPromises.unlink).mockImplementation(async (path) => {
+      if (String(path) === source) throw failure("EBUSY");
+      return actualUnlink(path);
+    });
+    const result = await add({ move: true });
+    expect(result).toMatchObject({ success: true, filename: "supplement.pdf" });
+    expect(result.warning).toBe(`The source ${source} was not deleted: EBUSY: refused`);
+    expect(recorded()).toEqual(["supplement.pdf"]);
+    expect(fs.readFileSync(source, "utf-8")).toBe("new");
   });
 });
 

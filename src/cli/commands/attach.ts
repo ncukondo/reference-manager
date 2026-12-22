@@ -35,6 +35,8 @@ import {
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
+  asArgument,
+  describeUnrecordedFile,
   isTTY,
   loadConfigWithOverrides,
   readChoice,
@@ -283,20 +285,21 @@ export function formatAttachOpenOutput(result: OpenAttachmentResult): string {
 /**
  * Format attach add output
  */
-export function formatAttachAddOutput(result: AddAttachmentResult): string {
+export function formatAttachAddOutput(result: AddAttachmentResult, identifier = "<id>"): string {
   if (result.requiresConfirmation) {
-    return `File already exists: ${result.existingFile}\nUse --force to overwrite.`;
+    return result.isUnrecorded
+      ? describeUnrecordedFile(result.existingFile, identifier)
+      : `File already exists: ${result.existingFile}\nUse --force to overwrite.`;
   }
 
   if (!result.success) {
     return `Error: ${result.error}`;
   }
 
-  if (result.overwritten) {
-    return `Added (overwritten): ${result.filename}`;
-  }
-
-  return `Added: ${result.filename}`;
+  const added = result.overwritten
+    ? `Added (overwritten): ${result.filename}`
+    : `Added: ${result.filename}`;
+  return result.warning ? `${added}\nWarning: ${result.warning}` : added;
 }
 
 /**
@@ -967,7 +970,7 @@ export async function handleAttachAddAction(
     };
 
     const result = await executeAttachAdd(addOptions, context);
-    const output = formatAttachAddOutput(result);
+    const output = formatAttachAddOutput(result, asArgument(identifier, options.uuid));
     process.stderr.write(`${output}\n`);
     setExitCode(getAttachExitCode(result));
   } catch (error) {

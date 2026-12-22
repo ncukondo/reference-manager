@@ -372,11 +372,15 @@ ref attach add <ref-id> <file-path> --role <role> [--label <label>]
 --force            Overwrite existing
 ```
 
-A file of the same name in the folder is replaced only with `--force`, also if it is not recorded (it may
-have been put there by hand): `File already exists: <name>` / `Use --force to overwrite.` If the old file
-cannot be replaced (for example, a viewer on Windows has it open), the old file stays, the new one is kept
-beside it as `<name>.new.<ext>`, and the command says where (exit code 1). The source of `--move` is deleted
-only when the file is in place, and never if it is the attached file itself. See "Files and the lock".
+A file of the same name in the folder is replaced only with `--force`: `File already exists: <name>` /
+`Use --force to overwrite.` This applies also if the file is not recorded (it may have been put there by
+hand), and the message then says so: ``<name> is in the folder but not recorded: `ref attach sync <id>`
+records it; --force replaces it.`` (`fulltext attach` says the same.) If the old file cannot be replaced (for
+example, a viewer on Windows has it open), the old file stays, the new one is kept beside it as
+`<name>.new.<ext>`, and the command says where (exit code 1). The source of `--move` is deleted only when the
+file is in place, and never if it is the attached file itself; if it cannot be deleted, the file is still
+added and a warning names the source (`Warning: The source <path> was not deleted: <reason>`). See "Files and
+the lock".
 
 **Examples:**
 ```bash

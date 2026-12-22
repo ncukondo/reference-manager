@@ -639,6 +639,29 @@ describe("attach command", () => {
         "File already exists: fulltext.pdf\nUse --force to overwrite."
       );
     });
+
+    it("should point to sync for a file of that name that is not recorded", () => {
+      const result: AddAttachmentResult = {
+        success: false,
+        existingFile: "fulltext.pdf",
+        requiresConfirmation: true,
+        isUnrecorded: true,
+      };
+      expect(formatAttachAddOutput(result, "Smith-2024")).toBe(
+        "fulltext.pdf is in the folder but not recorded: `ref attach sync Smith-2024` records it; --force replaces it."
+      );
+    });
+
+    it("should add a warning to success", () => {
+      const result: AddAttachmentResult = {
+        success: true,
+        filename: "fulltext.pdf",
+        warning: "The source /a.pdf was not deleted: busy",
+      };
+      expect(formatAttachAddOutput(result)).toBe(
+        "Added: fulltext.pdf\nWarning: The source /a.pdf was not deleted: busy"
+      );
+    });
   });
 
   describe("formatAttachListOutput", () => {
