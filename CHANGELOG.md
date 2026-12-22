@@ -241,6 +241,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   record with several `PT` lines (`Journal Article`, `Research Support, …`) was read as several, the first
   one empty, and an empty reference was added next to it. To list those added before, run
   `jq -r '.[] | select((keys - ["id", "type", "citation-key", "custom"]) == []) | .id' library.json`.
+  It also lists CSL-JSON references added with only an `id` and a `type` (kept since #152), so look at
+  each one before removing it.
   The ISSN no longer keeps PubMed's `(Electronic)` or `(Print)`
 - **`ref add` sends your contact address, or none** (#162): DOI and ISBN imports sent a contact address
   fixed in the source to Crossref, Google Books and Open Library. They now send the `email` setting

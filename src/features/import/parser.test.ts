@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { CslItemSchema } from "../../core/csl-json/types.js";
-import { type ParseResult, convertNbibToRis, parseBibtex, parseNbib, parseRis } from "./parser.js";
+import {
+  type ParseResult,
+  attachNbibIdentifiers,
+  convertNbibToRis,
+  parseBibtex,
+  parseNbib,
+  parseRis,
+} from "./parser.js";
 
 describe("parseBibtex", () => {
   describe("valid BibTeX parsing", () => {
@@ -627,6 +634,13 @@ AID - S0000-0000(19)00000-0 [pii]`;
     expect(only(nbib).DOI).toBe("10.1000/aid");
   });
 
+  it.each([
+    ["AID", "AID - 10.1000/nospace[doi]"],
+    ["LID", "LID - 10.1000/nospace[doi]"],
+  ])("should read a DOI of %s without a space before [doi]", (_tag, line) => {
+    expect(only(`PMID- 12345678\nTI  - Test\n${line}`).DOI).toBe("10.1000/nospace");
+  });
+
   it("should give each entry its own identifiers", () => {
     const nbib = `PMID- 11111111
 TI  - First
@@ -730,6 +744,18 @@ AU  - Wang W`);
     ]);
   });
 
+  it("should match family names whose accents differ", () => {
+    const authors = authorsOf(`FAU - Müller, Jörg
+AU  - Muller J
+FAU - Doe, Jane
+AU  - Doe J`);
+
+    expect(authors).toEqual([
+      { family: "Müller", given: "Jörg" },
+      { family: "Doe", given: "Jane" },
+    ]);
+  });
+
   it("should match family names with particles, hyphens and other letter case", () => {
     const authors = authorsOf(`FAU - van der Berg, Jan
 AU  - van der Berg J
@@ -740,6 +766,43 @@ AU  - GARCÍA-LÓPEZ J`);
       { family: "van der Berg", given: "Jan" },
       { family: "García-López", given: "José" },
     ]);
+  });
+});
+
+describe("attachNbibIdentifiers", () => {
+  it("should fail when citation-js read another number of items than entries", () => {
+    const entries = [[{ tag: "PMID", value: "11111111" }], [{ tag: "PMID", value: "22222222" }]];
+
+    const result = attachNbibIdentifiers(entries, [{ id: "a", type: "article-journal" }]);
+
+    expect(result).toEqual({
+      success: false,
+      items: [],
+      error: "Failed to parse NBIB: 2 entries were read as 1",
+    });
+  });
+
+  it("should set the identifiers of each entry on the item in its place", () => {
+    const entries = [
+      [{ tag: "PMID", value: "11111111" }],
+      [
+        { tag: "PMID", value: "22222222" },
+        { tag: "PMC", value: "PMC2222222" },
+      ],
+    ];
+
+    const result = attachNbibIdentifiers(entries, [
+      { id: "a", type: "article-journal" },
+      { id: "b", type: "book" },
+    ]);
+
+    expect(result).toEqual({
+      success: true,
+      items: [
+        { id: "a", type: "article-journal", PMID: "11111111" },
+        { id: "b", type: "book", PMID: "22222222", PMCID: "PMC2222222" },
+      ],
+    });
   });
 });
 

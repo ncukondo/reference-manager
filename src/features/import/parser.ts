@@ -91,7 +91,7 @@ const NBIB_PUBLICATION_TYPE_MAP: Record<string, string> = {
 };
 
 /** One tag of an NBIB entry, with its continuation lines joined */
-type NbibTag = { tag: string; value: string };
+export type NbibTag = { tag: string; value: string };
 
 /**
  * Parse a single NBIB entry into tag-value pairs
@@ -149,22 +149,32 @@ function valuesOf(tags: NbibTag[], tag: string): string[] {
   return tags.filter((t) => t.tag === tag && t.value !== "").map((t) => t.value);
 }
 
-/** Values of an `AID` or `LID` tag of one kind ("doi", "pii"), without the kind */
-function articleIdsOf(tags: NbibTag[], tag: "AID" | "LID", kind: string): string[] {
-  const suffix = ` [${kind}]`;
-  return valuesOf(tags, tag)
-    .filter((value) => value.endsWith(suffix))
-    .map((value) => value.slice(0, -suffix.length).trim());
+/**
+ * Values of an `AID` or `LID` tag of one kind ("doi", "pii"), without the kind
+ *
+ * The space before the kind is optional ("10.1000/xyz[doi]"), as is anything after it.
+ */
+function articleIdsOf(tags: NbibTag[], tag: "AID" | "LID", kind: "doi" | "pii"): string[] {
+  const pattern = new RegExp(`^(.+?)\\s*\\[${kind}\\]`);
+  return valuesOf(tags, tag).flatMap((value) => {
+    const id = pattern.exec(value)?.[1]?.trim();
+    return id ? [id] : [];
+  });
+}
+
+/** A name compared without letter case and accents ("Müller" and "MULLER" are the same) */
+function comparableName(name: string): string {
+  return name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
 /**
  * Whether a short author name (`AU`, "Smith JA") belongs to a full one (`FAU`, "Smith, John A")
  *
- * The short name starts with the family name of the full one.
+ * The short name starts with the family name of the full one, ignoring letter case and accents.
  */
 function isShortFormOf(short: string, full: string): boolean {
-  const family = (full.split(",")[0] ?? "").trim().toLowerCase();
-  const name = short.toLowerCase();
+  const family = comparableName((full.split(",")[0] ?? "").trim());
+  const name = comparableName(short);
   return family !== "" && (name === family || name.startsWith(`${family} `));
 }
 
@@ -336,18 +346,29 @@ export function parseNbib(content: string): ParseResult {
     return result;
   }
 
-  // Each entry is one RIS record, so the items are in the order of the entries
-  if (result.items.length !== entries.length) {
+  return attachNbibIdentifiers(entries, result.items);
+}
+
+/**
+ * Set the identifiers of each NBIB entry on the item citation-js read from it
+ *
+ * Each entry is one RIS record, so the items are in the order of the entries. Exported for tests.
+ *
+ * @param entries - Tags of each entry
+ * @param items - Items read by citation-js from the RIS of these entries
+ */
+export function attachNbibIdentifiers(entries: NbibTag[][], items: CslItem[]): ParseResult {
+  if (items.length !== entries.length) {
     return {
       success: false,
       items: [],
-      error: `Failed to parse NBIB: ${entries.length} entries were read as ${result.items.length}`,
+      error: `Failed to parse NBIB: ${entries.length} entries were read as ${items.length}`,
     };
   }
 
   return {
     success: true,
-    items: result.items.map((item, index) => ({
+    items: items.map((item, index) => ({
       ...item,
       ...nbibIdentifiers(entries[index] ?? []),
     })),
