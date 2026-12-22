@@ -50,6 +50,8 @@ export interface ConflictCopy {
    * the name for a copy
    */
   nameMarkLapsed: boolean;
+  /** Its present content was merged into the library, so nothing is left to do */
+  merged: boolean;
   /** At least half of the library's references are in it: a copy of the whole library */
   likeLibrary: boolean;
   /** Its name has a mark that only a sync client gives, such as `conflicted copy` (`isClientMarkedName`) */
@@ -104,6 +106,8 @@ interface CacheEntry {
   /** With the verdict: at least half of the library's references are in it */
   likeLibrary?: boolean;
   ignoredHash?: string;
+  /** By `ref conflicts merge`: the content that was merged */
+  mergedHash?: string;
   ignoredByName?: boolean;
   /** `likeLibrary` when it was ignored by name */
   ignoredLikeLibrary?: boolean;
@@ -129,6 +133,7 @@ function isCacheEntry(value: unknown): value is CacheEntry {
     typeof entry.hash === "string" &&
     (entry.verdict === undefined || VERDICTS.has(String(entry.verdict))) &&
     (entry.ignoredHash === undefined || typeof entry.ignoredHash === "string") &&
+    (entry.mergedHash === undefined || typeof entry.mergedHash === "string") &&
     (entry.likeLibrary === undefined || typeof entry.likeLibrary === "boolean") &&
     (entry.ignoredByName === undefined || typeof entry.ignoredByName === "boolean") &&
     (entry.ignoredLikeLibrary === undefined || typeof entry.ignoredLikeLibrary === "boolean")
@@ -404,6 +409,7 @@ function describeCopy(
       ignored: ignoredByName || known?.ignoredHash === hash,
       ignoredByName,
       nameMarkLapsed,
+      merged: known?.mergedHash === hash,
       likeLibrary,
     },
     entry: {
@@ -471,11 +477,12 @@ export async function findConflictCopies(
   return copies.sort((a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name));
 }
 
-/** The marks of `ref conflicts ignore` in an entry */
+/** The marks of `ref conflicts ignore` and `ref conflicts merge` in an entry */
 function takeMarks(
   entry: CacheEntry | undefined
-): Pick<CacheEntry, "ignoredHash" | "ignoredByName" | "ignoredLikeLibrary"> {
+): Pick<CacheEntry, "ignoredHash" | "mergedHash" | "ignoredByName" | "ignoredLikeLibrary"> {
   return {
+    ...(entry?.mergedHash && { mergedHash: entry.mergedHash }),
     ...(entry?.ignoredHash && { ignoredHash: entry.ignoredHash }),
     ...(entry?.ignoredByName && { ignoredByName: true }),
     ...(entry?.ignoredLikeLibrary && { ignoredLikeLibrary: true }),
@@ -483,13 +490,19 @@ function takeMarks(
 }
 
 function withoutMarks(entry: CacheEntry): CacheEntry {
-  const { ignoredHash: _hash, ignoredByName: _name, ignoredLikeLibrary: _like, ...rest } = entry;
+  const {
+    ignoredHash: _hash,
+    mergedHash: _merged,
+    ignoredByName: _name,
+    ignoredLikeLibrary: _like,
+    ...rest
+  } = entry;
   return rest;
 }
 
 /**
- * A mark to ignore a content stays while the file is away, as a sync client may bring it back. A mark
- * to ignore a name goes: a client may give the name to a new copy.
+ * A mark on a content (ignored, merged) stays while the file is away, as a sync client may bring it
+ * back. A mark to ignore a name goes: a client may give the name to a new copy.
  *
  * @param seen - The cache that the search read: an entry that differs from it, or that is not in it, was
  * changed since by another command, for a file that the search did not see, and stays as it is
@@ -499,7 +512,7 @@ function keepMarksOfAbsentFiles(next: Cache, cache: Cache, seen: Cache = cache):
     if (next[name]) continue;
     if (JSON.stringify(entry) !== JSON.stringify(seen[name])) {
       next[name] = entry;
-    } else if (entry.ignoredHash) {
+    } else if (entry.ignoredHash || entry.mergedHash) {
       const { ignoredByName: _name, ignoredLikeLibrary: _like, ...kept } = entry;
       next[name] = kept;
     }
@@ -575,7 +588,8 @@ export async function ignoreConflictCopy(
         : { size: copy.size, mtimeMs: copy.mtimeMs, hash: copy.hash };
     let marks: CacheEntry | undefined;
     if (flags.undo) {
-      // Both marks go, with or without byName
+      // All marks go, with or without byName. That of a merge too: it may have been undone by
+      // restoring a backup
     } else if (flags.byName) {
       // Renewed if it lapsed: the user has seen that it holds most of the library
       const { ignoredLikeLibrary: _like, ...kept } = takeMarks(saved);
@@ -585,6 +599,23 @@ export async function ignoreConflictCopy(
       marks = { ...entry, ...takeMarks(saved), ignoredHash: copy.hash };
     }
     cache[copy.name] = marks ?? entry;
+    return cache;
+  });
+}
+
+/**
+ * Remember that this content of a copy was merged into the library: it is not told about or merged
+ * again until it changes.
+ *
+ * @throws if the mark cannot be saved
+ */
+export async function markConflictCopyMerged(
+  copy: ConflictCopy,
+  options: FindConflictCopiesOptions
+): Promise<void> {
+  await updateCache(getCachePath(options), options, (cache) => {
+    const saved = cache[copy.name] ?? { size: copy.size, mtimeMs: copy.mtimeMs, hash: copy.hash };
+    cache[copy.name] = { ...saved, mergedHash: copy.hash };
     return cache;
   });
 }

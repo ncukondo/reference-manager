@@ -41,7 +41,7 @@ export type BackupResult =
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-/** Newest backups that are neither thinned out nor deleted for their age */
+/** See `countRecentBackups()` */
 const RECENT_BACKUPS = 10;
 /** Minimum spacing between backups older than the recent ones */
 const THINNING_INTERVAL_MS = HOUR_MS;
@@ -115,6 +115,12 @@ function isFutureDated(backup: BackupEntry, now: number): boolean {
   return backup.time > now + CLOCK_TOLERANCE_MS;
 }
 
+/** How many of the newest backups are all kept, neither thinned out nor deleted for their age */
+export function countRecentBackups(maxGenerations: number): number {
+  // Leave at least half of the generations for older backups
+  return Math.min(RECENT_BACKUPS, Math.ceil(maxGenerations / 2));
+}
+
 /**
  * Decide which backups to delete.
  *
@@ -137,8 +143,7 @@ export function selectBackupsToDelete(
   now: number
 ): BackupEntry[] {
   const backups = allBackups.filter((backup) => !isFutureDated(backup, now));
-  // Leave at least half of the generations for older backups
-  const recentCount = Math.min(RECENT_BACKUPS, Math.ceil(limits.maxGenerations / 2));
+  const recentCount = countRecentBackups(limits.maxGenerations);
   const oldestTime = now - limits.maxAgeDays * DAY_MS;
 
   const spaced: BackupEntry[] = [];

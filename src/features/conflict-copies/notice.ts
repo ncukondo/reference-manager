@@ -22,8 +22,8 @@ export function formatConflictCopyNotice(copy: Pick<ConflictCopy, "name" | "verd
 }
 
 /**
- * Warn on stderr about each copy with changes, or that cannot be read, that is not ignored. Never fails: the command goes on
- * whatever happens here.
+ * Warn on stderr about each copy with changes, or that cannot be read, that is neither ignored nor
+ * merged. Never fails: the command goes on whatever happens here.
  */
 export async function noticeConflictCopies(options: FindConflictCopiesOptions): Promise<void> {
   try {
@@ -33,7 +33,8 @@ export async function noticeConflictCopies(options: FindConflictCopiesOptions): 
       ...options,
     });
     for (const copy of found) {
-      if (WHAT[copy.verdict] && !copy.ignored) reportWarning(formatConflictCopyNotice(copy));
+      if (copy.ignored || copy.merged) continue;
+      if (WHAT[copy.verdict]) reportWarning(formatConflictCopyNotice(copy));
     }
   } catch {
     // The folder cannot be listed now; the next command looks again
