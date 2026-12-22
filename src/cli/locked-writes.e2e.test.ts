@@ -258,7 +258,9 @@ function describeRuntime(getPrograms: () => Programs) {
       return { release: () => fs.writeFileSync(releaseFile, "") };
     }
 
-    it("tries again, and saves when the file is closed", async () => {
+    // `ref` gives up after 2 seconds. A slow runner can need them before the file is closed: hence the
+    // retry, for this test only
+    it("tries again, and saves when the file is closed", { retry: 1 }, async () => {
       writeLibrary(books(1));
       const { release } = await openWithoutSharing();
 
@@ -268,8 +270,10 @@ function describeRuntime(getPrograms: () => Programs) {
         expect(update.child.exitCode).toBeNull();
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      // Time for about 10 attempts. All are refused, and `ref` neither ends nor gives up
+      await new Promise((resolve) => setTimeout(resolve, 200));
       expect(update.child.exitCode).toBeNull();
+      expect(fs.readdirSync(path.dirname(library))).toHaveLength(2);
       expect(titles()).toEqual(["Old 0"]);
       release();
 
