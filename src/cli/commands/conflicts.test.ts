@@ -51,7 +51,7 @@ describe("ref conflicts", () => {
   };
 
   beforeEach(() => {
-    testDir = realpathSync(mkdtempSync(join(tmpdir(), "conflicts-command-")));
+    testDir = realpathSync.native(mkdtempSync(join(tmpdir(), "conflicts-command-")));
     libraryPath = join(testDir, "library.json");
     backupDir = join(testDir, "backups");
     writeFileSync(libraryPath, JSON.stringify([reference("Library")]));

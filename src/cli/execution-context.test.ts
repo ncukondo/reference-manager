@@ -45,7 +45,7 @@ describe("createExecutionContext", () => {
     const stderrText = () => stderr.mock.calls.map((call) => String(call[0])).join("");
 
     beforeEach(() => {
-      testDir = realpathSync(mkdtempSync(join(tmpdir(), "context-conflicts-")));
+      testDir = realpathSync.native(mkdtempSync(join(tmpdir(), "context-conflicts-")));
       config = {
         ...defaultConfig,
         library: join(testDir, "library.json"),

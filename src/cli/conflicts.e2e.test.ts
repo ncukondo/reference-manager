@@ -33,7 +33,7 @@ async function ref(pc: { library: string; backups: string }, ...args: string[]) 
 const NOTICE = "beside the library may be a sync conflict copy";
 
 beforeAll(async () => {
-  directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "conflicts-e2e-")));
+  directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "conflicts-e2e-")));
   config = path.join(directory, "config.toml");
   fs.writeFileSync(config, "");
   const cloud = path.join(directory, "OneDrive", "refs");

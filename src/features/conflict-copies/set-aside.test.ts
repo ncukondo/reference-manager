@@ -34,7 +34,7 @@ describe("setAsideConflictCopy", () => {
   const options = (now = NOW) => ({ libraryPath, backupDirectory, maxAgeDays: 365, now });
 
   beforeEach(() => {
-    testDir = realpathSync(mkdtempSync(join(tmpdir(), "set-aside-")));
+    testDir = realpathSync.native(mkdtempSync(join(tmpdir(), "set-aside-")));
     libraryPath = join(testDir, "library.json");
     backupDirectory = join(testDir, "backups");
     writeFileSync(libraryPath, "[]\n");

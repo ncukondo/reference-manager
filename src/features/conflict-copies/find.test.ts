@@ -77,7 +77,7 @@ describe("findConflictCopies", () => {
 
   beforeEach(() => {
     // The real path: copies are looked for beside the library's real file (macOS: /var -> /private/var)
-    testDir = realpathSync(mkdtempSync(join(tmpdir(), "conflict-copies-")));
+    testDir = realpathSync.native(mkdtempSync(join(tmpdir(), "conflict-copies-")));
     folder = join(testDir, "OneDrive", "refs");
     mkdirSync(folder, { recursive: true });
     libraryPath = join(folder, "library.json");
@@ -167,7 +167,8 @@ describe("findConflictCopies", () => {
     expect(copies.map((copy) => copy.name)).toEqual(["library-B.json", "library-A.json"]);
   });
 
-  it("skips directories and symbolic links", async () => {
+  // Symbolic links need extra rights on Windows
+  it.skipIf(process.platform === "win32")("skips directories and symbolic links", async () => {
     mkdirSync(join(folder, "library-folder.json"));
     const target = join(testDir, "elsewhere.json");
     writeFileSync(target, serialize([item("a", "uuid-a", "Changed")]));
@@ -176,17 +177,20 @@ describe("findConflictCopies", () => {
     expect(await findConflictCopies(options())).toEqual([]);
   });
 
-  it("looks beside the real file of a library reached through a symbolic link", async () => {
-    const linkPath = join(testDir, "library.json");
-    symlinkSync(libraryPath, linkPath);
-    writeFileSync(join(folder, "library-PC.json"), serialize([item("a", "uuid-a", "Changed")]));
-    const { fs, calls } = countingFileSystem();
+  it.skipIf(process.platform === "win32")(
+    "looks beside the real file of a library reached through a symbolic link",
+    async () => {
+      const linkPath = join(testDir, "library.json");
+      symlinkSync(libraryPath, linkPath);
+      writeFileSync(join(folder, "library-PC.json"), serialize([item("a", "uuid-a", "Changed")]));
+      const { fs, calls } = countingFileSystem();
 
-    const copies = await findConflictCopies(options({ libraryPath: linkPath, fs }));
+      const copies = await findConflictCopies(options({ libraryPath: linkPath, fs }));
 
-    expect(copies).toMatchObject([{ name: "library-PC.json" }]);
-    expect(calls.readdir).toEqual([folder]);
-  });
+      expect(copies).toMatchObject([{ name: "library-PC.json" }]);
+      expect(calls.readdir).toEqual([folder]);
+    }
+  );
 
   it("reads no copy again on a second run", async () => {
     writeFileSync(join(folder, "library-PC.json"), serialize([item("a", "uuid-a", "Changed")]));
