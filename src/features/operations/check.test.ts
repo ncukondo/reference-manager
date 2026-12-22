@@ -274,16 +274,24 @@ describe("checkReferences", () => {
         {
           key: "id",
           value: "twice",
-          ids: ["twice", "twice"],
+          references: [
+            { id: "twice", title: "First", uuid: uuidOf("3") },
+            { id: "twice", title: "Second", uuid: uuidOf("5") },
+          ],
           message: expect.stringContaining(`--uuid ${uuidOf("3")}`),
         },
         {
           key: "uuid",
           value: uuidOf("1"),
-          ids: ["orig", "copy"],
+          references: [
+            expect.objectContaining({ id: "orig", uuid: uuidOf("1") }),
+            expect.objectContaining({ id: "copy", uuid: uuidOf("1") }),
+          ],
           message: expect.stringContaining("Choose one by its id instead: orig, copy."),
         },
       ]);
+      // A report on the library: no command was refused
+      expect(result.repeated?.[0]?.message).not.toContain("nothing was done");
       expect(result.results.map(({ id }) => id)).toEqual(["jones-2023"]);
     });
 

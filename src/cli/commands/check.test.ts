@@ -577,8 +577,18 @@ describe("check command", () => {
         results: [],
         notSaved: [{ id: "a", reason: "It was removed meanwhile" }],
         repeated: [
-          { key: "id", value: "b", ids: ["b", "b"], message: "2 references have the id ..." },
-          { key: "uuid", value: "u", ids: ["c", "d"], message: "2 references have the uuid ..." },
+          {
+            key: "id",
+            value: "b",
+            references: [{ id: "b" }, { id: "b" }],
+            message: "2 references have the id ...",
+          },
+          {
+            key: "uuid",
+            value: "u",
+            references: [{ id: "c" }, { id: "d" }],
+            message: "2 references have the uuid ...",
+          },
         ],
         summary: { total: 0, ok: 0, warnings: 0, skipped: 0 },
       });

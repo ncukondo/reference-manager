@@ -291,11 +291,14 @@ library file:
 
 ```
 Not unique, so commands refuse them: 1 id, 1 uuid
-  2 references have the id "smith-2024": "Title A" (uuid ...), "Title B" (uuid ...). ... Choose one by its uuid, as in `--uuid ...`. To tell them apart for good, give one of them another id: `ref update --uuid ... --set id=<new-id>`.
-  2 references have the uuid "...": orig ("Title"), copy ("Title"). ... Choose one by its id instead: orig, copy. ...
+  2 references have the id "smith-2024": "Title A" (uuid ...), "Title B" (uuid ...). Choose one by its uuid, as in `--uuid ...`. To tell them apart for good, give one of them another id: `ref update --uuid ... --set id=<new-id>`.
+  2 references have the uuid "...": orig ("Title"), copy ("Title"). Choose one by its id instead: orig, copy. ...
 ```
 
-JSON has them in `repeated` (absent if there are none): `{ "key": "id" | "uuid", "value", "ids", "message" }`.
+The message is that of the commands that refuse them, without "so nothing was done": `check` itself does
+not refuse anything. JSON has them in `repeated` (absent if there are none):
+`{ "key": "id" | "uuid", "value", "references": [{ "id", "title"?, "uuid"? }], "message" }`, where a
+reference has `uuid` only if the library file has one for it.
 They do not change the exit code. See: `src/features/operations/check.ts`
 
 ## `--fix` Interactive Repair

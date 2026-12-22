@@ -161,6 +161,11 @@ describe("references with the same id or uuid", () => {
       ["uuid", U[2]],
       ["uuid", U[3]],
     ]);
+    expect(json.repeated[0].references).toEqual([
+      expect.objectContaining({ id: "same", title: "First", uuid: U[0] }),
+      expect.objectContaining({ id: "same", title: "Second", uuid: U[1] }),
+    ]);
+    expect(text.stderr).not.toContain("nothing was done");
   });
 
   it("add skips an item that duplicates an earlier one of the same input", async () => {

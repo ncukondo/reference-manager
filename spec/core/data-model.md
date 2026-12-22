@@ -52,14 +52,19 @@ command guesses which one is meant (#156):
     in a text editor (another id; delete the `"uuid"` line of the copy, so that it gets a new uuid)
   - Same uuid, different ids: choose one by its id; delete the `"uuid"` line of the copy to give it a new one
 - `cite` fails only for that identifier, as for one that is not found. `remove` adds that its selection
-  screen can choose one if they do not share a uuid
+  screen can choose one when `--uuid` cannot (not every one of them has a uuid in the file) and no two of
+  them share a uuid
 - The actions of `search -t` and `check --fix` name the chosen reference by its uuid. `search -t` reports a
   reference that cannot be told apart and goes on with the others; it then ends with exit code 1
 - Changes to a reference read earlier are refused if its uuid (or its id, without a uuid in the file) occurs
   twice (`spec/features/write-safety.md`)
 - `ref check` lists every id and uuid of the library that several references have (`spec/features/check.md`)
-- Interactive selection in the other commands still returns the id, so choosing one of two references with
-  the same id there fails with the same message
+- The selection screens of every command (`show`, `edit`, `update`, `cite`, `url`, `attach`, `fulltext`,
+  `check`, `remove`, `search -t`) give the chosen reference by its uuid, so one of two references with the
+  same id can be chosen there (`spec/features/interactive-id-selection.md`)
+- A new id or uuid is compared with every reference that still has it, also after another reference with
+  it was renamed or removed in the same change
+
 ## Custom Metadata
 
 The `custom` field stores reference-manager-specific metadata:

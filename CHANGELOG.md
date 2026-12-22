@@ -216,10 +216,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     uuid another reference has stopped the whole command with exit code 4; it is now reported, the other
     selected references are removed, and the command ends with exit code 1. `check --fix` also finds the
     reference of a result by its uuid
+  - The selection screens of `show`, `edit`, `update`, `cite`, `url`, `attach`, `fulltext` and `check` give
+    the chosen reference by its uuid, so either of two references with one id can be chosen there
+  - `check -o json --full` gave a result the item of another reference with the same id; it now finds it by
+    its uuid
+  - `ref attach <subcommand> --uuid` (as in `ref attach add --uuid <uuid> file.pdf`) treated the uuid as an
+    id: the `--uuid` of `attach` took the option before the subcommand saw it
+  - Renaming or removing one of two references with the same id (or uuid) made the library forget that
+    another still had it, so a later change in the same process could give a third reference that id
   - `ref check` lists every id and uuid of the library that several references have, with how to correct
-    each (`repeated` in JSON)
+    each (`repeated` in JSON, with the `id`, `title` and file `uuid` of each reference)
   - One `ref add` compares its items with each other too: an item that duplicates an earlier one of the same
-    input (the same DOI twice, for example) is skipped like a duplicate in the library, unless `--force`
+    input (the same DOI twice, for example) is skipped like a duplicate in the library, unless `--force`.
+    The output says "added from the same input" (`inSameInput: true` in JSON)
+  - DOIs are compared without regard to case (`10.1038/ABC` and `10.1038/abc` are the same) when `add` looks
+    for duplicates, in the library and among its items, and in `ref duplicates`
   - Library API: `AmbiguousReferenceError` (`find()`, `update()` and `remove()` by id or uuid throw it), and
     `runFixInteraction()` passes the check result, not its id, to `findItem`
 

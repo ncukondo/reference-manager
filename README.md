@@ -943,8 +943,9 @@ Choose one by its uuid, as in `--uuid 1111...`. To tell them apart for good, giv
 - Choose one with `--uuid <uuid>`, and give one of them another id with `ref update --uuid <uuid> --set id=<new-id>`
 - If they also share the uuid, or the file has no uuid for them, open the library file in a text editor:
   delete the copy you do not need, or give it another id and delete its `"uuid"` line (it then gets a new one)
-- `ref check` lists every such id and uuid of the library, whichever references it checks: one is enough,
-  as in `ref check <id> --no-save`
+- `ref check` lists every such id and uuid of the library, whichever references it checks: one whose id is
+  not repeated is enough, as in `ref check <id> --no-save`, or check them all with `ref check --all --no-save`
+- On a selection screen (a command without an identifier, in a terminal) you can choose either of them
 - One `ref add` no longer adds the same work twice: an item that duplicates an earlier one of the same input
   (the same DOI twice, for example) is skipped like a duplicate in the library, unless `--force` is given
 

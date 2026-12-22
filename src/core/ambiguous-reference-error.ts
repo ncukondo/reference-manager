@@ -41,7 +41,12 @@ export function canBeChosenOnScreen({ idType, matches }: AmbiguousReferenceError
   return idType === "id" && new Set(uuids).size === uuids.length;
 }
 
-function describe(identifier: string, idType: "id" | "uuid", matches: AmbiguousMatch[]): string {
+/** Names the references, and tells how to choose one or correct the file. */
+function describe(
+  identifier: string,
+  idType: "id" | "uuid",
+  matches: AmbiguousMatch[]
+): { names: string; hint: string } {
   const listed = matches
     .map(({ id, title, uuid }) => {
       if (idType === "uuid") return title ? `${id} ("${title}")` : id;
@@ -50,7 +55,10 @@ function describe(identifier: string, idType: "id" | "uuid", matches: AmbiguousM
     })
     .join(", ");
   const hint = idType === "id" ? hintForId(matches) : hintForUuid(matches);
-  return `${matches.length} references have the ${idType} "${identifier}": ${listed}. It is not certain which one is meant, so nothing was done. ${hint}`;
+  return {
+    names: `${matches.length} references have the ${idType} "${identifier}": ${listed}.`,
+    hint,
+  };
 }
 
 /**
@@ -60,6 +68,12 @@ function describe(identifier: string, idType: "id" | "uuid", matches: AmbiguousM
 export class AmbiguousReferenceError extends Error {
   override readonly name = "AmbiguousReferenceError";
 
+  /**
+   * Names the references and tells how to choose one or correct the file, without saying that
+   * nothing was done: for a report on the library, as by `ref check`
+   */
+  readonly description: string;
+
   /** @param hint - What else the user can do, added to the message */
   constructor(
     readonly identifier: string,
@@ -67,6 +81,9 @@ export class AmbiguousReferenceError extends Error {
     readonly matches: AmbiguousMatch[],
     hint?: string
   ) {
-    super([describe(identifier, idType, matches), hint].filter(Boolean).join(" "));
+    const { names, hint: howToChoose } = describe(identifier, idType, matches);
+    const refused = "It is not certain which one is meant, so nothing was done.";
+    super([names, refused, howToChoose, hint].filter(Boolean).join(" "));
+    this.description = `${names} ${howToChoose}`;
   }
 }

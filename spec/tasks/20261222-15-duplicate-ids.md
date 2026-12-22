@@ -67,6 +67,16 @@ ADR-018 stays as it is: changes are still computed under the lock, on the curren
 Done: `spec/core/data-model.md`, `spec/features/{add,duplicate-detection,check}.md`, `README.md`,
 `README_ja.md`, `CHANGELOG.md`.
 
+### Step 6: Review of PR #183
+
+- [x] `check -o json --full` gives each result the item of its own reference (by uuid)
+- [x] `ref attach <subcommand> --uuid` (the `--uuid` of `attach` is passed on to the subcommand)
+- [x] Selection screens of show, edit, update, url, cite, attach, fulltext and check give the uuid
+- [x] An id or uuid stays in the index while another reference has it (collision of a later change)
+- [x] DOIs compared without regard to case (library, items of one `add`, `ref duplicates`)
+- [x] `check` reports repeated ids without "so nothing was done"; JSON `repeated[].references`;
+      `add` says when a duplicate came from the same input; README and data-model wording
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-duplicate-ids.sh`
@@ -81,8 +91,9 @@ Non-TTY tests (automated):
 
 TTY-required tests (run manually in a terminal; the action itself is covered by
 `src/cli/commands/search.duplicate-ids.test.ts`):
-- [ ] `ref search -t`, select a reference whose id and uuid another has, action "Remove": the message
+- [x] `ref search -t`, select a reference whose id and uuid another has, action "Remove": the message
       names both and says how to correct the file; the other selected references are removed; exit code 1
+      (checked in a pty in the review of PR #183)
 
 ## Completion Checklist
 
