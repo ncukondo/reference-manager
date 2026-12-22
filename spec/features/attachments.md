@@ -589,7 +589,10 @@ The report shows each new file as it was recorded: the name in the list, the old
 renamed, and the role and label applied (not the ones inferred from the old name). A file that another
 command recorded meanwhile is not counted. Missing files are listed as `Removed … from metadata` only
 with `--fix`, and only those whose entries were removed; without `--fix` they are listed as missing,
-with the hint to run with `--fix`.
+with the hint to run with `--fix`. Likewise, new files are listed as added only with `--yes`; with
+`--fix` alone they are listed as found, with the hint to run with `--yes`. When `--yes` or `--fix` had
+nothing to change (`--yes` with only missing files), the report ends with `No changes made.` instead of
+`Changes applied.`; `(dry-run: no changes made)` is printed only without either.
 
 ```
 $ ref attach sync Smith-2024 --yes

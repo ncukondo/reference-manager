@@ -820,6 +820,80 @@ describe("attach command", () => {
       expect(formatAttachSyncOutput(newOnly)).not.toContain("\n\n\n");
     });
 
+    it("should say that nothing was changed, not dry-run, after --yes (#180)", () => {
+      const result: SyncAttachmentResult = {
+        success: true,
+        newFiles: [],
+        missingFiles: ["old-file.pdf"],
+        applied: false,
+      };
+      expect(formatAttachSyncOutput(result, { yes: true, fix: false })).toBe(
+        [
+          "Missing 1 file (in metadata but not on disk):",
+          "  old-file.pdf",
+          "",
+          "No changes made.",
+          "Run with --fix to remove missing files from metadata",
+        ].join("\n")
+      );
+    });
+
+    it("should say that nothing was changed after --fix with only new files (#180)", () => {
+      const result: SyncAttachmentResult = {
+        success: true,
+        newFiles: [{ filename: "notes.md", role: "notes" }],
+        missingFiles: [],
+        applied: false,
+      };
+      expect(formatAttachSyncOutput(result, { yes: false, fix: true })).toBe(
+        [
+          "Found 1 new file:",
+          "  notes.md → role: notes",
+          "",
+          "No changes made.",
+          "Run with --yes to add new files",
+        ].join("\n")
+      );
+    });
+
+    it("should list the new files that --fix did not add (#180)", () => {
+      const result: SyncAttachmentResult = {
+        success: true,
+        newFiles: [{ filename: "notes.md", role: "notes" }],
+        missingFiles: ["old-file.pdf"],
+        applied: true,
+        addedFiles: [],
+        removedFiles: ["old-file.pdf"],
+      };
+      expect(formatAttachSyncOutput(result, { yes: false, fix: true })).toBe(
+        [
+          "Found 1 new file:",
+          "  notes.md → role: notes",
+          "",
+          "Removed 1 missing file from metadata:",
+          "  old-file.pdf",
+          "",
+          "Changes applied.",
+          "Run with --yes to add new files",
+        ].join("\n")
+      );
+    });
+
+    it("should list what --yes --fix recorded and removed, without hints (#180)", () => {
+      const result: SyncAttachmentResult = {
+        success: true,
+        newFiles: [{ filename: "notes.md", role: "notes" }],
+        missingFiles: ["old-file.pdf"],
+        applied: true,
+        addedFiles: [{ filename: "notes.md", role: "notes" }],
+        removedFiles: ["old-file.pdf"],
+      };
+      const output = formatAttachSyncOutput(result, { yes: true, fix: true });
+      expect(output).toContain("Added 1 file:\n  notes.md → role: notes");
+      expect(output).toContain("Removed 1 missing file from metadata:");
+      expect(output).toMatch(/Changes applied\.$/);
+    });
+
     it("should format already in sync", () => {
       const result: SyncAttachmentResult = {
         success: true,
@@ -1297,6 +1371,27 @@ describe("attach command", () => {
         (mockReadChoice.mock.calls[call][1] as { value: string }[]).map((c) => c.value);
       expect(values(0)).toContain("fulltext");
       expect(values(1)).not.toContain("fulltext");
+    });
+
+    it("should not call --yes or --fix a dry run when they changed nothing (#180)", async () => {
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      mockSyncAttachments.mockResolvedValueOnce(
+        dryRun([{ filename: "notes.md", role: "notes" }], [])
+      );
+      await handleAttachSyncAction("Smith-2024", { fix: true }, {});
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun([], [{ filename: "gone.pdf", role: "supplement" }], ["gone.pdf"])
+        )
+        .mockResolvedValueOnce(
+          dryRun([], [{ filename: "gone.pdf", role: "supplement" }], ["gone.pdf"])
+        );
+      await handleAttachSyncAction("Smith-2024", { yes: true }, {});
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      expect(output).not.toContain("dry-run");
+      expect(output).toContain("No changes made.\nRun with --yes to add new files");
+      expect(output).toContain("No changes made.\nRun with --fix to remove missing files");
     });
 
     it("should suggest notes for .md and .txt files with unknown names (#179)", () => {

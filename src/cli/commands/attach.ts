@@ -416,10 +416,24 @@ function formatAddedFilesSection(addedFiles: AddedFile[], lines: string[]): void
 }
 
 /**
- * Format new files section
+ * What `attach sync` was asked to change: add the new files (`--yes`), remove the entries of the
+ * missing ones (`--fix`)
  */
-function formatNewFilesSection(result: SyncAttachmentResult, lines: string[]): void {
-  if (result.applied && result.addedFiles) {
+export interface SyncAsked {
+  yes: boolean;
+  fix: boolean;
+}
+
+/**
+ * Format new files section
+ * @param isAdded - Whether the sync added the new files
+ */
+function formatNewFilesSection(
+  result: SyncAttachmentResult,
+  isAdded: boolean,
+  lines: string[]
+): void {
+  if (isAdded && result.addedFiles) {
     formatAddedFilesSection(result.addedFiles, lines);
     return;
   }
@@ -427,8 +441,8 @@ function formatNewFilesSection(result: SyncAttachmentResult, lines: string[]): v
   const count = result.newFiles.length;
   if (count === 0) return;
 
-  const verb = result.applied ? "Added" : "Found";
-  const suffix = result.applied ? "" : " new";
+  const verb = isAdded ? "Added" : "Found";
+  const suffix = isAdded ? "" : " new";
   lines.push(`${verb} ${count}${suffix} ${pluralize(count, "file")}:`);
 
   for (const file of result.newFiles) {
@@ -627,8 +641,10 @@ export function formatSyncPreviewWithSuggestions(
 
 /**
  * Format attach sync output
+ * @param asked - What the sync was asked to change. Without it, a sync that applied changes is taken
+ *   as asked for both, and one that did not as a dry run
  */
-export function formatAttachSyncOutput(result: SyncAttachmentResult): string {
+export function formatAttachSyncOutput(result: SyncAttachmentResult, asked?: SyncAsked): string {
   if (!result.success) {
     return `Error: ${result.error}`;
   }
@@ -640,24 +656,25 @@ export function formatAttachSyncOutput(result: SyncAttachmentResult): string {
     return "Already in sync.";
   }
 
+  const { yes, fix } = asked ?? { yes: result.applied, fix: result.applied };
+  const isAdded = result.applied && yes;
   const lines: string[] = [];
-  formatNewFilesSection(result, lines);
+  formatNewFilesSection(result, isAdded, lines);
   formatMissingFilesSection(result, lines);
 
+  // The sections above end with a blank line
   if (result.applied) {
     lines.push("Changes applied.");
-    if (hasMissingFiles && result.removedFiles === undefined) {
-      lines.push("Run with --fix to remove missing files from metadata");
-    }
+  } else if (yes || fix) {
+    lines.push("No changes made.");
   } else {
-    // Show clear dry-run message for non-TTY mode; the sections above end with a blank line
     lines.push("(dry-run: no changes made)");
-    if (hasNewFiles) {
-      lines.push("Run with --yes to add new files");
-    }
-    if (hasMissingFiles) {
-      lines.push("Run with --fix to remove missing files from metadata");
-    }
+  }
+  if (hasNewFiles && !isAdded) {
+    lines.push("Run with --yes to add new files");
+  }
+  if (hasMissingFiles && result.removedFiles === undefined) {
+    lines.push("Run with --fix to remove missing files from metadata");
   }
 
   return lines.join("\n").trimEnd();
@@ -672,7 +689,7 @@ function formatSyncPreview(result: SyncAttachmentResult): string {
   }
 
   const lines: string[] = [];
-  formatNewFilesSection(result, lines);
+  formatNewFilesSection(result, result.applied, lines);
   formatMissingFilesSection(result, lines);
 
   return lines.join("\n").trimEnd();
@@ -1373,7 +1390,8 @@ async function runInteractiveSyncMode(
     ...(shouldApplyNew && hasRenames && { renames: acceptedRenames }),
   };
   const result = await executeAttachSync(applyOptions, context);
-  process.stderr.write(`${formatAttachSyncOutput(result)}\n`);
+  const asked = { yes: shouldApplyNew, fix: shouldApplyFix };
+  process.stderr.write(`${formatAttachSyncOutput(result, asked)}\n`);
 }
 
 /**
@@ -1417,7 +1435,7 @@ async function handleSyncApplyWithSuggestions(
     ...(hasRenames && { renames }),
   };
   const result = await executeAttachSync(applyOptions, context);
-  process.stderr.write(`${formatAttachSyncOutput(result)}\n`);
+  process.stderr.write(`${formatAttachSyncOutput(result, { yes: true, fix: !!fix })}\n`);
   setExitCode(getAttachExitCode(result));
 }
 
@@ -1506,7 +1524,7 @@ export async function handleAttachSyncAction(
       ...(idType && { idType }),
     };
     const result = await executeAttachSync(syncOptions, context);
-    process.stderr.write(`${formatAttachSyncOutput(result)}\n`);
+    process.stderr.write(`${formatAttachSyncOutput(result, { yes: false, fix: true })}\n`);
     setExitCode(getAttachExitCode(result));
   } catch (error) {
     if (isCancelled(error)) return;
