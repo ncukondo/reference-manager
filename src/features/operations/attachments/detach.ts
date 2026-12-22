@@ -151,9 +151,6 @@ export async function detachAttachment(
   const detachedFilenames = filesToDetach.map((f) => f.filename);
   const dirPath = join(attachmentsDirectory, attachments.directory);
 
-  // Delete files from disk if requested
-  const deletedFiles = removeFiles ? await deleteFiles(dirPath, detachedFilenames) : [];
-
   // Remove the entries from the list as it is now: another command may have added others
   const saved = await updateAttachments(library, item, (current) => {
     const remaining = current?.files.filter((f) => !detachedFilenames.includes(f.filename)) ?? [];
@@ -163,13 +160,13 @@ export async function detachAttachment(
     const attachments = remaining.length > 0 ? { ...current, files: remaining } : undefined;
     return { attachments, result: remaining.length };
   });
-  // If the reference was removed meanwhile, there is no entry left either
+  // If the reference was removed meanwhile, there is no entry left either. Files are deleted only
+  // after the list no longer names them, so a refused change deletes nothing
   if (saved.problem === "ambiguous") {
-    return {
-      ...errorResult(describeAttachmentsProblem(identifier, saved)),
-      deleted: deletedFiles,
-    };
+    return errorResult(describeAttachmentsProblem(identifier, saved));
   }
+
+  const deletedFiles = removeFiles ? await deleteFiles(dirPath, detachedFilenames) : [];
 
   // Try to delete directory if empty and files were deleted
   const directoryDeleted =
