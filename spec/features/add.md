@@ -85,7 +85,7 @@ An input from which no reference can be read is a failure (`parse_error`), never
 |-------|--------|
 | File without entries: empty, whitespace only, or BibTeX with only `%` comments | One failure: `No <format> entries found` |
 | Stdin of that kind with `-i <format>`, when it is not only whitespace | One failure: `No <format> entries found` |
-| BibTeX file with only `@comment{...}` (or `@string{...}`) | One failure: `Failed to parse BIBTEX: This format is not supported or recognized` |
+| BibTeX without an entry: only `@comment{...}` or `@string{...}`, or text of another format | One failure: `No valid BIBTEX entries found` |
 | RIS or NBIB entry that cannot be converted, such as one with two `PY` | A failure for that entry: `<format> entry <n>: <reason>`; the other entries are added (#190) |
 | BibTeX, RIS or NBIB entry with no field besides `id`, `type`, `citation-key` and `custom` | A failure for that entry: `<format> entry <n> has no fields that could be read`; the other entries are added |
 
@@ -149,13 +149,21 @@ One record is one reference (#190). citation-js does not see a tag without a val
 usual `ER  -`, and merged such records; so the records are split before it, and each is converted on its own:
 
 - A `TY` line starts a record, with or without a value. An `ER` line, or the next `TY`, ends it
+- A malformed `TY` line starts a record too, so that it is not joined to the value above it, which merged two
+  records silently. A line of a wrapped value must not be taken for one, so these count only:
+  - `TY`, two spaces and `-`, whatever follows (`TY  -JOUR`)
+  - Not indented, with other white space or none around the hyphen: with nothing else on the line but a type
+    that citation-js knows, in capitals (`TY - BOOK`, `TY-JOUR`); or, with white space before the hyphen, any
+    one word in capitals (`TY - FOO`, an unknown type) or nothing (`TY -`)
+  - `TY - a review`, `TY-5` or an indented `TY - BOOK` stay text
 - Tags after an `ER`, or before the first `TY`, are a record without a `TY` line: neither lost nor merged. Tags
   without a value and text without a tag (`Provider: ...`) there are ignored
 - A record that cannot be converted, usually because a tag that may be given only once is repeated, fails with
   its number and the reason (`RIS entry 3: Failed to convert DA,PY to issued (PY given 2 times)`); the others are added
 - A record with an empty or unknown type, or without a `TY` line, is read as `GEN` and added as `document`, with a
   warning that names it (`RIS entry 2 has an empty type (TY), imported as document`): below the added reference in
-  text output, in its `warnings` in JSON. As for any `GEN`, citation-js reads no `IS` (issue) and `JA`
+  text output, in its `warnings` in JSON. Tags with a value that citation-js does not read of a `GEN` record are
+  dropped, and named at the end of the warning (`... imported as document without IS, JA`)
 - `WEB` is read as `ELEC` (`webpage`): citation-js knows the type but reads no field of it
 
 Entries are numbered from 1, in the order of the file, counting those that fail. An NBIB entry is one RIS record,
@@ -169,6 +177,11 @@ converted on its own too, so its identifiers stay with it. See: `src/features/im
   - not indented: a keyword of its own (EndNote writes one `KW` tag, then one keyword per line)
   - indented and right below a keyword: the rest of that keyword, joined to it with a space (a wrapped line)
 - An `ID` tag gives the id; see Ids below
+
+### BibTeX Format
+
+BibTeX input is read as BibTeX, with citation-js's format given and not guessed, as for RIS. Text outside the
+entries is ignored.
 
 ### BibTeX Symbols
 
@@ -188,7 +201,9 @@ a `family` name. See: `src/features/import/bibtex-fields.ts`.
 U+3000 (`医療　安全`) is kept in every field, in names and in the key (#186). citation-js reads it as a space, so a
 private-use character that the input does not hold stands in for it and is turned back after it. Exceptions, where
 it is read as a space, no part of the value:
-- Around `and` and `,` in names, and around `and` in lists (`publisher`, `school`, ...), outside braces
+- Around `and` and `,` in names, and around `and` in lists (`publisher`, `school`, `language`, ...), outside braces
+- Next to an ASCII space in a name, and at the ends of a name
+- Between a LaTeX command and its argument (`\url　{...}`), where it is dropped
 - In dates (`year`, `date`, `month`, ...), and between the parts of an entry
 
 A name is one word for citation-js then: `{山田　太郎}` becomes the `family` name `山田　太郎`, as from RIS.
