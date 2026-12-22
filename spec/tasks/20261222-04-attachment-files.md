@@ -45,9 +45,9 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 2: Helpers for files in a reference's folder
 
-- [ ] Temporary and set-aside names; those older than a day are deleted
+- [x] Temporary and set-aside names; those older than a day are deleted
 - [ ] A time limit of 5 s for the steps under the lock; after it, the result is unknown and the command ends
-- [ ] Copy into the folder, creating it again if a parallel `remove` deletes it
+- [x] Copy into the folder, creating it again if a parallel `remove` deletes it
 
 ### Step 3: `attach add` (and `fulltext attach`, which uses it)
 
