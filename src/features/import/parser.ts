@@ -10,11 +10,8 @@ import { Cite, plugins } from "@citation-js/core";
 import "@citation-js/plugin-bibtex";
 import "@citation-js/plugin-ris";
 import type { CslItem } from "../../core/csl-json/types.js";
-import {
-  protectBibtexKeywordCommas,
-  protectRisKeywordCommas,
-  splitImportedKeywords,
-} from "./keywords.js";
+import { cleanBibtexField } from "./bibtex-fields.js";
+import { prepareBibtexKeywords, prepareRisKeywords, splitImportedKeywords } from "./keywords.js";
 
 /**
  * Result of a parse operation
@@ -376,20 +373,27 @@ export function attachNbibIdentifiers(entries: NbibTag[][], items: CslItem[]): P
 }
 
 /**
- * Build the citation-js input, marking the commas that are part of a keyword
+ * Build the citation-js input: clean the raw BibTeX values (see `cleanBibtexField`) and prepare
+ * the keywords (see `keywords.ts`)
  */
 function prepareInput(content: string, format: string): unknown {
   if (format === "ris") {
-    return protectRisKeywordCommas(content);
+    return prepareRisKeywords(content);
   }
 
   // Run only the first parsing step, which yields entries with their raw field values
   const entries = plugins.input.chainLink(content);
   if (Array.isArray(entries)) {
     for (const entry of entries) {
-      const properties = entry?.properties;
-      if (typeof properties?.keywords === "string") {
-        properties.keywords = protectBibtexKeywordCommas(properties.keywords);
+      const properties: Record<string, unknown> | undefined = entry?.properties;
+      if (!properties) {
+        continue;
+      }
+      for (const [field, value] of Object.entries(properties)) {
+        properties[field] = cleanBibtexField(field, value);
+      }
+      if (typeof properties.keywords === "string") {
+        properties.keywords = prepareBibtexKeywords(properties.keywords);
       }
     }
   }
@@ -397,12 +401,22 @@ function prepareInput(content: string, format: string): unknown {
 }
 
 /**
- * Convert the keyword string set by citation-js to the array used in memory
+ * The id citation-js gives an entry that has none (`temp_id_` and random digits)
  */
-function normalizeKeyword(item: Omit<CslItem, "keyword"> & { keyword?: unknown }): CslItem {
+const CITATION_JS_TEMP_ID = /^temp_id_\d+$/;
+
+/**
+ * Turn an item from citation-js into the in-memory form
+ *
+ * - The keyword string becomes the in-memory array
+ * - A temporary id is cleared, so that `add` generates one as for other imports (#159). RIS and
+ *   NBIB records have no id; a BibTeX key or a RIS `ID` is kept
+ */
+function normalizeItem(item: Omit<CslItem, "keyword"> & { keyword?: unknown }): CslItem {
   const { keyword, ...rest } = item;
   const keywords = splitImportedKeywords(keyword);
-  return (keywords ? { ...rest, keyword: keywords } : rest) as CslItem;
+  const id = typeof rest.id === "string" && CITATION_JS_TEMP_ID.test(rest.id) ? "" : rest.id;
+  return (keywords ? { ...rest, id, keyword: keywords } : { ...rest, id }) as CslItem;
 }
 
 /**
@@ -437,7 +451,7 @@ function parseWithCitationJs(content: string, format: string): ParseResult {
       };
     }
 
-    return { success: true, items: items.map(normalizeKeyword) };
+    return { success: true, items: items.map(normalizeItem) };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
 

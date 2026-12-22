@@ -268,6 +268,27 @@ ER  - `,
         expect(result.failed).toHaveLength(0);
       });
 
+      it("should give RIS and NBIB records an author-year id, not a temporary one (#159)", async () => {
+        const risPath = path.join(testDir, "id.ris");
+        const nbibPath = path.join(testDir, "id.nbib");
+        await fs.writeFile(
+          risPath,
+          "TY  - JOUR\nTI  - RIS Id Test\nAU  - Brown, Bob\nPY  - 2024\nER  - ",
+          "utf-8"
+        );
+        await fs.writeFile(
+          nbibPath,
+          "PMID- 99999999\nTI  - NBIB Id Test\nFAU - Green, Gail\nAU  - Green G\nDP  - 2023 Jan",
+          "utf-8"
+        );
+
+        const result = await addReferences([risPath, nbibPath], library, {});
+
+        expect(result.failed).toHaveLength(0);
+        expect(result.added.map((r) => r.id)).toEqual(["brown-2024", "green-2023"]);
+        expect(result.added.every((r) => r.idChanged === undefined)).toBe(true);
+      });
+
       it("should import multiple entries from RIS file", async () => {
         const risPath = path.join(testDir, "multi.ris");
         await fs.writeFile(

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  protectBibtexKeywordCommas,
-  protectRisKeywordCommas,
+  decodeKeywordEntities,
+  prepareBibtexKeywords,
+  prepareRisKeywords,
   splitImportedKeywords,
 } from "./keywords.js";
 
@@ -21,13 +22,50 @@ describe("splitImportedKeywords", () => {
   it.each([undefined, null, "", " , ; "])("should return undefined for %j", (value) => {
     expect(splitImportedKeywords(value)).toBeUndefined();
   });
+
+  it("should drop duplicates ignoring letter case and keep the first form", () => {
+    expect(splitImportedKeywords("Humans; alpha; humans; HUMANS; Alpha; beta")).toEqual([
+      "Humans",
+      "alpha",
+      "beta",
+    ]);
+  });
+
+  it("should collapse runs of white space inside a keyword", () => {
+    expect(splitImportedKeywords("a  b;\tc\u00a0 d")).toEqual(["a b", "c d"]);
+  });
+
+  it("should treat keywords that differ only in white space as duplicates", () => {
+    expect(splitImportedKeywords("machine learning; machine  learning")).toEqual([
+      "machine learning",
+    ]);
+  });
 });
 
-describe("protectBibtexKeywordCommas", () => {
-  const split = (raw: string) => splitImportedKeywords(protectBibtexKeywordCommas(raw));
+describe("decodeKeywordEntities", () => {
+  it.each([
+    ["R&amp;D", "R&D"],
+    ["a &lt; b &gt; c", "a < b > c"],
+    ["&quot;x&quot; &apos;y&apos;", "\"x\" 'y'"],
+    ["A &#38; B &#x26; C &#X26; D", "A & B & C & D"],
+    ["&amp;amp;", "&amp;"],
+  ])("should decode %j", (input, expected) => {
+    expect(decodeKeywordEntities(input)).toBe(expected);
+  });
+
+  it.each(["AT&T", "a & b", "&unknown;", "&#;", "&#xZZ;", "&#1114112;"])(
+    "should leave %j as written",
+    (input) => {
+      expect(decodeKeywordEntities(input)).toBe(input);
+    }
+  );
+});
+
+describe("prepareBibtexKeywords", () => {
+  const split = (raw: string) => splitImportedKeywords(prepareBibtexKeywords(raw));
 
   it("should leave top-level commas as separators", () => {
-    expect(protectBibtexKeywordCommas("alpha, beta")).toBe("alpha, beta");
+    expect(prepareBibtexKeywords("alpha, beta")).toBe("alpha, beta");
   });
 
   it("should keep commas inside braces", () => {
@@ -45,21 +83,42 @@ describe("protectBibtexKeywordCommas", () => {
     ]);
   });
 
+  it("should decode entities before looking for separators", () => {
+    expect(split("Health &amp; safety, Risk, Diabetes")).toEqual([
+      "Health & safety",
+      "Risk",
+      "Diabetes",
+    ]);
+  });
+
   it("should not count escaped braces as nesting", () => {
     expect(split("a \\{ b, c")).toEqual(["a \\{ b", "c"]);
     expect(split("{a \\} b, c}, d")).toEqual(["{a \\} b, c}", "d"]);
   });
 });
 
-describe("protectRisKeywordCommas", () => {
+describe("prepareRisKeywords", () => {
   it("should only change KW values", () => {
     const ris = "TY  - JOUR\nAU  - Smith, John\nKW  - alpha\nER  - ";
-    expect(protectRisKeywordCommas(ris)).toBe(ris);
+    expect(prepareRisKeywords(ris)).toBe(ris);
+  });
+
+  it("should decode entities in KW values only", () => {
+    expect(prepareRisKeywords("TI  - R&amp;D\nKW  - R&amp;D\nKW  - A &lt; B")).toBe(
+      "TI  - R&amp;D\nKW  - R&D\nKW  - A < B"
+    );
+  });
+
+  it("should join an indented line to the keyword above (a wrapped line)", () => {
+    const ris = "KW  - A very long keyword that\n      continues here\nKW  - beta\nVL  - 1";
+    expect(prepareRisKeywords(ris)).toBe(
+      "KW  - A very long keyword that continues here\nKW  - beta\nVL  - 1"
+    );
   });
 
   it("should give each line of a multi-line KW value its own tag", () => {
     const ris = "KW  - alpha\nbeta\n\n  gamma\nAB  - first\nsecond";
-    expect(protectRisKeywordCommas(ris)).toBe(
+    expect(prepareRisKeywords(ris)).toBe(
       "KW  - alpha\nKW  - beta\n\nKW  - gamma\nAB  - first\nsecond"
     );
   });

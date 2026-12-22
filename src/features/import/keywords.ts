@@ -2,9 +2,10 @@
  * Keyword conversion for BibTeX, RIS and NBIB imports
  *
  * citation-js returns `keyword` as one string joined with a bare ",", so a comma that belongs to
- * a keyword ("Diabetes Mellitus, Type 2") looks like a separator afterwards. The `protect*`
+ * a keyword ("Diabetes Mellitus, Type 2") looks like a separator afterwards. The `prepare*`
  * functions replace such commas with a placeholder before citation-js runs, and
  * `splitImportedKeywords` restores them while turning its result into the in-memory array.
+ * They also decode entities first, whose ";" would otherwise separate (`R&amp;D`, #159).
  */
 
 /** Private-use character standing in for a comma that is part of a keyword */
@@ -16,19 +17,48 @@ const BIBTEX_KEYWORD_TOKEN = /\\.|[{},;]/gs;
 /** Start of a RIS line that carries a tag (same rule as @citation-js/plugin-ris) */
 const RIS_TAG_PATTERN = /^([A-Z][A-Z0-9]) {2}-(?: |$)/;
 
+/** Named entities decoded in keywords */
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+/** A named entity, or a decimal or hexadecimal character reference */
+const ENTITY_PATTERN = /&(?:([a-z]+)|#(\d+)|#[xX]([0-9a-fA-F]+));/g;
+
 /**
- * Protect the commas that are part of a keyword in a raw BibTeX `keywords` value.
+ * Decode the entities that exporters leave in keywords (`R&amp;D`).
  *
- * Commas inside braces never separate keywords. If the list is separated by semicolons
- * (Web of Science, Scopus), no comma does.
+ * Only `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` and character references are decoded; anything
+ * else, such as an unknown name or a code point out of range, is kept as written. Each entity is
+ * decoded once, so `&amp;amp;` becomes `&amp;`.
+ */
+export function decodeKeywordEntities(value: string): string {
+  return value.replace(ENTITY_PATTERN, (entity, name?: string, decimal?: string, hex?: string) => {
+    if (name !== undefined) {
+      return NAMED_ENTITIES[name] ?? entity;
+    }
+    const codePoint = decimal !== undefined ? Number(decimal) : Number.parseInt(hex ?? "", 16);
+    return codePoint > 0 && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : entity;
+  });
+}
+
+/**
+ * Prepare a raw BibTeX `keywords` value for citation-js.
+ *
+ * Entities are decoded first. Then the commas that are part of a keyword are protected: commas inside braces never separate keywords, and if the list is separated
+ * by semicolons (Web of Science, Scopus), no comma does.
  *
  * @param raw - Field value as written in the BibTeX file, without its outer delimiters
  */
-export function protectBibtexKeywordCommas(raw: string): string {
+export function prepareBibtexKeywords(raw: string): string {
   let depth = 0;
   let hasTopLevelSemicolon = false;
 
-  const result = raw.replace(BIBTEX_KEYWORD_TOKEN, (token) => {
+  const result = decodeKeywordEntities(raw).replace(BIBTEX_KEYWORD_TOKEN, (token) => {
     if (token === "{") depth++;
     else if (token === "}") depth--;
     else if (token === ";" && depth === 0) hasTopLevelSemicolon = true;
@@ -40,37 +70,50 @@ export function protectBibtexKeywordCommas(raw: string): string {
 }
 
 /**
- * Protect the commas in the KW values of RIS content.
+ * Prepare the KW values of RIS content for citation-js.
  *
- * RIS holds one keyword per KW line, so no comma is a separator. EndNote writes a single KW tag
- * followed by one keyword per line; citation-js would join those lines with spaces, so each one
- * gets its own tag.
+ * Entities are decoded. RIS holds one keyword per KW line, so no comma is a separator. Lines without
+ * a tag after a KW line are read by their indentation (#159):
+ * - not indented: a keyword of its own. EndNote writes a single KW tag followed by one keyword per
+ *   line; citation-js would join those lines with spaces, so each one gets its own tag
+ * - indented, right below a keyword: the rest of that keyword, wrapped; joined to it with a space
  */
-export function protectRisKeywordCommas(content: string): string {
+export function prepareRisKeywords(content: string): string {
   let inKeywords = false;
+  const lines: string[] = [];
 
-  return content
-    .split(/\r?\n/)
-    .map((line) => {
-      const trimmed = line.trim();
-      const tag = RIS_TAG_PATTERN.exec(trimmed)?.[1];
-      if (tag) {
-        inKeywords = tag === "KW";
-      }
-      if (!inKeywords || trimmed === "") {
-        return line;
-      }
-      const tagged = tag ? line : `KW  - ${trimmed}`;
-      return tagged.replaceAll(",", COMMA_PLACEHOLDER);
-    })
-    .join("\n");
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    const tag = RIS_TAG_PATTERN.exec(trimmed)?.[1];
+    if (tag) {
+      inKeywords = tag === "KW";
+    }
+    if (!inKeywords || trimmed === "") {
+      lines.push(line);
+      continue;
+    }
+
+    const value = decodeKeywordEntities(trimmed).replaceAll(",", COMMA_PLACEHOLDER);
+    const previous = lines.at(-1);
+    if (tag) {
+      lines.push(value);
+    } else if (/^\s/.test(line) && previous !== undefined && previous.trim() !== "") {
+      lines[lines.length - 1] = `${previous.trimEnd()} ${value}`;
+    } else {
+      lines.push(`KW  - ${value}`);
+    }
+  }
+
+  return lines.join("\n");
 }
 
 /**
  * Convert the `keyword` string returned by citation-js to the in-memory array.
  *
  * Semicolons always separate: the library file joins keywords with "; ", so a keyword
- * cannot contain one.
+ * cannot contain one. White space inside a keyword is collapsed to one space, and a keyword
+ * that is already in the list, ignoring letter case, is dropped (#159): PubMed often gives
+ * the same term as a MeSH heading (`MH`) and an author keyword (`OT`).
  *
  * @returns Keywords, or undefined if there are none
  */
@@ -79,10 +122,16 @@ export function splitImportedKeywords(keyword: unknown): string[] | undefined {
     return undefined;
   }
 
-  const keywords = keyword
-    .split(/[,;]/)
-    .map((k) => k.replaceAll(COMMA_PLACEHOLDER, ",").trim())
-    .filter((k) => k !== "");
+  const seen = new Set<string>();
+  const keywords: string[] = [];
+  for (const part of keyword.split(/[,;]/)) {
+    const k = part.replaceAll(COMMA_PLACEHOLDER, ",").replace(/\s+/g, " ").trim();
+    const key = k.toLowerCase();
+    if (k !== "" && !seen.has(key)) {
+      seen.add(key);
+      keywords.push(k);
+    }
+  }
 
   return keywords.length > 0 ? keywords : undefined;
 }
