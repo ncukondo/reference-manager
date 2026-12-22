@@ -64,23 +64,23 @@ Every request has a 10-second limit, as in `spec/features/add.md`.
 A reference is `ok` only if every source that should know it has answered (#192). Otherwise the result has
 `unverified`: for each source, what it did not check (`parts`: `metadata`, `updates`) and why (`reason`).
 
-| Situation | `reason` | Saved |
+| Situation | `reason` | Asked again |
 |-----------|----------|-------|
-| Crossref 404; doi.org's doiRA names another agency (JaLC, DataCite, ...) | `other_agency`, with `agency` | yes |
-| Crossref 404; doiRA says that the DOI is not registered | `not_found` | yes |
-| PubMed has no such PMID, or no record to compare the metadata with | `not_found` | yes |
-| The PMID is malformed (not digits only): PubMed is not asked | `invalid_identifier` | yes |
-| Crossref 404, but doiRA names Crossref | `service_failed`, `service: "crossref"` | no |
-| Crossref 404, and doiRA does not tell the agency | `service_failed`, `service: "doi.org"` | no |
-| Another HTTP error, a network error, a timeout, an answer without a usable record | `service_failed`, with `service` and `error` | no |
-| The check itself threw | `check_failed`, with `error` | no |
+| Crossref 404; doi.org's doiRA names another agency (JaLC, DataCite, ...) | `other_agency`, with `agency` | after `--days` |
+| Crossref 404; doiRA says that the DOI is not registered | `not_found` | after `--days` |
+| PubMed has no such PMID, or no record to compare the metadata with | `not_found` | after `--days` |
+| The PMID is malformed (not digits only): PubMed is not asked | `invalid_identifier` | after `--days` |
+| Crossref 404, but doiRA names Crossref | `service_failed`, `service: "crossref"` | on the next run |
+| Crossref 404, and doiRA does not tell the agency | `service_failed`, `service: "doi.org"` | on the next run |
+| Another HTTP error, a network error, a timeout, an answer without a usable record | `service_failed`, with `service` and `error` | on the next run |
+| The check itself threw | `check_failed`, with `error` | on the next run |
 
 - **Status**: `warning` if there are findings, with `unverified` beside them: a retraction found in PubMed
   is reported even if Crossref failed or does not cover the DOI. Without findings `unverified`, even if the
   other source found nothing wrong
-- **Saved**: what another try cannot change, so that `--days` applies. If any entry is `service_failed` or
-  `check_failed`, nothing is saved, also not the findings: `custom.check` keeps its previous value, so that
-  the next run asks again. These are not listed in `notSaved`
+- **Saved**: always, with the reasons. A saved check with a `service_failed` or `check_failed` entry is never
+  a reason to skip the reference: the next run asks again, however recent it is. The other reasons are what
+  another try cannot change, so `--days` applies
 - Of a DOI of another agency neither the metadata nor updates are checked: Crossref alone publishes the
   updates, and the metadata is not compared with the record of doi.org or the agency
 - doiRA is asked only after a Crossref 404
@@ -91,6 +91,32 @@ A reference is `ok` only if every source that should know it has answered (#192)
 - `--fix` offers nothing for `unverified`
 
 See: `src/features/check/checker.ts`, `src/features/check/unverified.ts`
+
+### What Is Kept of the Previous Check
+
+A new result replaces the saved one, except for the findings that it could neither confirm nor refute: a
+stored retraction must not go because a service was down, nor behind a lesser finding of another source.
+
+- Each finding has `sources`: the sources that found it, with the DOI or PMID each was asked about
+  (`{ "crossref": "10.1234/x" }`)
+- A finding stays for the sources that did not answer this time about its part (`updates`; `metadata` for
+  `metadata_*`): they failed, did not know the reference (`other_agency`, `not_found`,
+  `invalid_identifier`), or were not asked (`--no-metadata`, an identifier that was removed)
+- It goes for a source that answered. What that source finds now is in the new result; if it finds
+  nothing, nothing is left. `metadata_*` goes with any comparison of the metadata, as only one source
+  makes it
+- It also goes if the reference now has another DOI or PMID than the source was asked about: it was
+  about another work
+- **Saved by 0.39.0 or before** (no `sources`): it is not known who found it. It stays until, about its
+  part, at least one source has answered and none has failed
+- A kept finding has `kept_from` (JSON output: `keptFrom`), the `checked_at` of the check that found it; the text output
+  says `Kept from the check of <date>`. The result is a `warning`, and `--fix` offers its fixes
+- `status` in `custom.check` is the type of the most severe finding, new or kept: `retracted`, `concern`,
+  `version_changed`, `metadata_mismatch`, `metadata_outdated`
+- Only findings are kept. An earlier `ok` is not: a failure after it is saved as `unverified`
+- What is kept is taken from the reference as it is when the results are saved
+
+See: `src/features/check/saved-check.ts`
 
 ### Crossref `update-to` Field
 
@@ -181,6 +207,8 @@ interface CheckFinding {
       remote: string | null;
     }>;
   };
+  sources?: { crossref?: string; pubmed?: string };  // who found it, asked about which DOI / PMID
+  keptFrom?: string;          // kept from an earlier check: when it was found
 }
 
 interface CheckResult {
@@ -207,7 +235,8 @@ Check results are saved to `custom.check` by default:
       {
         "type": "retracted",
         "message": "This article was retracted on 2024-06-01",
-        "details": { "retraction_doi": "10.1234/retraction" }
+        "details": { "retraction_doi": "10.1234/retraction" },
+        "sources": { "crossref": "10.1234/smith" }
       }
     ]
   }
@@ -225,7 +254,8 @@ Metadata drift example (only `updated_fields` saved; full diffs in output only):
       {
         "type": "metadata_outdated",
         "message": "Remote metadata has been updated since import",
-        "details": { "updated_fields": ["page", "volume", "issued"] }
+        "details": { "updated_fields": ["page", "volume", "issued"] },
+        "sources": { "crossref": "10.1234/jones" }
       }
     ]
   }
@@ -253,8 +283,8 @@ A DOI of another agency (`status` is that of the finding if there is one):
 }
 ```
 
-- Saved by default; use `--no-save` to skip saving. Not saved if a service failed (see What Could Not Be Verified)
-- `--days <n>` skips re-checking references whose `custom.check.checked_at` is within n days
+- Saved by default; use `--no-save` to skip saving
+- `--days <n>` skips re-checking references whose `custom.check.checked_at` is within n days, unless a service failed in that check
 - `custom.check` follows the passthrough convention (preserved by other operations)
 
 ## Output Formats

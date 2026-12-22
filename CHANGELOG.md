@@ -16,16 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   malformed PMID, or the service that failed and why
   - **Run `ref check --all --days 0` once**: an `ok` that an earlier version saved may be of this kind, so a
     retraction may have gone unnoticed
-  - When a service failed, the result is not saved: `custom.check` keeps its previous value and the next run
-    asks again. That a DOI belongs to another agency or does not exist is saved, so `--days` applies
-  - Findings are kept: a retraction found in PubMed is reported even if Crossref failed or does not cover
+  - When a service failed, that is saved, too, and the next run asks again, whatever `--days` says. For a DOI
+    or PMID that belongs to another agency, does not exist or is malformed, `--days` applies
+  - A saved finding, such as a retraction, stays until its source answers again: neither a failure nor a
+    lesser finding of the other source removes it. It is shown with `Kept from the check of <date>`. One that
+    an earlier version saved stays until at least one source has answered and none has failed
+  - A retraction found in PubMed is reported and saved even if Crossref failed or does not cover
     the DOI, with what could not be checked below it
   - Requests to Crossref and PubMed are given up after 10 seconds; they could wait much longer
   - New values in `-o json`: `status: "unverified"` in `results`; `unverified` in a result that was not
     fully checked, a list of `reason` (`other_agency`, `not_found`, `invalid_identifier`, `service_failed`, `check_failed`),
     `source`, `parts` (`metadata`, `updates`), `message`, and `agency`, `service` or `error` depending on the
     reason; `summary.unverified`. `checkedSources` has only the sources that answered. `custom.check` can
-    have `status: "unverified"` and `unverified`, too. The exit code stays 0
+    have `status: "unverified"` and `unverified`, too; its `status` is now that of the most severe finding.
+    Findings have `sources` (who found it, asked about which DOI or PMID) and, if kept, `keptFrom`
+    (`kept_from` in `custom.check`). The exit code stays 0
 
 ## [0.39.0] - 2026-12-23
 

@@ -133,8 +133,8 @@ See: `src/core/csl-json/keyword.ts`, `KeywordSchema` in `src/core/csl-json/types
     - `files`: Array of `{ filename, role, label? }` objects
   - `check`: Check result data (optional, see `check.md`)
     - `checked_at`: ISO 8601 timestamp of last check
-    - `status`: Check status (`"ok"`, `"unverified"`, or the type of the first finding, such as `"retracted"`)
-    - `findings`: Array of finding objects
+    - `status`: Check status (`"ok"`, `"unverified"`, or the type of the most severe finding, such as `"retracted"`)
+    - `findings`: Array of `{ type, message, details?, sources?, kept_from? }`
     - `unverified`: What could not be checked and why (absent if all was): array of `{ parts, reason, message, source, agency? }`
 - All typed fields are optional and validated by zod schema
 - Unknown fields are preserved (passthrough) for external tool compatibility

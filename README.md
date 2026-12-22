@@ -514,10 +514,12 @@ retracted without `ref check` noticing; the line below it says why:
 - The DOI is registered with an agency other than Crossref, such as JaLC (J-STAGE) or DataCite: `ref check`
   covers neither its metadata nor its updates. Check such a reference on the publisher's page
 - The DOI is not registered, PubMed does not have the PMID, or the PMID is malformed: the identifier may be mistyped
-- A service failed or did not answer: run `ref check` again later. Such a result is not saved, so the
-  next run asks again
+- A service failed or did not answer: run `ref check` again later. The next run asks again,
+  whatever `--days` says
 
-A finding of one source, such as a retraction in PubMed, is shown even if the other could not be asked.
+A finding of one source, such as a retraction in PubMed, is shown and saved even if the other could not be
+asked. A finding of an earlier check stays until its source answers again: it is shown with `Kept from the check
+of <date>`.
 
 Results are saved to `custom.check` by default for skip-if-recent logic.
 
