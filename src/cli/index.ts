@@ -540,7 +540,8 @@ async function handleAddAction(
     if (outputFormat === "json") {
       await outputAddResultJson(result, context, options.full ?? false);
     } else {
-      const output = formatAddOutput(result, options.verbose ?? false);
+      // The global --verbose takes the flag, also after the subcommand (#160)
+      const output = formatAddOutput(result, Boolean(options.verbose || globalOpts.verbose));
       process.stderr.write(`${output}\n`);
     }
 
