@@ -189,6 +189,36 @@ Closes #42
 
 If a PR addresses multiple issues, list each one (`Closes #42, Closes #43`).
 
+## Release
+
+### CHANGELOG During Development
+
+Every PR adds its user-visible changes to `## [Unreleased]` in `CHANGELOG.md` (Keep a Changelog sections:
+Added, Changed, Deprecated, Removed, Fixed, Security). A breaking change starts with `**BREAKING: ...**`, comes
+first in its section, and is named in the list of breaking changes at the top of `[Unreleased]`, so that
+nobody upgrades past one without seeing it.
+
+### Cutting a Release
+
+Done on main, after the PRs of the release are merged. Pushing the tag `v<version>` starts `publish.yml`
+(npm), `release.yml` (GitHub Release) and `release-binary.yml` (binaries); each checks that the tag is on main.
+
+1. Choose the version: before 1.0, a breaking change or a new feature raises the minor version (0.38.0 →
+   0.39.0), fixes only the patch version (0.37.0 → 0.37.1)
+2. Turn `[Unreleased]` into the version, and commit it on its own (`chore: CHANGELOG for <version>`):
+   - Rename `## [Unreleased]` to `## [<version>] - <YYYY-MM-DD>` (the day of the tag) and put a new, empty
+     `## [Unreleased]` above it
+   - Update the links at the end of the file: `[Unreleased]` compares `v<version>...HEAD`, and a new
+     `[<version>]` compares the previous tag with `v<version>`
+   - Read the section once more: an entry that a later PR of the same release changed describes the
+     released behaviour, and the list of breaking changes is complete
+3. `npm version <version>`: commits `package.json` and `package-lock.json` as `<version>` and tags it
+   `v<version>`
+4. `git push origin main --follow-tags`
+
+A section of a released version is not changed afterwards, except to correct it. Versions 0.2.0 to 0.36.1
+were released without headings; they are listed together under `0.36.1 and earlier`.
+
 ## Quality Gates
 
 Every implementation must pass:

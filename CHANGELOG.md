@@ -7,6 +7,376 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Breaking changes, each described below:
+
+- `ref edit` removes a field whose line you delete or whose value you leave empty (Changed)
+- `ref update --set` errors exit with 1 instead of 4 (Changed)
+- `+=`/`-=` on a field that is not a list is an error (Changed)
+- `custom.tags+=` and `custom.tags-=` separate tags with commas (Changed)
+- `keyword` is given as the CSL-JSON string in every JSON output (Changed)
+- `ref update --set keyword=...` separates keywords with `;` (Changed)
+- The contact address is read from `REFERENCE_MANAGER_EMAIL`, not `EMAIL` (Changed)
+- `ref attach add --role fulltext` and `ref fulltext attach` refuse a file of another format (Fixed: "One
+  fulltext limit for `ref attach add`, `ref fulltext attach` and `ref attach sync`")
+
+### Changed
+
+- **BREAKING: `ref edit` removes a field whose line you delete** (#157), or whose value you leave empty
+  (`volume:`, or `null` in JSON). Before, a deleted line was ignored, so a field could not be removed, nor an
+  unknown field that holds `null`. **Do not delete lines just to shorten the text: that now removes the
+  fields.** `id` and `type` cannot be removed. A date that holds more than `YYYY-MM-DD` can show (a season, the
+  end of a range, unknown keys) is now shown as its object, so each part can be changed or deleted; before,
+  those parts were hidden and could not be removed. The change summary shows such a date as JSON, and a
+  removed `null` as `null → (removed)`
+
+- **BREAKING: `ref update --set` errors exit with 1 instead of 4** (#157): a wrong `--set` (syntax,
+  protected or unknown field, the cases below) is a user error, as the exit-code table says; 4 is for I/O
+  errors
+
+- **BREAKING: `+=`/`-=` on a field that is not a list is an error** (#157): `--set "title+=x"` used to set
+  the title to `x`. `+=`/`-=` with nothing to add or remove (`custom.tags+=`) is an error too
+
+- **BREAKING: `custom.tags+=` and `custom.tags-=` separate tags with commas** (#153, #157), as
+  `custom.tags=` does: `--set "custom.tags+=a,b"` adds two tags instead of one tag `a,b`. Values are trimmed
+  (`+= c ` adds `c`). `custom.additional_urls+=` still takes one URL, as a URL may hold a comma
+
+- **BREAKING: `keyword` is given as the CSL-JSON string in every JSON output** (#153): `list`/`search -o json`,
+  `show -o json`/`-o yaml`, `add`/`update`/`remove`/`deprecate`/`check -o json --full` and the CSL-JSON/YAML export of
+  `search -t` gave `keyword` as an array (`["a", "b"]`), which pandoc and other CSL-JSON readers reject.
+  They now give `"a; b"`, as `ref export` and the library file do. Scripts that read the array split the
+  string on `;`. The editor of `ref edit` still shows a list
+
+- **BREAKING: `ref update --set keyword=...` separates keywords with `;`, not `,`** (#153), as the CSL-JSON
+  string form does: `--set "keyword=AI; Diabetes Mellitus, Type 2"` gives two keywords, keeping the comma.
+  `--set keyword=` removes the field instead of storing an empty string, and `keyword+=`/`keyword-=` take one
+  or more `;`-separated keywords. `custom.tags` is still separated by commas
+
+- **BREAKING: the contact address is read from `REFERENCE_MANAGER_EMAIL`, not `EMAIL`** (#162): `EMAIL` is a
+  general variable that other programs (git, mail tools) also read, and an address set for them was sent to
+  Crossref, PubMed, Unpaywall and NCBI
+  - If you set `EMAIL` for reference-manager, set `REFERENCE_MANAGER_EMAIL` instead, or run
+    `ref config set email <address>`
+  - Without either, no contact address is sent. Unpaywall is skipped unless
+    `fulltext.sources.unpaywall_email` or `UNPAYWALL_EMAIL` is set
+  - A blank address is no address. `REFERENCE_MANAGER_EMAIL=` (set but empty) sends none whatever the
+    config says
+
+- **Texts that `ref edit` keeps are deleted after 7 days** (#161): a text that was not saved stayed in the
+  temp directory for ever. It is now kept in `reference-manager/edit/` there, and `ref edit` deletes the kept
+  texts that were last changed more than 7 days ago; the message says so (`ref edit deletes it after 7 days.`).
+  Texts that earlier versions kept are directly in the temp directory (`ref-edit-*.yaml`, `ref-edit-*.json`)
+  and are left alone; delete them by hand
+
+- **`ref update --set` with an empty value removes the field, for every field** (#157): `custom.tags=` and
+  `custom.additional_urls=` stored an empty entry (`[""]`), `author=` an author without a name, and
+  `issued.raw=` an empty date. Empty elements of a list are dropped (`custom.tags=a,,b`)
+
+- **No tag left removes `custom.tags`** (#157), as with `keyword`: `--set custom.tags-=` of the last tag, a
+  JSON update with `"tags": []` and deleting the tags in `ref edit` stored `"tags": []`
+
+- **Crossref requests follow its published rate limits** (#162): 5 per second without a contact address
+  and 10 with one (the limiter allowed 50). Adding many uncached DOIs is slower: about 20 seconds per 100
+  without an address, 10 with one
+
+### Fixed
+
+- **References with the same id or uuid are no longer confused** (#156): a hand-edited or merged library
+  can have two references with one id. `show`, `cite`, `edit`, `update`, `export`, `deprecate`, `attach`,
+  `fulltext`, `url` and `check` used one of them, which may not have been the one meant, and could change it.
+  Every lookup by id or uuid that matches several references now fails with exit code 1 and changes nothing.
+  The message names the references with their uuids and says how to choose one (`--uuid <uuid>`), or, if they
+  share the uuid or the file has none, how to correct the library file. `cite` fails only for that id
+  - `ref search -t` removes, edits and opens the selected reference by its uuid. Removing one whose id and
+    uuid another reference has stopped the whole command with exit code 4; it is now reported, the other
+    selected references are removed, and the command ends with exit code 1. `check --fix` also finds the
+    reference of a result by its uuid
+  - The selection screens of `show`, `edit`, `update`, `cite`, `url`, `attach`, `fulltext`, `check` and
+    `ref search -t` give the chosen reference by its uuid if another reference has its id, so either of two
+    references with one id can be chosen there; otherwise by its id, which the messages then show
+  - Commands given a reference by its uuid suggest further commands with `--uuid`: the preview of
+    `ref attach sync` and the hints of `ref fulltext convert`. `ref check` suggests `ref update <uuid> --uuid`
+    for a reference whose id another has
+  - `check -o json --full` gave a result the item of another reference with the same id; it now finds it by
+    its uuid
+  - `ref attach <subcommand> --uuid` (as in `ref attach add --uuid <uuid> file.pdf`) treated the uuid as an
+    id: the `--uuid` of `attach` took the option before the subcommand saw it
+  - Renaming or removing one of two references with the same id (or uuid) made the library forget that
+    another still had it, so a later change in the same process could give a third reference that id
+  - `ref check` lists every id and uuid of the library that several references have, with how to correct
+    each (`repeated` in JSON, with the `id`, `title` and file `uuid` of each reference)
+  - One `ref add` compares its items with each other too: an item that duplicates an earlier one of the same
+    input (the same DOI twice, for example) is skipped like a duplicate in the library, unless `--force`.
+    The output says "added from the same input" (`inSameInput: true` in JSON)
+  - DOIs are compared without regard to case (`10.1038/ABC` and `10.1038/abc` are the same) when `add` looks
+    for duplicates, in the library and among its items, in `ref duplicates`, and when `check --fix` looks
+    for a published version already in the library. A lookup by DOI, PMID or ISBN still finds a reference
+    after another one with the same value was changed or removed
+  - Library API: `AmbiguousReferenceError` (`find()`, `update()` and `remove()` by id or uuid throw it), and
+    `runFixInteraction()` passes the check result, not its id, to `findItem`
+
+- **`ref add <DOI>` adds DOIs registered with JaLC** (#118): J-STAGE journals such as 医学教育 failed with
+  `Invalid CSL-JSON data for DOI …: [`, because doi.org's record for them has no `type`
+  - Every DOI record (doi.org, Crossref REST API, JaLC REST API) is normalized before it is checked, so a
+    DOI gives the same record whichever service answers: a missing `type` becomes `article-journal` when
+    the record names a journal, volume or pages, else `book` with an ISBN, else `document`; an article's
+    `number` becomes its `issue`; a list of ISSNs or ISBNs keeps the first, and an ISSN is written
+    `NNNN-NNNN`; a subtitle is joined to the title; Crossref's type names (`journal-article`,
+    `monograph`, …) become CSL's on every path
+  - The Crossref REST API fallback used to save Crossref's own type names, such as `journal-article`
+    instead of `article-journal`: references added that way while doi.org was failing keep them until
+    you change their `type` (`ref update <id> --set "type=article-journal"`)
+  - When doi.org fails, or its record is still invalid, `ref add` asks doi.org which agency registered
+    the DOI and then that agency's API: Crossref REST API (as before) or the JaLC REST API, whose records
+    keep their ISBN, article number (as pages) and kind of book (report, thesis). DOIs of other agencies
+    (DataCite, …) get no second request, and a DOI doi.org does not know is reported as not registered.
+    When doi.org cannot tell the agency, Crossref is asked, as before. The agency lookup (5
+    requests/second) and JaLC (1 request/second) receive no contact address
+  - A timeout names the service and the DOI
+  - A record that is still invalid is reported as the service's, naming the field and the problem
+    (`title: expected string, received number`) in text output too, with no fix to apply; the same for
+    records fetched by PMID, ISBN and arXiv ID
+  - Japanese titles and names (`family`/`given`) are saved as fetched
+
+- **Pagination header out of pipes** (#177): with `--limit` or `--offset`, `list` and `search` printed
+  `# Showing 1-5 of 20 references` as the first line of stdout in every format, so
+  `ref search … --limit 5 --ids-only | xargs …` got `#` as an id. The formats that programs read
+  (`--ids-only`, `--uuid-only`, the key formats, BibTeX) now write it to stderr (left out with `--quiet`);
+  pretty output keeps it. When all results are shown (`--limit 10` with 5 results), there is no header,
+  as `spec/features/pagination.md` says
+
+- **Shell completion for the chosen shell** (#178): `ref completion install` wrote the script of `$SHELL`,
+  so choosing fish in bash put a bash script into `config.fish`. It now writes that of the chosen shell, and
+  says when `$SHELL` is another. `ref completion uninstall` removes the completion of every shell that has
+  it, not only that of `$SHELL`, names the shell of each, and says when none is installed or why one failed
+
+- **Messages that told something else than what happened** (#160)
+  - `ref update <id> --set id=<new id>` and `ref edit` reported `ID collision resolved` for a free id. The
+    change is now shown as `id: "old" → "new"`; a collision names the requested and the given id
+  - `ref add --verbose` kept errors short: the global `--verbose` took the flag, before and after `add`
+  - `ref config get` of an unknown key, or of a removed one (`mcp.*`, `server.*`, `watch.*`), says so on
+    stderr instead of only exiting with 1. A key that is not set still exits with 1 without a word
+  - `ref config show` lists every setting: `email`, `fulltext.*`, `url.*`, `citation.default_key_format`
+    and `cli.tui.clipboard_auto_copy` were missing. `--section` of `show` and `keys` refuses a section that
+    does not exist instead of printing nothing, and its shell completion offers `attachments` and `url`
+  - `ref config show` hides API keys (`pubmed.api_key`, `fulltext.sources.core_api_key`): `****abcd`, only
+    the last 4 characters, or `****` for a short one. `ref config get <key>` still gives the whole value
+  - A library path that is a folder, or cannot be read, is named with the reason in words instead of
+    Node's `EISDIR: illegal operation on a directory, read`
+
+- **Several `--set` on one field are all applied, in the order given** (#176): only the last one took effect.
+  `ref update <id> --set "custom.tags-=a" --set "custom.tags+=z"` on `[a, b]` now gives `[b, z]`, not
+  `[a, b, z]`. `+=` and `-=` without an `=` are applied to the list as it is when the change is written, so a
+  tag that another command adds meanwhile stays; after an `=`, the list is computed at once. The same holds for
+  `keyword` and `custom.additional_urls`
+
+- **An invalid `type`, an empty `id` and dates that do not exist are no longer saved** (#157): `add`, `update`,
+  `edit` and `check --fix` accepted `type: nonsense`, `id: ""` and `2021-13-45`. They now refuse them, naming
+  the reference, the field and the reason, and change nothing; `add` reports such an item as failed and adds the
+  others, named as it was given (an item without id by its title). `ref edit` shows the errors in the text and
+  lets you edit again. Values already in the library are not checked again, so a library written by another tool
+  stays readable. A season month without a day (13–16, 21–24, as citeproc-js reads them) is accepted, and leap
+  days of the years 0–99 count
+
+- **`ref check --fix` goes on after a fix whose value is refused** (#157): such a fix ended the session, and
+  the remaining findings were not offered. It is now reported as `Not applied:` with the reason
+
+- **`ref edit` says `Edit aborted.`** when you abort after a validation error, instead of `Error: Edit failed`,
+  and exits with 2 (cancelled by the user), as `remove` does, instead of 1
+
+- **The command examples of the Agent Skills and READMEs work** (#171, #170): AI agents copy the Skills
+  that `ref install skills` writes, and their first command failed. Reinstall them with
+  `ref install skills --force`
+  - Skills: `ref add … -o json` (not `--json`), tags in `custom.tags` (`--set "custom.tags+=x"`), Pandoc
+    keys with `ref search … --pandoc-key` (not `ref cite --key`), `ref check` without `--metadata` (the
+    default), `ref list --sort published --order desc`, `ref export --search … > included.json`, existing
+    config keys for PDF converters, BibTeX from stdin with `-i bibtex`; search fields that do not exist
+    (`type:`, `C/`) are gone, and `keyword` (`;`-separated) and the contact address (`email`) are explained
+  - README (en, ja): the Pandoc examples use `ref export --all > references.json`, a CSL-JSON array, with
+    `--citeproc` (`ref list --format json` does not exist, and `ref list -o json` wraps the items);
+    `-o json` / `--ids-only` instead of `--format`, `fulltext get|open --markdown` instead of `--md`, and
+    `--role` for `ref attach add`
+  - `llms-install.md`: `ref config set library …` and `citation.default_style`
+  - Tests parse every example with the CLI and run the ones that need no terminal, network or PDF
+    converter on a temporary library, so that a change of the CLI cannot leave an example behind; see
+    `spec/guidelines/testing.md`
+
+- **`ref attach sync --yes` no longer records a second fulltext PDF** (#154): it suggested `fulltext` for a
+  new PDF while a fulltext PDF was recorded, and for each of two new PDFs with unknown names. Suggestions now
+  count the recorded fulltext of the same format and the earlier suggestions: such a PDF gets `supplement`
+  (a recorded `fulltext.md` leaves `fulltext` free for a PDF). A new file named as the fulltext of a format
+  that has one (`fulltext-v2.pdf`) gets `supplement` with its label; of `fulltext.pdf` and `fulltext-v2.pdf`
+  both new, `fulltext.pdf` stays the fulltext. In a terminal, sync asks first whether to remove missing
+  files, then for roles, and offers no `fulltext` for a format that has one; Ctrl+D or Ctrl+C at these
+  questions cancels (`Cancelled.`, exit code 2, as `remove`). Sync refuses to record a
+  second fulltext of a format, and changes nothing. New files are taken in the order of their names in
+  NFC. Where a list already records two, the first is used by `fulltext` and
+  `attach open/get --role fulltext`, and `fulltext detach` names each file it detaches; see "More than
+  one fulltext of a format" in `spec/features/attachments.md`
+
+- **`ref attach sync --yes` reports what it recorded** (#169): it showed the name and role before the change
+  (`mmc1.pdf → role: other`). It now shows the name in the list, the old name if the file was renamed, and
+  the role and label applied (`supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`). Without
+  `--fix`, missing files are no longer reported as removed; with it, only the entries removed are listed.
+  The sync operation returns them as `addedFiles` and `removedFiles`
+
+- **`ref attach sync` suggests `notes` for Markdown and text files with other names** (#179), as the spec
+  says: it suggested `fulltext` or `supplement` for `readme.md`, and nothing for `memo.txt`. This tool
+  writes a fulltext Markdown as `fulltext.md`, so another `.md` or `.txt` is most likely the user's notes
+  (`notes-readme.md` with `--yes`). Files named by the convention (`fulltext.md`, `supplement-x.md`) keep
+  their roles
+
+- **One fulltext limit for `ref attach add`, `ref fulltext attach` and `ref attach sync`** (#180): a fulltext
+  is a PDF or Markdown file, and a list records one of each format; only the fulltext of the file's format
+  counts. They disagreed on lists of earlier versions, and now record alike:
+  - a fulltext Markdown where a list records two fulltext PDFs (`attach add` and `fulltext attach` refused
+    it with "max 2 files"); a third PDF is still refused. The first PDF is the fulltext, and
+    `ref fulltext get` without a format now returns it too (it returned the last)
+  - a fulltext PDF beside a `fulltext.txt` that `attach sync` recorded (the others refused it)
+  - **BREAKING:** `attach add --role fulltext` refuses a file of another format
+    (`A fulltext is a PDF or Markdown file (.pdf, .md)`); it recorded one when no fulltext was recorded.
+    The message suggests another role (`--role supplement`). `attach sync` infers `fulltext.txt` and
+    `fulltext-v2.docx` as `other` (so `.txt` gets `notes`), and `attach add` records `.markdown` as
+    `fulltext.md`, as `fulltext attach` does
+  - **BREAKING:** `ref fulltext attach` refuses a type that the file does not hold: `--markdown paper.pdf`,
+    `--pdf paper.md`, and `--pdf` for a file that does not start with `%PDF-`. It recorded such a file
+    under its own extension (`--pdf document.txt` as `fulltext.txt`, which the fulltext commands did not
+    use). A PDF
+    with another extension (`--pdf download`) is recorded as `fulltext.pdf`, and `--markdown notes.txt`
+    as `fulltext.md`
+  - `--force` replaces a fulltext recorded under another name (`Fulltext.pdf`, `fulltext-v2.pdf`) under
+    that name; `ref fulltext attach --force` and `ref attach add --role fulltext --force` failed with
+    "Use --force to overwrite" even with it
+
+- **`ref attach sync` reads names of the convention in any case and renames with a lower-case
+  extension** (#180): `FULLTEXT.pdf` and `Notes-x.md` are named by the convention; `README.MD` is renamed
+  `notes-README.md`, as `attach add` names files
+
+- **The preview of `ref attach sync` (and `attach open`) in a terminal shows the label that is recorded**
+  (#180): for a file whose role was chosen, it showed the label inferred from its name
+  (`paper.pdf → role: fulltext, label: "paper"`), which is not recorded. The guide of `ref attach open` no
+  longer lists `{custom}-{label}.ext` as a custom role: sync infers such names as `other` and asks
+
+- **`ref attach sync` reports what `--yes` and `--fix` did not change** (#180): with only missing files,
+  `--yes` called the run a dry run (`(dry-run: no changes made)`, after two blank lines); it now says
+  `No changes made.`, as `--fix` with only new files does. `--fix` with new and missing files lists the new
+  files as found, with the hint to run with `--yes`. The preview without a terminal hints at `--fix` for
+  missing files (it only suggested `--yes`). In a terminal, declining everything says `No changes made.`
+  (was `No changes applied.`), and the report after the questions names no flags
+
+- **The binary reads stdin given as a file** (#158): `ref update <id> < file` failed with "Empty input",
+  and `ref add < file`, `ref remove < file` and `ref fulltext attach <id> --markdown < file` read nothing.
+  A redirect, a pipe and `/dev/null` now behave the same in the binary and with Node
+
+- **`ref update` reads JSON that starts with a byte order mark** (#158), as `ref add` does: it failed
+  with `Invalid JSON`
+
+- **`tabtab` is pinned to 3.0.2** (#158): `ref completion install` calls its installer by path
+
+- **`ref completion install` ends at the end of input** (#158): it asks with its own prompts instead of
+  tabtab's, which never ended there (Node exited with code 13; the binary used a full CPU and ignored
+  SIGTERM). Ctrl+D or Ctrl+C cancels (`Cancelled.`, exit code 2, as `remove`). Without a terminal it asks
+  nothing and exits with 1.
+  The confirmation of the file and another file work as before; the default shell is now that of `$SHELL`
+
+- **An array `keyword` in `library.json` is no longer lost** (#153): it was dropped when the file was read
+  and gone after the next change to the reference. It is now read, and written back as the CSL-JSON string
+  (`"a; b"`). A `keyword` of another type (number, object, `null`) is reported with the reference and the
+  field instead of being dropped
+
+- **`ref add` accepts `keyword` in the CSL-JSON string form** (#153): CSL-JSON written by other tools
+  (`"keyword": "a; b"`) was refused with `expected array`. Every path (library file, `add`, records fetched
+  by DOI/PMID/ISBN, `update`, `edit`) now reads the string and an array alike; see
+  `spec/features/metadata.md`
+
+- **`ref cite` with a style that prints keywords gives all of them** (#153): citeproc was given the
+  in-memory array and printed only the first keyword
+
+- **`ref add` reads files with CRLF line endings** (#152): a PubMed `.nbib` file with Windows line endings
+  was added as an empty reference and reported as success. NBIB, RIS and BibTeX files and stdin are now read
+  the same with LF, CRLF or CR line endings
+
+- **`ref add` fails on inputs with nothing to import** (#152): an empty file, a BibTeX file with only `%`
+  comments, and each BibTeX, RIS or NBIB entry without a field that could be read are reported as failed
+  instead of added. `ref add` exits with 1 when nothing was added and an input failed. A CSL-JSON `[]`
+  (for example the export of an empty library) still adds nothing without failing
+
+- **`ref add` keeps the PMID of a PubMed `.nbib` file** (#167): it was dropped, so a later
+  `ref add pmid:…` of the same article was not found as a duplicate, and `ref check` could not ask PubMed
+  about it. The PMID and the PMCID (`PMC`) are now kept, and the DOI is also read from `LID` when no
+  `AID` has one
+
+- **`ref add` adds each author of a PubMed `.nbib` file once** (#168): every author was added twice, with
+  the full name (`FAU`) and as a literal short name (`AU`, "Smith JA"). The full name is used, and the
+  short one only for an author without a full name (records before 2002). References added before are not
+  changed. To list them (each also lacks its PMID), run
+  `jq -r '.[] | select(any(.author[]?; has("literal")) and any(.author[]?; has("family"))) | .id' library.json`
+  on your library file, then remove the `literal` authors with `ref edit <id>`, or remove the references
+  and add the `.nbib` file again. References with an organisation as an author are listed too
+
+- **`ref add` reads a PubMed record with several publication types as one reference**: a `.nbib`
+  record with several `PT` lines (`Journal Article`, `Research Support, …`) was read as several, the first
+  one empty, and an empty reference was added next to it. To list those added before, run
+  `jq -r '.[] | select((keys - ["id", "type", "citation-key", "custom"]) == []) | .id' library.json`.
+  It also lists CSL-JSON references added with only an `id` and a `type` (kept since #152), so look at
+  each one before removing it.
+  The ISSN no longer keeps PubMed's `(Electronic)` or `(Print)`
+
+- **`ref add` cleans up keywords and LaTeX of BibTeX, RIS and NBIB files** (#159):
+  - An entity in a keyword (`R&amp;D`) was split at its `;`, and in BibTeX it made the commas of the whole
+    list stop separating. The named entities of HTML 4 (`&eacute;`, `&nbsp;`, ...) and character
+    references are decoded first, double-encoded ones too (`&amp;amp;`). `AT&T;` and other text that is
+    no entity is left as written
+  - The same keyword is kept once, ignoring letter case (`MH  - Humans` and `OT  - humans` give `Humans`).
+    MeSH headings are kept as written (`*Diabetes Mellitus, Type 2/drug therapy`)
+  - An indented line in a RIS `KW` value continues the keyword above instead of starting a new one
+  - BibTeX `\,` and the other LaTeX spaces become a space instead of staying as written (`10\,mg`); in
+    `keywords`, `\,` no longer separates. `doi` and `url` lose LaTeX escapes (`10.1000/a\_b`)
+  - References already in the library are not changed
+
+- **`ref add` gives RIS and NBIB records an author-year id** (#159): they were saved with the temporary id
+  of the parser (`temp_id_` and digits), unlike other imports. A RIS `ID` tag is still used as the id,
+  unless it is such a temporary id itself (as is a BibTeX key).
+  References added before keep their id. To list them, run `ref list --ids-only | grep '^temp_id_'`, and
+  rename one with `ref update <id> --set id=<new-id>`
+
+- **`ref add` sends your contact address, or none** (#162): DOI and ISBN imports sent a contact address
+  fixed in the source to Crossref, Google Books and Open Library. They now send the `email` setting
+  (or `REFERENCE_MANAGER_EMAIL`), and no address when it is not set. `ref check --fix` does the same.
+  When Crossref or Open Library limits or blocks requests sent without an address, `ref add` says how to
+  set one, on its own line. `ref check` sends the same User-Agent to Crossref. See "Contact Address" in
+  the README
+
+- **`ref --config <file> config set|unset|edit` change that file only** (#155): they ignored `--config`
+  and changed the local or user config. `--config` together with `--local` or `--user` is now an error.
+  `ref config path` lists the `--config` file
+
+- **Prompts no longer fail without a terminal under `REF_SKIP_TTY_CHECK=1`** (#155): with a file as stdin
+  (e.g. `/dev/null`) they failed with `process.stdin.ref is not a function`. A prompt on a stdin that has
+  ended (that file, or Ctrl+D at an earlier prompt) now answers no / the default instead of never settling
+
+- **No `punycode` deprecation warning with Node.js 22** (#161): every `ref` command printed
+  `[DEP0040] DeprecationWarning: The punycode module is deprecated`. `@citation-js/core` loads `node-fetch` 2,
+  whose `whatwg-url` 5 and `tr46` 0.0.3 require the module of Node.js; `ref` now gives them the `punycode`
+  package instead, which has the same API. Programs that use the library API (`dist/index.js`) can still get the
+  warning
+
+- **The package is checked as npm installs it** (#161): CI installs the packed package without
+  devDependencies and runs `ref` with it (`test-fixtures/test-packed-install.sh`), and an e2e test checks that
+  every package the build loads is in `dependencies`. A package that is only in devDependencies is missing
+  where `ref` is installed from npm
+
+- **The lock-time test of `add` allows the Windows runner twice the time** (#161): it failed now and then
+  there, because the runner is slower, not the code
+
+- **Verification scripts no longer touch your config, library or cache** (#155): eight scripts in
+  `test-fixtures/` used your HOME and XDG directories, and three read your config. Every script now
+  sources `test-fixtures/lib/isolation.sh` (temporary HOME, XDG, temp and lock directories and config;
+  works in its temporary directory, so no local `.reference-manager.config.toml` is read; your
+  `REFERENCE_MANAGER_*` settings, e-mail addresses and API keys unset) and passes `--config` and
+  `--library`; `src/test-isolation.test.ts` checks them
+
+## [0.38.0] - 2026-12-22
+
 ### Removed
 
 - **BREAKING: MCP server** (#135, ADR-018): `ref mcp`, the Claude Desktop extension (`.mcpb`) and the
@@ -39,115 +409,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     interfaces; `Config` no longer contains `server`, `watch` and `configPath` (the `--config` path, which was
     passed on to a spawned server), `WatchConfig` and `watchConfigSchema`
 
-### Added
-
-- **Superseded references** (#108): `ref deprecate <id> --to <id>` records that a reference
-  should no longer be cited and where to cite instead, without deleting it — deleting would
-  leave an unresolvable key in any manuscript that already cites it
-  - New reserved fields `custom.superseded_by` / `superseded_reason` / `superseded_at`.
-    `superseded_by` holds the successor's **UUID**, not its citation key, so the pointer
-    survives the key renames that collision resolution performs
-  - `ref deprecate` is the only writer: the three fields joined `MANAGED_CUSTOM_FIELDS`, so
-    `update --set custom.superseded_*` is rejected and `edit` restores the originals. That is
-    what keeps the successor-exists, self-reference and cycle checks meaningful
-  - Options: `--to <id>`, `--unset`, `--reason duplicate|published_version|other`, `--uuid`,
-    `-o json`, `--full`
-  - Read commands report on **stderr** only — stdout stays byte-identical, so existing
-    pipelines are unaffected:
-    - `show` warns and adds a `SUPERSEDED by` line to pretty output
-    - `cite` and `search` warn without filtering
-    - `list` hides superseded records; `--include-superseded` restores them
-    - `export` keeps the record and adds a summary line naming how many were included
-  - Chains are followed to the final successor; a cycle introduced by hand-editing
-    `library.json` is reported rather than looped over
-  - Delivered across three PRs: pointers and `ref deprecate` (#110), the `ref duplicates` scan
-    (#112), and the `check --fix` action below
-
-- **Retroactive duplicate scan** (#108): `ref duplicates` applies the `add`-time matching rules
-  to the whole library at once. `add` skips duplicates as they arrive but says nothing about
-  what the library already holds
-  - `--by doi,pmid,isbn,arxiv,eric,scopus,title` (default: all but `title`, which is the
-    noisiest rule and pairs errata and translations across a whole library), `--fix`,
-    `--include-resolved`, `-o json`
-  - Groups by key rather than comparing pairs. `detector.ts` compares one incoming record
-    against every existing one, which applied to a library is O(n²) — 6,000 references would
-    mean 18 million normalized comparisons
-  - Two deviations from the pairwise rules, both to avoid false positives at library scale:
-    chapters are keyed by ISBN + title (otherwise one edited volume reports as an N-way
-    duplicate of its own chapters), and a book is never grouped with its own chapter
-  - Records matching on more than one key form a single group rather than overlapping ones,
-    so `--fix` cannot try to mark the same record twice
-  - Groups already linked by `superseded_by` are hidden, so the scan converges instead of
-    reporting the same pairs on every run
-  - `--fix` requires a TTY, matching `check --fix`: which record to keep is a judgement call.
-    The suggestion ranks by metadata completeness, then publication year — the ordering that
-    separates an online-first record from its version of record
-
-- **MCP superseded handling** (#108): the `list` tool omits superseded references and gains an
-  `includeSuperseded` parameter to get them back, matching `ref list`; the `show` tool resolves
-  the pointer to a citation key so an agent sees something it can cite rather than a bare uuid
-
-- **`check --fix` can keep both versions** (#108): `version_changed` findings gain an
-  `add_published_and_supersede` action that adds the published version as a new record and marks
-  the preprint as superseded by it
-  - Listed before the existing in-place update, which silently changes what the preprint's
-    citation key resolves to — a manuscript citing the preprint would render the published
-    article under a key that no longer describes it
-  - Reuses an existing record when the published DOI is already in the library, rather than
-    adding a second copy of it
-
 ### Changed
-
-- **BREAKING: `ref edit` removes a field whose line you delete** (#157), or whose value you leave empty
-  (`volume:`, or `null` in JSON). Before, a deleted line was ignored, so a field could not be removed, nor an
-  unknown field that holds `null`. **Do not delete lines just to shorten the text: that now removes the
-  fields.** `id` and `type` cannot be removed. A date that holds more than `YYYY-MM-DD` can show (a season, the
-  end of a range, unknown keys) is now shown as its object, so each part can be changed or deleted; before,
-  those parts were hidden and could not be removed. The change summary shows such a date as JSON, and a
-  removed `null` as `null → (removed)`
-
-- **BREAKING: `ref update --set` errors exit with 1 instead of 4** (#157): a wrong `--set` (syntax,
-  protected or unknown field, the cases below) is a user error, as the exit-code table says; 4 is for I/O
-  errors
-
-- **BREAKING: `+=`/`-=` on a field that is not a list is an error** (#157): `--set "title+=x"` used to set
-  the title to `x`. `+=`/`-=` with nothing to add or remove (`custom.tags+=`) is an error too
-
-- **BREAKING: `custom.tags+=` and `custom.tags-=` separate tags with commas** (#153, #157), as
-  `custom.tags=` does: `--set "custom.tags+=a,b"` adds two tags instead of one tag `a,b`. Values are trimmed
-  (`+= c ` adds `c`). `custom.additional_urls+=` still takes one URL, as a URL may hold a comma
-
-- **`ref update --set` with an empty value removes the field, for every field** (#157): `custom.tags=` and
-  `custom.additional_urls=` stored an empty entry (`[""]`), `author=` an author without a name, and
-  `issued.raw=` an empty date. Empty elements of a list are dropped (`custom.tags=a,,b`)
-
-- **No tag left removes `custom.tags`** (#157), as with `keyword`: `--set custom.tags-=` of the last tag, a
-  JSON update with `"tags": []` and deleting the tags in `ref edit` stored `"tags": []`
-
-- **BREAKING: `keyword` is given as the CSL-JSON string in every JSON output** (#153): `list`/`search -o json`,
-  `show -o json`/`-o yaml`, `add`/`update`/`remove`/`deprecate`/`check -o json --full` and the CSL-JSON/YAML export of
-  `search -t` gave `keyword` as an array (`["a", "b"]`), which pandoc and other CSL-JSON readers reject.
-  They now give `"a; b"`, as `ref export` and the library file do. Scripts that read the array split the
-  string on `;`. The editor of `ref edit` still shows a list
-
-- **BREAKING: `ref update --set keyword=...` separates keywords with `;`, not `,`** (#153), as the CSL-JSON
-  string form does: `--set "keyword=AI; Diabetes Mellitus, Type 2"` gives two keywords, keeping the comma.
-  `--set keyword=` removes the field instead of storing an empty string, and `keyword+=`/`keyword-=` take one
-  or more `;`-separated keywords. `custom.tags` is still separated by commas
-
-- **BREAKING: the contact address is read from `REFERENCE_MANAGER_EMAIL`, not `EMAIL`** (#162): `EMAIL` is a
-  general variable that other programs (git, mail tools) also read, and an address set for them was sent to
-  Crossref, PubMed, Unpaywall and NCBI
-  - If you set `EMAIL` for reference-manager, set `REFERENCE_MANAGER_EMAIL` instead, or run
-    `ref config set email <address>`
-  - Without either, no contact address is sent. Unpaywall is skipped unless
-    `fulltext.sources.unpaywall_email` or `UNPAYWALL_EMAIL` is set
-  - A blank address is no address. `REFERENCE_MANAGER_EMAIL=` (set but empty) sends none whatever the
-    config says
-
-- **Crossref requests follow its published rate limits** (#162): 5 per second without a contact address
-  and 10 with one (the limiter allowed 50). Adding many uncached DOIs is slower: about 20 seconds per 100
-  without an address, 10 with one
 
 - **Node.js 22.13 or later is required** (not 23.0–23.3) (#135): these versions have the built-in SQLite
   that will protect the library from simultaneous writes. The single binary is not affected
@@ -232,272 +494,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **References with the same id or uuid are no longer confused** (#156): a hand-edited or merged library
-  can have two references with one id. `show`, `cite`, `edit`, `update`, `export`, `deprecate`, `attach`,
-  `fulltext`, `url` and `check` used one of them, which may not have been the one meant, and could change it.
-  Every lookup by id or uuid that matches several references now fails with exit code 1 and changes nothing.
-  The message names the references with their uuids and says how to choose one (`--uuid <uuid>`), or, if they
-  share the uuid or the file has none, how to correct the library file. `cite` fails only for that id
-  - `ref search -t` removes, edits and opens the selected reference by its uuid. Removing one whose id and
-    uuid another reference has stopped the whole command with exit code 4; it is now reported, the other
-    selected references are removed, and the command ends with exit code 1. `check --fix` also finds the
-    reference of a result by its uuid
-  - The selection screens of `show`, `edit`, `update`, `cite`, `url`, `attach`, `fulltext`, `check` and
-    `ref search -t` give the chosen reference by its uuid if another reference has its id, so either of two
-    references with one id can be chosen there; otherwise by its id, which the messages then show
-  - Commands given a reference by its uuid suggest further commands with `--uuid`: the preview of
-    `ref attach sync` and the hints of `ref fulltext convert`. `ref check` suggests `ref update <uuid> --uuid`
-    for a reference whose id another has
-  - `check -o json --full` gave a result the item of another reference with the same id; it now finds it by
-    its uuid
-  - `ref attach <subcommand> --uuid` (as in `ref attach add --uuid <uuid> file.pdf`) treated the uuid as an
-    id: the `--uuid` of `attach` took the option before the subcommand saw it
-  - Renaming or removing one of two references with the same id (or uuid) made the library forget that
-    another still had it, so a later change in the same process could give a third reference that id
-  - `ref check` lists every id and uuid of the library that several references have, with how to correct
-    each (`repeated` in JSON, with the `id`, `title` and file `uuid` of each reference)
-  - One `ref add` compares its items with each other too: an item that duplicates an earlier one of the same
-    input (the same DOI twice, for example) is skipped like a duplicate in the library, unless `--force`.
-    The output says "added from the same input" (`inSameInput: true` in JSON)
-  - DOIs are compared without regard to case (`10.1038/ABC` and `10.1038/abc` are the same) when `add` looks
-    for duplicates, in the library and among its items, in `ref duplicates`, and when `check --fix` looks
-    for a published version already in the library. A lookup by DOI, PMID or ISBN still finds a reference
-    after another one with the same value was changed or removed
-  - Library API: `AmbiguousReferenceError` (`find()`, `update()` and `remove()` by id or uuid throw it), and
-    `runFixInteraction()` passes the check result, not its id, to `findItem`
-
-- **`ref add <DOI>` adds DOIs registered with JaLC** (#118): J-STAGE journals such as 医学教育 failed with
-  `Invalid CSL-JSON data for DOI …: [`, because doi.org's record for them has no `type`
-  - Every DOI record (doi.org, Crossref REST API, JaLC REST API) is normalized before it is checked, so a
-    DOI gives the same record whichever service answers: a missing `type` becomes `article-journal` when
-    the record names a journal, volume or pages, else `book` with an ISBN, else `document`; an article's
-    `number` becomes its `issue`; a list of ISSNs or ISBNs keeps the first, and an ISSN is written
-    `NNNN-NNNN`; a subtitle is joined to the title; Crossref's type names (`journal-article`,
-    `monograph`, …) become CSL's on every path
-  - The Crossref REST API fallback used to save Crossref's own type names, such as `journal-article`
-    instead of `article-journal`: references added that way while doi.org was failing keep them until
-    you change their `type` (`ref update <id> --set "type=article-journal"`)
-  - When doi.org fails, or its record is still invalid, `ref add` asks doi.org which agency registered
-    the DOI and then that agency's API: Crossref REST API (as before) or the JaLC REST API, whose records
-    keep their ISBN, article number (as pages) and kind of book (report, thesis). DOIs of other agencies
-    (DataCite, …) get no second request, and a DOI doi.org does not know is reported as not registered.
-    When doi.org cannot tell the agency, Crossref is asked, as before. The agency lookup (5
-    requests/second) and JaLC (1 request/second) receive no contact address
-  - A timeout names the service and the DOI
-  - A record that is still invalid is reported as the service's, naming the field and the problem
-    (`title: expected string, received number`) in text output too, with no fix to apply; the same for
-    records fetched by PMID, ISBN and arXiv ID
-  - Japanese titles and names (`family`/`given`) are saved as fetched
-
-- **Pagination header out of pipes** (#177): with `--limit` or `--offset`, `list` and `search` printed
-  `# Showing 1-5 of 20 references` as the first line of stdout in every format, so
-  `ref search … --limit 5 --ids-only | xargs …` got `#` as an id. The formats that programs read
-  (`--ids-only`, `--uuid-only`, the key formats, BibTeX) now write it to stderr (left out with `--quiet`);
-  pretty output keeps it. When all results are shown (`--limit 10` with 5 results), there is no header,
-  as `spec/features/pagination.md` says
-- **Shell completion for the chosen shell** (#178): `ref completion install` wrote the script of `$SHELL`,
-  so choosing fish in bash put a bash script into `config.fish`. It now writes that of the chosen shell, and
-  says when `$SHELL` is another. `ref completion uninstall` removes the completion of every shell that has
-  it, not only that of `$SHELL`, names the shell of each, and says when none is installed or why one failed
-- **Messages that told something else than what happened** (#160)
-  - `ref update <id> --set id=<new id>` and `ref edit` reported `ID collision resolved` for a free id. The
-    change is now shown as `id: "old" → "new"`; a collision names the requested and the given id
-  - `ref add --verbose` kept errors short: the global `--verbose` took the flag, before and after `add`
-  - `ref config get` of an unknown key, or of a removed one (`mcp.*`, `server.*`, `watch.*`), says so on
-    stderr instead of only exiting with 1. A key that is not set still exits with 1 without a word
-  - `ref config show` lists every setting: `email`, `fulltext.*`, `url.*`, `citation.default_key_format`
-    and `cli.tui.clipboard_auto_copy` were missing. `--section` of `show` and `keys` refuses a section that
-    does not exist instead of printing nothing, and its shell completion offers `attachments` and `url`
-  - `ref config show` hides API keys (`pubmed.api_key`, `fulltext.sources.core_api_key`): `****abcd`, only
-    the last 4 characters, or `****` for a short one. `ref config get <key>` still gives the whole value
-  - A library path that is a folder, or cannot be read, is named with the reason in words instead of
-    Node's `EISDIR: illegal operation on a directory, read`
-
-- **Several `--set` on one field are all applied, in the order given** (#176): only the last one took effect.
-  `ref update <id> --set "custom.tags-=a" --set "custom.tags+=z"` on `[a, b]` now gives `[b, z]`, not
-  `[a, b, z]`. `+=` and `-=` without an `=` are applied to the list as it is when the change is written, so a
-  tag that another command adds meanwhile stays; after an `=`, the list is computed at once. The same holds for
-  `keyword` and `custom.additional_urls`
-
-- **An invalid `type`, an empty `id` and dates that do not exist are no longer saved** (#157): `add`, `update`,
-  `edit` and `check --fix` accepted `type: nonsense`, `id: ""` and `2021-13-45`. They now refuse them, naming
-  the reference, the field and the reason, and change nothing; `add` reports such an item as failed and adds the
-  others, named as it was given (an item without id by its title). `ref edit` shows the errors in the text and
-  lets you edit again. Values already in the library are not checked again, so a library written by another tool
-  stays readable. A season month without a day (13–16, 21–24, as citeproc-js reads them) is accepted, and leap
-  days of the years 0–99 count
-
-- **`ref check --fix` goes on after a fix whose value is refused** (#157): such a fix ended the session, and
-  the remaining findings were not offered. It is now reported as `Not applied:` with the reason
-
-- **`ref edit` says `Edit aborted.`** when you abort after a validation error, instead of `Error: Edit failed`,
-  and exits with 2 (cancelled by the user), as `remove` does, instead of 1
-
-- **The command examples of the Agent Skills and READMEs work** (#171, #170): AI agents copy the Skills
-  that `ref install skills` writes, and their first command failed. Reinstall them with
-  `ref install skills --force`
-  - Skills: `ref add … -o json` (not `--json`), tags in `custom.tags` (`--set "custom.tags+=x"`), Pandoc
-    keys with `ref search … --pandoc-key` (not `ref cite --key`), `ref check` without `--metadata` (the
-    default), `ref list --sort published --order desc`, `ref export --search … > included.json`, existing
-    config keys for PDF converters, BibTeX from stdin with `-i bibtex`; search fields that do not exist
-    (`type:`, `C/`) are gone, and `keyword` (`;`-separated) and the contact address (`email`) are explained
-  - README (en, ja): the Pandoc examples use `ref export --all > references.json`, a CSL-JSON array, with
-    `--citeproc` (`ref list --format json` does not exist, and `ref list -o json` wraps the items);
-    `-o json` / `--ids-only` instead of `--format`, `fulltext get|open --markdown` instead of `--md`, and
-    `--role` for `ref attach add`
-  - `llms-install.md`: `ref config set library …` and `citation.default_style`
-  - Tests parse every example with the CLI and run the ones that need no terminal, network or PDF
-    converter on a temporary library, so that a change of the CLI cannot leave an example behind; see
-    `spec/guidelines/testing.md`
-
-- **`ref attach sync --yes` no longer records a second fulltext PDF** (#154): it suggested `fulltext` for a
-  new PDF while a fulltext PDF was recorded, and for each of two new PDFs with unknown names. Suggestions now
-  count the recorded fulltext of the same format and the earlier suggestions: such a PDF gets `supplement`
-  (a recorded `fulltext.md` leaves `fulltext` free for a PDF). A new file named as the fulltext of a format
-  that has one (`fulltext-v2.pdf`) gets `supplement` with its label; of `fulltext.pdf` and `fulltext-v2.pdf`
-  both new, `fulltext.pdf` stays the fulltext. In a terminal, sync asks first whether to remove missing
-  files, then for roles, and offers no `fulltext` for a format that has one; Ctrl+D or Ctrl+C at these
-  questions cancels (`Cancelled.`, exit code 2, as `remove`). Sync refuses to record a
-  second fulltext of a format, and changes nothing. New files are taken in the order of their names in
-  NFC. Where a list already records two, the first is used by `fulltext` and
-  `attach open/get --role fulltext`, and `fulltext detach` names each file it detaches; see "More than
-  one fulltext of a format" in `spec/features/attachments.md`
-- **`ref attach sync --yes` reports what it recorded** (#169): it showed the name and role before the change
-  (`mmc1.pdf → role: other`). It now shows the name in the list, the old name if the file was renamed, and
-  the role and label applied (`supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`). Without
-  `--fix`, missing files are no longer reported as removed; with it, only the entries removed are listed.
-  The sync operation returns them as `addedFiles` and `removedFiles`
-- **`ref attach sync` suggests `notes` for Markdown and text files with other names** (#179), as the spec
-  says: it suggested `fulltext` or `supplement` for `readme.md`, and nothing for `memo.txt`. This tool
-  writes a fulltext Markdown as `fulltext.md`, so another `.md` or `.txt` is most likely the user's notes
-  (`notes-readme.md` with `--yes`). Files named by the convention (`fulltext.md`, `supplement-x.md`) keep
-  their roles
-- **One fulltext limit for `ref attach add`, `ref fulltext attach` and `ref attach sync`** (#180): a fulltext
-  is a PDF or Markdown file, and a list records one of each format; only the fulltext of the file's format
-  counts. They disagreed on lists of earlier versions, and now record alike:
-  - a fulltext Markdown where a list records two fulltext PDFs (`attach add` and `fulltext attach` refused
-    it with "max 2 files"); a third PDF is still refused. The first PDF is the fulltext, and
-    `ref fulltext get` without a format now returns it too (it returned the last)
-  - a fulltext PDF beside a `fulltext.txt` that `attach sync` recorded (the others refused it)
-  - **BREAKING:** `attach add --role fulltext` refuses a file of another format
-    (`A fulltext is a PDF or Markdown file (.pdf, .md)`); it recorded one when no fulltext was recorded.
-    The message suggests another role (`--role supplement`). `attach sync` infers `fulltext.txt` and
-    `fulltext-v2.docx` as `other` (so `.txt` gets `notes`), and `attach add` records `.markdown` as
-    `fulltext.md`, as `fulltext attach` does
-  - **BREAKING:** `ref fulltext attach` refuses a type that the file does not hold: `--markdown paper.pdf`,
-    `--pdf paper.md`, and `--pdf` for a file that does not start with `%PDF-`. It recorded such a file
-    under its own extension (`--pdf document.txt` as `fulltext.txt`, which the fulltext commands did not
-    use). A PDF
-    with another extension (`--pdf download`) is recorded as `fulltext.pdf`, and `--markdown notes.txt`
-    as `fulltext.md`
-  - `--force` replaces a fulltext recorded under another name (`Fulltext.pdf`, `fulltext-v2.pdf`) under
-    that name; `ref fulltext attach --force` and `ref attach add --role fulltext --force` failed with
-    "Use --force to overwrite" even with it
-- **`ref attach sync` reads names of the convention in any case and renames with a lower-case
-  extension** (#180): `FULLTEXT.pdf` and `Notes-x.md` are named by the convention; `README.MD` is renamed
-  `notes-README.md`, as `attach add` names files
-- **The preview of `ref attach sync` (and `attach open`) in a terminal shows the label that is recorded**
-  (#180): for a file whose role was chosen, it showed the label inferred from its name
-  (`paper.pdf → role: fulltext, label: "paper"`), which is not recorded. The guide of `ref attach open` no
-  longer lists `{custom}-{label}.ext` as a custom role: sync infers such names as `other` and asks
-- **`ref attach sync` reports what `--yes` and `--fix` did not change** (#180): with only missing files,
-  `--yes` called the run a dry run (`(dry-run: no changes made)`, after two blank lines); it now says
-  `No changes made.`, as `--fix` with only new files does. `--fix` with new and missing files lists the new
-  files as found, with the hint to run with `--yes`. The preview without a terminal hints at `--fix` for
-  missing files (it only suggested `--yes`). In a terminal, declining everything says `No changes made.`
-  (was `No changes applied.`), and the report after the questions names no flags
-
-- **The binary reads stdin given as a file** (#158): `ref update <id> < file` failed with "Empty input",
-  and `ref add < file`, `ref remove < file` and `ref fulltext attach <id> --markdown < file` read nothing.
-  A redirect, a pipe and `/dev/null` now behave the same in the binary and with Node
-
-- **`ref update` reads JSON that starts with a byte order mark** (#158), as `ref add` does: it failed
-  with `Invalid JSON`
-
-- **`tabtab` is pinned to 3.0.2** (#158): `ref completion install` calls its installer by path
-
-- **`ref completion install` ends at the end of input** (#158): it asks with its own prompts instead of
-  tabtab's, which never ended there (Node exited with code 13; the binary used a full CPU and ignored
-  SIGTERM). Ctrl+D or Ctrl+C cancels (`Cancelled.`, exit code 2, as `remove`). Without a terminal it asks
-  nothing and exits with 1.
-  The confirmation of the file and another file work as before; the default shell is now that of `$SHELL`
-
-- **An array `keyword` in `library.json` is no longer lost** (#153): it was dropped when the file was read
-  and gone after the next change to the reference. It is now read, and written back as the CSL-JSON string
-  (`"a; b"`). A `keyword` of another type (number, object, `null`) is reported with the reference and the
-  field instead of being dropped
-
-- **`ref add` accepts `keyword` in the CSL-JSON string form** (#153): CSL-JSON written by other tools
-  (`"keyword": "a; b"`) was refused with `expected array`. Every path (library file, `add`, records fetched
-  by DOI/PMID/ISBN, `update`, `edit`) now reads the string and an array alike; see
-  `spec/features/metadata.md`
-
-- **`ref cite` with a style that prints keywords gives all of them** (#153): citeproc was given the
-  in-memory array and printed only the first keyword
-
-- **`ref add` reads files with CRLF line endings** (#152): a PubMed `.nbib` file with Windows line endings
-  was added as an empty reference and reported as success. NBIB, RIS and BibTeX files and stdin are now read
-  the same with LF, CRLF or CR line endings
-- **`ref add` fails on inputs with nothing to import** (#152): an empty file, a BibTeX file with only `%`
-  comments, and each BibTeX, RIS or NBIB entry without a field that could be read are reported as failed
-  instead of added. `ref add` exits with 1 when nothing was added and an input failed. A CSL-JSON `[]`
-  (for example the export of an empty library) still adds nothing without failing
-- **`ref add` keeps the PMID of a PubMed `.nbib` file** (#167): it was dropped, so a later
-  `ref add pmid:…` of the same article was not found as a duplicate, and `ref check` could not ask PubMed
-  about it. The PMID and the PMCID (`PMC`) are now kept, and the DOI is also read from `LID` when no
-  `AID` has one
-- **`ref add` adds each author of a PubMed `.nbib` file once** (#168): every author was added twice, with
-  the full name (`FAU`) and as a literal short name (`AU`, "Smith JA"). The full name is used, and the
-  short one only for an author without a full name (records before 2002). References added before are not
-  changed. To list them (each also lacks its PMID), run
-  `jq -r '.[] | select(any(.author[]?; has("literal")) and any(.author[]?; has("family"))) | .id' library.json`
-  on your library file, then remove the `literal` authors with `ref edit <id>`, or remove the references
-  and add the `.nbib` file again. References with an organisation as an author are listed too
-- **`ref add` reads a PubMed record with several publication types as one reference**: a `.nbib`
-  record with several `PT` lines (`Journal Article`, `Research Support, …`) was read as several, the first
-  one empty, and an empty reference was added next to it. To list those added before, run
-  `jq -r '.[] | select((keys - ["id", "type", "citation-key", "custom"]) == []) | .id' library.json`.
-  It also lists CSL-JSON references added with only an `id` and a `type` (kept since #152), so look at
-  each one before removing it.
-  The ISSN no longer keeps PubMed's `(Electronic)` or `(Print)`
-- **`ref add` cleans up keywords and LaTeX of BibTeX, RIS and NBIB files** (#159):
-  - An entity in a keyword (`R&amp;D`) was split at its `;`, and in BibTeX it made the commas of the whole
-    list stop separating. The named entities of HTML 4 (`&eacute;`, `&nbsp;`, ...) and character
-    references are decoded first, double-encoded ones too (`&amp;amp;`). `AT&T;` and other text that is
-    no entity is left as written
-  - The same keyword is kept once, ignoring letter case (`MH  - Humans` and `OT  - humans` give `Humans`).
-    MeSH headings are kept as written (`*Diabetes Mellitus, Type 2/drug therapy`)
-  - An indented line in a RIS `KW` value continues the keyword above instead of starting a new one
-  - BibTeX `\,` and the other LaTeX spaces become a space instead of staying as written (`10\,mg`); in
-    `keywords`, `\,` no longer separates. `doi` and `url` lose LaTeX escapes (`10.1000/a\_b`)
-  - References already in the library are not changed
-- **`ref add` gives RIS and NBIB records an author-year id** (#159): they were saved with the temporary id
-  of the parser (`temp_id_` and digits), unlike other imports. A RIS `ID` tag is still used as the id,
-  unless it is such a temporary id itself (as is a BibTeX key).
-  References added before keep their id. To list them, run `ref list --ids-only | grep '^temp_id_'`, and
-  rename one with `ref update <id> --set id=<new-id>`
-- **`ref add` sends your contact address, or none** (#162): DOI and ISBN imports sent a contact address
-  fixed in the source to Crossref, Google Books and Open Library. They now send the `email` setting
-  (or `REFERENCE_MANAGER_EMAIL`), and no address when it is not set. `ref check --fix` does the same.
-  When Crossref or Open Library limits or blocks requests sent without an address, `ref add` says how to
-  set one, on its own line. `ref check` sends the same User-Agent to Crossref. See "Contact Address" in
-  the README
-- **`ref --config <file> config set|unset|edit` change that file only** (#155): they ignored `--config`
-  and changed the local or user config. `--config` together with `--local` or `--user` is now an error.
-  `ref config path` lists the `--config` file
-- **Prompts no longer fail without a terminal under `REF_SKIP_TTY_CHECK=1`** (#155): with a file as stdin
-  (e.g. `/dev/null`) they failed with `process.stdin.ref is not a function`. A prompt on a stdin that has
-  ended (that file, or Ctrl+D at an earlier prompt) now answers no / the default instead of never settling
-- **Verification scripts no longer touch your config, library or cache** (#155): eight scripts in
-  `test-fixtures/` used your HOME and XDG directories, and three read your config. Every script now
-  sources `test-fixtures/lib/isolation.sh` (temporary HOME, XDG, temp and lock directories and config;
-  works in its temporary directory, so no local `.reference-manager.config.toml` is read; your
-  `REFERENCE_MANAGER_*` settings, e-mail addresses and API keys unset) and passes `--config` and
-  `--library`; `src/test-isolation.test.ts` checks them
 - **Tests no longer open files with the system's applications** (#145): two e2e tests ran
   `ref fulltext open` with the real opener, so on WSL a fake PDF reached Windows and Acrobat showed an
   error. `REFERENCE_MANAGER_NO_OPEN=1` now turns opening off (the path is still resolved and reported);
   vitest and the `test-fixtures` scripts always set it
+
 - **Simultaneous `ref` commands no longer remove each other's changes** (#135): each command saved its own copy
   of the whole library, so some of several simultaneous updates were missing afterwards, although all were
   reported as saved. Now each change is made to the current file, under a lock that all `ref` processes of the
@@ -519,6 +520,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `check` saves its results into the current references, so an attachment added during `check --all` stays
   - A library that cannot be read is never overwritten; the command names the newest backup. If the file is
     missing although it has backups, commands say so on stderr instead of silently showing an empty library
+  - A save is refused unless the JSON being written passes the same checks as reading it, also
+    for the writes under the lock
 
 - **The exit code of `ref update` and `ref remove` no longer depends on file names** (#135): a path that
   contained words such as `validation` or `not found` could change it
@@ -528,6 +531,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Adding many references is faster** (#135): 1,000 references are added to 7,700 in less than a second instead
   of almost a minute
+
+## [0.37.1] - 2026-12-22
+
+### Fixed
 
 - **Unquoted dates in `ref edit` no longer make the library unreadable** (#142): an unquoted
   `issued: 2021-01-02` was saved as `"2021-01-02T00:00:00.000Z"`, which the library rejects on reading, so
@@ -539,20 +546,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - YAML merge keys (`<<`) and the explicit tags outside the YAML core schema (`!!timestamp`, `!!binary`,
     `!!set`, ...) are no longer understood in the edited text. `<<` is read as an ordinary key, and such a
     tag is a parse error. Core tags such as `!!str` still work
-  - A save is refused unless the JSON being written passes the same checks as reading it, also for the
-    writes under the lock (#135)
-  - Released separately as 0.37.1
+  - A save is refused unless the JSON being written passes the same checks as reading it
 
-- **Backups are now actually created** (#122): `library.json` is backed up before every write. The
-  settings and flags existed, but nothing used them
+## [0.37.0] - 2026-12-21
+
+### Fixed
+
+- **Backups are now actually created** (#122): `library.json` is backed up before every write from the
+  CLI, HTTP server and MCP server. The settings and flags existed, but nothing used them
   - Stored gzip-compressed in `<backup.directory>/<library-name>-<path hash>/`; `~` in
     `backup.directory` is expanded
   - Empty files and files that cannot be read as a library never become a generation, and bursts of
     saves are thinned out so they cannot push older generations out
   - The newest 10 (or half of `max_generations`) are kept whatever their age, so the first saves after a
     long pause do not delete the good backups
-  - A failed backup warns and the write continues
-  - `--no-backup` and `--backup-dir` work for every command
+  - A failed backup warns and the write continues. The warning reaches the user through a background
+    server (response header `X-Reference-Manager-Warnings`) and MCP (extra text in the tool result) too
+  - `--no-backup` and `--backup-dir` work for commands, `ref server start` and `ref mcp`. A server that
+    is already running keeps its own settings, and the CLI says so
+  - Servers started with `--daemon` or `auto_start` now receive `--config`
   - See "Backups" in the README for how to restore
 
 - **`null` in an update no longer makes the library unreadable** (#121): `ref update <id> file.json`
@@ -574,19 +586,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `--set type=` is refused instead of claiming an update that kept the type
   - `ref update` prints an error once, writes only JSON with `-o json`, and exits 1 on validation
     errors
-
-- **Server/MCP mode now notices `library.json` changes synced from another machine**:
-  the file watcher relied on native file-system events only, which are never delivered
-  for changes made on the Windows side of a WSL drvfs (9p) mount or, on some mounts,
-  for cloud-sync replaces (OneDrive, Dropbox, Google Drive). The in-memory library
-  silently diverged from disk and the next server-side mutation overwrote the other
-  PC's edits
-  - `FileWatcher` now runs a lightweight `fs.stat` poll (inode/size/mtime) every
-    `watch.poll_interval_ms` alongside native events; both feed the same debounce and
-    `reload()`'s hash check, so a change seen twice still reloads once
-  - New `watch.use_polling` config key (default `false`) switches chokidar to its own
-    polling mode for mounts where native watching fails outright
-  - `watch.poll_interval_ms` is now honoured by the MCP server too (it was dropped)
 
 - **Unknown keys inside authors, dates, attachments and check results are no longer lost** (#128):
   a key such as `"static-ordering": true` on an author disappeared from `library.json` on the next
@@ -618,19 +617,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Selecting a reference in `ref remove` or `ref search -t` removes exactly that one, even if another
     has the same id. If an id or uuid given to `remove` belongs to several references, nothing is
     removed, and the message tells how to choose one; previously the last one was removed
+
 - **The selection screen marks only the selected reference** (#134): if two references had the same id,
   marking one marked both, and a search in `ref search -t` showed one of them twice. Where only one
   reference can be selected, a new mark now replaces the previous one; previously the first in the
   list was used
-
-- **Config loader tests are isolated from the host environment** (#105):
-  `src/config/loader.test.ts` read the developer's real
-  `~/.config/reference-manager/config.toml`, so default-value assertions
-  failed on any machine that has one (CI was unaffected). All calls now go
-  through a `loadTestConfig()` helper that pins `userConfigPath` to a
-  non-existent path in the per-test temp directory, and every environment
-  variable the loader reads is cleared before each test. The two e2e tests
-  that build a config from `loadConfig` are isolated the same way
 
 - **Simultaneous updates are no longer missing from `library.json`** (#125): overlapping saves in the
   HTTP and MCP servers could finish out of order and leave an older state in the file, although
@@ -643,6 +634,96 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     your save overwrites the file and the synced version is lost
   - Changes made while a save is being written still count as unsaved, so shutdown flushes them
 
+- **BibTeX, RIS and NBIB records with keywords can be added again** (#127): `ref add` always failed
+  with `keywords.join is not a function`. Keywords are split by each format's own separators, and a
+  comma inside a keyword (`Diabetes Mellitus, Type 2`) is kept
+
+## 0.36.1 and earlier
+
+Versions 0.2.0 to 0.36.1 were released without headings in this file, so their changes are listed together.
+The git tags (`v0.2.0` to `v0.36.1`) mark each release.
+
+### Added
+
+- **Superseded references** (#108): `ref deprecate <id> --to <id>` records that a reference
+  should no longer be cited and where to cite instead, without deleting it — deleting would
+  leave an unresolvable key in any manuscript that already cites it
+  - New reserved fields `custom.superseded_by` / `superseded_reason` / `superseded_at`.
+    `superseded_by` holds the successor's **UUID**, not its citation key, so the pointer
+    survives the key renames that collision resolution performs
+  - `ref deprecate` is the only writer: the three fields joined `MANAGED_CUSTOM_FIELDS`, so
+    `update --set custom.superseded_*` is rejected and `edit` restores the originals. That is
+    what keeps the successor-exists, self-reference and cycle checks meaningful
+  - Options: `--to <id>`, `--unset`, `--reason duplicate|published_version|other`, `--uuid`,
+    `-o json`, `--full`
+  - Read commands report on **stderr** only — stdout stays byte-identical, so existing
+    pipelines are unaffected:
+    - `show` warns and adds a `SUPERSEDED by` line to pretty output
+    - `cite` and `search` warn without filtering
+    - `list` hides superseded records; `--include-superseded` restores them
+    - `export` keeps the record and adds a summary line naming how many were included
+  - Chains are followed to the final successor; a cycle introduced by hand-editing
+    `library.json` is reported rather than looped over
+  - Delivered across three PRs: pointers and `ref deprecate` (#110), the `ref duplicates` scan
+    (#112), and the `check --fix` action below
+
+- **Retroactive duplicate scan** (#108): `ref duplicates` applies the `add`-time matching rules
+  to the whole library at once. `add` skips duplicates as they arrive but says nothing about
+  what the library already holds
+  - `--by doi,pmid,isbn,arxiv,eric,scopus,title` (default: all but `title`, which is the
+    noisiest rule and pairs errata and translations across a whole library), `--fix`,
+    `--include-resolved`, `-o json`
+  - Groups by key rather than comparing pairs. `detector.ts` compares one incoming record
+    against every existing one, which applied to a library is O(n²) — 6,000 references would
+    mean 18 million normalized comparisons
+  - Two deviations from the pairwise rules, both to avoid false positives at library scale:
+    chapters are keyed by ISBN + title (otherwise one edited volume reports as an N-way
+    duplicate of its own chapters), and a book is never grouped with its own chapter
+  - Records matching on more than one key form a single group rather than overlapping ones,
+    so `--fix` cannot try to mark the same record twice
+  - Groups already linked by `superseded_by` are hidden, so the scan converges instead of
+    reporting the same pairs on every run
+  - `--fix` requires a TTY, matching `check --fix`: which record to keep is a judgement call.
+    The suggestion ranks by metadata completeness, then publication year — the ordering that
+    separates an online-first record from its version of record
+
+- **MCP superseded handling** (#108): the `list` tool omits superseded references and gains an
+  `includeSuperseded` parameter to get them back, matching `ref list`; the `show` tool resolves
+  the pointer to a citation key so an agent sees something it can cite rather than a bare uuid
+
+- **`check --fix` can keep both versions** (#108): `version_changed` findings gain an
+  `add_published_and_supersede` action that adds the published version as a new record and marks
+  the preprint as superseded by it
+  - Listed before the existing in-place update, which silently changes what the preprint's
+    citation key resolves to — a manuscript citing the preprint would render the published
+    article under a key that no longer describes it
+  - Reuses an existing record when the published DOI is already in the library, rather than
+    adding a second copy of it
+
+### Fixed
+
+- **Server/MCP mode now notices `library.json` changes synced from another machine**:
+  the file watcher relied on native file-system events only, which are never delivered
+  for changes made on the Windows side of a WSL drvfs (9p) mount or, on some mounts,
+  for cloud-sync replaces (OneDrive, Dropbox, Google Drive). The in-memory library
+  silently diverged from disk and the next server-side mutation overwrote the other
+  PC's edits
+  - `FileWatcher` now runs a lightweight `fs.stat` poll (inode/size/mtime) every
+    `watch.poll_interval_ms` alongside native events; both feed the same debounce and
+    `reload()`'s hash check, so a change seen twice still reloads once
+  - New `watch.use_polling` config key (default `false`) switches chokidar to its own
+    polling mode for mounts where native watching fails outright
+  - `watch.poll_interval_ms` is now honoured by the MCP server too (it was dropped)
+
+- **Config loader tests are isolated from the host environment** (#105):
+  `src/config/loader.test.ts` read the developer's real
+  `~/.config/reference-manager/config.toml`, so default-value assertions
+  failed on any machine that has one (CI was unaffected). All calls now go
+  through a `loadTestConfig()` helper that pins `userConfigPath` to a
+  non-existent path in the per-test temp directory, and every environment
+  variable the loader reads is cleared before each test. The two e2e tests
+  that build a config from `loadConfig` are isolated the same way
+
 - **Self-Upgrade hardening** (#101):
   - Update-check fetch now aborts after 3s so a hung GitHub API request
     cannot stall the CLI past the user's command
@@ -650,10 +731,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `rm` + `rename` sequence left a crash window with no binary installed
   - Update notification only fires when the latest release is semver-newer
     than the running version (no more notices when the local build is ahead)
-
-- **BibTeX, RIS and NBIB records with keywords can be added again** (#127): `ref add` always failed
-  with `keywords.join is not a function`. Keywords are split by each format's own separators, and a
-  comma inside a keyword (`Diabetes Mellitus, Type 2`) is kept
 
 ### Added
 
@@ -1293,3 +1370,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Backup system for library files
 - HTTP server with REST API
 - Cross-platform support (Linux, macOS, Windows)
+
+[Unreleased]: https://github.com/ncukondo/reference-manager/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/ncukondo/reference-manager/compare/v0.37.1...v0.38.0
+[0.37.1]: https://github.com/ncukondo/reference-manager/compare/v0.37.0...v0.37.1
+[0.37.0]: https://github.com/ncukondo/reference-manager/compare/v0.36.1...v0.37.0
