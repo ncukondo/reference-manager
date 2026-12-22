@@ -56,7 +56,6 @@ describe("updateReference", () => {
 
   it.each([
     ["tags+=", { custom: { tags: { $add: "x" } } }, { custom: { tags: ["a", "x"] } }],
-    ["tags-=", { custom: { tags: { $remove: "a" } } }, { custom: { tags: [] } }],
     ["keyword+=", { keyword: { $add: "k" } }, { keyword: ["k"] }],
   ])("should apply %s to the current reference", async (_, updates, expected) => {
     library.changeExternally((draft) =>
@@ -70,6 +69,17 @@ describe("updateReference", () => {
 
     expect(result.updated).toBe(true);
     expect(library.items[0]).toMatchObject(expected);
+  });
+
+  it("should remove the tags field when tags-= leaves no tag", async () => {
+    library.changeExternally((draft) =>
+      draft.update("smith-2023", { custom: { tags: ["a"] } } as Partial<CslItem>)
+    );
+    const updates = { custom: { tags: { $remove: "a" } } } as unknown as Partial<CslItem>;
+
+    await updateReference(library, { identifier: "smith-2023", updates });
+
+    expect(library.items[0]?.custom).not.toHaveProperty("tags");
   });
 
   // #176: the steps are applied to the list as it is under the lock

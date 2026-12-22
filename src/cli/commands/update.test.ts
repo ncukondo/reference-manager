@@ -297,7 +297,7 @@ describe("update command", () => {
       const result = applySetOperations(operations);
 
       expect(result).toEqual({
-        custom: { tags: { $add: "urgent" } },
+        custom: { tags: { $add: ["urgent"] } },
       });
     });
 
@@ -307,7 +307,7 @@ describe("update command", () => {
       const result = applySetOperations(operations);
 
       expect(result).toEqual({
-        custom: { tags: { $remove: "done" } },
+        custom: { tags: { $remove: ["done"] } },
       });
     });
 
@@ -504,13 +504,29 @@ describe("update command", () => {
       }
     );
 
+    // #153: one separator per field, whatever the operator
+    it("should split += and -= of custom.tags on commas, and trim each tag", () => {
+      expect(applySetOperations([parseSetOption("custom.tags+= a, b ,")])).toEqual({
+        custom: { tags: { $add: ["a", "b"] } },
+      });
+      expect(applySetOperations([parseSetOption("custom.tags-=a,b")])).toEqual({
+        custom: { tags: { $remove: ["a", "b"] } },
+      });
+    });
+
+    it("should keep a URL with a comma as one element, trimmed", () => {
+      expect(
+        applySetOperations([parseSetOption("custom.additional_urls+= https://example.com/a,b ")])
+      ).toEqual({ custom: { additional_urls: { $add: "https://example.com/a,b" } } });
+    });
+
     // #176: several --set on one field are applied in the order given
     describe("several operations on one field", () => {
       const apply = (...inputs: string[]) => applySetOperations(inputs.map(parseSetOption));
 
       it("should keep +=/-= in order, to be applied to the current list", () => {
         expect(apply("custom.tags-=a", "custom.tags+=z")).toEqual({
-          custom: { tags: { $steps: [{ $remove: "a" }, { $add: "z" }] } },
+          custom: { tags: { $steps: [{ $remove: ["a"] }, { $add: ["z"] }] } },
         });
         expect(apply("keyword+=a; b", "keyword-=b")).toEqual({
           keyword: { $steps: [{ $add: ["a", "b"] }, { $remove: ["b"] }] },
@@ -524,7 +540,7 @@ describe("update command", () => {
         ],
         [["custom.tags+=c", "custom.tags=a"], ["a"]],
         [["custom.tags=", "custom.tags+=c"], ["c"]],
-        [["custom.tags=a", "custom.tags-=a"], []],
+        [["custom.tags=a", "custom.tags-=a"], undefined],
         [["custom.tags=a", "custom.tags="], undefined],
       ])("should compute %j at once after =", (inputs, tags) => {
         expect(apply(...inputs)).toEqual({ custom: { tags } });
@@ -537,7 +553,7 @@ describe("update command", () => {
       it("should keep the last = of a field that is not a list", () => {
         expect(apply("title=A", "title=B")).toEqual({ title: "B" });
         expect(apply("custom.tags+=x", "custom.additional_urls+=u")).toEqual({
-          custom: { tags: { $add: "x" }, additional_urls: { $add: "u" } },
+          custom: { tags: { $add: ["x"] }, additional_urls: { $add: "u" } },
         });
       });
     });
@@ -553,6 +569,13 @@ describe("update command", () => {
 
   describe("resolveArrayOperations", () => {
     // #176
+    it("should remove a list that no element is left in", () => {
+      const existing: CslItem = { id: "x", type: "book", custom: { tags: ["a"] } } as CslItem;
+      const updates = { custom: { tags: { $remove: ["a"] } } };
+
+      expect(resolveArrayOperations(updates, existing).custom).toEqual({ tags: undefined });
+    });
+
     it("should apply $steps in order to the current list", () => {
       const existing: CslItem = { id: "x", type: "book", custom: { tags: ["a", "b"] } } as CslItem;
       const updates = { custom: { tags: { $steps: [{ $remove: "a" }, { $add: "z" }] } } };
@@ -642,7 +665,8 @@ describe("update command", () => {
 
       const result = resolveArrayOperations(updates, createExistingItem());
 
-      expect(result.keyword).toEqual([]);
+      // No keyword left: the field is removed
+      expect(result.keyword).toBeUndefined();
     });
 
     it("should pass through non-array operations unchanged", () => {

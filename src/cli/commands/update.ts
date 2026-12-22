@@ -92,11 +92,6 @@ const STRING_FIELDS = new Set([
 ]);
 
 /**
- * Array fields that support +=/-= operators. `keyword` is handled on its own: see `applyKeyword`.
- */
-const ARRAY_FIELDS = new Set(["custom.tags", "custom.additional_urls"]);
-
-/**
  * Name fields (author, editor).
  */
 const NAME_FIELDS = new Set(["author", "editor"]);
@@ -147,19 +142,40 @@ const KEYWORD_SYNTAX: ListSyntax = {
   },
 };
 
-/** `custom.tags` and `custom.additional_urls`: `=` separates with commas, `+=`/`-=` take one element. */
-const COMMA_SYNTAX: ListSyntax = {
-  split: (value) =>
-    value
-      .split(",")
-      .map((v) => v.trim())
-      .filter((v) => v !== ""),
-  operation: (operator, value) => (operator === "+=" ? { $add: value } : { $remove: value }),
+/** Elements separated by commas, trimmed; empty ones are dropped. */
+const splitOnCommas = (value: string) =>
+  value
+    .split(",")
+    .map((v) => v.trim())
+    .filter((v) => v !== "");
+
+/** `custom.tags`: separated by commas, whatever the operator (#153). */
+const TAG_SYNTAX: ListSyntax = {
+  split: splitOnCommas,
+  operation: (operator, value) => {
+    const tags = splitOnCommas(value);
+    return operator === "+=" ? { $add: tags } : { $remove: tags };
+  },
+};
+
+/**
+ * `custom.additional_urls`: `=` separates with commas; `+=`/`-=` take one URL, as a URL may hold a
+ * comma.
+ */
+const URL_SYNTAX: ListSyntax = {
+  split: splitOnCommas,
+  operation: (operator, value) =>
+    operator === "+=" ? { $add: value.trim() } : { $remove: value.trim() },
+};
+
+const LIST_SYNTAXES: Record<string, ListSyntax> = {
+  keyword: KEYWORD_SYNTAX,
+  "custom.tags": TAG_SYNTAX,
+  "custom.additional_urls": URL_SYNTAX,
 };
 
 function listSyntax(field: string): ListSyntax | undefined {
-  if (field === "keyword") return KEYWORD_SYNTAX;
-  return ARRAY_FIELDS.has(field) ? COMMA_SYNTAX : undefined;
+  return LIST_SYNTAXES[field];
 }
 
 /**
@@ -186,8 +202,13 @@ function addListOperation(state: ListState, op: SetOperation, syntax: ListSyntax
     const verb = operator === "+=" ? "add" : "remove";
     throw new UserInputError(`Nothing to ${verb}: --set "${field}${operator}${value}"`);
   }
-  if (state.set) state.set.list = applyArrayOperation(state.set.list ?? [], operation);
-  else state.steps.push(operation);
+  if (!state.set) {
+    state.steps.push(operation);
+    return;
+  }
+  const list = applyArrayOperation(state.set.list ?? [], operation);
+  // No element left: the field is removed, as `keyword` is
+  state.set.list = list.length > 0 ? list : undefined;
 }
 
 /** The value of a list field in the updates. */

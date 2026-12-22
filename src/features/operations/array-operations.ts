@@ -31,7 +31,8 @@ export function hasArrayOperations(updates: Record<string, unknown>): boolean {
  *
  * @param updates - Updates object potentially containing $add/$remove operations
  * @param existingItem - The existing item to resolve against
- * @returns Updates object with $add/$remove resolved to actual arrays
+ * @returns Updates object with $add/$remove resolved to actual arrays; an emptied list is undefined
+ *   (removed)
  */
 export function resolveArrayOperations(
   updates: Record<string, unknown>,
@@ -73,7 +74,7 @@ function resolveCustomArrayOperations(
     if (isArrayOperation(customValue)) {
       const op = customValue as ArrayOperation;
       const existingArray = (existingCustom?.[customKey] as string[] | undefined) ?? [];
-      result[customKey] = applyArrayOperation(existingArray, op);
+      result[customKey] = orRemoval(applyArrayOperation(existingArray, op));
     } else {
       result[customKey] = customValue;
     }
@@ -85,8 +86,13 @@ function resolveCustomArrayOperations(
 function resolveTopLevelArrayOperation(
   op: ArrayOperation,
   existingArray: string[] | undefined
-): string[] {
-  return applyArrayOperation(existingArray ?? [], op);
+): string[] | undefined {
+  return orRemoval(applyArrayOperation(existingArray ?? [], op));
+}
+
+/** A list that no element is left in is removed, as `keyword` is (#157). */
+function orRemoval(list: string[]): string[] | undefined {
+  return list.length > 0 ? list : undefined;
 }
 
 /**

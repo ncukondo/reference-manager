@@ -70,9 +70,9 @@ function resolveField(
 ): { value: unknown } | undefined {
   if (isEqual(current, shown) || isEqual(current, ours)) return { value: ours };
   if (field === "custom.tags") {
-    // Removing the field removes the tags that were shown; those added meanwhile stay
+    // Removing the field removes the tags that were shown; those added meanwhile stay. No tag left
+    // removes the field (see `update` of the draft)
     const tags = mergeTags(shown, ours === undefined ? [] : ours, current);
-    if (ours === undefined && tags?.length === 0) return { value: undefined };
     return tags ? { value: tags } : undefined;
   }
   if (field === "note") {

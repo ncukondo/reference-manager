@@ -167,7 +167,8 @@ describe.each(["yaml", "json"] as const)("edit (%s) while the library changes", 
       "B edited",
       "Title of c",
     ]);
-    expect(find("c").custom?.tags).toEqual([]);
+    // Removed elsewhere (an emptied list is no field) and not brought back
+    expect(find("c").custom).not.toHaveProperty("tags");
   });
 
   it("names only what this command changed in the summary", async () => {
@@ -202,6 +203,17 @@ describe.each(["yaml", "json"] as const)("edit (%s) while the library changes", 
       expect(output).toContain("Updated 1 of 2 references");
       expect(output).toMatch(/- a \(Not saved: title was changed by another command meanwhile\)/);
       expect(getEditExitCode(result)).toBe(ExitCode.ERROR);
+      rmSync(result.keptText as string);
+    });
+
+    // #157: a deleted line is a removal, which is a change like any other
+    it("does not remove a field that another command has changed meanwhile", async () => {
+      edits = [format === "yaml" ? ['  volume: "1"\n', ""] : ['    "volume": "1",\n', ""]];
+
+      const result = await editAll("a");
+
+      expect(result.results[0]).toMatchObject({ state: "conflict", conflicts: ["volume"] });
+      expect(find("a").volume).toBe("9");
       rmSync(result.keptText as string);
     });
 
