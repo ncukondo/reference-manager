@@ -133,8 +133,7 @@ echo "  4. Save and quit the editor"
 echo "  5. Expected: output shows the resolved ID with '(was: FIRST_ID)' notation"
 echo ""
 
-# --- Cleanup & Summary ---
-rm -rf "$TEST_DIR"
+# --- Summary (lib/isolation.sh removes TEST_DIR) ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -gt 0 ] && exit 1 || exit 0
