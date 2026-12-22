@@ -7,22 +7,14 @@ set -euo pipefail
 # Run `npm run build` first — this exercises the built CLI, not the sources.
 # Uses only a temporary config, library and user directories.
 
-cd "$(dirname "$0")/.."
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR/.."
+source "$SCRIPT_DIR/lib/isolation.sh"
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-export XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
-export XDG_DATA_HOME="$WORK/data" XDG_STATE_HOME="$WORK/state" TMPDIR="$WORK"
-export REFERENCE_MANAGER_LOCK_DIR="$WORK/locks"
-export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
-export REFERENCE_MANAGER_NO_UPDATE_CHECK=1
-
+WORK="$TEST_DIR"
 LIB="$WORK/library.json"
-CONFIG="$WORK/config.toml"
-printf 'library = "%s"\n[server]\nauto_start = false\n[attachments]\ndirectory = "%s"\n' \
-  "$LIB" "$WORK/attachments" > "$CONFIG"
 
-ref() { node bin/cli.js --config "$CONFIG" --library "$LIB" "$@"; }
+ref() { node bin/cli.js --no-update-check --config "$CONFIG" --library "$LIB" "$@"; }
 
 cat > "$LIB" <<'JSON'
 [

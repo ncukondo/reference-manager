@@ -7,17 +7,10 @@ set -euo pipefail
 # Run `npm run build` first: this exercises the built CLI, not the sources.
 # Everything runs in a temporary directory; no real config, cache or library is touched.
 
-PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/tmp"
-export XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
-export XDG_DATA_HOME="$WORK/data" XDG_STATE_HOME="$WORK/state" TMPDIR="$WORK/tmp"
-export REFERENCE_MANAGER_LOCK_DIR="$WORK/locks"
-export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
-unset REFERENCE_MANAGER_LIBRARY REFERENCE_MANAGER_CONFIG
-
-printf '[server]\nauto_start = false\n' > "$WORK/config.toml"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+source "$SCRIPT_DIR/lib/isolation.sh"
+WORK="$TEST_DIR"
 cd "$WORK"
 
 cat > refs.bib <<'E1'
@@ -41,7 +34,7 @@ FAIL=0
 for file in refs.bib refs.ris refs.nbib; do
   lib="$WORK/$file.json"
   echo '[]' > "$lib"
-  if ! out=$(node "$PROJECT_DIR/bin/cli.js" --config "$WORK/config.toml" --library "$lib" add "$file" 2>&1); then
+  if ! out=$(node "$PROJECT_DIR/bin/cli.js" --config "$CONFIG" --library "$lib" add "$file" 2>&1); then
     echo "  FAIL: add $file"; echo "        $out"; FAIL=1
     continue
   fi

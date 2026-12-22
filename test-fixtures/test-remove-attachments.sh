@@ -9,23 +9,11 @@ set -euo pipefail
 # one temp directory, never the user's own.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-ROOT_DIR="$(cd "$(mktemp -d)" && pwd -P)"
-trap 'rm -rf "$ROOT_DIR"' EXIT
-
-TEST_DIR="$ROOT_DIR"
-export HOME="$TEST_DIR/home" TMPDIR="$TEST_DIR/tmp" # HOME: macOS ignores the XDG variables
-export XDG_CONFIG_HOME="$TEST_DIR/xdg-config" XDG_DATA_HOME="$TEST_DIR/xdg-data"
-export XDG_CACHE_HOME="$TEST_DIR/xdg-cache" XDG_STATE_HOME="$TEST_DIR/xdg-state"
-export REFERENCE_MANAGER_LOCK_DIR="$TEST_DIR/locks"
-export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
-unset REFERENCE_MANAGER_LIBRARY REFERENCE_MANAGER_CONFIG REFERENCE_MANAGER_ATTACHMENTS_DIR
-mkdir -p "$HOME" "$TMPDIR"
+# Its config keeps attachments in $TEST_DIR/attachments
+source "$SCRIPT_DIR/lib/isolation.sh"
 LIB="$TEST_DIR/lib.json"
-CONFIG="$TEST_DIR/config.toml"
 FILES="$TEST_DIR/attachments"
 OUTSIDE="$TEST_DIR/outside"
-printf '[backup]\ndirectory = "%s"\n[attachments]\ndirectory = "%s"\n' \
-  "$TEST_DIR/backups" "$FILES" > "$CONFIG"
 
 ref() { node "$SCRIPT_DIR/../bin/cli.js" --no-update-check --config "$CONFIG" --library "$LIB" "$@"; }
 PASS=0; FAIL=0

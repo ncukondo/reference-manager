@@ -27,14 +27,14 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 
 ### Step 1: Every script isolates itself through one shared file
 
-- [ ] Write test: `src/test-isolation.test.ts` runs `test-fixtures/lib/isolation.sh` and checks that
+- [x] Write test: `src/test-isolation.test.ts` runs `test-fixtures/lib/isolation.sh` and checks that
       HOME, XDG_*, TMPDIR and the lock directory are in a temporary folder, that inherited
       `REFERENCE_MANAGER_*` variables and `REF_SKIP_TTY_CHECK` are unset, and that every script
       sources it and starts the CLI with `--config` and `--library`
-- [ ] Verify Red
-- [ ] Implement: `test-fixtures/lib/isolation.sh`, and every `test-fixtures/test-*.sh` uses it
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Verify Red
+- [x] Implement: `test-fixtures/lib/isolation.sh`, and every `test-fixtures/test-*.sh` uses it
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 2: `config set` / `unset` / `edit` follow `--config`
 
