@@ -29,6 +29,19 @@ describe("loadedPackages", () => {
     );
   });
 
+  it("should find packages that are only resolved, also with a renamed require", () => {
+    const code = [
+      'const a = require.resolve("res-one/file.js");',
+      'const b = require2.resolve("@scope/res-two/Readability.js");',
+      'const c = import.meta.resolve("res-three");',
+      'const d = require2("res-four");',
+    ].join("\n");
+
+    expect(loadedPackages(code).sort()).toEqual(
+      ["@scope/res-two", "res-four", "res-one", "res-three"].sort()
+    );
+  });
+
   it("should ignore relative files and the modules of Node.js and Bun", () => {
     const code = [
       'import { x } from "./chunks/x.js";',

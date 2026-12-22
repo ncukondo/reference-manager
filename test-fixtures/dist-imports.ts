@@ -13,7 +13,10 @@ import { join } from "node:path";
 const IMPORTS = [
   /(?:^|[;}])\s*(?:import|export)\b[^;"'`]*?\bfrom\s*["']([^"']+)["']/gm,
   /(?:^|[;}])\s*import\s*["']([^"']+)["']/gm,
-  /\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/g,
+  // The build renames `require` of createRequire (`require2`)
+  /\b(?:import|require\w*)\(\s*["']([^"']+)["']\s*\)/g,
+  // Resolved only, to be loaded by path (@mozilla/readability)
+  /\b(?:require\w*|import\.meta)\.resolve\(\s*["']([^"']+)["']\s*\)/g,
 ];
 
 /** Packages that `code` loads by name (not relative files, Node.js or Bun modules) */

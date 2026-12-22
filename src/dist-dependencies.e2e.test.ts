@@ -24,5 +24,7 @@ it("should load only packages that are dependencies, from the published files", 
 it("should see the imports of the build, so that the check above means something", () => {
   const found = findUndeclaredImports([resolve("dist")], []).map(({ name }) => name);
 
-  expect(found).toEqual(expect.arrayContaining(["@citation-js/core", "commander", "zod"]));
+  expect(found).toEqual(
+    expect.arrayContaining(["@citation-js/core", "@mozilla/readability", "commander", "zod"])
+  );
 });
