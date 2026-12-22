@@ -5,55 +5,43 @@
  * - DOI: Uses citation-js plugin-doi (Cite.async)
  */
 
-import { util, Cite } from "@citation-js/core";
+import { util, Cite, logger } from "@citation-js/core";
 import "@citation-js/plugin-doi";
 import "@citation-js/plugin-isbn";
-import packageJson from "../../../package.json" with { type: "json" };
 import { type CslItem, FetchedCslItemSchema } from "../../core/csl-json/types.js";
+import {
+  type ContactOptions,
+  type ContactService,
+  buildUserAgent,
+  contactAddress,
+  serviceOfUrl,
+  withContactHint,
+} from "./contact.js";
 import { ARXIV_ID_PATTERN } from "./detector.js";
 import { getRateLimiter } from "./rate-limiter.js";
 
+export { buildUserAgent, type ContactOptions } from "./contact.js";
+
 /**
- * Contact address of the user, from the `email` setting (env `REFERENCE_MANAGER_EMAIL`).
+ * The service of the last request citation-js sent, when its limit depends on a contact address.
  *
- * Crossref (DOI) and Open Library (ISBN) ask for one in the User-Agent: with it, requests go to
- * Crossref's polite pool and get higher rate limits. Neither requires it, so without one the
- * requests carry no contact (#162).
+ * citation-js does not say in its errors which URL failed, and the ISBN plugin asks Google Books, then
+ * Open Library. Its logger keeps every request as `[scope, [method, url, options]]`.
  */
-export interface ContactOptions {
-  email?: string | undefined;
-}
-
-/**
- * User-Agent naming this tool, with the user's address as `mailto` when one is set.
- */
-export function buildUserAgent(email?: string): string {
-  const contact = email?.trim();
-  const project = "https://github.com/ncukondo/reference-manager";
-  return contact
-    ? `reference-manager/${packageJson.version} (${project}; mailto:${contact})`
-    : `reference-manager/${packageJson.version} (${project})`;
-}
-
-/** Whether a contact address is set */
-export function hasContact(contact: ContactOptions): boolean {
-  return Boolean(contact.email?.trim());
-}
-
-/** Statuses a service answers when it limits or blocks a client */
-const LIMITED_STATUSES = new Set([403, 429]);
-
-/** Shown when a service limits a client that gave no contact address */
-const CONTACT_HINT =
-  'Setting your contact address with "email" in the config (or the REFERENCE_MANAGER_EMAIL environment variable) raises the rate limits of Crossref and Open Library.';
-
-/**
- * Add how to set a contact address to an error, when the service limited a client without one.
- */
-function withContactHint(message: string, status: unknown, contact: ContactOptions): string {
-  if (hasContact(contact)) return message;
-  if (typeof status !== "number" || !LIMITED_STATUSES.has(status)) return message;
-  return `${message}. ${CONTACT_HINT}`;
+function lastCitationJsService(): ContactService | undefined {
+  const log = (logger as { _log?: unknown } | undefined)?._log;
+  if (!Array.isArray(log)) return undefined;
+  for (let index = log.length - 1; index >= 0; index--) {
+    const entry = log[index];
+    if (
+      Array.isArray(entry) &&
+      /^(GET|POST)$/.test(String(entry[0])) &&
+      typeof entry[1] === "string"
+    ) {
+      return serviceOfUrl(entry[1]);
+    }
+  }
+  return undefined;
 }
 
 /** PMC Citation Exporter API base URL */
@@ -114,8 +102,9 @@ function buildPmcUrl(pmids: string[], config: PubmedConfig): string {
     url.searchParams.append("id", pmid);
   }
 
-  if (config.email) {
-    url.searchParams.set("email", config.email);
+  const email = contactAddress({ email: config.email });
+  if (email) {
+    url.searchParams.set("email", email);
   }
   if (config.apiKey) {
     url.searchParams.set("api_key", config.apiKey);
@@ -298,6 +287,7 @@ async function fetchDoiViaCrossrefApi(doi: string, contact: ContactOptions): Pro
         success: false,
         error: withContactHint(
           `Crossref API responded with status ${response.status} for DOI ${doi}`,
+          "crossref",
           response.status,
           contact
         ),
@@ -354,7 +344,7 @@ export async function fetchDoi(doi: string, contact: ContactOptions = {}): Promi
   // Apply rate limiting (crossref)
   const rateLimiter = getRateLimiter(
     "crossref",
-    hasContact(contact) ? { crossrefContact: true } : {}
+    contactAddress(contact) ? { crossrefContact: true } : {}
   );
   await rateLimiter.acquire();
 
@@ -447,7 +437,7 @@ export async function fetchIsbn(isbn: string, contact: ContactOptions = {}): Pro
     const status = (error as { status?: unknown } | null)?.status;
     return {
       success: false,
-      error: withContactHint(errorMsg, status, contact),
+      error: withContactHint(errorMsg, lastCitationJsService(), status, contact),
       reason: "fetch_error",
     };
   }

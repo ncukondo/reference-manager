@@ -55,6 +55,9 @@ declare module "@citation-js/core" {
   }
 
   export const util: Util;
+
+  /** Keeps every request as `[scope, [method, url, options]]` in `_log` (internal, may be absent) */
+  export const logger: { _log?: unknown[] } | undefined;
 }
 
 declare module "@citation-js/plugin-csl" {

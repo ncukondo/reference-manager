@@ -15,8 +15,16 @@ vi.mock("@citation-js/core", () => {
     util: {
       setUserAgent: vi.fn(),
     },
+    // citation-js logs every request it sends: [scope, [method, url, options]]
+    logger: { _log: mockCitationLog },
   };
 });
+const mockCitationLog = vi.hoisted((): unknown[] => []);
+
+/** Record a request in citation-js's log, as fetchFileAsync does */
+function logCitationRequest(url: string): void {
+  mockCitationLog.push("[core]", ["GET", url, {}], "[core]", ["Some debug message", "text"]);
+}
 
 import { util } from "@citation-js/core";
 import {
@@ -56,6 +64,7 @@ describe("contact address", () => {
   const doiItem: CslItem = { id: "10.1000/xyz", type: "article-journal", title: "T" };
 
   beforeEach(() => {
+    mockCitationLog.length = 0;
     resetRateLimiters();
     mockCiteAsync.mockReset();
     mockFetch.mockReset();
@@ -154,6 +163,8 @@ describe("contact address", () => {
 
         expect(result.success).toBe(false);
         expect(result.error).toContain(`status ${status}`);
+        expect(result.error).toContain("Crossref allows");
+        expect(result.error).not.toContain("Open Library");
         expect(result.error).toContain('"email"');
         expect(result.error).toContain("REFERENCE_MANAGER_EMAIL");
       }
@@ -212,22 +223,49 @@ describe("contact address", () => {
       expect(userAgentAtCiteCall()).toBe(buildUserAgent());
     });
 
-    it("tells how to set an address when the service answers 429 and none is set", async () => {
+    /** Cite.async that asks the given URLs and fails with the status */
+    function failingAt(urls: string[], status: number): () => Promise<never> {
+      return async () => {
+        for (const url of urls) logCitationRequest(url);
+        throw Object.assign(new Error(`Server responded with status code ${status}`), { status });
+      };
+    }
+    const googleBooks = "https://www.googleapis.com/books/v1/volumes?q=isbn:9784000000000";
+    const openLibrary = "https://openlibrary.org/api/books?bibkeys=ISBN:9784000000000";
+
+    it("tells how to set an address when Open Library answers 429 and none is set", async () => {
+      mockCiteAsync.mockImplementationOnce(failingAt([googleBooks, openLibrary], 429));
+
+      const result = await fetchIsbn("9784000000000");
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("status code 429");
+      expect(result.error).toContain("Open Library");
+      expect(result.error).not.toContain("Crossref");
+      expect(result.error).toContain("REFERENCE_MANAGER_EMAIL");
+    });
+
+    // Google Books' limit does not depend on a contact address
+    it("gives no hint when Google Books answers 429", async () => {
+      mockCiteAsync.mockImplementationOnce(failingAt([googleBooks], 429));
+
+      const result = await fetchIsbn("9784000000000");
+
+      expect(result.error).toBe("Server responded with status code 429");
+    });
+
+    it("gives no hint when the failing service is not known", async () => {
       mockCiteAsync.mockRejectedValueOnce(
         Object.assign(new Error("Server responded with status code 429"), { status: 429 })
       );
 
       const result = await fetchIsbn("9784000000000");
 
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("status code 429");
-      expect(result.error).toContain("REFERENCE_MANAGER_EMAIL");
+      expect(result.error).toBe("Server responded with status code 429");
     });
 
     it("gives no hint when an address is set", async () => {
-      mockCiteAsync.mockRejectedValueOnce(
-        Object.assign(new Error("Server responded with status code 429"), { status: 429 })
-      );
+      mockCiteAsync.mockImplementationOnce(failingAt([googleBooks, openLibrary], 429));
 
       const result = await fetchIsbn("9784000000000", { email });
 
@@ -334,6 +372,14 @@ describe("fetchPmids", () => {
         expect.stringContaining("email=user%40example.com"),
         expect.any(Object)
       );
+    });
+
+    it("should send no email parameter for a blank address (#162)", async () => {
+      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve([]) });
+
+      await fetchPmids(["12345678"], { email: "  " });
+
+      expect(String(mockFetch.mock.calls[0]?.[0])).not.toContain("email=");
     });
 
     it("should include api_key parameter when configured", async () => {

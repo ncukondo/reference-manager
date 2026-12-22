@@ -1,5 +1,6 @@
 import type { FulltextConfig, UrlArchiveFormat, UrlConfig } from "../../config/schema.js";
 import type { LibraryAccess } from "../../core/library-interface.js";
+import { splitContactHint } from "../../features/import/contact.js";
 import type { InputFormat } from "../../features/import/detector.js";
 import { isUrl } from "../../features/import/detector.js";
 import type { PubmedConfig } from "../../features/import/fetcher.js";
@@ -122,7 +123,8 @@ function formatAddedItem(item: AddedItem): string {
  * Format a single failed item for output.
  */
 function formatFailedItem(item: FailedItem, verbose: boolean): string {
-  let error = item.error;
+  // The hint on a contact address is printed once, whole, after the list
+  let error = splitContactHint(item.error).message;
   if (item.reason === "validation_error") {
     // The heading alone does not say which entry of a file is wrong, so list every problem. Other
     // validation errors may hold a raw schema dump, which has no such lines.
@@ -142,6 +144,14 @@ function formatFailedItem(item: FailedItem, verbose: boolean): string {
     error = error.split("\n")[0] ?? error;
   }
   return `  - ${item.source}: ${error}`;
+}
+
+/**
+ * The hints on a contact address of the failures, each once.
+ */
+function contactHints(failed: FailedItem[]): string[] {
+  const hints = failed.map((item) => splitContactHint(item.error).hint);
+  return [...new Set(hints.filter((hint): hint is string => hint !== undefined))];
 }
 
 /**
@@ -178,6 +188,7 @@ export function formatAddOutput(result: AddCommandResult, verbose: boolean): str
     for (const item of result.failed) {
       lines.push(formatFailedItem(item, verbose));
     }
+    lines.push(...contactHints(result.failed));
   }
 
   // Skipped section
