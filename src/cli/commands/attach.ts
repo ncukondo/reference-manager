@@ -10,6 +10,7 @@ import { generateFilename } from "../../features/attachments/filename.js";
 import {
   type AttachmentFile,
   RESERVED_ROLES,
+  checkFulltext,
   findFulltextOfFormat,
   getExtension,
   isFulltextName,
@@ -416,10 +417,24 @@ function formatAddedFilesSection(addedFiles: AddedFile[], lines: string[]): void
 }
 
 /**
- * Format new files section
+ * What `attach sync` was asked to change: add the new files (`--yes`), remove the entries of the
+ * missing ones (`--fix`)
  */
-function formatNewFilesSection(result: SyncAttachmentResult, lines: string[]): void {
-  if (result.applied && result.addedFiles) {
+export interface SyncAsked {
+  yes: boolean;
+  fix: boolean;
+}
+
+/**
+ * Format new files section
+ * @param isAdded - Whether the sync added the new files
+ */
+function formatNewFilesSection(
+  result: SyncAttachmentResult,
+  isAdded: boolean,
+  lines: string[]
+): void {
+  if (isAdded && result.addedFiles) {
     formatAddedFilesSection(result.addedFiles, lines);
     return;
   }
@@ -427,8 +442,8 @@ function formatNewFilesSection(result: SyncAttachmentResult, lines: string[]): v
   const count = result.newFiles.length;
   if (count === 0) return;
 
-  const verb = result.applied ? "Added" : "Found";
-  const suffix = result.applied ? "" : " new";
+  const verb = isAdded ? "Added" : "Found";
+  const suffix = isAdded ? "" : " new";
   lines.push(`${verb} ${count}${suffix} ${pluralize(count, "file")}:`);
 
   for (const file of result.newFiles) {
@@ -545,7 +560,9 @@ export function generateRenameMap(
     const override = overrides[file.filename];
     if (!override) continue;
     const ext = path.extname(file.filename);
-    const extWithoutDot = ext.startsWith(".") ? ext.slice(1) : ext;
+    // The new name has the extension in lower case, as `attach add` gives it
+    const lowerExt = ext.toLowerCase();
+    const extWithoutDot = lowerExt.startsWith(".") ? lowerExt.slice(1) : lowerExt;
     const baseName = ext ? file.filename.slice(0, -ext.length) : file.filename;
     // Check if filename already matches the canonical form (role.ext or role-label.ext).
     // If it does, no rename is needed.
@@ -553,7 +570,7 @@ export function generateRenameMap(
     if (canonical !== file.filename) {
       // For files with a label, the canonical name is the target.
       // For files without a label, preserve the original basename with a role prefix.
-      const newName = override.label ? canonical : `${override.role}-${baseName}${ext}`;
+      const newName = override.label ? canonical : `${override.role}-${baseName}${lowerExt}`;
       renames[file.filename] = newName;
     }
   }
@@ -617,9 +634,14 @@ export function formatSyncPreviewWithSuggestions(
 
   formatMissingFilesSection(result, lines);
 
-  lines.push(`To apply: ref attach sync ${identifier} --yes`);
+  if (hasNewFiles) {
+    lines.push(`To apply: ref attach sync ${identifier} --yes`);
+  }
   if (hasRenames) {
     lines.push(`To apply without renaming: ref attach sync ${identifier} --yes --no-rename`);
+  }
+  if (hasMissingFiles) {
+    lines.push(`To remove missing files: ref attach sync ${identifier} --fix`);
   }
 
   return lines.join("\n").trimEnd();
@@ -627,8 +649,16 @@ export function formatSyncPreviewWithSuggestions(
 
 /**
  * Format attach sync output
+ * @param asked - What the sync was asked to change. Without it, a sync that applied changes is taken
+ *   as asked for both, and one that did not as a dry run
+ * @param hasHints - Whether to say which flags make the other changes: not after the questions of a
+ *   terminal
  */
-export function formatAttachSyncOutput(result: SyncAttachmentResult): string {
+export function formatAttachSyncOutput(
+  result: SyncAttachmentResult,
+  asked?: SyncAsked,
+  hasHints = true
+): string {
   if (!result.success) {
     return `Error: ${result.error}`;
   }
@@ -640,25 +670,26 @@ export function formatAttachSyncOutput(result: SyncAttachmentResult): string {
     return "Already in sync.";
   }
 
+  const { yes, fix } = asked ?? { yes: result.applied, fix: result.applied };
+  const isAdded = result.applied && yes;
   const lines: string[] = [];
-  formatNewFilesSection(result, lines);
+  formatNewFilesSection(result, isAdded, lines);
   formatMissingFilesSection(result, lines);
 
+  // The sections above end with a blank line
   if (result.applied) {
     lines.push("Changes applied.");
-    if (hasMissingFiles && result.removedFiles === undefined) {
-      lines.push("Run with --fix to remove missing files from metadata");
-    }
+  } else if (yes || fix) {
+    lines.push("No changes made.");
   } else {
-    // Show clear dry-run message for non-TTY mode
-    lines.push("");
     lines.push("(dry-run: no changes made)");
-    if (hasNewFiles) {
-      lines.push("Run with --yes to add new files");
-    }
-    if (hasMissingFiles) {
-      lines.push("Run with --fix to remove missing files from metadata");
-    }
+  }
+  if (!hasHints) return lines.join("\n").trimEnd();
+  if (hasNewFiles && !isAdded) {
+    lines.push("Run with --yes to add new files");
+  }
+  if (hasMissingFiles && result.removedFiles === undefined) {
+    lines.push("Run with --fix to remove missing files from metadata");
   }
 
   return lines.join("\n").trimEnd();
@@ -673,7 +704,7 @@ function formatSyncPreview(result: SyncAttachmentResult): string {
   }
 
   const lines: string[] = [];
-  formatNewFilesSection(result, lines);
+  formatNewFilesSection(result, result.applied, lines);
   formatMissingFilesSection(result, lines);
 
   return lines.join("\n").trimEnd();
@@ -761,14 +792,25 @@ export interface AttachOpenActionOptions {
  */
 function displayNamingConvention(identifier: string, dirPath: string): void {
   process.stderr.write(`\nOpening attachments directory for ${identifier}...\n\n`);
-  process.stderr.write("File naming convention:\n");
-  process.stderr.write("  fulltext.pdf / fulltext.md    - Paper body\n");
-  process.stderr.write("  supplement-{label}.ext        - Supplementary materials\n");
-  process.stderr.write("  notes-{label}.ext             - Your notes\n");
-  process.stderr.write("  draft-{label}.ext             - Draft versions\n");
-  process.stderr.write("  {custom}-{label}.ext          - Custom role\n\n");
+  process.stderr.write(NAMING_CONVENTION);
   process.stderr.write(`Directory: ${dirPath}/\n\n`);
 }
+
+/**
+ * The names that sync gives a role, as `attach open` shows them. Other names, custom roles
+ * (`slides-talk.pdf`) included, are asked for (`other` by default); `attach add --role` records a
+ * custom role.
+ */
+export const NAMING_CONVENTION = [
+  "File naming convention:",
+  "  fulltext.pdf / fulltext.md    - Paper body",
+  "  supplement-{label}.ext        - Supplementary materials",
+  "  notes-{label}.ext             - Your notes",
+  "  draft-{label}.ext             - Draft versions",
+  "  other names                   - You are asked for the role",
+  "",
+  "",
+].join("\n");
 
 /**
  * Wait for user to press Enter
@@ -841,7 +883,8 @@ function showFilePreview(
 }
 
 /**
- * Build preview files with overrides applied.
+ * Build preview files with overrides applied: the role and label that are recorded. A file whose
+ * role is given is recorded with the label given with it, not the one inferred from its name.
  */
 function buildPreviewFiles(
   newFiles: InferredFile[],
@@ -850,7 +893,8 @@ function buildPreviewFiles(
   return newFiles.map((file) => {
     const override = roleOverrides[file.filename];
     if (override) {
-      return { ...file, role: override.role, ...(override.label && { label: override.label }) };
+      const { filename } = file;
+      return { filename, role: override.role, ...(override.label && { label: override.label }) };
     }
     return file;
   });
@@ -905,7 +949,7 @@ export async function syncNewFilesWithRolePrompt(
   // Confirm
   const shouldApply = await askConfirmation("\nAdd new files to metadata?");
   if (!shouldApply) {
-    process.stderr.write("No changes applied.\n");
+    process.stderr.write("No changes made.\n");
     return;
   }
 
@@ -1221,10 +1265,11 @@ export interface AttachSyncActionOptions {
 
 /**
  * Ask for the role of a new file, with the suggested role as the default.
- * `fulltext` is not offered if its format has one in `context`.
+ * `fulltext` is not offered if its format has one in `context`, or if it is not a PDF or Markdown file.
  */
 async function askRole(file: InferredFile, isTaken: boolean, context: InferredFile[]) {
   const fulltext = findFulltextOfFormat(context, file.filename);
+  const canBeFulltext = !checkFulltext(context, file.filename);
   if (isTaken && fulltext) {
     const format = getExtension(file.filename).toUpperCase();
     process.stderr.write(
@@ -1232,7 +1277,7 @@ async function askRole(file: InferredFile, isTaken: boolean, context: InferredFi
     );
   }
   const roleChoices = [
-    ...RESERVED_ROLES.filter((r) => !(r === "fulltext" && fulltext)).map((r) => ({
+    ...RESERVED_ROLES.filter((r) => r !== "fulltext" || canBeFulltext).map((r) => ({
       label: r,
       value: r,
     })),
@@ -1356,7 +1401,7 @@ async function runInteractiveSyncMode(
   const shouldApplyNew = hasNewFiles && (await askConfirmation("Add new files to metadata?"));
 
   if (!shouldApplyNew && !shouldApplyFix) {
-    process.stderr.write("No changes applied.\n");
+    process.stderr.write("No changes made.\n");
     return;
   }
 
@@ -1372,7 +1417,8 @@ async function runInteractiveSyncMode(
     ...(shouldApplyNew && hasRenames && { renames: acceptedRenames }),
   };
   const result = await executeAttachSync(applyOptions, context);
-  process.stderr.write(`${formatAttachSyncOutput(result)}\n`);
+  const asked = { yes: shouldApplyNew, fix: shouldApplyFix };
+  process.stderr.write(`${formatAttachSyncOutput(result, asked, false)}\n`);
 }
 
 /**
@@ -1416,7 +1462,7 @@ async function handleSyncApplyWithSuggestions(
     ...(hasRenames && { renames }),
   };
   const result = await executeAttachSync(applyOptions, context);
-  process.stderr.write(`${formatAttachSyncOutput(result)}\n`);
+  process.stderr.write(`${formatAttachSyncOutput(result, { yes: true, fix: !!fix })}\n`);
   setExitCode(getAttachExitCode(result));
 }
 
@@ -1505,7 +1551,7 @@ export async function handleAttachSyncAction(
       ...(idType && { idType }),
     };
     const result = await executeAttachSync(syncOptions, context);
-    process.stderr.write(`${formatAttachSyncOutput(result)}\n`);
+    process.stderr.write(`${formatAttachSyncOutput(result, { yes: false, fix: true })}\n`);
     setExitCode(getAttachExitCode(result));
   } catch (error) {
     if (isCancelled(error)) return;

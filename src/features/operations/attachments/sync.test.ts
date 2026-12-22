@@ -341,9 +341,9 @@ describe("syncAttachments", () => {
       expect(suggestRoleFromContext("paper.pdf", existingFiles)).toBe("fulltext");
     });
 
-    it("should suggest fulltext for .md when no fulltext exists", () => {
+    it("should suggest notes for .md with an unknown name when no fulltext exists (#179)", () => {
       const existingFiles: InferredFile[] = [];
-      expect(suggestRoleFromContext("paper.md", existingFiles)).toBe("fulltext");
+      expect(suggestRoleFromContext("paper.md", existingFiles)).toBe("notes");
     });
 
     it("should suggest supplement for .pdf when fulltext already exists", () => {
@@ -351,9 +351,9 @@ describe("syncAttachments", () => {
       expect(suggestRoleFromContext("mmc1.pdf", existingFiles)).toBe("supplement");
     });
 
-    it("should suggest supplement for .md when fulltext already exists", () => {
+    it("should suggest notes for .md when a fulltext Markdown exists (#179)", () => {
       const existingFiles: InferredFile[] = [{ filename: "fulltext.md", role: "fulltext" }];
-      expect(suggestRoleFromContext("readme.md", existingFiles)).toBe("supplement");
+      expect(suggestRoleFromContext("readme.md", existingFiles)).toBe("notes");
     });
 
     it("should suggest fulltext for .pdf when only a fulltext Markdown exists (#154)", () => {
@@ -361,9 +361,15 @@ describe("syncAttachments", () => {
       expect(suggestRoleFromContext("paper.pdf", existingFiles)).toBe("fulltext");
     });
 
-    it("should suggest fulltext for .md when only a fulltext PDF exists (#154)", () => {
+    it("should suggest notes for .md when only a fulltext PDF exists (#179)", () => {
       const existingFiles: InferredFile[] = [{ filename: "fulltext.pdf", role: "fulltext" }];
-      expect(suggestRoleFromContext("summary.md", existingFiles)).toBe("fulltext");
+      expect(suggestRoleFromContext("summary.md", existingFiles)).toBe("notes");
+    });
+
+    it("should suggest notes for .txt and for upper-case extensions (#179)", () => {
+      expect(suggestRoleFromContext("readme.txt", [])).toBe("notes");
+      expect(suggestRoleFromContext("MEMO.TXT", [])).toBe("notes");
+      expect(suggestRoleFromContext("Summary.MD", [])).toBe("notes");
     });
 
     it("should suggest supplement for data-like extensions (.xlsx)", () => {
@@ -393,7 +399,7 @@ describe("syncAttachments", () => {
 
     it("should return null for unknown extensions", () => {
       const existingFiles: InferredFile[] = [];
-      expect(suggestRoleFromContext("readme.txt", existingFiles)).toBeNull();
+      expect(suggestRoleFromContext("readme.xyz", existingFiles)).toBeNull();
     });
 
     it("should consider fulltext from existing files (not just metadata)", () => {
@@ -692,6 +698,93 @@ describe("syncAttachments", () => {
 
       // File should not be renamed
       await expect(access(join(attachDir, "mmc1.pdf"))).resolves.toBeUndefined();
+    });
+  });
+
+  describe("a fulltext is a PDF or Markdown file, named in any case (#180)", () => {
+    it("should infer fulltext only for fulltext.pdf and fulltext.md, in any case", async () => {
+      library = new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            ...mockReference.custom,
+            attachments: { directory: "Smith-2024-123e4567", files: [] },
+          },
+        },
+      ]);
+      // On macOS and Windows, FULLTEXT.PDF would be the fulltext.pdf of beforeEach
+      await rm(join(attachDir, "fulltext.pdf"));
+      for (const name of [
+        "FULLTEXT.PDF",
+        "Fulltext.md",
+        "fulltext.txt",
+        "fulltext-v2.docx",
+        "Notes-x.md",
+      ]) {
+        await writeFile(join(attachDir, name), "Content");
+      }
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result.newFiles).toHaveLength(5);
+      expect(result.newFiles).toEqual(
+        expect.arrayContaining([
+          { filename: "FULLTEXT.PDF", role: "fulltext" },
+          { filename: "Fulltext.md", role: "fulltext" },
+          { filename: "fulltext.txt", role: "other", label: "fulltext" },
+          { filename: "fulltext-v2.docx", role: "other", label: "fulltext-v2" },
+          { filename: "Notes-x.md", role: "notes", label: "x" },
+        ])
+      );
+    });
+
+    it("should refuse to record a file of another format as fulltext", async () => {
+      await writeFile(join(attachDir, "paper.docx"), "Content");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        yes: true,
+        attachmentsDirectory: attachmentsBaseDir,
+        roleOverrides: { "paper.docx": { role: "fulltext" } },
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe(
+        "Cannot record paper.docx as fulltext: a fulltext is a PDF or Markdown file. Nothing was changed"
+      );
+      expect(library.saves).toBe(0);
+    });
+
+    it("should record a fulltext Markdown beside a fulltext.txt of an earlier version", async () => {
+      library = new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            ...mockReference.custom,
+            attachments: {
+              directory: "Smith-2024-123e4567",
+              files: [
+                { filename: "fulltext.pdf", role: "fulltext" },
+                { filename: "fulltext.txt", role: "fulltext" },
+              ],
+            },
+          },
+        },
+      ]);
+      await writeFile(join(attachDir, "fulltext.txt"), "Text");
+      await writeFile(join(attachDir, "fulltext.md"), "Markdown");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        yes: true,
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.addedFiles).toEqual([{ filename: "fulltext.md", role: "fulltext" }]);
     });
   });
 

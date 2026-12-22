@@ -2,7 +2,7 @@
  * Tests for attachment add operation
  */
 
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -287,6 +287,143 @@ describe("addAttachment", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/fulltext.*pdf.*exists/i);
+    });
+  });
+
+  describe("a list of an earlier version with two fulltext PDFs (#180)", () => {
+    const withFiles = (files: { filename: string; role: string }[]) =>
+      new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            uuid: "123e4567-e89b-42d3-a456-426614174000",
+            attachments: { directory: "Smith-2024-123e4567", files },
+          },
+        },
+      ]);
+    const twoPdfs = [
+      { filename: "fulltext.pdf", role: "fulltext" },
+      { filename: "fulltext-alt.pdf", role: "fulltext" },
+    ];
+
+    it("should record a fulltext Markdown, as attach sync does", async () => {
+      library = withFiles(twoPdfs);
+      const mdFile = join(tempDir, "source", "paper.md");
+      await writeFile(mdFile, "# Markdown content");
+
+      const result = await addAttachment(library, {
+        identifier: "Smith-2024",
+        filePath: mdFile,
+        role: "fulltext",
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result).toEqual(expect.objectContaining({ success: true, filename: "fulltext.md" }));
+      expect(saved()?.custom?.attachments?.files).toEqual([
+        ...twoPdfs,
+        { filename: "fulltext.md", role: "fulltext" },
+      ]);
+    });
+
+    it("should still refuse a third fulltext PDF", async () => {
+      library = withFiles(twoPdfs);
+      const pdfFile = join(tempDir, "source", "other.pdf");
+      await writeFile(pdfFile, "PDF");
+
+      const result = await addAttachment(library, {
+        identifier: "Smith-2024",
+        filePath: pdfFile,
+        role: "fulltext",
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/fulltext PDF already exists/);
+      expect(saved()?.custom?.attachments?.files).toEqual(twoPdfs);
+    });
+
+    it("should refuse a fulltext of another format, as attach sync does", async () => {
+      for (const files of [[], [{ filename: "fulltext.pdf", role: "fulltext" }]]) {
+        library = withFiles(files);
+        const docFile = join(tempDir, "source", "paper.docx");
+        await writeFile(docFile, "DOCX");
+
+        const result = await addAttachment(library, {
+          identifier: "Smith-2024",
+          filePath: docFile,
+          role: "fulltext",
+          attachmentsDirectory: attachmentsBaseDir,
+        });
+
+        expect(result.success).toBe(false);
+        expect(result.error).toBe(
+          "A fulltext is a PDF or Markdown file (.pdf, .md). Attach other files with another role, such as --role supplement"
+        );
+      }
+    });
+
+    it("should record a .markdown file as fulltext.md, as fulltext attach does", async () => {
+      library = withFiles([]);
+      const mdFile = join(tempDir, "source", "paper.markdown");
+      await writeFile(mdFile, "# Markdown");
+
+      const result = await addAttachment(library, {
+        identifier: "Smith-2024",
+        filePath: mdFile,
+        role: "fulltext",
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result).toEqual(expect.objectContaining({ success: true, filename: "fulltext.md" }));
+    });
+
+    for (const name of ["Fulltext.pdf", "fulltext.PDF", "fulltext-v2.pdf"]) {
+      it(`should replace with force a fulltext PDF recorded as ${name}, under that name`, async () => {
+        library = withFiles([
+          { filename: name, role: "fulltext" },
+          { filename: "notes.md", role: "notes" },
+        ]);
+        const folder = join(attachmentsBaseDir, "Smith-2024-123e4567");
+        await mkdir(folder, { recursive: true });
+        await writeFile(join(folder, name), "old");
+        const add = (force: boolean) =>
+          addAttachment(library, {
+            identifier: "Smith-2024",
+            filePath: sourceFile,
+            role: "fulltext",
+            force,
+            attachmentsDirectory: attachmentsBaseDir,
+          });
+
+        const refused = await add(false);
+        const replaced = await add(true);
+
+        expect(refused.error).toBe("A fulltext PDF already exists. Use --force to overwrite.");
+        expect(replaced).toEqual(
+          expect.objectContaining({ success: true, filename: name, overwritten: true })
+        );
+        expect(saved()?.custom?.attachments?.files).toEqual([
+          { filename: name, role: "fulltext" },
+          { filename: "notes.md", role: "notes" },
+        ]);
+        expect(await readFile(join(folder, name), "utf-8")).toBe("PDF content");
+      });
+    }
+
+    it("should record a fulltext PDF beside a fulltext.txt that sync recorded, as sync does", async () => {
+      library = withFiles([
+        { filename: "fulltext.txt", role: "fulltext" },
+        { filename: "fulltext.md", role: "fulltext" },
+      ]);
+
+      const result = await addAttachment(library, {
+        identifier: "Smith-2024",
+        filePath: sourceFile,
+        role: "fulltext",
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result).toEqual(expect.objectContaining({ success: true, filename: "fulltext.pdf" }));
     });
   });
 

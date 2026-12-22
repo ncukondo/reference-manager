@@ -3,9 +3,11 @@ import {
   type AttachmentFile,
   type Attachments,
   RESERVED_ROLES,
+  checkFulltext,
+  isFulltextFormat,
+  isFulltextName,
   isReservedRole,
   isValidArchiveFiles,
-  isValidFulltextFiles,
 } from "./types.js";
 
 describe("AttachmentFile interface", () => {
@@ -86,62 +88,52 @@ describe("isReservedRole", () => {
   });
 });
 
-describe("isValidFulltextFiles", () => {
-  it("should return true for empty files array", () => {
-    expect(isValidFulltextFiles([])).toBe(true);
+describe("checkFulltext (#180)", () => {
+  const files: AttachmentFile[] = [
+    { filename: "fulltext.pdf", role: "fulltext" },
+    { filename: "fulltext-alt.pdf", role: "fulltext" },
+    { filename: "fulltext.txt", role: "fulltext" },
+    { filename: "notes.md", role: "notes" },
+  ];
+
+  it("should allow a PDF or Markdown file of a format that has no fulltext", () => {
+    expect(checkFulltext([], "paper.pdf")).toBeUndefined();
+    expect(checkFulltext(files, "fulltext.md")).toBeUndefined();
+    expect(checkFulltext(files, "FULLTEXT.MD")).toBeUndefined();
   });
 
-  it("should return true for single PDF fulltext", () => {
-    const files: AttachmentFile[] = [{ filename: "fulltext.pdf", role: "fulltext" }];
-    expect(isValidFulltextFiles(files)).toBe(true);
+  it("should name the fulltext of the format that has one: the first", () => {
+    expect(checkFulltext(files, "other.pdf")).toEqual({
+      kind: "taken",
+      fulltext: { filename: "fulltext.pdf", role: "fulltext" },
+    });
+    expect(checkFulltext(files, "OTHER.PDF")).toEqual(expect.objectContaining({ kind: "taken" }));
   });
 
-  it("should return true for single Markdown fulltext", () => {
-    const files: AttachmentFile[] = [{ filename: "fulltext.md", role: "fulltext" }];
-    expect(isValidFulltextFiles(files)).toBe(true);
+  it("should not count the file itself", () => {
+    expect(
+      checkFulltext([{ filename: "fulltext.md", role: "fulltext" }], "fulltext.md")
+    ).toBeUndefined();
   });
 
-  it("should return true for one PDF and one Markdown fulltext", () => {
-    const files: AttachmentFile[] = [
-      { filename: "fulltext.pdf", role: "fulltext" },
-      { filename: "fulltext.md", role: "fulltext" },
-    ];
-    expect(isValidFulltextFiles(files)).toBe(true);
+  it("should refuse other formats, whatever is recorded", () => {
+    expect(checkFulltext([], "paper.docx")).toEqual({ kind: "format" });
+    expect(checkFulltext([], "paper.txt")).toEqual({ kind: "format" });
+    expect(checkFulltext([], "paper.markdown")).toEqual({ kind: "format" });
+  });
+});
+
+describe("isFulltextFormat and isFulltextName", () => {
+  it("should accept PDF and Markdown in any case", () => {
+    expect(isFulltextFormat("a.pdf")).toBe(true);
+    expect(isFulltextFormat("a.MD")).toBe(true);
+    expect(isFulltextFormat("a.txt")).toBe(false);
   });
 
-  it("should return false for two PDF fulltexts", () => {
-    const files: AttachmentFile[] = [
-      { filename: "fulltext.pdf", role: "fulltext" },
-      { filename: "fulltext-alt.pdf", role: "fulltext" },
-    ];
-    expect(isValidFulltextFiles(files)).toBe(false);
-  });
-
-  it("should return false for two Markdown fulltexts", () => {
-    const files: AttachmentFile[] = [
-      { filename: "fulltext.md", role: "fulltext" },
-      { filename: "fulltext-alt.md", role: "fulltext" },
-    ];
-    expect(isValidFulltextFiles(files)).toBe(false);
-  });
-
-  it("should return false for more than two fulltext files", () => {
-    const files: AttachmentFile[] = [
-      { filename: "fulltext.pdf", role: "fulltext" },
-      { filename: "fulltext.md", role: "fulltext" },
-      { filename: "fulltext-extra.pdf", role: "fulltext" },
-    ];
-    expect(isValidFulltextFiles(files)).toBe(false);
-  });
-
-  it("should ignore non-fulltext files", () => {
-    const files: AttachmentFile[] = [
-      { filename: "fulltext.pdf", role: "fulltext" },
-      { filename: "fulltext.md", role: "fulltext" },
-      { filename: "supplement.xlsx", role: "supplement" },
-      { filename: "notes.md", role: "notes" },
-    ];
-    expect(isValidFulltextFiles(files)).toBe(true);
+  it("should take fulltext.<ext> in any case as the name of the convention", () => {
+    expect(isFulltextName("fulltext.pdf")).toBe(true);
+    expect(isFulltextName("FULLTEXT.md")).toBe(true);
+    expect(isFulltextName("fulltext-v2.pdf")).toBe(false);
   });
 });
 

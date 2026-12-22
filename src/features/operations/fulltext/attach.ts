@@ -5,9 +5,9 @@
  */
 
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { type FileHandle, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
 import { type AddAttachmentResult, addAttachment } from "../attachments/add.js";
 import {
@@ -94,6 +94,45 @@ function resolveFileType(
   }
 
   return fileType;
+}
+
+const FORMAT_NAMES: Record<FulltextType, string> = { pdf: "PDF", markdown: "Markdown" };
+
+/** Whether the file starts as a PDF does; undefined if it cannot be read (reported later) */
+async function startsAsPdf(filePath: string): Promise<boolean | undefined> {
+  let handle: FileHandle | undefined;
+  try {
+    handle = await open(filePath, "r");
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(5), 0, 5, 0);
+    return buffer.subarray(0, bytesRead).toString("latin1") === "%PDF-";
+  } catch {
+    return undefined;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+/**
+ * A file given with a type is recorded under the name of that type, so it must hold that type:
+ * refused if its extension names the other type (`--markdown paper.pdf`), or if it is given as PDF but
+ * does not start as one. Text with another extension may be Markdown (`--markdown notes.txt`).
+ *
+ * @returns Why the file cannot be attached as the type, or undefined
+ */
+async function checkGivenType(
+  explicitType: FulltextType | undefined,
+  filePath: string | undefined
+): Promise<string | undefined> {
+  if (!explicitType || !filePath) return undefined;
+  const name = basename(filePath);
+  const detected = detectType(filePath);
+  if (detected && detected !== explicitType) {
+    return `${name} is a ${FORMAT_NAMES[detected]} file, not ${FORMAT_NAMES[explicitType]}. Attach it without --${explicitType}`;
+  }
+  if (explicitType === "pdf" && !detected && (await startsAsPdf(filePath)) === false) {
+    return `${name} is not a PDF file (it does not start with %PDF-)`;
+  }
+  return undefined;
 }
 
 /**
@@ -207,6 +246,15 @@ export async function fulltextAttach(
   }
   const fileType = fileTypeResult;
 
+  const typeError = stdinContent ? undefined : await checkGivenType(explicitType, filePath);
+  if (typeError) {
+    const item = await library.find(identifier, { idType });
+    if (!item) {
+      return { success: false, error: `Reference '${identifier}' not found` };
+    }
+    return { success: false, error: typeError };
+  }
+
   // Prepare source path
   const sourceResult = prepareSourcePath(filePath, stdinContent, fileType);
   if ("error" in sourceResult) {
@@ -225,6 +273,8 @@ export async function fulltextAttach(
       identifier,
       filePath: sourcePath,
       role: FULLTEXT_ROLE,
+      // Named as the type given: `--pdf document.txt` is recorded as fulltext.pdf
+      extension: formatToExtension(fileType),
       move: move ?? false,
       force: force ?? false,
       idType,

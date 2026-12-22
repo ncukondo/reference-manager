@@ -367,7 +367,7 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # ファイル�
 ```
 
 **利用可能なロール：**
-- `fulltext` — メイン文書（PDF と Markdown が 1 つずつまで）
+- `fulltext` — メイン文書（PDF か Markdown のファイル。それぞれ 1 つまで）
 - `supplement` — 補足資料、データセット
 - `notes` — 研究ノート
 - `draft` — 下書き版
@@ -380,7 +380,9 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # ファイル�
 `attach sync` は、規則に合わない名前のファイル（`mmc1.pdf`）に役割を勧め、それに合う名前に変えます
 （`supplement-mmc1.pdf`）。PDF を `fulltext` にするのは、全文の PDF がまだ記録されていないときだけです。
 記録されていれば `supplement` にします（`fulltext-….pdf` という名前でも同じです。`fulltext.pdf` と
-`fulltext-v2.pdf` がともに新しいときは `fulltext.pdf` を全文にします）。`--yes` のときは、
+`fulltext-v2.pdf` がともに新しいときは `fulltext.pdf` を全文にします）。ほかの名前の Markdown や
+テキストのファイル（`readme.md`、`memo.txt`）は `notes` にします（`notes-readme.md`）。`fulltext.md` の
+役割は変えません。`--yes` のときは、
 記録したとおりに表示します: `supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`。
 `--yes` なしで先に勧めを確かめられます。名前を変えないときは `--no-rename` を付けます。
 

@@ -50,14 +50,34 @@ Attachment information is stored in the `custom.attachments` field:
 
 | Role | Description | Constraints |
 |------|-------------|-------------|
-| `fulltext` | Paper body (PDF and/or Markdown) | Max 2 files (one PDF + one Markdown) |
+| `fulltext` | Paper body (PDF and/or Markdown) | One PDF and one Markdown file (`.pdf`, `.md`) |
 | `supplement` | Official supplementary materials | Multiple allowed, any format |
 | `notes` | User-created notes/summaries | Multiple allowed, any format |
 | `draft` | Draft versions, revisions | Multiple allowed, any format |
 
-**More than one fulltext of a format:** `attach add`, `fulltext attach` and `attach sync` never record a
-second fulltext file of a format. Lists written by `attach sync` of earlier versions may record two fulltext PDFs.
-Then the first one in the list (the one recorded first) is the fulltext: `fulltext get`, `fulltext open`,
+**Extensions in any case:** an extension is compared in any case wherever this spec names one (`.PDF`
+is a PDF, `.MD` a Markdown file), and so is the role at the start of a name of the convention
+(`FULLTEXT.pdf`, `Notes-x.md`). A file that is renamed, by `attach add` or `attach sync`, gets its
+extension in lower case (`README.MD` → `notes-README.md`).
+
+**The fulltext limit:** `attach add`, `fulltext attach` and `attach sync` apply one rule (`checkFulltext`):
+a fulltext is a PDF or Markdown file, and a list records one of each format. Only the fulltext of the
+file's own format counts. `attach add --role fulltext` refuses another format, and says to use another
+role (`--role supplement`); it records `.markdown` as `fulltext.md`, as `fulltext attach` does.
+`attach sync` infers `fulltext.<ext>` of another format as `other` and refuses it as fulltext given by
+`roleOverrides`.
+
+**`--force` with a fulltext under another name:** a fulltext of the format may be recorded under a name
+other than `fulltext.<ext>` (`Fulltext.pdf`, `fulltext.PDF`, `fulltext-v2.pdf`, kept by `attach sync`).
+`fulltext attach --force` and `attach add --role fulltext --force` replace it under that name: the list
+keeps the entry, and the file of that name gets the new content.
+
+**More than one fulltext of a format:** the three commands never record a second fulltext file of a
+format. Lists written by `attach sync` of earlier versions may record two fulltext PDFs, or a fulltext of
+another format (`fulltext.txt`). Then the first one of a format in the list (the one recorded first) is
+the fulltext, and the others do not count: the three commands alike record a fulltext Markdown beside two
+PDFs, and a fulltext PDF beside `fulltext.txt` (a third PDF is refused as a second one).
+`fulltext get` (with or without a format), `fulltext open`,
 `fulltext detach --pdf`/`--markdown`, `attach open --role fulltext` and `attach get --role fulltext` use it.
 `fulltext detach` without a format detaches all of them, and names each file
 (`Detached pdf: fulltext.pdf`). Reach another one by its name
@@ -175,6 +195,17 @@ cat paper.pdf | ref fulltext attach <ref-id> --pdf
 --move             Move file instead of copy (default: copy)
 --force            Overwrite existing attachment
 ```
+
+**The type given must be the file's:** `--pdf` and `--markdown` name the recorded file
+(`fulltext.pdf`, `fulltext.md`), so the file must hold that type. Refused, with nothing changed:
+
+| Given | Message |
+|-------|---------|
+| `--markdown paper.pdf`, `--pdf paper.md` (the extension names the other type) | `paper.pdf is a PDF file, not Markdown. Attach it without --markdown` |
+| `--pdf document.txt` that does not start with `%PDF-` | `document.txt is not a PDF file (it does not start with %PDF-)` |
+
+A PDF with another extension or none (`--pdf download`) is recorded as `fulltext.pdf`, and text with
+another extension as Markdown (`--markdown notes.txt` → `fulltext.md`). Content from stdin is not checked.
 
 #### `fulltext get`
 
@@ -321,7 +352,7 @@ File naming convention:
   supplement-{label}.ext        - Supplementary materials
   notes-{label}.ext             - Your notes
   draft-{label}.ext             - Draft versions
-  {custom}-{label}.ext          - Custom role
+  other names                   - You are asked for the role
 
 Directory: ~/.local/share/reference-manager/attachments/Smith-2024-PMID12345678-123e4567/
 
@@ -473,11 +504,15 @@ Use `--no-rename` to opt out of file renames while still applying role suggestio
 | Pattern | Inferred Role | Inferred Label |
 |---------|---------------|----------------|
 | `fulltext.{pdf,md}` | fulltext | - |
+| `fulltext[-{label}].ext` of another format | other | name without extension |
 | `supplement-{label}.ext` | supplement | {label} |
 | `notes-{label}.ext` | notes | {label} |
 | `draft-{label}.ext` | draft | {label} |
-| `{role}-{label}.ext` | {role} | {label} |
-| Other | other | filename |
+| `{custom}-{label}.ext` (not a reserved role) | other | `{custom}-{label}` |
+| Other | other | name without extension |
+
+The reserved role at the start of a name is matched in any case (`FULLTEXT.pdf` → fulltext). A file
+inferred as `other` gets a suggested role (below); one kept as `other` is recorded with its label.
 
 **Context-based role suggestion (for "other" files):**
 
@@ -492,6 +527,11 @@ When filename inference yields `role: "other"`, the system suggests a more likel
 | Otherwise | other (no suggestion) |
 
 Only a fulltext of the same format counts: a recorded `fulltext.md` leaves `fulltext` free for a PDF.
+A Markdown or text file gets `notes` whatever is recorded: this tool writes a fulltext Markdown as
+`fulltext.md` (`fulltext attach`, `fulltext fetch`, `fulltext convert`), which is named by the convention and keeps its
+role, so a `.md` or `.txt` with another name is most likely the user's notes. A fulltext Markdown with
+another name is recorded by choosing `fulltext` in TTY mode, by `roleOverrides`, or by
+`fulltext attach`.
 "Already exists" counts the files that the list records (without the missing ones that `--fix`
 removes), the new files named by the convention, and the roles suggested for the new files before.
 New files are taken in the order of their names, compared by UTF-16 code unit after NFC
@@ -547,6 +587,11 @@ Changes applied.
 
 Files matching the naming convention skip the prompt entirely.
 
+Before `Add new files to metadata?`, the preview shows each file with the role and label that are
+recorded (as the report after the changes does): a file whose role was chosen is recorded without the
+label inferred from its old name (`paper.pdf → role: fulltext`, not `label: "paper"`); a file kept as
+`other` keeps it. The same applies to the questions of `attach open`.
+
 Ctrl+D or Ctrl+C at any of these questions (in `attach sync` and in `attach open`) cancels: nothing is
 changed, and the command prints `Cancelled.` and exits with `2` (see `spec/architecture/cli.md`).
 Answering no to `Add new files to metadata?` changes nothing too, but exits with `0`.
@@ -577,7 +622,13 @@ The report shows each new file as it was recorded: the name in the list, the old
 renamed, and the role and label applied (not the ones inferred from the old name). A file that another
 command recorded meanwhile is not counted. Missing files are listed as `Removed … from metadata` only
 with `--fix`, and only those whose entries were removed; without `--fix` they are listed as missing,
-with the hint to run with `--fix`.
+with the hint to run with `--fix`. Likewise, new files are listed as added only with `--yes`; with
+`--fix` alone they are listed as found, with the hint to run with `--yes`. When `--yes` or `--fix` had
+nothing to change (`--yes` with only missing files), the report ends with `No changes made.` instead of
+`Changes applied.`. Without `--yes` and `--fix`, nothing is changed: without a terminal, the preview
+below shows what they would do (`To apply: … --yes` for new files, `To remove missing files: … --fix`).
+After the questions of a terminal, the report names no flags, and answering no to every question
+prints `No changes made.`
 
 ```
 $ ref attach sync Smith-2024 --yes
@@ -679,7 +730,8 @@ e2e tests start inherit it, and every `test-fixtures/*.sh` exports it (checked b
 | No attachments | `No attachments for reference: Smith-2024` |
 | No fulltext attached | `No fulltext attached to reference: Smith-2024` |
 | File not found | `Attachment file not found: fulltext.pdf` |
-| Role constraint violated | `fulltext role allows max 2 files (1 PDF + 1 Markdown)` |
+| Fulltext of another format (`attach add`) | `A fulltext is a PDF or Markdown file (.pdf, .md). Attach other files with another role, such as --role supplement` |
+| Second fulltext of a format (`attach add`) | `A fulltext PDF already exists. Use --force to overwrite.` |
 | Opener not available (WSL) | `wslview not found. Install with: sudo apt install wslu` |
 | Opener failed | `Failed to open: /path/to/file` |
 

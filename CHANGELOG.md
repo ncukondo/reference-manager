@@ -286,6 +286,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the role and label applied (`supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`). Without
   `--fix`, missing files are no longer reported as removed; with it, only the entries removed are listed.
   The sync operation returns them as `addedFiles` and `removedFiles`
+- **`ref attach sync` suggests `notes` for Markdown and text files with other names** (#179), as the spec
+  says: it suggested `fulltext` or `supplement` for `readme.md`, and nothing for `memo.txt`. This tool
+  writes a fulltext Markdown as `fulltext.md`, so another `.md` or `.txt` is most likely the user's notes
+  (`notes-readme.md` with `--yes`). Files named by the convention (`fulltext.md`, `supplement-x.md`) keep
+  their roles
+- **One fulltext limit for `ref attach add`, `ref fulltext attach` and `ref attach sync`** (#180): a fulltext
+  is a PDF or Markdown file, and a list records one of each format; only the fulltext of the file's format
+  counts. They disagreed on lists of earlier versions, and now record alike:
+  - a fulltext Markdown where a list records two fulltext PDFs (`attach add` and `fulltext attach` refused
+    it with "max 2 files"); a third PDF is still refused. The first PDF is the fulltext, and
+    `ref fulltext get` without a format now returns it too (it returned the last)
+  - a fulltext PDF beside a `fulltext.txt` that `attach sync` recorded (the others refused it)
+  - **BREAKING:** `attach add --role fulltext` refuses a file of another format
+    (`A fulltext is a PDF or Markdown file (.pdf, .md)`); it recorded one when no fulltext was recorded.
+    The message suggests another role (`--role supplement`). `attach sync` infers `fulltext.txt` and
+    `fulltext-v2.docx` as `other` (so `.txt` gets `notes`), and `attach add` records `.markdown` as
+    `fulltext.md`, as `fulltext attach` does
+  - **BREAKING:** `ref fulltext attach` refuses a type that the file does not hold: `--markdown paper.pdf`,
+    `--pdf paper.md`, and `--pdf` for a file that does not start with `%PDF-`. It recorded such a file
+    under its own extension (`--pdf document.txt` as `fulltext.txt`, which the fulltext commands did not
+    use). A PDF
+    with another extension (`--pdf download`) is recorded as `fulltext.pdf`, and `--markdown notes.txt`
+    as `fulltext.md`
+  - `--force` replaces a fulltext recorded under another name (`Fulltext.pdf`, `fulltext-v2.pdf`) under
+    that name; `ref fulltext attach --force` and `ref attach add --role fulltext --force` failed with
+    "Use --force to overwrite" even with it
+- **`ref attach sync` reads names of the convention in any case and renames with a lower-case
+  extension** (#180): `FULLTEXT.pdf` and `Notes-x.md` are named by the convention; `README.MD` is renamed
+  `notes-README.md`, as `attach add` names files
+- **The preview of `ref attach sync` (and `attach open`) in a terminal shows the label that is recorded**
+  (#180): for a file whose role was chosen, it showed the label inferred from its name
+  (`paper.pdf → role: fulltext, label: "paper"`), which is not recorded. The guide of `ref attach open` no
+  longer lists `{custom}-{label}.ext` as a custom role: sync infers such names as `other` and asks
+- **`ref attach sync` reports what `--yes` and `--fix` did not change** (#180): with only missing files,
+  `--yes` called the run a dry run (`(dry-run: no changes made)`, after two blank lines); it now says
+  `No changes made.`, as `--fix` with only new files does. `--fix` with new and missing files lists the new
+  files as found, with the hint to run with `--yes`. The preview without a terminal hints at `--fix` for
+  missing files (it only suggested `--yes`). In a terminal, declining everything says `No changes made.`
+  (was `No changes applied.`), and the report after the questions names no flags
 
 - **The binary reads stdin given as a file** (#158): `ref update <id> < file` failed with "Empty input",
   and `ref add < file`, `ref remove < file` and `ref fulltext attach <id> --markdown < file` read nothing.
