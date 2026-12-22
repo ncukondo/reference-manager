@@ -41,6 +41,7 @@ import {
   readConfirmation,
   readIdentifierFromStdin,
   setExitCode,
+  setExitCodeAfterSave,
 } from "../helpers.js";
 
 // ============================================================================
@@ -1104,7 +1105,8 @@ export async function handleAttachDetachAction(
     const result = await executeAttachDetach(detachOptions, context);
     const output = formatAttachDetachOutput(result);
     process.stderr.write(`${output}\n`);
-    setExitCode(getAttachExitCode(result));
+    // The files are deleted after the save
+    setExitCodeAfterSave(getAttachExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
     setExitCode(ExitCode.INTERNAL_ERROR);

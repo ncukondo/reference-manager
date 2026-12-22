@@ -10,6 +10,7 @@ import { lstat, readdir, realpath, rename, rmdir, unlink } from "node:fs/promise
 import path from "node:path";
 import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
+import { InterruptedError } from "../../core/interrupted-error.js";
 import { normalizePathForOutput } from "../../utils/path.js";
 import { generateDirectoryName } from "./directory.js";
 import { FilesNotAnsweringError, TimeLimit, asideName } from "./file-steps.js";
@@ -139,6 +140,8 @@ const SYSTEM_ERRORS: Record<string, string> = {
 function describeProblem(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   if (error instanceof TypeError || error instanceof SyntaxError) return "unexpected data";
+  // After the save: only the check was interrupted
+  if (error instanceof InterruptedError) return `interrupted by ${error.signal}`;
   const { code } = error as NodeJS.ErrnoException;
   return code === undefined ? error.message : (SYSTEM_ERRORS[code] ?? `system error ${code}`);
 }

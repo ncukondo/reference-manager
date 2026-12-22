@@ -7,6 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
+import { InterruptedError } from "../../core/interrupted-error.js";
 import { type AttachmentLocations, cleanUpAttachments } from "./cleanup.js";
 
 const FOLDER = "a-aaaaaaaa";
@@ -403,6 +404,26 @@ describe("cleanUpAttachments", () => {
         {
           filename: "fulltext.pdf",
           reason: "could not check whether other references use the folder: server gone",
+        },
+      ]);
+    });
+    it("says that an interruption after the save stopped the check, not the save", async () => {
+      const file = await write(base, FOLDER, "fulltext.pdf");
+
+      const result = await cleanUpAttachments(
+        createItem("a", { directory: FOLDER, files: ["fulltext.pdf"] }),
+        {
+          locations,
+          deleteFiles: true,
+          getOtherItems: () => Promise.reject(new InterruptedError("SIGINT")),
+        }
+      );
+
+      expect(await exists(file)).toBe(true);
+      expect(result?.kept).toEqual([
+        {
+          filename: "fulltext.pdf",
+          reason: "could not check whether other references use the folder: interrupted by SIGINT",
         },
       ]);
     });

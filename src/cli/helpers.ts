@@ -418,6 +418,16 @@ export function setExitCode(code: number): void {
 }
 
 /**
+ * Set the exit code of a command that goes on working after its change is saved, such as deleting
+ * files. An interruption stops that work, so the code that tells about it stays, even on success.
+ */
+export function setExitCodeAfterSave(code: number): void {
+  const { SIGINT, SIGTERM } = ExitCode;
+  if (process.exitCode === SIGINT || process.exitCode === SIGTERM) return;
+  process.exitCode = code;
+}
+
+/**
  * End the process if an attachment folder did not answer in time (ADR-018, section 4). The command
  * has reported the result as unknown, but the operation that hangs would keep the process alive
  * until the drive answers. Call when the command is done.

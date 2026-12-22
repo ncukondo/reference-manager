@@ -273,6 +273,18 @@ describe("remove with attachments", () => {
       expect(await folders()).toEqual(left);
     });
 
+    it("keeps the code of an interruption that came after the save", async () => {
+      await setUpTwins();
+      mocks.select = (items) => (items as CslItem[]).find((item) => item.title === "Alpha");
+      // Ctrl+C while the files are checked
+      process.exitCode = 130;
+
+      await run(undefined, { force: true });
+
+      expect(stderr).toContain("Removed: [a] Alpha");
+      expect(process.exitCode).toBe(130);
+    });
+
     it.each([
       ["a typed id that occurs twice", "a", BETA],
       ["a selected one whose uuid occurs twice", undefined, ALPHA],
