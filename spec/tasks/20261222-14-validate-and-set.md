@@ -43,9 +43,9 @@ Fix #157 and #176.
 
 ### Step 1: Value checks in the core (add, update)
 
-- [ ] Write test: `src/core/csl-json/value-checks.test.ts`, `src/core/reference-collection.test.ts`
-- [ ] Implement: `src/core/csl-json/value-checks.ts`; use in `ReferenceCollection.add` / `update`
-- [ ] Verify Green, lint, typecheck
+- [x] Write test: `src/core/csl-json/value-checks.test.ts`, `src/core/reference-collection.test.ts`
+- [x] Implement: `src/core/csl-json/value-checks.ts`; use in `ReferenceCollection.add` / `update`
+- [x] Verify Green, lint, typecheck
 
 ### Step 2: `--set`: empty values and several operations on one field (#176)
 

@@ -1,7 +1,7 @@
 import { isEqual, isPlainObject } from "../utils/object";
 import { splitKeywords } from "./csl-json/keyword";
 import type { CslItem } from "./csl-json/types";
-import { CslValidationError, assertValidCslItem } from "./csl-json/validator";
+import { CslValidationError, assertValidCslItem, assertValidValues } from "./csl-json/validator";
 import {
   type Ambiguity,
   type FindOptions,
@@ -37,6 +37,15 @@ function nullToRemoval(
       key,
       value === null && existing[key] !== null ? undefined : value,
     ])
+  );
+}
+
+/** The top-level fields that the updates give another value. */
+function changedFields(existing: CslItem, updates: Partial<CslItem>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(updates).filter(
+      ([key, value]) => !isEqual((existing as Record<string, unknown>)[key], value)
+    )
   );
 }
 
@@ -226,6 +235,12 @@ export class ReferenceCollection implements LibraryDraft {
       { ...item, id: item?.id || "" },
       { heading: "Cannot add an invalid reference" }
     );
+    // An empty id is not checked: one is made up for it
+    const { id, ...fields } = item;
+    assertValidValues(fields, {
+      ...(id?.trim() && { id }),
+      heading: "Cannot add an invalid reference",
+    });
 
     // Collecting the ids takes long in a large library, and only a new id needs them
     const ref = item.id?.trim()
@@ -377,6 +392,11 @@ export class ReferenceCollection implements LibraryDraft {
     const existingItem = ref.getItem();
     const currentId = ref.getId();
     const updates = resolveRemovals(existingItem, requestedUpdates);
+    // Only what changes: a value already stored, maybe by another tool, is not refused again
+    assertValidValues(changedFields(existingItem, updates), {
+      id: currentId,
+      heading: "Cannot update with an invalid value",
+    });
     const { newId, idChanged, collision } = this.resolveNewId(
       updates.id ?? existingItem.id,
       currentId,

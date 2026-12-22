@@ -80,6 +80,60 @@ describe("ReferenceCollection", () => {
     });
   });
 
+  // #157: checked before anything is changed; the library file itself is read without these checks
+  describe("checks of new values", () => {
+    it.each<[string, Partial<CslItem>, string]>([
+      ["an unknown type", { type: "nonsense" }, '[x] type: "nonsense" is not a CSL type'],
+      [
+        "an impossible date",
+        { issued: { "date-parts": [[2021, 13, 45]] } },
+        "[x] issued: month 13 is not between 1 and 12",
+      ],
+    ])("should refuse to add %s", (_name, fields, message) => {
+      const collection = new ReferenceCollection([]);
+      expect(() => collection.add({ id: "x", type: "book", ...fields })).toThrow(message);
+      expect(collection.isChanged()).toBe(false);
+    });
+
+    it("should still give an empty id a new one on add", () => {
+      const collection = new ReferenceCollection([]);
+      expect(collection.add({ id: "", type: "book", title: "T" }).id).not.toBe("");
+    });
+
+    it.each<[string, Partial<CslItem>, string]>([
+      ["an unknown type", { type: "nonsense" }, '[a] type: "nonsense" is not a CSL type'],
+      ["an empty id", { id: "" }, "[a] id: must not be empty"],
+      ["a blank id", { id: " " }, "[a] id: must not be empty"],
+      [
+        "an impossible date",
+        { accessed: { "date-parts": [[2021, 2, 30]] } },
+        "[a] accessed: day 30 is not in 2021-02",
+      ],
+    ])("should refuse to update to %s", (_name, updates, message) => {
+      const collection = new ReferenceCollection([item("a", UUIDS[0])]);
+      expect(() => collection.update("a", updates)).toThrow(message);
+      expect(collection.isChanged()).toBe(false);
+      expect(collection.find("a")?.type).toBe("book");
+    });
+
+    it("should not check again what an update leaves as it is", () => {
+      const stored = item("a", UUIDS[0], {
+        type: "journal-article",
+        issued: { "date-parts": [[2021, 13]] },
+      });
+      const collection = new ReferenceCollection([stored]);
+
+      const result = collection.update("a", {
+        title: "new",
+        type: "journal-article",
+        issued: { "date-parts": [[2021, 13]] },
+      });
+
+      expect(result.updated).toBe(true);
+      expect(collection.find("a")?.type).toBe("journal-article");
+    });
+  });
+
   describe("isChanged", () => {
     const create = () => new ReferenceCollection([item("a", UUIDS[0])]);
 
