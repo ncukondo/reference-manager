@@ -11,7 +11,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { LibraryDraft } from "../../core/library-interface.js";
-import { handleAttachSyncAction, syncNewFilesWithRolePrompt } from "./attach.js";
+import {
+  formatAttachSyncOutput,
+  handleAttachSyncAction,
+  syncNewFilesWithRolePrompt,
+} from "./attach.js";
 
 const mockLoadConfig = vi.fn();
 const mockIsTTY = vi.fn(() => false);
@@ -231,6 +235,22 @@ describe("attach sync and a name that changed only in case", () => {
         expect(stderr).toContain(`Removed 1 missing file from metadata:\n${NOTE}`);
         expect(filenames()).toEqual(["Fulltext.pdf"]);
       }
+    );
+  });
+
+  it("names several similar files, and none for a really missing file", () => {
+    const output = formatAttachSyncOutput({
+      success: true,
+      applied: false,
+      newFiles: [],
+      missingFiles: ["fulltext.pdf", "notes.md"],
+      similarFiles: ["FULLTEXT.pdf", "Fulltext.pdf"].map((filename) => ({
+        recordedAs: "fulltext.pdf",
+        filename,
+      })),
+    });
+    expect(output).toContain(
+      "  fulltext.pdf (the folder has FULLTEXT.pdf, Fulltext.pdf, which differ only in letter case or Unicode form)\n  notes.md\n"
     );
   });
 

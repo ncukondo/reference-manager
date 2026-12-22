@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { differsOnlyInForm, findChangedNames } from "./changed-names.js";
+import { differsOnlyInForm, findChangedNames, findSimilarFiles } from "./changed-names.js";
 
 describe("findChangedNames", () => {
   it("should match names that differ only in letter case, extension included", () => {
@@ -29,6 +29,21 @@ describe("findChangedNames", () => {
     ["the name is recorded twice", ["a.pdf", "a.pdf"], ["A.pdf"]],
   ])("should not match if %s", (_, recorded, files) => {
     expect(findChangedNames(recorded, files)).toEqual([]);
+  });
+});
+
+describe("findSimilarFiles", () => {
+  it("should give every file that fits a missing name, and none for the others", () => {
+    expect(
+      findSimilarFiles(["a.pdf", "gone.pdf"], ["A.PDF", "A.pdf", "b.pdf", "gone-1.pdf"])
+    ).toEqual([
+      { recordedAs: "a.pdf", filename: "A.PDF" },
+      { recordedAs: "a.pdf", filename: "A.pdf" },
+    ]);
+  });
+
+  it("should give the files of a name that is missing twice only once", () => {
+    expect(findSimilarFiles(["a.pdf", "a.pdf"], ["A.pdf"])).toHaveLength(1);
   });
 });
 

@@ -229,6 +229,35 @@ describe("attach sync and names that fit more than once", () => {
     expect(result.newFiles).toHaveLength(2);
   });
 
+  it("should give the files that are similar to missing ones, not for really missing ones", async () => {
+    move("fulltext.pdf", "Fulltext.pdf");
+    record(FULLTEXT, { filename: "Fulltext.pdf", role: "supplement" }, TABLE);
+    const similarFiles = [CHANGED];
+    expect(await sync()).toMatchObject({
+      missingFiles: ["fulltext.pdf", "supplement-table.csv"],
+      similarFiles,
+    });
+    expect(await sync({ fix: true })).toMatchObject({
+      removedFiles: ["fulltext.pdf", "supplement-table.csv"],
+      similarFiles,
+    });
+    expect((await sync()).similarFiles).toEqual([]);
+  });
+
+  it("should give no similar file for one that is taken for the same file", async () => {
+    move("fulltext.pdf", "Fulltext.pdf");
+    expect(await sync()).toMatchObject({ changedNames: [CHANGED], similarFiles: [] });
+  });
+
+  it.runIf(isCaseSensitive)("should give several similar files", async () => {
+    move("fulltext.pdf", "Fulltext.pdf");
+    put("FULLTEXT.pdf");
+    expect((await sync()).similarFiles).toEqual([
+      { recordedAs: "fulltext.pdf", filename: "FULLTEXT.pdf" },
+      CHANGED,
+    ]);
+  });
+
   it("should take the file for a new one if two entries fit, and remove these with --fix", async () => {
     move("fulltext.pdf", "Fulltext.pdf");
     record(FULLTEXT, { filename: "FULLTEXT.pdf", role: "supplement" });

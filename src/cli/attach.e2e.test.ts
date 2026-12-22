@@ -1557,30 +1557,52 @@ describe("Attach Command E2E", () => {
       expect((await run("attach", "sync", id)).stderr).toContain("Already in sync.");
     });
 
-    // CHANGELOG 0.40.0 describes this repair
-    it("should repair a list in which 0.39.0 recorded the file a second time", async () => {
+    // The CHANGELOG describes these repairs
+    describe("a list in which an earlier version recorded the file a second time", () => {
       const id = "Smith-2024";
-      const folder = path.join(attachmentsDir, "Smith-2024-123e4567");
-      await fs.mkdir(folder);
-      await fs.writeFile(path.join(folder, "Fulltext.pdf"), "PDF content", "utf-8");
       const fulltext = { filename: "fulltext.pdf", role: "fulltext", label: "Accepted" };
-      const items = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
-      items[0].custom.attachments = {
-        directory: "Smith-2024-123e4567",
-        files: [fulltext, { filename: "Fulltext.pdf", role: "supplement" }],
-      };
-      await fs.writeFile(libraryPath, JSON.stringify(items), "utf-8");
+      let folder: string;
       const run = (...args: string[]) =>
         runWithAttachments([...args, "--library", libraryPath, "--no-update-check"]);
+      const recorded = async () =>
+        JSON.parse(await fs.readFile(libraryPath, "utf-8"))[0].custom.attachments.files;
 
-      expect((await run("attach", "sync", id)).stderr).toContain("the folder has Fulltext.pdf");
-      expect((await run("attach", "detach", id, "Fulltext.pdf")).exitCode).toBe(0);
-      expect((await run("attach", "sync", id, "--yes")).exitCode).toBe(0);
+      async function recordTwice(filename: string, role: string) {
+        folder = path.join(attachmentsDir, "Smith-2024-123e4567");
+        await fs.mkdir(folder);
+        await fs.writeFile(path.join(folder, filename), "PDF content", "utf-8");
+        const items = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
+        const files = [fulltext, { filename, role }];
+        items[0].custom.attachments = { directory: "Smith-2024-123e4567", files };
+        await fs.writeFile(libraryPath, JSON.stringify(items), "utf-8");
+      }
 
-      const [saved] = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
-      expect(saved.custom.attachments.files).toEqual([{ ...fulltext, filename: "Fulltext.pdf" }]);
-      expect(await fs.readdir(folder)).toEqual(["Fulltext.pdf"]);
-      expect(await fs.readFile(path.join(folder, "Fulltext.pdf"), "utf-8")).toBe("PDF content");
+      it.each(["supplement", "fulltext"])(
+        "should be repaired after --yes --no-rename (second entry: %s)",
+        async (role) => {
+          await recordTwice("Fulltext.pdf", role);
+
+          expect((await run("attach", "sync", id)).stderr).toContain("the folder has Fulltext.pdf");
+          expect((await run("attach", "detach", id, "Fulltext.pdf")).exitCode).toBe(0);
+          expect((await run("attach", "sync", id, "--yes")).exitCode).toBe(0);
+
+          expect(await recorded()).toEqual([{ ...fulltext, filename: "Fulltext.pdf" }]);
+          expect(await fs.readdir(folder)).toEqual(["Fulltext.pdf"]);
+          expect(await fs.readFile(path.join(folder, "Fulltext.pdf"), "utf-8")).toBe("PDF content");
+        }
+      );
+
+      it("should be repaired after --yes", async () => {
+        const name = "supplement-Fulltext.pdf";
+        await recordTwice(name, "supplement");
+
+        expect((await run("attach", "detach", id, name)).exitCode).toBe(0);
+        await fs.rename(path.join(folder, name), path.join(folder, "fulltext.pdf"));
+
+        expect((await run("attach", "sync", id)).stderr).toContain("Already in sync.");
+        expect(await recorded()).toEqual([fulltext]);
+        expect(await fs.readFile(path.join(folder, "fulltext.pdf"), "utf-8")).toBe("PDF content");
+      });
     });
   });
 });

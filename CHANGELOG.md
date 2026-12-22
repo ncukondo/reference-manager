@@ -18,10 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ref attach sync --fix` no longer fails with "changed meanwhile" each time on macOS and Windows when an
   entry differs only in case from another file in the folder (#188). It removes that entry, and the list of
   missing or removed entries now says that the folder has such a file
-  - If you ran `ref attach sync --yes --no-rename` of 0.39.0 or earlier after such a rename, the list has the
-    file twice: `fulltext.pdf` as fulltext (missing) and `Fulltext.pdf` as supplement. `--fix` would remove the
-    fulltext entry. To keep it, remove the supplement entry instead (without `--remove-files`, so the file
-    stays), then record the new name: `ref attach detach <id> Fulltext.pdf`, `ref attach sync <id> --yes`
+- If you ran `ref attach sync --yes` of 0.39.0 or earlier after such a rename, the list has two entries for the
+  file (#188): `fulltext.pdf`, which is missing, and a second one with the name of the file. `--fix` would
+  remove the first one, with its label. To keep it, remove the second entry instead, without `--remove-files`,
+  so that the file stays:
+  - After `--yes`, the file is `supplement-Fulltext.pdf` (0.39.0) or `fulltext-Fulltext.pdf` (0.38.0). Run
+    `ref attach detach <id> supplement-Fulltext.pdf` with that name, then rename the file in the folder back to
+    `fulltext.pdf`
+  - After `--yes --no-rename`, the file is still `Fulltext.pdf`. Run `ref attach detach <id> Fulltext.pdf`, then
+    `ref attach sync <id> --yes`, which records the new name
 
 ## [0.39.0] - 2026-12-23
 
