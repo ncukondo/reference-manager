@@ -6,6 +6,7 @@ import type { UrlArchiveFormat, UrlConfig } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { CslValidationError, assertValidNewItem } from "../../core/csl-json/validator.js";
 import { generateId } from "../../core/identifier/generator.js";
+import { resolveIdCollision } from "../../core/identifier/id-collision.js";
 import type { LibraryAccess, LibraryDraft } from "../../core/library-interface.js";
 import { DuplicateIndex } from "../duplicate/duplicate-index.js";
 import type { InputFormat } from "../import/detector.js";
@@ -260,7 +261,8 @@ function addSingleResult(
   const originalId = item.id?.trim() || "";
   const hasOriginalId = originalId.length > 0;
   const baseId = hasOriginalId ? originalId : generateId(item);
-  const { id, changed } = resolveIdCollision(baseId, usedIds);
+  const id = resolveIdCollision(baseId, usedIds);
+  const changed = id !== baseId;
 
   const finalItem: CslItem = { ...item, id };
 
@@ -354,45 +356,4 @@ async function saveUrlData(
       }
     }
   }
-}
-
-/**
- * Generate an alphabetic suffix for ID collision resolution.
- * 0 -> 'a', 1 -> 'b', ..., 25 -> 'z', 26 -> 'aa', etc.
- */
-function generateSuffix(index: number): string {
-  const alphabet = "abcdefghijklmnopqrstuvwxyz";
-  let suffix = "";
-  let n = index;
-
-  do {
-    suffix = alphabet[n % 26] + suffix;
-    n = Math.floor(n / 26) - 1;
-  } while (n >= 0);
-
-  return suffix;
-}
-
-/**
- * Resolve ID collision by appending alphabetic suffix.
- */
-function resolveIdCollision(
-  baseId: string,
-  existingIds: Set<string>
-): { id: string; changed: boolean } {
-  if (!existingIds.has(baseId)) {
-    return { id: baseId, changed: false };
-  }
-
-  // Find next available suffix
-  let index = 0;
-  let newId: string;
-
-  do {
-    const suffix = generateSuffix(index);
-    newId = `${baseId}${suffix}`;
-    index++;
-  } while (existingIds.has(newId));
-
-  return { id: newId, changed: true };
 }

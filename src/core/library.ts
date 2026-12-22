@@ -439,6 +439,11 @@ export class Library {
     return this.collection.getAll();
   }
 
+  /** See `LibraryDraft.isGeneratedUuid()` */
+  isGeneratedUuid(uuid: string): boolean {
+    return this.collection.isGeneratedUuid(uuid);
+  }
+
   /**
    * Get the file path
    */

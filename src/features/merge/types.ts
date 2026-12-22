@@ -1,83 +1,101 @@
 /**
- * 3-way merge types for Last-Write-Wins (LWW) conflict resolution
+ * Types of the merge of two versions of a library (ADR-019, section 3).
  */
 
 import type { CslItem } from "../../core/csl-json/types.js";
+import type { DuplicateType } from "../duplicate/types.js";
 
-/**
- * Preference option for tie-breaking when timestamps are equal
- */
-export type PreferOption = "local" | "remote";
+/** The library, or the conflict copy that is merged into it */
+export type MergeSide = "library" | "copy";
 
-/**
- * Merge options
- */
+/** A version of the library: what `parseLibraryFile()` returns, for example */
+export interface LibraryVersion {
+  items: CslItem[];
+  /** The uuids that are not in the file but were made up when it was read */
+  generatedUuids?: { has(uuid: string): boolean };
+}
+
+/** A field that has different values on both sides, and neither is that of the common ancestor */
+export interface FieldConflict {
+  /** Of the reference in the library */
+  uuid: string;
+  id: string;
+  /** A CSL field, or one key of `custom`, such as `custom.superseded_by` */
+  field: string;
+  /** Absent on a side that does not have the field */
+  base?: unknown;
+  library?: unknown;
+  copy?: unknown;
+  /** The side whose reference was changed last. The clocks of two computers need not agree */
+  later?: MergeSide;
+  /** Whose value is taken. Absent as long as nobody has decided: the result has the library's */
+  resolution?: MergeSide;
+}
+
 export interface MergeOptions {
   /**
-   * Tie-breaker when custom.timestamp values are equal
-   * If not provided and timestamps are equal, conflict is reported
+   * Whose value to take for a conflict; undefined leaves it open. It is asked once for each conflict,
+   * must give the same answer each time, and must not wait.
    */
-  prefer?: PreferOption;
+  decide?: (conflict: Readonly<FieldConflict>) => MergeSide | undefined;
 }
 
-/**
- * Information about a field conflict
- */
-export interface FieldConflict {
-  /** Field path (e.g., "title", "author[0].family") */
-  field: string;
-  /** Value in base version */
-  base: unknown;
-  /** Value in local version */
-  local: unknown;
-  /** Value in remote version */
-  remote: unknown;
-  /** Chosen value (based on LWW or prefer option) */
-  resolved?: unknown;
-}
-
-/**
- * Information about a conflicted item
- */
-export interface ItemConflict {
-  /** UUID of the conflicted item */
+export interface MergedReference {
   uuid: string;
-  /** ID (citation key) of the item */
+  /** In the result */
   id: string;
-  /** List of conflicting fields */
-  fields: FieldConflict[];
-  /** Local timestamp */
-  localTimestamp: string;
-  /** Remote timestamp */
-  remoteTimestamp: string;
-  /** How the conflict was resolved */
-  resolution: "auto-lww" | "prefer-local" | "prefer-remote" | "unresolved";
 }
 
-/**
- * Merge status
- */
-export type MergeStatus =
-  | "success" // All items merged successfully, no conflicts
-  | "auto-resolved" // Conflicts auto-resolved via LWW
-  | "conflict"; // Unresolved conflicts (same timestamp, no --prefer)
+export interface UpdatedReference extends MergedReference {
+  /** Fields that differ from the library now. Only `custom.timestamp` if nothing else does */
+  fields: string[];
+  item: CslItem;
+}
 
-/**
- * Result of a 3-way merge operation
- */
+export interface AddedReference extends MergedReference {
+  item: CslItem;
+}
+
+export interface RenamedReference extends MergedReference {
+  /** Taken by another reference in the result */
+  originalId: string;
+}
+
+export interface KeptReference extends MergedReference {
+  /** The side that removed the reference. The other one changed it, so it stays, with the changes */
+  removedFrom: MergeSide;
+}
+
+export interface LikelyDuplicate extends MergedReference {
+  type: DuplicateType;
+  existing: MergedReference;
+}
+
+/** An attachment that both sides describe differently, such as by another label: the library's stays */
+export interface AttachmentDifference extends MergedReference {
+  filename: string;
+  library: unknown;
+  copy: unknown;
+}
+
 export interface MergeResult {
-  /** Merge status */
-  status: MergeStatus;
-  /** Merged items (all items from both sides, with conflicts resolved) */
-  merged: CslItem[];
-  /** List of conflicts (empty if status is 'success') */
-  conflicts: ItemConflict[];
-  /** Items only in local (additions in local) */
-  localOnly: CslItem[];
-  /** Items only in remote (additions in remote) */
-  remoteOnly: CslItem[];
-  /** Items deleted in local (present in base, absent in local) */
-  deletedInLocal: CslItem[];
-  /** Items deleted in remote (present in base, absent in remote) */
-  deletedInRemote: CslItem[];
+  /** The merged references: those of the library in their order, then those added from the copy */
+  items: CslItem[];
+  updated: UpdatedReference[];
+  /** From the copy, also those that the library removed and the copy changed */
+  added: AddedReference[];
+  /** Removed in the copy, and unchanged in the library */
+  removed: MergedReference[];
+  kept: KeptReference[];
+  /** Added references that got another id. Mostly from the copy */
+  renamed: RenamedReference[];
+  /**
+   * In the library only, and not in the common ancestor. They stay: they were added here, or, without
+   * a common ancestor or with an old one, removed in the copy
+   */
+  onlyInLibrary: MergedReference[];
+  duplicates: LikelyDuplicate[];
+  attachmentDifferences: AttachmentDifference[];
+  /** All conflicts, decided or not */
+  conflicts: FieldConflict[];
 }

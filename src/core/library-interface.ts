@@ -166,7 +166,21 @@ export interface LibraryDraft {
    */
   update(target: ReferenceTarget, updates: Partial<CslItem>, options?: UpdateOptions): UpdateResult;
 
+  /**
+   * Put a complete item in the place of the reference with its uuid, as it is (a merge has computed
+   * it): fields that it does not have go, and its timestamp is kept.
+   * @throws CslValidationError if the item does not match the schema
+   * @throws if the reference was removed, or several have its uuid
+   */
+  replace(item: CslItem): void;
+
   remove(target: ReferenceTarget, options?: RemoveOptions): RemoveResult;
+
+  /**
+   * Whether the file has no uuid for the reference: this one was made up when the file was read, and
+   * another read makes up another
+   */
+  isGeneratedUuid(uuid: string): boolean;
 }
 
 /**

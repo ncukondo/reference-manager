@@ -1,16 +1,22 @@
 /**
- * 3-way merge module
- *
- * Provides Last-Write-Wins (LWW) merge strategy for CSL-JSON items
+ * Merge two versions of a library, such as the library and a conflict copy of a sync client, from their
+ * common ancestor (ADR-019).
  */
 
 export type {
+  AddedReference,
+  AttachmentDifference,
   FieldConflict,
-  ItemConflict,
+  KeptReference,
+  LibraryVersion,
+  LikelyDuplicate,
+  MergedReference,
   MergeOptions,
   MergeResult,
-  MergeStatus,
-  PreferOption,
+  MergeSide,
+  RenamedReference,
+  UpdatedReference,
 } from "./types.js";
 
-export { threeWayMerge } from "./three-way.js";
+export { mergeLibraries, openConflicts } from "./merge-libraries.js";
+export { RepeatedIdentifierError } from "./match.js";
