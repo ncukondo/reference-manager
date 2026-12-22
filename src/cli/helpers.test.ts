@@ -9,9 +9,12 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../config/schema.js";
+import { AmbiguousReferenceError } from "../core/ambiguous-reference-error.js";
 import { TimeLimit } from "../features/attachments/file-steps.js";
 import {
+  ExitCode,
   endIfFilesDoNotAnswer,
+  exitCodeOf,
   getOutputFormat,
   isTTY,
   loadConfigWithOverrides,
@@ -532,5 +535,17 @@ describe("endIfFilesDoNotAnswer", () => {
     exit.mockClear();
     endIfFilesDoNotAnswer();
     expect(exit).not.toHaveBeenCalled();
+  });
+});
+
+describe("exitCodeOf", () => {
+  it("gives 1 for an identifier that several references have: the user can correct it", () => {
+    const error = new AmbiguousReferenceError("a", "id", [{ id: "a" }, { id: "a" }]);
+    expect(exitCodeOf(error)).toBe(ExitCode.ERROR);
+  });
+
+  it("gives 4 for any other error", () => {
+    expect(exitCodeOf(new Error("disk full"))).toBe(ExitCode.INTERNAL_ERROR);
+    expect(exitCodeOf("text")).toBe(ExitCode.INTERNAL_ERROR);
   });
 });

@@ -15,6 +15,7 @@ import { isSuperseded } from "../../features/superseded/index.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
+  exitCodeOf,
   exitWithError,
   isTTY,
   loadConfigWithOverrides,
@@ -134,6 +135,6 @@ export async function handleShowAction(
     setExitCode(ExitCode.SUCCESS);
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }

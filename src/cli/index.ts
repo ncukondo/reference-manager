@@ -72,6 +72,7 @@ import type { CliOptions } from "./helpers.js";
 import {
   ExitCode,
   endIfFilesDoNotAnswer,
+  exitCodeOf,
   exitWithError,
   loadConfigWithOverrides,
   readStdinContent,
@@ -255,7 +256,7 @@ async function handleExportAction(
     setExitCode(getExportExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -300,7 +301,8 @@ async function handleSearchAction(
           config.logLevel === "silent"
         );
       }
-      setExitCode(ExitCode.SUCCESS);
+      // An action can have failed for one of the selected references
+      if (!process.exitCode) setExitCode(ExitCode.SUCCESS);
       return;
     }
 
@@ -326,7 +328,7 @@ async function handleSearchAction(
     setExitCode(ExitCode.SUCCESS);
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 

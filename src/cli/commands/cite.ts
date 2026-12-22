@@ -5,6 +5,7 @@ import type { CiteOperationOptions, CiteResult } from "../../features/operations
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
+  exitCodeOf,
   isTTY,
   loadConfigWithOverrides,
   readIdentifiersFromStdin,
@@ -274,6 +275,6 @@ export async function handleCiteAction(
     setExitCode(getCiteExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }

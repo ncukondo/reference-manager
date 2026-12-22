@@ -17,6 +17,7 @@ import { openWithSystemApp } from "../../utils/opener.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
+  exitCodeOf,
   exitWithError,
   isTTY,
   loadConfigWithOverrides,
@@ -299,6 +300,6 @@ export async function handleUrlAction(
     setExitCode(getUrlExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }

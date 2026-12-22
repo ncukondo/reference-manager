@@ -11,6 +11,7 @@ import { InputParseError, UserInputError } from "../../utils/errors.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
+  exitCodeOf,
   isTTY,
   loadConfigWithOverrides,
   parseJsonInput,
@@ -422,7 +423,7 @@ function handleUpdateError(
   } else if (error instanceof CslValidationError || error instanceof UserInputError) {
     setExitCode(ExitCode.ERROR);
   } else {
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 

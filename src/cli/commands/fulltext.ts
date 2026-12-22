@@ -35,6 +35,7 @@ import {
   ExitCode,
   asArgument,
   describeUnrecordedFile,
+  exitCodeOf,
   isTTY,
   loadConfigWithOverrides,
   readIdentifierFromStdin,
@@ -575,7 +576,7 @@ export async function handleFulltextAttachAction(
     setExitCode(getFulltextExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -769,7 +770,7 @@ export async function handleFulltextGetAction(
     setExitCode(hasFailure ? ExitCode.ERROR : ExitCode.SUCCESS);
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -833,7 +834,7 @@ export async function handleFulltextDetachAction(
     setExitCode(getFulltextExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -897,7 +898,7 @@ export async function handleFulltextOpenAction(
     setExitCode(getFulltextExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -953,7 +954,7 @@ export async function handleFulltextDiscoverAction(
     setExitCode(getFulltextExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -1012,7 +1013,7 @@ export async function handleFulltextFetchAction(
     setExitCode(getFulltextExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -1072,6 +1073,6 @@ export async function handleFulltextConvertAction(
     setExitCode(getFulltextExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }

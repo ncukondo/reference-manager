@@ -256,7 +256,7 @@ describe("applyFixAction", () => {
 
       expect(result).toMatchObject({
         applied: false,
-        message: expect.stringContaining("Nothing was removed"),
+        message: expect.stringContaining("nothing was done"),
       });
       expect(library.items).toHaveLength(2);
     });

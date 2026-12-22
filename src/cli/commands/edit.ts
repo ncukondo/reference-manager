@@ -5,6 +5,7 @@
  */
 
 import type { Config } from "../../config/schema.js";
+import { AmbiguousReferenceError } from "../../core/ambiguous-reference-error.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { IdentifierType, LibraryDraft } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
@@ -25,6 +26,7 @@ import {
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
+  exitCodeOf,
   isTTY,
   loadConfigWithOverrides,
   readIdentifiersFromStdin,
@@ -122,7 +124,13 @@ async function resolveIdentifiers(
   const items: CslItem[] = [];
 
   for (const identifier of identifiers) {
-    const item = await context.library.find(identifier, { idType });
+    let item: CslItem | undefined;
+    try {
+      item = await context.library.find(identifier, { idType });
+    } catch (error) {
+      if (!(error instanceof AmbiguousReferenceError)) throw error;
+      return { items: [], error: error.message };
+    }
     if (!item) {
       return { items: [], error: `Reference not found: ${identifier}` };
     }
@@ -477,6 +485,6 @@ export async function handleEditAction(
     setExitCode(getEditExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }

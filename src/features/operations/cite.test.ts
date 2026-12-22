@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AmbiguousReferenceError } from "../../core/ambiguous-reference-error.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { Library } from "../../core/library.js";
 import { type CiteOperationOptions, citeReferences } from "./cite.js";
@@ -98,6 +99,29 @@ describe("citeReferences", () => {
       expect(result.results[1].error).toContain("nonexistent");
       expect(result.results[2].success).toBe(true);
       expect(result.results[2].citation).toContain("Doe");
+    });
+  });
+
+  describe("an id that several references have", () => {
+    it("should fail for it alone and say why", async () => {
+      const ambiguous = new AmbiguousReferenceError("dup", "id", [
+        { id: "dup", title: "First" },
+        { id: "dup", title: "Second" },
+      ]);
+      const find = mockLibrary.find as ReturnType<typeof vi.fn>;
+      const original = find.getMockImplementation();
+      find.mockImplementation((id: string, options?: { idType?: string }) =>
+        id === "dup" ? Promise.reject(ambiguous) : original?.(id, options)
+      );
+
+      const result = await citeReferences(mockLibrary, { identifiers: ["dup", "smith-2023"] });
+
+      expect(result.results[0]).toEqual({
+        success: false,
+        identifier: "dup",
+        error: ambiguous.message,
+      });
+      expect(result.results[1].success).toBe(true);
     });
   });
 

@@ -1,4 +1,5 @@
 import { isEqual, isPlainObject } from "../utils/object";
+import { type AmbiguousMatch, AmbiguousReferenceError } from "./ambiguous-reference-error";
 import { splitKeywords } from "./csl-json/keyword";
 import type { CslItem } from "./csl-json/types";
 import { CslValidationError, assertValidCslItem } from "./csl-json/validator";
@@ -263,10 +264,14 @@ export class ReferenceCollection implements LibraryDraft {
     return { removed: this.removeReference(ref), removedItem };
   }
 
+  /** @throws AmbiguousReferenceError if several references have the id or uuid */
   private resolve(target: ReferenceTarget, idType?: IdentifierType): Reference | undefined {
     if (typeof target !== "string") return this.resolveItem(target);
     switch (idType) {
       case "uuid":
+        if (this.repeatedUuids.has(target)) {
+          return this.onlyOne(target, "uuid", (ref) => ref.getUuid() === target);
+        }
         return this.uuidIndex.get(target) ?? this.resolveGeneratedUuid(target);
       case "doi":
         return this.doiIndex.get(target);
@@ -275,8 +280,44 @@ export class ReferenceCollection implements LibraryDraft {
       case "isbn":
         return this.isbnIndex.get(target);
       default: // "id" or unknown
-        return this.idIndex.get(target);
+        return this.resolveId(target);
     }
+  }
+
+  /** @throws AmbiguousReferenceError if several references have the id */
+  private resolveId(id: string): Reference | undefined {
+    if (!this.repeatedIds.has(id)) return this.idIndex.get(id);
+    return this.onlyOne(id, "id", (ref) => ref.getId() === id);
+  }
+
+  /**
+   * The reference that has an identifier which several references have had: the indices have only
+   * one of them, or none after one was removed.
+   * @throws AmbiguousReferenceError if several have it now
+   */
+  private onlyOne(
+    identifier: string,
+    idType: "id" | "uuid",
+    has: (ref: Reference) => boolean
+  ): Reference | undefined {
+    const matches = this.references.filter(has);
+    if (matches.length < 2) return matches[0];
+    throw new AmbiguousReferenceError(
+      identifier,
+      idType,
+      matches.map((ref) => this.describeMatch(ref))
+    );
+  }
+
+  private describeMatch(ref: Reference): AmbiguousMatch {
+    const { id, title } = ref.getItem();
+    const uuid = ref.getUuid();
+    return {
+      id,
+      ...(typeof title === "string" && title && { title }),
+      // A uuid that every read makes up again cannot choose the reference in another command
+      ...(!this.generatedUuids.has(uuid) && { uuid }),
+    };
   }
 
   /** Find a reference again that was read earlier, also if its id has changed meanwhile. */
@@ -307,12 +348,13 @@ export class ReferenceCollection implements LibraryDraft {
     return others.length === 0 ? ref : "ambiguous";
   }
 
-  /** The reference with this generated uuid, unless its id occurs twice. */
+  /**
+   * The reference with this generated uuid, found by its id.
+   * @throws AmbiguousReferenceError if several references have the id
+   */
   private resolveGeneratedUuid(uuid: string): Reference | undefined {
     const id = this.generatedUuids.get(uuid);
-    if (id === undefined) return undefined;
-    const found = this.locateById(id);
-    return typeof found === "string" ? undefined : found;
+    return id === undefined ? undefined : this.resolveId(id);
   }
 
   /**

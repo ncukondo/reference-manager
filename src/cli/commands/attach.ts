@@ -37,6 +37,7 @@ import {
   ExitCode,
   asArgument,
   describeUnrecordedFile,
+  exitCodeOf,
   isTTY,
   loadConfigWithOverrides,
   readChoice,
@@ -928,7 +929,7 @@ export async function handleAttachOpenAction(
     setExitCode(ExitCode.SUCCESS);
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -975,7 +976,7 @@ export async function handleAttachAddAction(
     setExitCode(getAttachExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -1014,7 +1015,7 @@ export async function handleAttachListAction(
     setExitCode(getAttachExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -1064,7 +1065,7 @@ export async function handleAttachGetAction(
     setExitCode(getAttachExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -1112,7 +1113,7 @@ export async function handleAttachDetachAction(
     setExitCodeAfterSave(getAttachExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -1361,6 +1362,6 @@ export async function handleAttachSyncAction(
     setExitCode(getAttachExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }

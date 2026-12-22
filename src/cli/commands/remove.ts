@@ -196,6 +196,7 @@ async function resolveRemoveTarget(
   }
 
   const idType = useUuid ? "uuid" : "id";
+  await assertUnambiguous(context.library, { identifier, idType });
   const item = await context.library.find(identifier, { idType });
   if (!item) {
     throw new UserInputError(`Reference not found: ${identifier}`);

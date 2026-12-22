@@ -7,6 +7,7 @@ import { stdin, stdout } from "node:process";
 import * as readline from "node:readline";
 import { expandTilde, loadConfig } from "../config/loader.js";
 import type { BackupConfig, Config } from "../config/schema.js";
+import { AmbiguousReferenceError } from "../core/ambiguous-reference-error.js";
 import { hasPendingFileOperation } from "../features/attachments/file-steps.js";
 import { InputParseError } from "../utils/errors.js";
 
@@ -454,6 +455,14 @@ export function endIfFilesDoNotAnswer(): void {
   if (!hasPendingFileOperation()) return;
   const code = Number(process.exitCode ?? ExitCode.ERROR);
   process.exit(code === ExitCode.SUCCESS ? ExitCode.ERROR : code);
+}
+
+/**
+ * The exit code for an error that a command does not handle itself: 1 for what the user can
+ * correct, such as an identifier that several references have, 4 for anything else.
+ */
+export function exitCodeOf(error: unknown): number {
+  return error instanceof AmbiguousReferenceError ? ExitCode.ERROR : ExitCode.INTERNAL_ERROR;
 }
 
 /**
