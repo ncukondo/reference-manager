@@ -145,7 +145,7 @@ describe("attach add: a new file", () => {
   it("should replace an unrecorded file of that name with --force", async () => {
     fs.writeFileSync(join(folder, "supplement.pdf"), "theirs");
     const result = await add({ force: true });
-    expect(result).toMatchObject({ success: true, filename: "supplement.pdf" });
+    expect(result).toMatchObject({ success: true, filename: "supplement.pdf", overwritten: true });
     expect(recorded()).toEqual(["supplement.pdf"]);
     expect(inFolder()).toEqual(["supplement.pdf"]);
     expect(content("supplement.pdf")).toBe("new");

@@ -327,7 +327,8 @@ async function placeFile(
     copy,
     destPath,
     isSourceTheDestination,
-    overwritten: outcome.overwritten,
+    // Also a file that was not recorded
+    overwritten: outcome.overwritten || isReplacing,
   });
 }
 

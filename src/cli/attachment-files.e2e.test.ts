@@ -112,7 +112,16 @@ async function untilRemoved(id: string, remover: RunningProcess): Promise<void> 
   remover.closed.then(() => {
     isDone = true;
   });
-  while (!isDone && readLibrary().some((item) => item.id === id)) await sleep(2);
+  while (!isDone && hasReference(id)) await sleep(2);
+}
+
+/** Windows refuses to read a file while another process renames it */
+function hasReference(id: string): boolean {
+  try {
+    return readLibrary().some((item) => item.id === id);
+  } catch {
+    return true;
+  }
 }
 
 function describeRuntime(getCli: () => Runtime) {

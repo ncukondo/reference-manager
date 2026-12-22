@@ -133,6 +133,8 @@ function describeSimultaneous(getCli: (i: number) => Runtime) {
     const failed: string[] = [];
     for (let round = 0; round < ROUNDS; round++) {
       writeLibrary([book()]);
+      // Files of the last round that are not recorded now would be refused without --force
+      fs.rmSync(path.join(directory, "attachments"), { recursive: true, force: true });
       const results = await Promise.all([
         ...[0, 1, 2].map((i) => attachAdd(getCli(i), `s${i}`).closed),
         ...[0, 1, 2].map(
