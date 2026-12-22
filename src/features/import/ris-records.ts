@@ -36,8 +36,11 @@ function parseTagLine(line: string): TagLine | undefined {
 /** A `TY` line without the space before its value (`TY  -JOUR`), indented or not, as other tags */
 const TY_WITHOUT_SPACE = /^\s*TY {2}-(.*)$/;
 
-/** A `TY` line with other white space around the hyphen (`TY - JOUR`), or none; not indented */
-const TY_WITH_OTHER_SPACES = /^TY(\s*)-\s*([A-Za-z]*)\s*$/;
+/**
+ * A `TY` line with other white space around the hyphen (`TY - JOUR`), or none; not indented. For
+ * lines without white space at the end.
+ */
+const TY_WITH_OTHER_SPACES = /^TY(\s*)-\s*([A-Za-z]*)$/;
 
 /**
  * Value of a line that is meant as a `TY` line but malformed, or undefined for any other line
@@ -51,7 +54,7 @@ function parseMalformedTypeLine(line: string): string | undefined {
   if (value !== undefined) {
     return value.trim();
   }
-  const [, space, word] = TY_WITH_OTHER_SPACES.exec(line) ?? [];
+  const [, space, word] = TY_WITH_OTHER_SPACES.exec(line.trimEnd()) ?? [];
   if (space === undefined || word === undefined || word !== word.toUpperCase()) {
     return undefined;
   }
@@ -73,9 +76,11 @@ function hasText(line: string): boolean {
  * Split RIS content (with LF line endings) into its records
  *
  * A `TY` line starts a record, with or without a value, and an `ER` line ends one. Without an `ER`,
- * the next `TY` ends it. Malformed `TY` lines count too: see `parseMalformedTypeLine`. Tags outside a record (after an `ER`, or before the first `TY`) are a
- * record without a type, so that they are neither lost nor put into another record; tags without
- * a value there are left out. Text without a tag there belongs to no record.
+ * the next `TY` ends it. Malformed `TY` lines count too: see `parseMalformedTypeLine`.
+ *
+ * Tags outside a record (after an `ER`, or before the first `TY`) are a record without a type, so
+ * that they are neither lost nor put into another record; tags without a value there are left out.
+ * Text without a tag there belongs to no record.
  */
 export function splitRisRecords(content: string): RisRecord[] {
   const records: RisRecord[] = [];

@@ -73,9 +73,11 @@ const UNCHANGED_FIELDS = new Set([
   "year",
 ]);
 
-/** An entry whose key holds U+3000 between other characters: citation-js would not read the file */
-const KEY_WITH_SPACE =
-  /(@\s*(?!(?:string|preamble|comment)\b)[a-z_][\w:+-]*\s*[{(]\s*)([^,\s]+(?:\u3000+[^,\s]+)+)(?=\s*,)/gi;
+/** Start of an entry, up to its key */
+const ENTRY_START = /@\s*(?!(?:string|preamble|comment)\b)[a-z_][\w:+-]*\s*[{(]\s*/gi;
+
+/** What ends a key: a comma, or white space other than U+3000 */
+const KEY_END = /(?!\u3000)[,\s]/g;
 
 /** What matters when scanning a list: escaped characters, braces and white space */
 const LIST_TOKEN = /\\.|[{}]|\s+/gs;
@@ -97,12 +99,48 @@ export function chooseStandIn(content: string): string | undefined {
   return undefined;
 }
 
-/** Put the stand-in into the keys of the entries of a BibTeX file */
+/** Text without a comma or white space other than U+3000, in which a key can be */
+type KeyText = {
+  /** Where the text ends */
+  end: number;
+  /** Where a key in it ends: before any U+3000 at the end */
+  keyEnd: number;
+  /** Where the last U+3000 of a key in it is, or -1 */
+  lastSpace: number;
+};
+
+/** Find the text that the key starting at `start` is in. Without a comma after it, it is no key */
+function findKeyText(content: string, start: number): KeyText {
+  KEY_END.lastIndex = start;
+  const end = KEY_END.exec(content)?.index ?? content.length;
+  const key = content.slice(start, end).trimEnd();
+  const comma = /\s*,/y;
+  comma.lastIndex = end;
+  const space = comma.test(content) ? key.lastIndexOf(IDEOGRAPHIC_SPACE) : -1;
+  return { end, keyEnd: start + key.length, lastSpace: space === -1 ? -1 : start + space };
+}
+
+/**
+ * Put the stand-in into the keys of the entries of a BibTeX file: citation-js would not read a file
+ * with U+3000 between other characters of a key
+ *
+ * A text without a comma is looked through once, however many entries seem to start in it.
+ */
 export function protectKeySpaces(content: string, standIn: string): string {
-  return content.replace(
-    KEY_WITH_SPACE,
-    (_match, start: string, key: string) => start + key.replaceAll(IDEOGRAPHIC_SPACE, standIn)
-  );
+  let result = "";
+  let copied = 0;
+  let text: KeyText = { end: 0, keyEnd: 0, lastSpace: -1 };
+  for (const match of content.matchAll(ENTRY_START)) {
+    const start = match.index + match[0].length;
+    if (match.index < copied) continue;
+    if (start >= text.end) text = findKeyText(content, start);
+    if (text.lastSpace > start) {
+      const key = content.slice(start, text.keyEnd).replaceAll(IDEOGRAPHIC_SPACE, standIn);
+      result += content.slice(copied, start) + key;
+      copied = text.keyEnd;
+    }
+  }
+  return result + content.slice(copied);
 }
 
 /** LaTeX commands (without the backslash) and escaped characters */

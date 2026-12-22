@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chooseStandIn } from "./bibtex-spaces.js";
+import { chooseStandIn, protectKeySpaces } from "./bibtex-spaces.js";
 import { parseBibtex } from "./parser.js";
 
 const SPACE = "\u3000";
@@ -51,6 +51,26 @@ _note="特集_記事"
     );
     expect(items[0]).toMatchObject({ id: bib("山田_2020"), "container-title": bib("学会_誌") });
     expect(items[0]?.["citation-key"]).toBe(bib("山田_2020"));
+  });
+
+  it.each([
+    ["@article{a_b_c , title = {T}}", "@article{a*b*c , title = {T}}"],
+    ["@article{a_b__\n,", "@article{a*b__\n,"],
+    ["@a{x_y @b(_z_w,", "@a{x_y @b(_z*w,"],
+    ["@a{x_@b{y_z,", "@a{x*@b{y*z,"],
+    ["@a{x@b{y_z,", "@a{x@b{y*z,"],
+    ["@a{x_y@b{z,", "@a{x*y@b{z,"],
+    ["@string{a_b, @comment{a_b, @a{a_b}", "@string{a_b, @comment{a_b, @a{a_b}"],
+  ])("should find the keys in %s", (content, expected) => {
+    expect(protectKeySpaces(bib(content), "*")).toBe(bib(expected));
+  });
+
+  // Far below a second; the limit is for slow machines
+  it("should read long lines fast", () => {
+    const content = bib("@a{x_y".repeat(50_000));
+    const start = performance.now();
+    expect(protectKeySpaces(content, "*")).toBe(content);
+    expect(performance.now() - start).toBeLessThan(5_000);
   });
 
   it("should read them as spaces around the separators of names and lists", () => {

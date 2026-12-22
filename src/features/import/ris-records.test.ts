@@ -63,6 +63,18 @@ describe("splitRisRecords", () => {
     }
   );
 
+  // Far below a second; the limit is for slow machines
+  it("should read long lines fast", () => {
+    const spaces = " ".repeat(300_000);
+    const lines = [`TY -${spaces}a review`, `TY${spaces}x`, `${spaces}TY  x`];
+    const start = performance.now();
+    expect(splitRisRecords(["TY  - JOUR", "AB  - A", ...lines].join("\n"))).toEqual([
+      { type: "JOUR", lines: ["AB  - A", ...lines] },
+    ]);
+    expect(splitRisRecords(`TY -${spaces}BOOK${spaces}`)).toEqual([{ type: "BOOK", lines: [] }]);
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
+
   it("should ignore text and empty tags outside the records", () => {
     const ris = "Provider: Example\n\nTY  - JOUR\nTI  - A\nER  -\nEF  -\n\nEnd of file\n";
     expect(splitRisRecords(ris)).toEqual([{ type: "JOUR", lines: ["TI  - A"] }]);

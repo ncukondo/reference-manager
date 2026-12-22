@@ -9,11 +9,8 @@ import type { CslItem } from "../../core/csl-json/types.js";
 /** Type that a record without a usable one is read as; it gives the CSL type `document` */
 export const DEFAULT_RIS_TYPE = "GEN";
 
-/** Types that citation-js reads no field of or does not list, and the type they are read as */
-const RIS_TYPE_ALIASES = new Map([
-  ["WEB", "ELEC"],
-  ["JOURN", "JOUR"],
-]);
+/** Types that citation-js knows, but reads no field of, and the type they are read as */
+const RIS_TYPE_ALIASES = new Map([["WEB", "ELEC"]]);
 
 const knownRisTypes = new Map<string, boolean>();
 
