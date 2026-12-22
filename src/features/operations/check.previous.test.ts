@@ -353,12 +353,30 @@ describe("a change of the reference while it is checked", () => {
     for (const checked_at of [daysAgo(0), daysAgo(0.5)]) {
       reference({ DOI }, previous());
       const theirs = { ...previous(byCrossref), checked_at };
-      const { notSaved } = await checkDuring(crossref.clean, { check: theirs });
-      expect(notSaved).toBeUndefined();
+      const { results, notSaved } = await checkDuring(crossref.clean, { check: theirs });
+      // The output of this check does not have it, so it says that the library does
+      expect(results).toMatchObject([{ status: "ok", findings: [] }]);
+      expect(notSaved).toEqual([
+        {
+          id: "ref",
+          reason:
+            "Another check saved a finding meanwhile (retracted), which stays in the library. Check again with `--days 0`",
+        },
+      ]);
       expect(saved()).toMatchObject({
         status: "retracted",
         findings: [{ ...byCrossref, kept_from: checked_at }],
       });
+    }
+  });
+
+  it("by another check with the same finding, or none: nothing to say", async () => {
+    for (const theirs of [previous(byCrossref), previous()]) {
+      reference({ DOI }, previous());
+      const check = { ...theirs, checked_at: daysAgo(0) };
+      const { notSaved } = await checkDuring(crossref.retracted, { check });
+      expect(notSaved).toBeUndefined();
+      expect(savedTypes()).toEqual(["retracted"]);
     }
   });
 
