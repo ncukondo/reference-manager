@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-23
+
 Breaking changes, each described below:
 
 - `ref edit` removes a field whose line you delete or whose value you leave empty (Changed)
@@ -1399,7 +1401,8 @@ The git tags (`v0.2.0` to `v0.36.1`) mark each release.
 - HTTP server with REST API
 - Cross-platform support (Linux, macOS, Windows)
 
-[Unreleased]: https://github.com/ncukondo/reference-manager/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/ncukondo/reference-manager/compare/v0.39.0...HEAD
+[0.39.0]: https://github.com/ncukondo/reference-manager/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/ncukondo/reference-manager/compare/v0.37.1...v0.38.0
 [0.37.1]: https://github.com/ncukondo/reference-manager/compare/v0.37.0...v0.37.1
 [0.37.0]: https://github.com/ncukondo/reference-manager/compare/v0.36.1...v0.37.0
