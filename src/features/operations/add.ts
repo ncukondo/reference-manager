@@ -212,7 +212,7 @@ function addImported(
   force: boolean
 ): ProcessResult[] {
   const existingItems = draft.getAll();
-  // Items of the same batch are not compared with each other
+  // Each added item joins the index, so that a later item of the same batch can duplicate it
   const duplicates = force ? undefined : new DuplicateIndex(existingItems);
   const usedIds = new Set(existingItems.map((item) => item.id));
   return results.map((result) => addSingleResult(result, draft, duplicates, usedIds));
@@ -271,6 +271,7 @@ function addSingleResult(
     };
   }
   usedIds.add(id);
+  duplicates?.add(addedToLibrary);
 
   // Build result (uuid comes from the library-added item which has ensured UUID)
   const uuid = addedToLibrary.custom?.uuid ?? "";

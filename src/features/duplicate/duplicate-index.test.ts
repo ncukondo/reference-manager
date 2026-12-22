@@ -70,4 +70,19 @@ describe("DuplicateIndex", () => {
       ].sort()
     );
   });
+
+  it("should find an item that was added to it, after those it was made with", () => {
+    const existing = { id: "old", type: "book", title: "Old", DOI: "10.1/a" } as CslItem;
+    const added = { id: "new", type: "book", title: "New", DOI: "10.1/b", PMID: "1" } as CslItem;
+    const index = new DuplicateIndex([existing]);
+    expect(index.findFirst({ id: "x", type: "book", DOI: "10.1/b" })).toBeUndefined();
+
+    index.add(added);
+
+    expect(index.findFirst({ id: "x", type: "book", DOI: "10.1/b" })?.existing.id).toBe("new");
+    // As if it were the last item of the list
+    expect(index.findFirst({ id: "x", type: "book", DOI: "10.1/a", PMID: "1" })?.existing.id).toBe(
+      "old"
+    );
+  });
 });
