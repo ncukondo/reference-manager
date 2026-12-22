@@ -32,7 +32,8 @@ ref config <subcommand> [options]
 
 ### `ref config show`
 
-Display the effective (merged) configuration.
+Display the effective (merged) configuration: every key that `ref config keys` lists (a key that is not set
+as `# key = (not set)` in TOML; left out of JSON), and the custom converters.
 
 **Options:**
 
@@ -97,6 +98,10 @@ Get a specific configuration value.
 - Returns the effective value (environment variables take precedence)
 - Exit code 0: Value found and printed
 - Exit code 1: Key not found or value not set
+  - An unknown key: `Error: Unknown configuration key: '<key>'` and a pointer to `ref config keys`, on stderr
+  - A key of a removed feature (`mcp.*`, `server.*`, `watch.*`): `Error: Configuration key '<key>' was
+    removed and has no effect`, on stderr
+  - A key that is not set: nothing, so that `|| echo "not set"` works
 
 **Examples:**
 
@@ -228,6 +233,10 @@ List all available configuration keys with their types and descriptions.
 | Flag | Description |
 |------|-------------|
 | `--section <name>` | List keys only in a specific section |
+
+`--section` of `show` and `keys` accepts the sections of the keys (`attachments`, `backup`, `citation`,
+`cli`, `fulltext`, `pubmed`, `url`), which shell completion offers. Any other name is an error that lists
+them, exit code 1.
 
 **Output:**
 

@@ -206,6 +206,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Pagination header out of pipes** (#177): with `--limit` or `--offset`, `list` and `search` printed
+  `# Showing 1-5 of 20 references` as the first line of stdout in every format, so
+  `ref search … --limit 5 --ids-only | xargs …` got `#` as an id. The formats that programs read
+  (`--ids-only`, `--uuid-only`, the key formats, BibTeX) now write it to stderr (left out with `--quiet`);
+  pretty output keeps it. When all results are shown (`--limit 10` with 5 results), there is no header,
+  as `spec/features/pagination.md` says
+- **Shell completion for the chosen shell** (#178): `ref completion install` wrote the script of `$SHELL`,
+  so choosing fish in bash put a bash script into `config.fish`. It now writes that of the chosen shell, and
+  says when `$SHELL` is another. `ref completion uninstall` removes the completion of every shell that has
+  it, not only that of `$SHELL`, and says when none is installed
+- **Messages that told something else than what happened** (#160)
+  - `ref update <id> --set id=<new id>` and `ref edit` reported `ID collision resolved` for a free id. The
+    change is now shown as `id: "old" → "new"`; a collision names the requested and the given id
+  - `ref add --verbose` kept errors short: the global `--verbose` took the flag, before and after `add`
+  - `ref config get` of an unknown key, or of a removed one (`mcp.*`, `server.*`, `watch.*`), says so on
+    stderr instead of only exiting with 1. A key that is not set still exits with 1 without a word
+  - `ref config show` lists every setting: `email`, `fulltext.*`, `url.*`, `citation.default_key_format`
+    and `cli.tui.clipboard_auto_copy` were missing. `--section` of `show` and `keys` refuses a section that
+    does not exist instead of printing nothing, and its shell completion offers `attachments` and `url`
+  - A library path that is a folder, or cannot be read, is named with the reason in words instead of
+    Node's `EISDIR: illegal operation on a directory, read`
+
 - **The command examples of the Agent Skills and READMEs work** (#171, #170): AI agents copy the Skills
   that `ref install skills` writes, and their first command failed. Reinstall them with
   `ref install skills --force`

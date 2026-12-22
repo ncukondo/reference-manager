@@ -167,9 +167,11 @@ ref completion
 # または明示的に
 ref completion install
 
-# 補完を削除
+# 補完を削除（入っているすべてのシェルから）
 ref completion uninstall
 ```
+
+補完のスクリプトは、`$SHELL` が別のシェルでも、選んだシェルのものが書かれます。
 
 インストール後、シェルを再起動するか設定ファイルをsourceしてください：
 
@@ -559,6 +561,13 @@ ref list --sort published --order desc # 新しい順（デフォルト）
 # ページネーション
 ref list --limit 20                    # 最初の20件を表示
 ref list -n 20 --offset 40             # 41-60件目を表示
+```
+
+結果の一部だけを表示するときは、出力の先頭に `# Showing 41-60 of 150 references` のような行が付きます。
+`--ids-only`、`--uuid-only`、キーの形式、BibTeX では、この行は stderr に出るので、パイプの先にはデータだけが渡ります：
+
+```bash
+ref search "author:smith" --limit 5 --ids-only | xargs ref cite
 ```
 
 ソートフィールドのエイリアス: `pub`→`published`, `mod`→`updated`, `add`→`created`, `rel`→`relevance`

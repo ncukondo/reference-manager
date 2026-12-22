@@ -22,7 +22,7 @@ ref completion [action]
 | Action | Description |
 |--------|-------------|
 | `install` (default) | Install shell completion |
-| `uninstall` | Remove shell completion |
+| `uninstall` | Remove shell completion, for every shell that has it |
 
 ### Examples
 
@@ -224,9 +224,18 @@ Add completion to ~/.bashrc? (Y/n)
 - Ctrl+D or Ctrl+C at any question, or an empty other file, cancels: `Cancelled.`, exit code 2 (user
   cancelled, as `remove`; not 130), nothing written
 - Then tabtab's installer writes the files. It chooses the script (`ref.bash`, `ref.zsh`, `ref.fish`) by
-  `$SHELL`, not by the answer
+  `$SHELL`, so `$SHELL` names the chosen shell while it runs, and is restored after it (#178). When
+  `$SHELL` is another shell, it says so on stderr: `Installing completion for fish, while $SHELL is bash.`
 - It needs a terminal: when stdin is not one (a file, a pipe, `/dev/null`), it asks nothing and exits
   with 1: `Error: ref completion install needs a terminal, ...` (`ref completion` when typed so)
+
+### Uninstall
+
+`ref completion uninstall` removes the completion of every shell that has a script of `ref` in
+`~/.config/tabtab` (`ref.bash`, `ref.zsh`, `ref.fish`), not only that of `$SHELL` (#178). tabtab removes the
+line that loads it from the default file of that shell (`~/.bashrc`, `~/.zshrc`,
+`~/.config/fish/config.fish`); a line added to another file stays, and then loads nothing. With none
+installed, it says `Shell completion for ref is not installed.` and exits with 0.
 
 ## Error Handling
 
@@ -235,6 +244,7 @@ Add completion to ~/.bashrc? (Y/n)
 | Library not found | Return empty completions (no error) |
 | Library read error | Return empty completions (no error) |
 | tabtab install fails | Show error message, exit code 1 |
+| tabtab uninstall fails for a shell | `Error: could not uninstall completion for <shell>: ...`, exit code 1; the other shells are still done |
 | `install` without a terminal | Error message, exit code 1, asks nothing |
 | `install` cancelled (Ctrl+D, Ctrl+C) | `Cancelled.`, exit code 2 |
 | Unsupported shell | tabtab handles gracefully |
