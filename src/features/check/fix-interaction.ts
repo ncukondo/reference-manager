@@ -3,6 +3,7 @@ import { createElement } from "react";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { CslValidationError } from "../../core/csl-json/validator.js";
 import type { LibraryAccess } from "../../core/library-interface.js";
+import { toPrintable, toPrintableLine } from "../../utils/printable.js";
 import type { AttachmentLocations } from "../attachments/cleanup.js";
 import type { ContactOptions } from "../import/fetcher.js";
 import { restoreStdinAfterInk } from "../interactive/alternate-screen.js";
@@ -22,6 +23,11 @@ export interface FixInteractionResult {
    * and those after it were not
    */
   error?: string;
+}
+
+/** Write to stderr: the text may have parts of a service */
+function writeError(text: string): void {
+  process.stderr.write(toPrintable(text));
 }
 
 function selectFixAction(
@@ -81,7 +87,7 @@ async function processFinding(
   if (options.length === 0) return item;
 
   const label = findingLabel(finding.type);
-  const message = `[${label}] ${resultId}: ${finding.message}`;
+  const message = toPrintableLine(`[${label}] ${resultId}: ${finding.message}`);
   const selectedAction = await selectFixAction(message, options);
 
   if (selectedAction === null) {
@@ -95,16 +101,16 @@ async function processFinding(
   } catch (error) {
     // The value of this fix cannot be saved (#157); the other findings can still be fixed
     if (!(error instanceof CslValidationError)) throw error;
-    process.stderr.write(`  Not applied: ${error.message.replaceAll("\n", "\n  ")}\n`);
+    writeError(`  Not applied: ${error.message.replaceAll("\n", "\n  ")}\n`);
     return item;
   }
 
   if (!actionResult.applied) {
-    process.stderr.write(`  Error: ${actionResult.message}\n`);
+    writeError(`  Error: ${actionResult.message}\n`);
     return item;
   }
 
-  process.stderr.write(`  ${actionResult.message}\n`);
+  writeError(`  ${actionResult.message}\n`);
   if (selectedAction === "skip") {
     result.skipped++;
   } else {
@@ -153,7 +159,7 @@ export async function runFixInteraction(
       } catch (error) {
         // Such as a lock that is not free: the next fixes would fail the same way
         const reason = error instanceof Error ? error.message : String(error);
-        process.stderr.write(`  Error: ${reason}. Not saved\n`);
+        writeError(`  Error: ${reason}. Not saved\n`);
         interactionResult.error = reason;
         return interactionResult;
       }

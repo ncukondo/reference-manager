@@ -296,6 +296,20 @@ describe("fix-interaction", () => {
       );
     });
 
+    it("should show the texts of a service without control characters", async () => {
+      const { applyFixAction } = await import("./fix-actions.js");
+      vi.mocked(applyFixAction).mockResolvedValue({
+        applied: true,
+        message: "Added note: a\u001b[2Jb\nKept",
+        item,
+      });
+      const { runFixInteraction } = await import("./fix-interaction.js");
+
+      await runFixInteraction(results, mockLibrary as never, () => item);
+
+      expect(stderr).toContain("  Added note: a[2Jb\nKept\n");
+    });
+
     it("should stop at a fix that cannot be saved, and say what was saved", async () => {
       const { applyFixAction } = await import("./fix-actions.js");
       vi.mocked(applyFixAction)

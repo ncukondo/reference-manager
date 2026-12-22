@@ -14,6 +14,7 @@ import type {
   CheckOperationOptions,
   CheckOperationResult,
 } from "../../features/operations/check.js";
+import { toPrintableLine } from "../../utils/printable.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
@@ -202,7 +203,8 @@ export function formatCheckTextOutput(result: CheckOperationResult): string {
   lines.push(...formatNotSaved(result.notSaved ?? []));
   lines.push(...formatRepeated(result.repeated ?? []));
 
-  return lines.join("\n");
+  // The texts of the services and of the library are not ours
+  return lines.map(toPrintableLine).join("\n");
 }
 
 /** Each result with its findings and what could not be checked, followed by an empty line. */

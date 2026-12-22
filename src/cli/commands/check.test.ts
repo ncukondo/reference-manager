@@ -615,6 +615,24 @@ describe("check command", () => {
       expect(lines.at(-1)).toBe(`Summary: 1 checked, ${count}, 1 outdated`);
     });
 
+    it("should keep each text of a service on its line, without control characters", () => {
+      const odd = "a\u001b[2Jb\u009bc\r\nd";
+      const fieldDiffs = [{ field: "title", local: odd, remote: odd }];
+      const results: CheckResult[] = [
+        {
+          ...base,
+          id: "x",
+          status: "warning",
+          findings: [{ type: "metadata_mismatch", message: odd, details: { fieldDiffs } }],
+          notices: [{ type: odd, message: odd, doi: odd }],
+        },
+      ];
+      const lines = formatCheckTextOutput({ results, summary }).split("\n");
+      expect(lines[1]).toBe('  title: "a[2Jbc  d" → "a[2Jbc  d"');
+      expect(lines).toContain("  \u2139 a[2Jbc  d: https://doi.org/a[2Jbc  d");
+      expect(lines).toHaveLength(7);
+    });
+
     it("should show and count notices without changing the status", () => {
       const results: CheckResult[] = [
         {
