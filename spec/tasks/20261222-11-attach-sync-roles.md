@@ -1,0 +1,76 @@
+# Task: `attach sync` roles and report (#154, #169)
+
+## Purpose
+
+`ref attach sync --yes` suggested `fulltext` for a new PDF while a fulltext PDF was already recorded
+(the suggestion only looked at the new files), so two fulltext PDFs were recorded (#154). Two new PDFs
+with unknown names were both suggested `fulltext` too. And the report after `--yes` showed the name and
+role before the change (`mmc1.pdf → role: other`), not what was recorded (`fulltext-mmc1.pdf`, role
+`fulltext`) (#169).
+
+## References
+
+- Issues: #154, #169
+- Spec: `spec/features/attachments.md` (`attach sync`, fulltext role), ADR-018 (checks under the lock)
+- Related: `src/features/operations/attachments/sync.ts`, `src/cli/commands/attach.ts`
+
+## TDD Workflow
+
+For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing.md`).
+
+## Steps
+
+### Step 1: Suggestions see the recorded files and each other
+
+- [ ] Write test: `src/cli/commands/attach.test.ts` (recorded fulltext PDF → new PDF gets
+      `supplement`; two unknown PDFs → only the first gets `fulltext`; a new file named as fulltext
+      while one of its format is recorded → `supplement`, label kept; TTY prompt offers no `fulltext`
+      for a format that has one, and asks about the named one too)
+- [ ] Verify Red
+- [ ] Implement: the dry run returns the recorded list; suggestions and prompts take it as context
+- [ ] Verify Green
+- [ ] Lint/Type check
+
+### Step 2: Never record a second fulltext of a format
+
+- [ ] Write test: `src/features/operations/attachments/sync.test.ts` (an added fulltext whose format
+      is recorded: refused, nothing changed; recorded meanwhile by another command: "changed meanwhile")
+- [ ] Verify Red
+- [ ] Implement: check under the lock, with the other checks of ADR-018
+- [ ] Verify Green
+- [ ] Lint/Type check
+
+### Step 3: Report what was recorded
+
+- [ ] Write test: `sync.test.ts` (result lists added files with recorded name, role, label, old name
+      if renamed; a rename that was skipped keeps the old name) and `attach.test.ts` (output)
+- [ ] Verify Red
+- [ ] Implement
+- [ ] Verify Green
+- [ ] Lint/Type check
+
+### Step 4: More than one fulltext of a format (from earlier versions)
+
+- [ ] Write test: the first recorded is used by `fulltext get/open` and `attach open/get --role`
+- [ ] Spec: `spec/features/attachments.md`
+
+## Manual Verification
+
+**Script**: `test-fixtures/test-attach-sync-roles.sh`
+
+Non-TTY tests (automated):
+- [ ] Recorded `fulltext.pdf` + new `mmc1.pdf`: `--yes` records `supplement-mmc1.pdf` as supplement,
+      and the report says so
+- [ ] Two unknown PDFs: one fulltext, one supplement
+- [ ] `--no-rename`: report shows the kept name with the applied role
+
+## Completion Checklist
+
+- [ ] All tests pass (`npm run test`)
+- [ ] Lint passes (`npm run lint`)
+- [ ] Type check passes (`npm run typecheck`)
+- [ ] Build succeeds (`npm run build`)
+- [ ] Manual verification: `./test-fixtures/test-attach-sync-roles.sh`
+- [ ] CHANGELOG.md updated
+- [ ] Close linked issues (`Closes #154`, `Closes #169` in PR description)
+- [ ] Move this file to `spec/tasks/completed/`

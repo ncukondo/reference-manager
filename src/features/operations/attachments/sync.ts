@@ -23,7 +23,7 @@ import {
   temporaryName,
 } from "../../attachments/file-steps.js";
 import { parseFilename } from "../../attachments/filename.js";
-import { isReservedRole } from "../../attachments/types.js";
+import { findFulltextOfFormat, getExtension, isReservedRole } from "../../attachments/types.js";
 import type { AttachmentFile, Attachments } from "../../attachments/types.js";
 import { type AttachmentsOutcome, describeAttachmentsProblem, updateAttachments } from "./save.js";
 
@@ -57,16 +57,32 @@ export interface InferredFile {
 }
 
 /**
+ * A new file as it was recorded
+ */
+export interface AddedFile {
+  /** The name recorded: the new name, if the file was renamed */
+  filename: string;
+  role: string;
+  label?: string;
+  /** The name the file had in the folder, if it was renamed */
+  renamedFrom?: string;
+}
+
+/**
  * Result of syncAttachments operation
  */
 export interface SyncAttachmentResult {
   success: boolean;
-  /** Files on disk but not in metadata */
+  /** Files on disk but not in metadata, with the role and label inferred from their names */
   newFiles: InferredFile[];
   /** Files in metadata but not on disk */
   missingFiles: string[];
   /** Whether changes were applied */
   applied: boolean;
+  /** The files that the list recorded when sync read it */
+  existingFiles?: AttachmentFile[];
+  /** If changes were applied: the new files as they were recorded (none were, without `yes`) */
+  addedFiles?: AddedFile[];
   error?: string;
 }
 
@@ -151,7 +167,8 @@ async function getFilesOnDisk(dirPath: string): Promise<string[]> {
       }
     }
 
-    return files;
+    // In the same order on every system
+    return files.sort();
   } catch {
     return [];
   }
@@ -184,38 +201,24 @@ function findMissingFiles(metadataFiles: AttachmentFile[], diskFilenames: Set<st
 }
 
 /**
- * Build updated files list by adding new files and removing missing files
+ * A new file as it is recorded: with the role given for it, else the one inferred from its name, and
+ * under its new name if it is renamed
  */
-function buildUpdatedFiles(
-  metadataFiles: AttachmentFile[],
-  newFiles: InferredFile[],
-  missingFiles: string[],
-  shouldApplyNew: boolean,
-  shouldApplyFix: boolean,
-  roleOverrides?: Record<string, { role: string; label?: string }>
-): AttachmentFile[] {
-  let updatedFiles = [...metadataFiles];
-
-  if (shouldApplyNew) {
-    for (const newFile of newFiles) {
-      const override = roleOverrides?.[newFile.filename];
-      const role = override?.role ?? newFile.role;
-      const label = override ? override.label : newFile.label;
-      const attachmentFile: AttachmentFile = {
-        filename: newFile.filename,
-        role,
-        ...(label && { label }),
-      };
-      updatedFiles.push(attachmentFile);
-    }
-  }
-
-  if (shouldApplyFix) {
-    const missingSet = new Set(missingFiles);
-    updatedFiles = updatedFiles.filter((f) => !missingSet.has(f.filename));
-  }
-
-  return updatedFiles;
+function recordedAs(
+  newFile: InferredFile,
+  roleOverrides: Record<string, { role: string; label?: string }> | undefined,
+  appliedRenames: Record<string, string>
+): AddedFile {
+  const override = roleOverrides?.[newFile.filename];
+  const role = override?.role ?? newFile.role;
+  const label = override ? override.label : newFile.label;
+  const newName = appliedRenames[newFile.filename];
+  return {
+    filename: newName ?? newFile.filename,
+    role,
+    ...(label && { label }),
+    ...(newName && { renamedFrom: newFile.filename }),
+  };
 }
 
 /** A rename of `attach sync`, prepared without the lock. */
@@ -230,11 +233,11 @@ interface PreparedRename {
   copy?: string;
 }
 
-/** A rename under the lock failed; nothing was changed. */
-class RenameError extends Error {}
+/** A check or a rename under the lock failed; nothing was changed. */
+class NothingChangedError extends Error {}
 
-/** A file changed after sync looked at the folder; nothing was changed. */
-class ChangedMeanwhileError extends RenameError {
+/** A file changed after sync looked at the folder or the list; nothing was changed. */
+class ChangedMeanwhileError extends NothingChangedError {
   constructor(name: string) {
     super(`${name} was changed meanwhile by another command`);
   }
@@ -248,6 +251,46 @@ interface SyncPlan {
   added: string[];
   /** The missing files whose entries are removed */
   removed: string[];
+  /** The new files as they are recorded */
+  addedFiles: AddedFile[];
+  /** Why the list must not be saved, found when it was changed */
+  refused?: NothingChangedError;
+}
+
+/**
+ * A list records one fulltext file of each format (PDF, Markdown). A new file is not recorded as the
+ * second: if the first was recorded after sync read the list, the roles were chosen without it.
+ *
+ * @param files - The list as it is to be saved, the new files last
+ * @param readNames - The names that the list recorded when sync read it
+ */
+function checkFulltexts(
+  files: AttachmentFile[],
+  addedFiles: AddedFile[],
+  readNames: Set<string>
+): NothingChangedError | undefined {
+  const addedNames = new Set(addedFiles.map((f) => f.filename));
+  for (const added of addedFiles.filter((f) => f.role === "fulltext")) {
+    const before = files.slice(
+      0,
+      files.findIndex((f) => f.filename === added.filename)
+    );
+    const other = findFulltextOfFormat(before, added.filename);
+    if (!other) continue;
+    const format = getExtension(added.filename).toUpperCase();
+    const cannot = `Cannot record ${added.renamedFrom ?? added.filename} as fulltext`;
+    if (addedNames.has(other.filename)) {
+      const otherName = addedFiles.find((f) => f.filename === other.filename)?.renamedFrom;
+      return new NothingChangedError(
+        `${cannot}: ${otherName ?? other.filename} is a fulltext ${format} too`
+      );
+    }
+    if (!readNames.has(other.filename)) return new ChangedMeanwhileError(other.filename);
+    return new NothingChangedError(
+      `${cannot}: a fulltext ${format} is already recorded (${other.filename})`
+    );
+  }
+  return undefined;
 }
 
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code;
@@ -317,6 +360,7 @@ async function checkUnchanged(
   prepared: PreparedRename[],
   plan: SyncPlan
 ): Promise<void> {
+  if (plan.refused) throw plan.refused;
   for (const r of prepared) {
     if (plan.recorded.has(r.oldName) || (await fileIdentity(r.from)) !== r.identity) {
       throw new ChangedMeanwhileError(r.oldName);
@@ -360,7 +404,7 @@ function renamingSteps(
           if (error instanceof FilesNotAnsweringError) throw error;
           await takeBack();
           const reason = codeOf(error) === "EEXIST" ? "the name is taken now" : reasonOf(error);
-          throw new RenameError(`Cannot rename ${r.oldName} → ${r.newName}: ${reason}`, {
+          throw new NothingChangedError(`Cannot rename ${r.oldName} → ${r.newName}: ${reason}`, {
             cause: error,
           });
         }
@@ -388,22 +432,6 @@ async function removeCopies(prepared: PreparedRename[]): Promise<void> {
   }
 }
 
-/**
- * Update filenames in files list based on applied renames
- */
-function applyRenamesInMetadata(
-  files: AttachmentFile[],
-  appliedRenames: Record<string, string>
-): AttachmentFile[] {
-  return files.map((f) => {
-    const newName = appliedRenames[f.filename];
-    if (newName) {
-      return { ...f, filename: newName };
-    }
-    return f;
-  });
-}
-
 interface SyncChanges {
   identifier: string;
   dirPath: string;
@@ -418,17 +446,18 @@ interface SyncChanges {
 
 /**
  * Rename the files and change the list.
- * @returns The error for the user, if the changes were not made
+ * @returns The new files as they were recorded, or the error for the user if the changes were not made
  */
 async function applySync(
   library: LibraryAccess,
   item: CslItem,
   changes: SyncChanges
-): Promise<string | undefined> {
+): Promise<{ error: string } | { addedFiles: AddedFile[] }> {
   const { identifier, dirPath, attachments, newFiles, missingFiles, roleOverrides } = changes;
   const { shouldApplyNew, shouldApplyFix, renames } = changes;
   const prepared = shouldApplyNew && renames ? await prepareRenames(dirPath, renames) : [];
   const appliedRenames = Object.fromEntries(prepared.map((r) => [r.oldName, r.newName]));
+  const readNames = new Set((attachments.files ?? []).map((f) => f.filename));
   const limit = new TimeLimit(dirPath);
 
   // Change the list as it is now: another command may have changed it since it was read
@@ -440,20 +469,20 @@ async function applySync(
       (current) => {
         const base = current ?? { ...attachments, files: [] };
         const recorded = new Set(base.files.map((f) => f.filename));
-        const added = newFiles.filter((f) => !recorded.has(f.filename));
-        const updatedFiles = buildUpdatedFiles(
-          base.files,
-          added,
-          missingFiles,
-          shouldApplyNew,
-          shouldApplyFix,
-          roleOverrides
-        );
-        const files = applyRenamesInMetadata(updatedFiles, appliedRenames);
+        const added = shouldApplyNew ? newFiles.filter((f) => !recorded.has(f.filename)) : [];
+        const addedFiles = added.map((f) => recordedAs(f, roleOverrides, appliedRenames));
+        const removed = shouldApplyFix ? missingFiles.filter((name) => recorded.has(name)) : [];
+        const files = [
+          ...base.files.filter((f) => !removed.includes(f.filename)),
+          ...addedFiles.map(({ renamedFrom: _, ...entry }) => entry),
+        ];
+        const refused = checkFulltexts(files, addedFiles, readNames);
         const plan: SyncPlan = {
           recorded,
-          added: shouldApplyNew ? added.map((f) => f.filename) : [],
-          removed: shouldApplyFix ? missingFiles.filter((name) => recorded.has(name)) : [],
+          added: added.map((f) => f.filename),
+          removed,
+          addedFiles,
+          ...(refused && { refused }),
         };
         return { attachments: { ...base, files }, result: plan };
       },
@@ -461,17 +490,20 @@ async function applySync(
     );
   } catch (error) {
     // After a time-out, no more files are touched
-    if (limit.hasTimedOut) return limit.createError().message;
+    if (limit.hasTimedOut) return { error: limit.createError().message };
     await removeCopies(prepared);
     if (error instanceof ChangedMeanwhileError) {
-      return `${error.message}. Nothing was changed: run the command again`;
+      return { error: `${error.message}. Nothing was changed: run the command again` };
     }
-    if (error instanceof RenameError) return `${error.message}. Nothing was changed`;
+    if (error instanceof NothingChangedError) {
+      return { error: `${error.message}. Nothing was changed` };
+    }
     throw error;
   }
-  if (limit.hasTimedOut) return limit.createError().message;
+  if (limit.hasTimedOut) return { error: limit.createError().message };
   await removeCopies(prepared);
-  return saved.problem ? describeAttachmentsProblem(identifier, saved) : undefined;
+  if (saved.problem) return { error: describeAttachmentsProblem(identifier, saved) };
+  return { addedFiles: saved.result.addedFiles };
 }
 
 /**
@@ -527,8 +559,9 @@ export async function syncAttachments(
   const shouldApplyFix = fix && missingFiles.length > 0;
   const shouldApply = shouldApplyNew || shouldApplyFix;
 
+  let addedFiles: AddedFile[] | undefined;
   if (shouldApply) {
-    const error = await applySync(library, item, {
+    const applied = await applySync(library, item, {
       identifier,
       dirPath,
       attachments,
@@ -539,8 +572,16 @@ export async function syncAttachments(
       roleOverrides,
       renames,
     });
-    if (error) return errorResult(error);
+    if ("error" in applied) return errorResult(applied.error);
+    addedFiles = applied.addedFiles;
   }
 
-  return { success: true, newFiles, missingFiles, applied: shouldApply };
+  return {
+    success: true,
+    newFiles,
+    missingFiles,
+    applied: shouldApply,
+    existingFiles: metadataFiles,
+    ...(addedFiles && { addedFiles }),
+  };
 }
