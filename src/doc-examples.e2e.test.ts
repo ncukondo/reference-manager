@@ -248,9 +248,10 @@ const expandHome = (word: string, home: string) =>
 /**
  * `update` exits with 1 when the reference has the values already ("No changes"): the example works,
  * the fixture only happened to have them (e.g. `custom.tags-=x` and `custom.tags+=x` of one tag).
+ * The message need not be the first line: Node 22.13 warns about `punycode` before it.
  */
 function isUnchanged(args: string[], result: Result): boolean {
-  return args.includes("update") && result.code === 1 && result.stderr.startsWith("No changes:");
+  return args.includes("update") && result.code === 1 && /^No changes:/m.test(result.stderr);
 }
 
 /**
