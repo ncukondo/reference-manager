@@ -66,9 +66,9 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 5: `attach sync`
 
-- [ ] Renames: the new name as a link or copy, only if it is free; save; remove the old name. Only the case
+- [x] Renames: the new name as a link or copy, only if it is free; save; remove the old name. Only the case
       differs: rename and save
-- [ ] Temporary and set-aside names are ignored; those older than a day are deleted
+- [x] Temporary and set-aside names are ignored; those older than a day are deleted
 
 ### Step 6: `add`
 

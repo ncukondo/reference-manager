@@ -7,13 +7,24 @@
  * - Infers role/label from filename pattern
  */
 
-import { readdir, rename, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, link, readdir, rename, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
+import type { CslItem } from "../../../core/csl-json/types.js";
+import type { FileSteps, IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
+import {
+  FilesNotAnsweringError,
+  TimeLimit,
+  deleteStaleWorkingFiles,
+  isSameFile,
+  isWorkingName,
+  renameIfFree,
+  temporaryName,
+} from "../../attachments/file-steps.js";
 import { parseFilename } from "../../attachments/filename.js";
 import { isReservedRole } from "../../attachments/types.js";
-import type { AttachmentFile } from "../../attachments/types.js";
-import { describeAttachmentsProblem, updateAttachments } from "./save.js";
+import type { AttachmentFile, Attachments } from "../../attachments/types.js";
+import { type AttachmentsOutcome, describeAttachmentsProblem, updateAttachments } from "./save.js";
 
 /**
  * Options for syncAttachments operation
@@ -130,7 +141,8 @@ async function getFilesOnDisk(dirPath: string): Promise<string[]> {
     const entries = await readdir(dirPath);
     const files: string[] = [];
 
-    for (const entry of entries) {
+    // Files that are being added or deleted by another command
+    for (const entry of entries.filter((name) => !isWorkingName(name))) {
       const entryPath = join(dirPath, entry);
       const stats = await stat(entryPath);
       if (stats.isFile()) {
@@ -205,37 +217,129 @@ function buildUpdatedFiles(
   return updatedFiles;
 }
 
+/** A rename of `attach sync`, prepared without the lock. */
+interface PreparedRename {
+  oldName: string;
+  newName: string;
+  from: string;
+  to: string;
+  /** A link or copy of the file under a temporary name; absent if only the case differs */
+  copy?: string;
+}
+
+/** A rename under the lock failed; nothing was changed. */
+class RenameError extends Error {}
+
+const codeOf = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code;
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A link to the file, or a copy where links are not possible. */
+async function duplicate(from: string, copy: string): Promise<void> {
+  try {
+    await link(from, copy);
+  } catch {
+    await copyFile(from, copy, constants.COPYFILE_EXCL);
+  }
+}
+
 /**
- * Apply file renames on disk and return updated filenames.
- * Skips renames when target already exists (conflict).
- * Returns a map of old filename → new filename for successfully renamed files.
+ * Without the lock: make each new name available under a temporary name (ADR-018, section 4).
+ * Renames to a name that is taken are skipped.
  */
-async function applyRenames(
+async function prepareRenames(
   dirPath: string,
   renames: Record<string, string>
-): Promise<Record<string, string>> {
-  const applied: Record<string, string> = {};
+): Promise<PreparedRename[]> {
+  const prepared: PreparedRename[] = [];
   for (const [oldName, newName] of Object.entries(renames)) {
-    const oldPath = join(dirPath, oldName);
-    const newPath = join(dirPath, newName);
-    try {
-      // Check if target already exists
-      await stat(newPath);
-      // Target exists — skip rename (conflict)
+    const from = join(dirPath, oldName);
+    const to = join(dirPath, newName);
+    if (!(await exists(from))) continue;
+    // Only the case differs, on a drive that ignores it
+    if (await isSameFile(from, to)) {
+      prepared.push({ oldName, newName, from, to });
+      continue;
+    }
+    if (await exists(to)) {
       process.stderr.write(
         `Warning: Cannot rename ${oldName} → ${newName}: target already exists\n`
       );
-    } catch {
-      // Target doesn't exist — proceed with rename
-      try {
-        await rename(oldPath, newPath);
-        applied[oldName] = newName;
-      } catch {
-        // Source file doesn't exist or rename failed — skip
-      }
+      continue;
+    }
+    const copy = join(dirPath, temporaryName());
+    try {
+      await duplicate(from, copy);
+      prepared.push({ oldName, newName, from, to, copy });
+    } catch (error) {
+      await unlink(copy).catch(() => {});
+      process.stderr.write(`Warning: Cannot rename ${oldName} → ${newName}: ${reasonOf(error)}\n`);
     }
   }
-  return applied;
+  return prepared;
+}
+
+/**
+ * Under the lock: create the new names before the save, only if they are free, and remove the old
+ * names after it. A name that differs only in case is renamed. Whatever fails, the file exists
+ * under the name that the library records.
+ */
+function renamingSteps(
+  prepared: PreparedRename[],
+  limit: TimeLimit
+): FileSteps<AttachmentsOutcome<undefined>> {
+  const done: PreparedRename[] = [];
+  const takeBack = async () => {
+    while (done.length > 0) {
+      const r = done.pop() as PreparedRename;
+      await limit.run(() => rename(r.to, r.copy ?? r.from));
+    }
+  };
+  return {
+    beforeSave: async (outcome) => {
+      if (outcome.problem) return;
+      for (const r of prepared) {
+        try {
+          await limit.run(() => (r.copy ? renameIfFree(r.copy, r.to) : rename(r.from, r.to)));
+          done.push(r);
+        } catch (error) {
+          if (error instanceof FilesNotAnsweringError) throw error;
+          await takeBack();
+          const reason = codeOf(error) === "EEXIST" ? "the name is taken now" : reasonOf(error);
+          throw new RenameError(`Cannot rename ${r.oldName} → ${r.newName}: ${reason}`, {
+            cause: error,
+          });
+        }
+      }
+    },
+    undo: takeBack,
+    afterSave: async (outcome) => {
+      if (outcome.problem) return takeBack();
+      for (const r of done.filter((r) => r.copy)) {
+        await limit
+          .run(() => unlink(r.from))
+          .catch((error) => {
+            if (error instanceof FilesNotAnsweringError) throw error;
+            process.stderr.write(`Warning: Cannot remove ${r.oldName}: ${reasonOf(error)}\n`);
+          });
+      }
+    },
+  };
+}
+
+/** Remove the links or copies that were not used. */
+async function removeCopies(prepared: PreparedRename[]): Promise<void> {
+  for (const { copy } of prepared) {
+    if (copy) await unlink(copy).catch(() => {});
+  }
 }
 
 /**
@@ -252,6 +356,67 @@ function applyRenamesInMetadata(
     }
     return f;
   });
+}
+
+interface SyncChanges {
+  identifier: string;
+  dirPath: string;
+  attachments: Attachments;
+  newFiles: InferredFile[];
+  missingFiles: string[];
+  shouldApplyNew: boolean;
+  shouldApplyFix: boolean;
+  roleOverrides: Record<string, { role: string; label?: string }> | undefined;
+  renames: Record<string, string> | undefined;
+}
+
+/**
+ * Rename the files and change the list.
+ * @returns The error for the user, if the changes were not made
+ */
+async function applySync(
+  library: LibraryAccess,
+  item: CslItem,
+  changes: SyncChanges
+): Promise<string | undefined> {
+  const { identifier, dirPath, attachments, newFiles, missingFiles, roleOverrides } = changes;
+  const { shouldApplyNew, shouldApplyFix, renames } = changes;
+  const prepared = shouldApplyNew && renames ? await prepareRenames(dirPath, renames) : [];
+  const appliedRenames = Object.fromEntries(prepared.map((r) => [r.oldName, r.newName]));
+  const limit = new TimeLimit(dirPath);
+
+  // Change the list as it is now: another command may have changed it since it was read
+  let saved: AttachmentsOutcome<undefined>;
+  try {
+    saved = await updateAttachments(
+      library,
+      item,
+      (current) => {
+        const base = current ?? { ...attachments, files: [] };
+        const recorded = new Set(base.files.map((f) => f.filename));
+        const updatedFiles = buildUpdatedFiles(
+          base.files,
+          newFiles.filter((f) => !recorded.has(f.filename)),
+          missingFiles,
+          shouldApplyNew,
+          shouldApplyFix,
+          roleOverrides
+        );
+        const files = applyRenamesInMetadata(updatedFiles, appliedRenames);
+        return { attachments: { ...base, files }, result: undefined };
+      },
+      renamingSteps(prepared, limit)
+    );
+  } catch (error) {
+    // After a time-out, no more files are touched
+    if (limit.hasTimedOut) return limit.createError().message;
+    await removeCopies(prepared);
+    if (error instanceof RenameError) return `${error.message}. Nothing was changed`;
+    throw error;
+  }
+  if (limit.hasTimedOut) return limit.createError().message;
+  await removeCopies(prepared);
+  return saved.problem ? describeAttachmentsProblem(identifier, saved) : undefined;
 }
 
 /**
@@ -289,6 +454,9 @@ export async function syncAttachments(
     return errorResult(`Attachments directory does not exist: ${attachments.directory}`);
   }
 
+  // Left by commands that were killed
+  await deleteStaleWorkingFiles(dirPath);
+
   // Get files from metadata and disk
   const metadataFiles = attachments.files || [];
   const metadataFilenames = new Set(metadataFiles.map((f) => f.filename));
@@ -305,27 +473,18 @@ export async function syncAttachments(
   const shouldApply = shouldApplyNew || shouldApplyFix;
 
   if (shouldApply) {
-    // Apply file renames on disk if requested
-    const appliedRenames = shouldApplyNew && renames ? await applyRenames(dirPath, renames) : {};
-
-    // Change the list as it is now: another command may have changed it since it was read
-    const saved = await updateAttachments(library, item, (current) => {
-      const base = current ?? { ...attachments, files: [] };
-      const recorded = new Set(base.files.map((f) => f.filename));
-      const updatedFiles = buildUpdatedFiles(
-        base.files,
-        newFiles.filter((f) => !recorded.has(f.filename)),
-        missingFiles,
-        shouldApplyNew,
-        shouldApplyFix,
-        roleOverrides
-      );
-      const files = applyRenamesInMetadata(updatedFiles, appliedRenames);
-      return { attachments: { ...base, files }, result: undefined };
+    const error = await applySync(library, item, {
+      identifier,
+      dirPath,
+      attachments,
+      newFiles,
+      missingFiles,
+      shouldApplyNew,
+      shouldApplyFix,
+      roleOverrides,
+      renames,
     });
-    if (saved.problem) {
-      return errorResult(describeAttachmentsProblem(identifier, saved));
-    }
+    if (error) return errorResult(error);
   }
 
   return { success: true, newFiles, missingFiles, applied: shouldApply };
