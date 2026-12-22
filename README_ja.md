@@ -650,6 +650,10 @@ ref config set email user@example.com
 | Google Books、Open Library | `ref add <ISBN>` | Open Libraryは毎秒1件ではなく3件まで（アドレスは両方に送られる） |
 | PubMed、Unpaywall、NCBI | `ref add <PMID>`、`ref check`、`ref fulltext` | `pubmed.email`・`fulltext.sources.unpaywall_email`・`fulltext.sources.ncbi_email`が未設定のときに使う |
 
+`ref add <DOI>`は、JaLCに登録されたDOI（J-STAGEなど国内の雑誌）も、日本語の題名・著者名のまま追加します。
+doi.orgから書誌を得られないときは、DOIを登録した機関をdoi.orgに問い合わせ、その機関（Crossref REST APIまたは
+JaLC REST API）から取得します。登録機関の問い合わせとJaLCには連絡先を送りません。
+
 指定しなければ連絡先は送りません。その場合、連絡先が必須のUnpaywallは使いません。空白だけのアドレスは指定なしと
 同じです。`REFERENCE_MANAGER_EMAIL=`（空で設定）は、設定ファイルにかかわらず連絡先を送りません。`ref add`で
 CrossrefやOpen Libraryから問い合わせが多すぎると返されたときは、`ref add`が`email`の設定方法を表示します。

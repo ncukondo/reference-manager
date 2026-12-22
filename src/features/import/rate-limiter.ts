@@ -10,7 +10,7 @@
 /**
  * API types supported by the rate limiter
  */
-export type ApiType = "pubmed" | "crossref" | "isbn" | "arxiv";
+export type ApiType = "pubmed" | "crossref" | "doiorg" | "jalc" | "isbn" | "arxiv";
 
 /**
  * Configuration for rate limiter
@@ -46,6 +46,11 @@ const RATE_LIMITS = {
     publicPool: 5, // 5 req/sec without a contact address
     politePool: 10, // 10 req/sec with one (mailto)
   },
+  // doi.org's registration agency lookup (/doiRA), asked only when a DOI lookup failed. doi.org
+  // publishes no limit: the same as Crossref's public pool.
+  doiorg: 5,
+  // JaLC REST API, the fallback for DOIs registered with JaLC. It publishes no limit: 1 req/sec.
+  jalc: 1,
   isbn: 10, // 10 req/sec (conservative for Google Books API daily limit)
   arxiv: 1, // 1 req/sec (arXiv API is strict about rate limiting)
 } as const;
@@ -135,6 +140,10 @@ function getRequestsPerSecond(api: ApiType, config: RateLimiterConfig): number {
       return config.crossrefContact
         ? RATE_LIMITS.crossref.politePool
         : RATE_LIMITS.crossref.publicPool;
+    case "doiorg":
+      return RATE_LIMITS.doiorg;
+    case "jalc":
+      return RATE_LIMITS.jalc;
     case "isbn":
       return RATE_LIMITS.isbn;
     case "arxiv":
