@@ -28,15 +28,15 @@ checked again for 7 days, so a retraction stays unnoticed.
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] Crossref client: timeout; 404 told apart from other failures
-- [ ] PubMed client: timeout; failures reported to the checker, also those of the metadata comparison
-- [ ] Checker: agency lookup, new status, combination of both sources (table test)
-- [ ] Operation: what is saved, `--days`, thrown errors, summary
-- [ ] CLI: text and JSON output, `--fix` with the new status
-- [ ] No test sends a request: `fetch` is replaced
+- [x] Crossref client: timeout; 404 told apart from other failures
+- [x] PubMed client: timeout; failures reported to the checker, also those of the metadata comparison
+- [x] Checker: agency lookup, new status, combination of both sources (table test)
+- [x] Operation: what is saved, `--days`, thrown errors, summary
+- [x] CLI: text and JSON output, `--fix` with the new status
+- [x] No test sends a request: `fetch` is replaced
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
 - [ ] PR created

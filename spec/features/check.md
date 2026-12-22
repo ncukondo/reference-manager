@@ -57,6 +57,36 @@ Interactive selection if identifier omitted (TTY only, same as `remove`/`cite`).
 
 References with neither DOI nor PMID are skipped (reported as `skipped` in output).
 
+Every request has a 10-second limit, as in `spec/features/add.md`.
+
+### What Could Not Be Verified
+
+A reference is `ok` only if every source that should know it has answered (#192). Otherwise the result has
+`unverified`: for each source, what it did not check (`parts`: `metadata`, `updates`) and why (`reason`).
+
+| Situation | `reason` | Saved |
+|-----------|----------|-------|
+| Crossref 404; doi.org's doiRA names another agency (JaLC, DataCite, ...) | `other_agency`, with `agency` | yes |
+| Crossref 404; doiRA says that the DOI is not registered | `not_found` | yes |
+| PubMed has no such PMID, or no record to compare the metadata with | `not_found` | yes |
+| Crossref 404, but doiRA names Crossref | `service_failed`, `service: "crossref"` | no |
+| Crossref 404, and doiRA does not tell the agency | `service_failed`, `service: "doi.org"` | no |
+| Another HTTP error, a network error, a timeout, an answer without the record | `service_failed`, with `service` and `error` | no |
+| The check itself threw | `check_failed`, with `error` | no |
+
+- **Status**: `warning` if there are findings, with `unverified` beside them: a retraction found in PubMed
+  is reported even if Crossref failed or does not cover the DOI. Without findings `unverified`, even if the
+  other source found nothing wrong
+- **Saved**: what another try cannot change, so that `--days` applies. If any entry is `service_failed` or
+  `check_failed`, nothing is saved, also not the findings: `custom.check` keeps its previous value, so that
+  the next run asks again. These are not listed in `notSaved`
+- Of a DOI of another agency neither the metadata nor updates are checked: Crossref alone publishes the
+  updates, and the metadata is not compared with the record of doi.org or the agency
+- doiRA is asked only after a Crossref 404
+- `--fix` offers nothing for `unverified`
+
+See: `src/features/check/checker.ts`, `src/features/check/unverified.ts`
+
 ### Crossref `update-to` Field
 
 Crossref provides update relationships via the `update-to` array:
@@ -151,10 +181,11 @@ interface CheckFinding {
 interface CheckResult {
   id: string;
   uuid: string;
-  status: "ok" | "warning" | "skipped";
+  status: "ok" | "warning" | "unverified" | "skipped";
   findings: CheckFinding[];
+  unverified?: Unverified[];  // absent if all was checked; see src/features/check/types.ts
   checkedAt: string;          // ISO 8601
-  checkedSources: string[];   // ["crossref", "pubmed"]
+  checkedSources: string[];   // the sources that answered: ["crossref", "pubmed"]
 }
 ```
 
@@ -196,7 +227,28 @@ Metadata drift example (only `updated_fields` saved; full diffs in output only):
 }
 ```
 
-- Saved by default; use `--no-save` to skip saving
+A DOI of another agency (`status` is that of the finding if there is one):
+
+```json
+"custom": {
+  "check": {
+    "checked_at": "2026-12-23T10:00:00.000Z",
+    "status": "unverified",
+    "findings": [],
+    "unverified": [
+      {
+        "source": "crossref",
+        "parts": ["metadata", "updates"],
+        "reason": "other_agency",
+        "agency": "JaLC",
+        "message": "Not covered by Crossref: metadata and updates such as retractions. The DOI is registered with another agency, JaLC"
+      }
+    ]
+  }
+}
+```
+
+- Saved by default; use `--no-save` to skip saving. Not saved if a service failed (see What Could Not Be Verified)
 - `--days <n>` skips re-checking references whose `custom.check.checked_at` is within n days
 - `custom.check` follows the passthrough convention (preserved by other operations)
 
@@ -226,10 +278,19 @@ Checking 5 references...
   ℹ Remote metadata has been updated since import.
   → Run: ref update jones-2023
 
+[UNVERIFIED] yamada-2022
+  Not covered by Crossref: metadata and updates such as retractions. The DOI is registered with another agency, JaLC
+
+[UNVERIFIED] lee-2021
+  Not checked with Crossref: metadata and updates such as retractions. Crossref API returned 503 Service Unavailable
+
 [OK] tanaka-2024
 
-Summary: 5 checked, 1 retracted, 1 version changed, 1 mismatch, 1 outdated, 1 ok
+Summary: 7 checked, 1 retracted, 1 version changed, 1 mismatch, 1 outdated, 2 unverified, 1 ok
 ```
+
+What could not be verified follows the findings of a reference that has some. `unverified` in the summary
+counts the references with that status, not those with findings.
 
 ### JSON Output
 
@@ -275,8 +336,7 @@ Summary: 5 checked, 1 retracted, 1 version changed, 1 mismatch, 1 outdated, 1 ok
     "total": 5,
     "ok": 1,
     "warnings": 3,
-    "mismatch": 1,
-    "outdated": 1,
+    "unverified": 0,
     "skipped": 1
   }
 }
@@ -396,6 +456,7 @@ interface CheckOperationResult {
     total: number;
     ok: number;
     warnings: number;
+    unverified: number;
     skipped: number;
   };
 }
@@ -411,10 +472,10 @@ check(options: CheckOperationOptions): Promise<CheckOperationResult>;
 
 | Code | Meaning |
 |------|---------|
-| `0` | Success (all OK, or warnings found and reported) |
-| `1` | Error (fetch failure, invalid input) |
+| `0` | Success (all OK, or warnings or unverified references reported) |
+| `1` | Error (invalid input, library not readable or writable) |
 
-**Note**: Warnings (retraction, version change) are NOT errors. Exit code 0 even when issues are found — the findings are in the output.
+**Note**: Warnings (retraction, version change) are NOT errors. Exit code 0 even when issues are found, or when a service failed: the output says so (`unverified`).
 
 ## Examples
 

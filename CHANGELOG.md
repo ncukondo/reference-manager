@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`ref check` no longer says `ok` for a reference that it could not check** (#192). It asks Crossref about
+  a DOI, and ignored that Crossref does not hold the DOIs of other agencies, such as JaLC (J-STAGE) or
+  DataCite. A Crossref or PubMed failure was ignored in the same way. Such a reference is now
+  `[UNVERIFIED]`, with the reason: the agency of the DOI, a DOI or PMID that does not exist, or the service
+  that failed and why
+  - **Run `ref check --all --days 0` once**: an `ok` that an earlier version saved may be of this kind, so a
+    retraction may have gone unnoticed
+  - When a service failed, the result is not saved: `custom.check` keeps its previous value and the next run
+    asks again. That a DOI belongs to another agency or does not exist is saved, so `--days` applies
+  - Findings are kept: a retraction found in PubMed is reported even if Crossref failed or does not cover
+    the DOI, with what could not be checked below it
+  - Requests to Crossref and PubMed are given up after 10 seconds; they could wait much longer
+  - New values in `-o json`: `status: "unverified"` in `results`; `unverified` in a result that was not
+    fully checked, a list of `reason` (`other_agency`, `not_found`, `service_failed`, `check_failed`),
+    `source`, `parts` (`metadata`, `updates`), `message`, and `agency`, `service` or `error` depending on the
+    reason; `summary.unverified`. `checkedSources` has only the sources that answered. `custom.check` can
+    have `status: "unverified"` and `unverified`, too. The exit code stays 0
+
 ## [0.39.0] - 2026-12-23
 
 Breaking changes, each described below:

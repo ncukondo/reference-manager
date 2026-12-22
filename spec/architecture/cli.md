@@ -370,7 +370,8 @@ Multiple IDs accepted (same as `cite`, `export`).
 
 Interactive selection if identifier omitted (TTY only).
 
-See `spec/features/check.md` for full specification.
+What could not be checked is reported as `unverified`, never as `ok`. See `spec/features/check.md` for full
+specification.
 
 ### fulltext
 
