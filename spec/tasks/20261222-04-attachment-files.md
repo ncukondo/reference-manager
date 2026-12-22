@@ -85,6 +85,24 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 - [x] Specs, READMEs (English and Japanese), CHANGELOG; shell completion has nothing new (no new options)
 
+### Step 9: Review of PR #151
+
+- [x] `attach sync` checks under the lock that its files did not change meanwhile (no removal of a file
+  that `attach add --force` recorded; no record of a file that `detach --remove-files` deleted); real
+  processes, 20 of 20
+- [x] Ctrl+C or SIGTERM after the save of `remove` / `detach`: says the check was interrupted, exit 130/143
+- [x] `--move`: a source that cannot be deleted is a warning
+- [x] An unrecorded file of the same name: its own message, pointing to `attach sync` (also `fulltext attach`)
+- [x] Set-aside files that are not deleted are renamed back, or reported under their new names
+- [x] Documents: the limit of 5 s, `--remove-files` in examples, notes in ADR-018
+
+## Left for Later Steps
+
+- `fulltext detach --remove-files` does not pass the paths of the library and its backups to the checks of
+  #137 (only `fulltext.pdf` and `fulltext.md` can be deleted there)
+- Re-adding an export after the original was removed keeps its uuid and `custom.attachments`, although the
+  folder is gone, so the record has no file (the same as `main`; caused by the user's own import)
+
 ## Manual Verification
 
 Isolated `HOME`, `XDG_*`, `TMPDIR` and `REFERENCE_MANAGER_LOCK_DIR`, with `--config` and `--library` in a

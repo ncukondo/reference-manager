@@ -261,7 +261,7 @@ The priority is determined by the `--prefer` CLI option > `REFERENCE_MANAGER_FUL
 ref fulltext detach <ref-id>                 # Detach both
 ref fulltext detach <ref-id> --pdf           # Detach PDF only
 ref fulltext detach <ref-id> --markdown      # Detach Markdown only
-ref fulltext detach <ref-id> --delete        # Also delete files
+ref fulltext detach <ref-id> --remove-files  # Also delete files
 ```
 
 ### `attach` Command (General Purpose)
@@ -423,7 +423,7 @@ ref attach get <ref-id> <filename> --stdout  # Output content
 ```bash
 ref attach detach <ref-id> <filename>        # Detach specific file
 ref attach detach <ref-id> --role draft --all  # Detach all files of role
-ref attach detach <ref-id> --role draft --all --delete  # Also delete
+ref attach detach <ref-id> --role draft --all --remove-files  # Also delete
 ```
 
 With `--remove-files`, the files are deleted with the checks of `remove` (see "Which files are deleted"),
@@ -727,16 +727,29 @@ reference (and, for `sync`, the removal of the old name), at most 5 s together.
 | Add (`attach add`, `fulltext attach`, `fulltext fetch`) | Copy to a temporary name in the folder; under the lock: check the list, rename, save. If saving fails or the list refuses the file, the copy is removed |
 | Replace (`--force`) | Copy to a temporary name; under the lock: save, then rename over the old file. If that fails, the old file stays and the new one is kept beside it |
 | `--move` | The source is deleted last, after the save and the rename; never if it is the destination file itself |
-| Rename (`attach sync`) | Link or copy to the new name, only if it is free; save; remove the old name. A name that differs only in case is renamed |
+| Rename (`attach sync`) | Link or copy to the new name, only if it is free; under the lock: check that each file is still the one sync saw (not recorded meanwhile, not replaced), create the new name, save, remove the old name. A name that differs only in case is renamed |
 | Delete (`remove --force`, `detach --remove-files`) | Save, release the lock, check against the current file; take the lock again: if the library is unchanged since the checks, rename the files aside, release, delete. Otherwise check again, up to 3 times, then keep and report the files |
 
 - Temporary and set-aside files are named `.refmgr-<uuid>.tmp` and `.refmgr-<uuid>.deleted`. `attach sync`
   ignores them and deletes those older than a day (left by a command that was killed).
 - If the folder of a reference disappears during a copy, because a parallel `remove` deletes it, it is
   created again.
-- A folder that does not answer within 5 s (a cloud drive, a network share) releases the lock, so that other
-  commands can write. A rename cannot be cancelled, so the command touches no more files, ends, and says that
-  the result is unknown and where to look.
+- `attach sync --yes` / `--fix` lists the folder without the lock. Under the lock it checks the files again:
+  a new file to record must still be there, a missing file whose entry it removes must still be missing,
+  and a file it renames must be the same file and still unrecorded. Otherwise another command changed the
+  folder meanwhile (`attach add --force`, `detach --remove-files`, ...): nothing is changed, and the command
+  says `<name> was changed meanwhile by another command. Nothing was changed: run the command again` (exit
+  code 1).
+- The limit of 5 s applies only to the steps under the lock. A folder that does not answer within it (a
+  cloud drive, a network share) releases the lock, so that other commands can write. A rename cannot be
+  cancelled, so the command touches no more files, ends, and says that the result is unknown and where to
+  look; files that were already set aside for deletion are named with their new names. The copy before the
+  lock and the deletion after it have no limit: there a folder that does not answer can still hold up the
+  command, but it blocks no other command.
+- Files that were set aside but cannot be deleted, or whose folder was replaced, are renamed back. If that is
+  not possible, the report names the file's new name.
+- Ctrl+C or SIGTERM after the save of `remove` or `detach --remove-files` stops only the deletion: the files
+  are kept, the report says that the check was interrupted, and the exit code is 130 or 143.
 - Ctrl+C or a lock that is not released ends `attach add` before the file is in place: no copy is left, and
   the source of `--move` stays.
 
@@ -797,5 +810,5 @@ ref attach sync Smith-2024 --yes
 ref attach detach Smith-2024 supplement-table-s1.xlsx
 
 # === Detach all drafts ===
-ref attach detach Smith-2024 --role draft --all --delete
+ref attach detach Smith-2024 --role draft --all --remove-files
 ```

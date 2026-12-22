@@ -165,11 +165,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     the same name, is kept and reported (`Detached: <name> (not deleted: <reason>)`). `detach` now makes the
     checks of `remove` too (#137)
   - `attach sync` creates a new name as a link or copy, only if it is free, and removes the old name after the
-    save. Files that other commands are adding or deleting (`.refmgr-<uuid>.tmp`, `.deleted`) are ignored, and
-    those older than a day are deleted
-  - An attachment folder that does not answer within 5 seconds (a cloud drive, a network share) no longer
-    blocks other commands: the command releases the lock, ends, and says that the result is unknown and where
-    to look
+    save. Under the lock it checks that the files are still those it listed; if another command recorded,
+    replaced or deleted one meanwhile, it changes nothing and asks to run it again. Files that other commands
+    are adding or deleting (`.refmgr-<uuid>.tmp`, `.deleted`) are ignored, and those older than a day are
+    deleted
+  - An attachment folder that does not answer within 5 seconds under the lock (a cloud drive, a network
+    share) no longer blocks other commands: the command releases the lock, ends, and says that the result is
+    unknown and where to look. The copy before the lock and the deletion after it have no such limit; there a
+    folder that does not answer can still hold up the command, but no other command
+  - Files set aside for deletion that are not deleted are renamed back, or reported under their new names
+  - Ctrl+C or SIGTERM after the save of `remove` or `detach --remove-files` keeps the files, says that the
+    check was interrupted (not that the change was not saved), and ends with 130 or 143
+  - `attach add` and `fulltext attach` name a file of the same name that is in the folder but not recorded as
+    such, and point to `ref attach sync`. A source of `--move` that cannot be deleted is reported as a warning
 
 ### Fixed
 
