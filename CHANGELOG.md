@@ -232,6 +232,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`ref add <DOI>` adds DOIs registered with JaLC** (#118): J-STAGE journals such as 医学教育 failed with
+  `Invalid CSL-JSON data for DOI …: [`, because doi.org's record for them has no `type`
+  - Every DOI record (doi.org, Crossref REST API, JaLC REST API) is normalized before it is checked, so a
+    DOI gives the same record whichever service answers: a missing `type` becomes `article-journal` when
+    the record names a journal, volume or pages, else `book` with an ISBN, else `document`; an article's
+    `number` becomes its `issue`; a list of ISSNs or ISBNs keeps the first, and an ISSN is written
+    `NNNN-NNNN`; a subtitle is joined to the title; Crossref's type names (`journal-article`,
+    `monograph`, …) become CSL's on every path
+  - The Crossref REST API fallback used to save Crossref's own type names, such as `journal-article`
+    instead of `article-journal`: references added that way while doi.org was failing keep them until
+    you change their `type` (`ref update <id> --set "type=article-journal"`)
+  - When doi.org fails, or its record is still invalid, `ref add` asks doi.org which agency registered
+    the DOI and then that agency's API: Crossref REST API (as before) or the JaLC REST API, whose records
+    keep their ISBN, article number (as pages) and kind of book (report, thesis). DOIs of other agencies
+    (DataCite, …) get no second request, and a DOI doi.org does not know is reported as not registered.
+    When doi.org cannot tell the agency, Crossref is asked, as before. The agency lookup (5
+    requests/second) and JaLC (1 request/second) receive no contact address
+  - A timeout names the service and the DOI
+  - A record that is still invalid is reported as the service's, naming the field and the problem
+    (`title: expected string, received number`) in text output too, with no fix to apply; the same for
+    records fetched by PMID, ISBN and arXiv ID
+  - Japanese titles and names (`family`/`given`) are saved as fetched
+
 - **Pagination header out of pipes** (#177): with `--limit` or `--offset`, `list` and `search` printed
   `# Showing 1-5 of 20 references` as the first line of stdout in every format, so
   `ref search … --limit 5 --ids-only | xargs …` got `#` as an id. The formats that programs read

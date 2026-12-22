@@ -806,6 +806,11 @@ ref config set email user@example.com
 | Google Books, Open Library | `ref add <ISBN>` | Open Library allows 3 requests/second instead of 1 (both receive the address) |
 | PubMed, Unpaywall, NCBI | `ref add <PMID>`, `ref check`, `ref fulltext` | Used when `pubmed.email`, `fulltext.sources.unpaywall_email` or `fulltext.sources.ncbi_email` is not set |
 
+`ref add <DOI>` also adds DOIs registered with JaLC (J-STAGE and other Japanese journals), keeping their
+Japanese titles and names. When doi.org cannot give a DOI's record, `ref add` asks doi.org which agency
+registered the DOI, then that agency: the Crossref REST API, or the JaLC REST API. The agency lookup and
+JaLC receive no address.
+
 Without an address, reference-manager sends none; Unpaywall is then skipped, as it requires one. A blank
 address counts as none, and `REFERENCE_MANAGER_EMAIL=` (set but empty) sends none whatever the config
 says. When Crossref or Open Library answers `ref add` that you sent too many requests, `ref add` says how
