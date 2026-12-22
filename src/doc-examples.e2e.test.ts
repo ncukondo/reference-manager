@@ -12,6 +12,8 @@
  * - output: redirected to a .json file, a CSL-JSON array; to a .bib file, BibTeX; piped to jq, JSON;
  *   and the commands that read (READING) must find something, so that a search for a field that does
  *   not exist fails instead of printing nothing;
+ * - isolation: an example must not `cd` out of its directory, nor assign the variables that keep `ref`
+ *   away from the user's files (isolatedVariables());
  * - change: an `update` must change the reference. Before `--set custom.tags+=x` (`keyword+=x`) the
  *   reference is given no x, before `-=x` an x, so that the example changes it whatever the fixture.
  */
@@ -28,7 +30,9 @@ import {
   type Segment,
   classify,
   extractExamples,
+  isolatedVariables,
   parseArgs,
+  resolveDirectory,
 } from "../test-fixtures/doc-examples.js";
 
 const CLI = resolve("bin/cli.js");
@@ -336,12 +340,31 @@ function isReading(example: DocExample): boolean {
   return parsed !== "help" && READING.includes(parsed.path.join(" "));
 }
 
+/**
+ * The directory of the example, inside `directory`, or a problem: an example must not `cd` out of it,
+ * nor assign the variables that keep `ref` away from the user's files
+ */
+function placeOf(example: DocExample, directory: string): { cwd: string } | { problem: string } {
+  const segments = example.pipeline.slice(0, example.segment + 1);
+  const isolated = segments.flatMap((segment) => isolatedVariables(segment.env));
+  if (isolated.length > 0) {
+    return { problem: `assigns ${isolated.join(", ")}, which the test sets to isolate ref` };
+  }
+  try {
+    return { cwd: resolveDirectory(directory, example.cwd) };
+  } catch (error) {
+    return { problem: (error as Error).message };
+  }
+}
+
 /** Runs the segments of the pipeline up to the example; returns its output, or a problem */
 async function runPipeline(
   example: DocExample,
   directory: string
 ): Promise<{ output: string } | { problem: string }> {
-  const cwd = example.cwd === undefined ? directory : join(directory, example.cwd);
+  const place = placeOf(example, directory);
+  if ("problem" in place) return place;
+  const { cwd } = place;
   mkdirSync(cwd, { recursive: true });
   let output: string | undefined;
   for (const segment of example.pipeline.slice(0, example.segment + 1)) {
@@ -349,15 +372,15 @@ async function runPipeline(
     if (segment.stdin) output = readFileSync(join(cwd, segment.stdin), "utf-8");
     if (segment.ref === undefined) {
       output = textOf(words, cwd);
-    } else {
-      const args = words.slice((segment.ref ?? 0) + 1);
-      const env = expandEnv(segment, directory);
-      const result = await ref(directory, args, { input: output, cwd, ...(env && { env }) });
-      if (result.code !== 0) {
-        return { problem: `ref ${args.join(" ")} exited with ${result.code}: ${result.stderr}` };
-      }
-      output = result.stdout;
+      continue;
     }
+    const args = words.slice(segment.ref + 1);
+    const env = expandEnv(segment, directory);
+    const result = await ref(directory, args, { input: output, cwd, ...(env && { env }) });
+    if (result.code !== 0) {
+      return { problem: `ref ${args.join(" ")} exited with ${result.code}: ${result.stderr}` };
+    }
+    output = result.stdout;
   }
   return { output: output ?? "" };
 }

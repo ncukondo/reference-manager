@@ -187,7 +187,7 @@ are in `test-fixtures/doc-examples.ts`:
 
 - **Examples**: each `ref` of the lines of fenced blocks marked `bash`, `sh` or `shell`, also after
   `VAR=value`, `do`, `then`, `time`, `sudo` or `xargs …`, inside `$(…)` and in a subshell `(…)` (with
-  the directory of a `cd` before it on the line); and inline code outside blocks that starts with
+  the directory of a `cd` before it on the line; a `cd` in a subshell ends with it); and inline code outside blocks that starts with
   `ref ` (`\|` in a table row is `|`). A fenced block without that mark (output, a session with `$`) is
   not checked
 - **Placeholders** (`<id>`, `<key>`, …) get the values of `PLACEHOLDERS`; add a new one there. A line
@@ -206,6 +206,9 @@ are in `test-fixtures/doc-examples.ts`:
     find something (not empty, `[]` or `{ "items": [] }`): a search for a field that does not exist fails
   - `update` must change the reference. Before `--set custom.tags+=x` (`keyword+=x`) the reference is
     given no x, before `-=x` an x, so that the example changes it whatever the fixture
+  - An example must not `cd` out of the directory where it runs (also `~`), nor assign the variables
+    that keep `ref` away from the user's files: `HOME`, `XDG_*`, `TMPDIR`, the Windows ones, `PATH`,
+    `NODE_*` and `REFERENCE_MANAGER_*` except `REFERENCE_MANAGER_EMAIL` (`isolatedVariables()`)
   - A file that an example names must be in `FILES` of the test
 - **No network**: the processes run with `test-fixtures/no-network.mjs` in `NODE_OPTIONS`, which makes
   every TCP connection and DNS lookup of Node fail (http, https, fetch, node-fetch), also in the Node

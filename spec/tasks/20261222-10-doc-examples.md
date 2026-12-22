@@ -83,6 +83,12 @@ Checks:
 - [x] `update` examples must change the reference (lists prepared before `+=`/`-=`), no "No changes"
 - [x] Reading commands must find something; fixture with `jones2024` and 40 filler references
 
+### Step 6: Second review of PR #175
+
+- [x] `cd` of an example stays in the directory of the test, or the example fails
+- [x] Assignments of the isolated variables (`HOME`, `XDG_*`, `REFERENCE_MANAGER_*`, ...) fail
+- [x] A `cd` in a subshell ends with `)`; the unit test that expected otherwise is fixed
+
 ## Completion Checklist
 
 - [x] All tests pass (`npm run test`)

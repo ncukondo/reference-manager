@@ -17,7 +17,7 @@
  *
  * Which of them run: see classify().
  */
-import { posix, resolve } from "node:path";
+import { isAbsolute, posix, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Command } from "commander";
 import { MCP_COMMAND } from "../src/cli/commands/mcp.js";
@@ -216,9 +216,12 @@ export function tokenize(line: string): Token[] {
 
 const REDIRECTIONS = [">", ">>", "<", "2>"];
 
-/** Splits tokens into pipelines (`&&`, `||`, `;`, `&`) of segments (`|`) */
-function toPipelines(tokens: Token[]): Segment[][] {
-  const pipelines: Segment[][] = [];
+/** `(` and `)` of a subshell, between the pipelines */
+type Subshell = "(" | ")";
+
+/** Splits tokens into pipelines (`&&`, `||`, `;`, `&`) of segments (`|`), and subshells */
+function toPipelines(tokens: Token[]): (Segment[] | Subshell)[] {
+  const pipelines: (Segment[] | Subshell)[] = [];
   let pipeline: Segment[] = [];
   let segment: Segment = { words: [] };
   const endSegment = () => {
@@ -235,7 +238,10 @@ function toPipelines(tokens: Token[]): Segment[][] {
     if (token.type === "word") segment.words.push(token.value);
     else if (token.value === "|") endSegment();
     else if (REDIRECTIONS.includes(token.value)) redirect(segment, token.value, tokens[++i]);
-    else if (token.value !== "2>&1") endPipeline(); // also `(` and `)` of a subshell
+    else if (token.value === "(" || token.value === ")") {
+      endPipeline();
+      pipelines.push(token.value);
+    } else if (token.value !== "2>&1") endPipeline();
   }
   endPipeline();
   return pipelines;
@@ -302,11 +308,40 @@ function substituteSegment(s: Segment, where: string): Segment {
   return segment;
 }
 
-/** `cd <dir>`: the directory, relative to the one before */
+/** `cd <dir>`: the directory, relative to the one before; `cd` alone goes home (`~`) */
 function changeDirectory(pipeline: Segment[], cwd: string | undefined): string | undefined {
   const words = pipeline.length === 1 ? pipeline[0]?.words : undefined;
-  if (words?.[0] !== "cd" || words[1] === undefined) return cwd;
-  return cwd === undefined ? words[1] : posix.join(cwd, words[1]);
+  if (words?.[0] !== "cd") return cwd;
+  const target = words[1] ?? "~";
+  const isAbsolute = target.startsWith("/") || target.startsWith("~") || /^[A-Za-z]:/.test(target);
+  return cwd === undefined || isAbsolute ? target : posix.join(cwd, target);
+}
+
+/**
+ * The directory of an example (`DocExample.cwd`) in the directory where the test runs it, which is
+ * also `~`. Throws if it is outside: an example must not work on other files of the computer.
+ */
+export function resolveDirectory(directory: string, cwd: string | undefined): string {
+  if (cwd === undefined) return directory;
+  const inside = cwd === "~" || cwd.startsWith("~/") ? cwd.slice(1).replace(/^\//, "") : cwd;
+  const resolved = resolve(directory, inside);
+  const path = relative(directory, resolved);
+  if (cwd === "-" || isAbsolute(inside) || path === ".." || path.startsWith(`..${sep}`)) {
+    throw new Error(`cd ${cwd} leaves the directory of the test`);
+  }
+  return resolved;
+}
+
+/**
+ * Variables that the test sets to keep `ref` away from the user's files, the network and the
+ * system's applications. An example must not assign them (REFERENCE_MANAGER_EMAIL only names a
+ * contact address and may be assigned).
+ */
+export function isolatedVariables(env: Record<string, string> | undefined): string[] {
+  const protectedName = (name: string) =>
+    /^(HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TMPDIR|TEMP|TMP|PATH|XDG_\w+|NODE_\w+)$/i.test(name) ||
+    (/^REFERENCE_MANAGER_/.test(name) && name !== "REFERENCE_MANAGER_EMAIL");
+  return Object.keys(env ?? {}).filter(protectedName);
 }
 
 type Source = Pick<DocExample, "source" | "line" | "kind">;
@@ -316,7 +351,16 @@ function examplesOf({ source, line, kind }: Source, file: string): DocExample[] 
   const scanner = new Scanner(source);
   const examples: DocExample[] = [];
   let cwd: string | undefined;
+  const outer: (string | undefined)[] = []; // the directories outside the open subshells
   for (const raw of toPipelines(scanner.tokens())) {
+    if (raw === "(") {
+      outer.push(cwd);
+      continue;
+    }
+    if (raw === ")") {
+      cwd = outer.pop();
+      continue;
+    }
     cwd = changeDirectory(raw, cwd);
     const refs = raw.map((s) => refIndex(s.words));
     const isRef = (n: number) => (refs[n] ?? -1) >= 0;

@@ -6,6 +6,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   DOCUMENTS,
@@ -14,6 +15,8 @@ import {
   checkParse,
   classify,
   extractExamples,
+  isolatedVariables,
+  resolveDirectory,
   tokenize,
 } from "../test-fixtures/doc-examples.js";
 
@@ -171,15 +174,33 @@ describe("extractExamples", () => {
     ]);
   });
 
-  it("should take ref in a subshell, with the directory of cd", () => {
+  it("should take ref in a subshell, with the directory of cd there only", () => {
     const examples = extractExamples(
       block("(cd papers && ref fulltext attach a b.pdf) && ref list"),
       "doc.md"
     );
     expect(examples.map((e) => [e.args, e.cwd])).toEqual([
       [["fulltext", "attach", "a", "b.pdf"], "papers"],
-      [["list"], "papers"],
+      [["list"], undefined],
     ]);
+  });
+
+  it("should keep the directory of cd after nested subshells end, and join relative ones", () => {
+    const line = "cd a && (cd b && (cd c && ref show x) && ref list) && ref export --all";
+    const examples = extractExamples(block(line), "doc.md");
+    expect(examples.map((e) => [e.args[0], e.cwd])).toEqual([
+      ["show", "a/b/c"],
+      ["list", "a/b"],
+      ["export", "a"],
+    ]);
+  });
+
+  it("should take cd alone and cd ~ as home, and an absolute path as it is", () => {
+    const examples = extractExamples(
+      block("cd x && cd && ref list\ncd x && cd /tmp && ref list"),
+      "doc.md"
+    );
+    expect(examples.map((e) => e.cwd)).toEqual(["~", "/tmp"]);
   });
 
   it("should read \\| in a table row as |", () => {
@@ -193,6 +214,43 @@ describe("extractExamples", () => {
   it("should skip an example whose command is a placeholder, and key presses", () => {
     const markdown = `\`ref <command> --help\`\n${block("ref list --<TAB>\nref <TAB>")}`;
     expect(extractExamples(markdown, "doc.md")).toEqual([]);
+  });
+});
+
+describe("resolveDirectory", () => {
+  const base = resolve("test-directory");
+
+  it("should resolve a directory inside the one of the test, where ~ is", () => {
+    expect(resolveDirectory(base, undefined)).toBe(base);
+    expect(resolveDirectory(base, "papers")).toBe(join(base, "papers"));
+    expect(resolveDirectory(base, "a/../b")).toBe(join(base, "b"));
+    expect(resolveDirectory(base, "~")).toBe(base);
+    expect(resolveDirectory(base, "~/projects/x")).toBe(join(base, "projects", "x"));
+  });
+
+  it("should throw for a directory outside", () => {
+    for (const cwd of ["..", "../x", "a/../../x", "/tmp", "~/..", "-"]) {
+      expect(() => resolveDirectory(base, cwd), cwd).toThrow(/leaves the directory of the test/);
+    }
+  });
+});
+
+describe("isolatedVariables", () => {
+  it("should name the variables that keep ref away from the user's files", () => {
+    const env = {
+      HOME: "x",
+      XDG_CONFIG_HOME: "x",
+      TMPDIR: "x",
+      USERPROFILE: "x",
+      NODE_OPTIONS: "x",
+      REFERENCE_MANAGER_LIBRARY: "x",
+      REFERENCE_MANAGER_LOCK_DIR: "x",
+      REFERENCE_MANAGER_NO_OPEN: "",
+      REFERENCE_MANAGER_EMAIL: "user@example.com",
+      PUBMED_API_KEY: "x",
+    };
+    expect(isolatedVariables(env)).toEqual(Object.keys(env).slice(0, 8));
+    expect(isolatedVariables(undefined)).toEqual([]);
   });
 });
 
