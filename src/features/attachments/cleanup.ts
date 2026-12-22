@@ -13,7 +13,7 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import { InterruptedError } from "../../core/interrupted-error.js";
 import { normalizePathForOutput } from "../../utils/path.js";
 import { generateDirectoryName } from "./directory.js";
-import { FilesNotAnsweringError, TimeLimit, asideName } from "./file-steps.js";
+import { FilesNotAnsweringError, TimeLimit, asideName, renameIfFree } from "./file-steps.js";
 
 const NOT_RECORDED = "not recorded as an attachment";
 const NOT_PLAIN = "not a plain file name";
@@ -334,33 +334,69 @@ async function planDeletion(
   return plan;
 }
 
+/** The files that were set aside, and the one being set aside, with their new paths. */
+interface SetAside {
+  aside: Map<string, string>;
+  renaming?: [filename: string, asidePath: string] | undefined;
+}
+
 /**
  * Under the lock: rename the files aside, checking the folder again before each one. Another `ref`
  * cannot record them meanwhile.
- * @returns The new path of each file that was set aside
  */
 async function setAside(
   folder: string,
   plan: DeletionPlan,
   isUnchanged: () => Promise<boolean>,
-  limit: TimeLimit
-): Promise<Map<string, string>> {
-  const aside = new Map<string, string>();
+  limit: TimeLimit,
+  progress: SetAside
+): Promise<void> {
   for (const filename of plan.deletable) {
     if (!(await limit.run(isUnchanged))) {
       plan.failures.set(filename, REPLACED);
       continue;
     }
     const asidePath = path.join(folder, asideName());
+    progress.renaming = [filename, asidePath];
     try {
       await limit.run(() => rename(path.join(folder, filename), asidePath));
-      aside.set(filename, asidePath);
+      progress.aside.set(filename, asidePath);
     } catch (error) {
       if (error instanceof FilesNotAnsweringError) throw error;
       plan.failures.set(filename, `could not be deleted: ${describeProblem(error)}`);
     }
+    progress.renaming = undefined;
   }
-  return aside;
+}
+
+/** After a folder did not answer: where the files that were being deleted are now. */
+function reportSetAside(
+  { aside, renaming }: SetAside,
+  error: FilesNotAnsweringError,
+  result: AttachmentCleanupResult
+): void {
+  const problem = describeProblem(error);
+  for (const [filename, asidePath] of aside) {
+    result.unverified.push({
+      filename,
+      reason: `renamed ${asidePath}, and not deleted: ${problem}`,
+    });
+  }
+  if (renaming) {
+    const [filename, asidePath] = renaming;
+    const reason = `maybe renamed ${asidePath}, and not deleted: ${problem}`;
+    result.unverified.push({ filename, reason });
+  }
+}
+
+/** Give a file that was set aside its name again, or say what it is called now. */
+async function putBack(asidePath: string, filePath: string, reason: string): Promise<string> {
+  try {
+    await renameIfFree(asidePath, filePath);
+    return reason;
+  } catch {
+    return `${reason}; the file was renamed ${path.basename(asidePath)}`;
+  }
 }
 
 /** After the lock: delete the files that were set aside. */
@@ -372,8 +408,9 @@ async function deleteSetAside(
   result: AttachmentCleanupResult
 ): Promise<void> {
   for (const [filename, asidePath] of aside) {
+    const filePath = path.join(folder, filename);
     if (!(await isUnchanged())) {
-      plan.failures.set(filename, REPLACED);
+      plan.failures.set(filename, await putBack(asidePath, filePath, REPLACED));
       continue;
     }
     try {
@@ -381,8 +418,8 @@ async function deleteSetAside(
       await unlink(asidePath);
       result.deleted.push(filename);
     } catch (error) {
-      plan.failures.set(filename, `could not be deleted: ${describeProblem(error)}`);
-      await rename(asidePath, path.join(folder, filename)).catch(() => {});
+      const reason = `could not be deleted: ${describeProblem(error)}`;
+      plan.failures.set(filename, await putBack(asidePath, filePath, reason));
     }
   }
 }
@@ -525,9 +562,14 @@ async function deleteInFolder(
     );
   const plan = await planDeletion(folder, plain, used);
   const limit = new TimeLimit(folder);
-  let aside = new Map<string, string>();
+  const progress: SetAside = { aside: new Map() };
   const setAsideFiles = async () => {
-    aside = await setAside(folder, plan, isUnchanged, limit);
+    try {
+      await setAside(folder, plan, isUnchanged, limit, progress);
+    } catch (error) {
+      if (error instanceof FilesNotAnsweringError) reportSetAside(progress, error, result);
+      throw error;
+    }
   };
   const isDone = options.underLockIfUnchanged
     ? await options.underLockIfUnchanged(setAsideFiles)
@@ -535,7 +577,7 @@ async function deleteInFolder(
   if (!isDone) return "changed";
 
   result.unverified.push(...plan.unverified);
-  await deleteSetAside(folder, aside, isUnchanged, plan, result);
+  await deleteSetAside(folder, progress.aside, isUnchanged, plan, result);
   // Succeeds only for an empty folder; what is left in it is reported below
   if (await isUnchanged()) await rmdir(folder).catch(() => {});
   return plan.failures;
@@ -553,7 +595,8 @@ async function reportRest(
 ): Promise<void> {
   const rest = plain.filter((filename) => !result.deleted.includes(filename));
   if ([...failures.values()].includes(REPLACED)) {
-    result.kept.push(...rest.map((filename) => ({ filename, reason: REPLACED })));
+    const reasonOf = (filename: string) => failures.get(filename) ?? REPLACED;
+    result.kept.push(...rest.map((filename) => ({ filename, reason: reasonOf(filename) })));
     return;
   }
   try {

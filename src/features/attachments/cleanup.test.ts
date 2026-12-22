@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { InterruptedError } from "../../core/interrupted-error.js";
 import { type AttachmentLocations, cleanUpAttachments } from "./cleanup.js";
+import { isWorkingName } from "./file-steps.js";
 
 const FOLDER = "a-aaaaaaaa";
 
@@ -613,6 +614,31 @@ describe("cleanUpAttachments", () => {
 
       expect((await fs.readdir(outside)).sort()).toEqual(["1.pdf", "2.pdf"]);
       expect(result?.deleted).toEqual([]);
+      // The first was set aside in the folder that was moved, and cannot be put back
+      const [aside] = (await fs.readdir(path.join(tempDir, "moved"))).filter(isWorkingName);
+      expect(aside).toBeDefined();
+      expect(result?.kept).toEqual([
+        {
+          filename: "1.pdf",
+          reason: `the folder was replaced during the deletion; the file was renamed ${aside}`,
+        },
+        { filename: "2.pdf", reason: "the folder was replaced during the deletion" },
+      ]);
+    });
+
+    it("puts a file that was set aside back if the folder is still there", async () => {
+      const moved = path.join(tempDir, "moved");
+      afterRename.current = async () => {
+        afterRename.current = undefined;
+        // A link in its place, to the same folder
+        await fs.rename(path.join(base, FOLDER), moved);
+        await fs.symlink(moved, path.join(base, FOLDER));
+      };
+
+      const result = await cleanUp(item());
+
+      expect((await fs.readdir(moved)).sort()).toEqual(["1.pdf", "2.pdf"]);
+      expect(result?.deleted).toEqual([]);
       expect(result?.kept).toEqual([
         { filename: "1.pdf", reason: "the folder was replaced during the deletion" },
         { filename: "2.pdf", reason: "the folder was replaced during the deletion" },
@@ -842,21 +868,33 @@ describe("cleanUpAttachments", () => {
       ]);
     });
 
-    it("touches no more files if the folder does not answer", async () => {
+    it("touches no more files if the folder does not answer, and names those set aside", async () => {
       let answer: () => void = () => {};
-      afterRename.current = () =>
-        new Promise<void>((resolve) => {
-          answer = resolve;
-        });
+      let renames = 0;
+      // The second rename does not answer
+      afterRename.current = async () => {
+        if (++renames === 2) {
+          await new Promise<void>((resolve) => {
+            answer = resolve;
+          });
+        }
+      };
       const result = await cleanUp(item());
+      answer();
 
       expect(result?.deleted).toEqual([]);
-      expect(result?.unverified.map(({ filename }) => filename)).toEqual(["1.pdf", "2.pdf"]);
-      expect(result?.unverified[0]?.reason).toContain("did not answer within 0.3 s");
-      answer();
-      // The first was set aside before the folder stopped answering, the second not
-      expect(await fs.readdir(path.join(base, FOLDER))).toHaveLength(2);
-      expect(await exists(path.join(base, FOLDER, "2.pdf"))).toBe(true);
+      const names = (await fs.readdir(path.join(base, FOLDER))).sort();
+      expect(names).toHaveLength(2);
+      expect(names.every(isWorkingName)).toBe(true);
+      const unverified = result?.unverified ?? [];
+      expect(unverified.map(({ filename }) => filename)).toEqual(["1.pdf", "2.pdf"]);
+      const folder = path.join(base, FOLDER);
+      const [first, second] = unverified.map(({ reason }) => reason);
+      expect(first).toMatch(/^renamed (\S+), and not deleted: .*did not answer within 0\.3 s/);
+      expect(second).toMatch(/^maybe renamed (\S+), and not deleted: .*did not answer/);
+      const named = [first, second].map((reason) => reason?.match(/renamed (\S+),/)?.[1]);
+      expect(named.map((name) => path.basename(name ?? "")).sort()).toEqual(names);
+      expect(named.every((name) => name?.startsWith(folder))).toBe(true);
     });
   });
 });
