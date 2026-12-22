@@ -40,22 +40,39 @@
 
 ## Keyword
 
-- Stored in standard `keyword` field (top-level CSL-JSON field)
-- **CSL-JSON file format**: string with semicolon-separated keywords
-- **In-memory format**: array of strings
-- Example (CSL-JSON file):
-  ```json
-  "keyword": "machine learning; deep learning; neural networks"
-  ```
-- Example (in-memory):
-  ```typescript
-  keyword: ["machine learning", "deep learning", "neural networks"]
-  ```
-- Conversion rules:
-  - **Parsing (file → memory)**: Split by semicolon (`;`), trim whitespace from each keyword, remove empty strings
-  - **Serialization (memory → file)**: Join array elements with `"; "` (semicolon + space)
-- Empty keyword arrays serialize to undefined (field omitted from CSL-JSON)
-- BibTeX, RIS and NBIB imports use their own separators: see `spec/features/add.md`
+`keyword` (top-level CSL-JSON field) has one form on every path (#153). CSL-JSON gives it as a single
+string, and other tools write either that string or an array, so both are read; the library file and
+every output use the string, which is what citeproc and pandoc read.
+
+| | Form |
+|---|---|
+| Library file, `export`, any JSON/YAML output of a CSL-JSON item | String, keywords joined with `"; "` |
+| In memory | Array of strings |
+| `edit` buffer | List (an editing view); the string form is accepted as well |
+
+```json
+"keyword": "machine learning; Diabetes Mellitus, Type 2"
+```
+
+**Accepted** wherever a CSL-JSON item comes in (library file, `add` JSON/stdin, records fetched by
+DOI/PMID/ISBN, `update` JSON, `edit`):
+- A string: keywords separated by `;`. A comma is part of a keyword (`Diabetes Mellitus, Type 2`); a
+  string written with commas only (`"a, b"`) is one keyword and is written back unchanged
+- An array of strings: each element is a keyword. An element holding `;` is split as well, because the
+  stored string could not keep it as one
+- Surrounding spaces are trimmed and empty keywords dropped. No keyword left (`""`, `[]`) means no field
+- Anything else (number, object, an array with a non-string, `null` outside `update`) is an error naming
+  the item and the field. It is never dropped: the next save rewrites the whole file, so a value dropped
+  on read would be lost. In `update`, `null` removes the field
+
+An array in an existing library file is therefore kept, and written back as the string on the next save.
+
+`update --set` takes the string form too: `keyword=a; b` replaces, `keyword=` removes the field, and
+`keyword+=`/`keyword-=` add or remove one or more `;`-separated keywords. (`custom.tags` and
+`custom.additional_urls` are separated by commas.)
+
+BibTeX, RIS and NBIB imports use their own separators: see `spec/features/add.md`.
+See: `src/core/csl-json/keyword.ts`, `KeywordSchema` in `src/core/csl-json/types.ts`
 
 ## arXiv ID
 

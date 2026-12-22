@@ -121,7 +121,7 @@ The following fields are transformed for better editability:
 |-------|-----------------|-------------|-------|
 | `issued` | `{ "date-parts": [[2024, 3, 15]] }` | `"2024-03-15"` | ISO 8601 partial date |
 | `accessed` | `{ "date-parts": [[2024, 3, 15]] }` | `"2024-03-15"` | ISO 8601 partial date |
-| `keyword` | `["a", "b"]` (internal) / `"a; b"` (file) | `["a", "b"]` | YAML array |
+| `keyword` | `["a", "b"]` (internal) / `"a; b"` (file) | `["a", "b"]` | YAML array; the string `"a; b"` is accepted too (`features/metadata.md`) |
 
 **Date format examples:**
 - Year only: `"2024"`

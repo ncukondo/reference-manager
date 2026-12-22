@@ -327,6 +327,8 @@ ref update smith2024 --set "title=New Title" --set "DOI=10.1234/example"
 ref update smith2024 --set "custom.tags+=urgent"       # Add to array
 ref update smith2024 --set "custom.tags-=done"         # Remove from array
 ref update smith2024 --set "custom.tags=a,b,c"         # Replace array
+ref update smith2024 --set "keyword=AI; Diabetes Mellitus, Type 2"  # Keywords are separated by ";"
+ref update smith2024 --set "keyword+=deep learning"   # Add one or more keywords ("a; b")
 
 # Set authors
 ref update smith2024 --set "author=Smith, John"                    # Single author

@@ -70,18 +70,18 @@ Library file, `add` JSON, fetched records, `edit` validation (`CslItemSchema`).
 
 ### Step 5: Docs
 
-- [ ] Specs, README (en/ja), CHANGELOG
+- [x] Specs, README (en/ja), CHANGELOG
 
 ## Manual Verification
 
 **Script**: `test-fixtures/test-keyword-forms.sh`
 
 Non-TTY tests (automated):
-- [ ] Library with an array `keyword` keeps it after an unrelated update (stored as string)
-- [ ] Library with a number `keyword` fails to load with an error naming the field
-- [ ] `ref add` accepts the string and the array form, stores the same string
-- [ ] `ref update` JSON and `--set` give the same result; `--set keyword=` removes the field
-- [ ] `list -o json` and `export -o json` emit the same string
+- [x] Library with an array `keyword` keeps it after an unrelated update (stored as string)
+- [x] Library with a number `keyword` fails to load with an error naming the field
+- [x] `ref add` accepts the string and the array form, stores the same string
+- [x] `ref update` JSON and `--set` give the same result; `--set keyword=` removes the field
+- [x] `list -o json` and `export -o json` emit the same string
 
 ## Completion Checklist
 

@@ -266,6 +266,8 @@ ref update smith2024 --set "title=New Title" --set "DOI=10.1234/example"
 ref update smith2024 --set "custom.tags+=urgent"       # 配列に追加
 ref update smith2024 --set "custom.tags-=done"         # 配列から削除
 ref update smith2024 --set "custom.tags=a,b,c"         # 配列を置換
+ref update smith2024 --set "keyword=AI; Diabetes Mellitus, Type 2"  # キーワードは ";" で区切る
+ref update smith2024 --set "keyword+=deep learning"   # キーワードを追加（"a; b" で複数）
 
 # 著者を設定
 ref update smith2024 --set "author=Smith, John"                    # 単一著者

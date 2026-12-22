@@ -22,6 +22,13 @@ Provide machine-readable JSON output for external tool integration.
 | `search` | Use `-o json` or `--json` | N/A (always full) |
 | `fulltext get` | Yes | N/A |
 
+## CSL-JSON Items
+
+Every CSL-JSON item in JSON or YAML output (`item`, `before`, `after`, the `items` of `list`/`search`,
+`raw` of `show`, `check --full`) is written as `export` and the library file write it: `keyword` is the
+CSL-JSON string `"a; b"`, not the in-memory array. See `spec/features/metadata.md`.
+See: `toSerializableCslItem` in `src/core/csl-json/serializer.ts`
+
 ## Output Destination
 
 | Mode | stdout | stderr |

@@ -106,7 +106,7 @@ See: `FetchedCslItemSchema` in `src/core/csl-json/types.ts`
 | `PMCID` | `PMC` + number | Normalized with prefix |
 | `ISBN` | 10 or 13 digits | Normalized: hyphens removed, X uppercase |
 | `URL` | URL string | Primary URL |
-| `keyword` | Semicolon-separated string | Parsed to array in memory |
+| `keyword` | Semicolon-separated string | Also read as an array; array in memory. See `features/metadata.md` |
 
 ## Operation Results
 
@@ -154,7 +154,7 @@ edited text, a deleted line leaves the field unchanged, and `""` is stored as an
 - `undefined` is a removal by the code that manages a field, such as `deprecate --unset` or detaching
   the last attachment. It is refused only for `id`, `type` and `PROTECTED_CUSTOM_FIELDS` (`uuid`,
   `created_at`, `timestamp`)
-- `keyword` also accepts the semicolon-separated string form; an empty string removes it
+- `keyword` accepts the semicolon-separated string form and an array, as the library file does; no keyword left (`""`, `[]`) removes it
 - `null` deeper inside a value is not a removal and is validated like any other value
 - A `null` already stored in an unknown field is kept when an update sends it back unchanged
 

@@ -64,6 +64,12 @@ Keywords are converted to the in-memory `keyword` array on import (see `spec/fea
 
 `;` separates in every format, because the library file joins keywords with it.
 
+### Keywords (CSL-JSON)
+
+`keyword` may be the CSL-JSON string (`"a; b"`) or an array of strings; any other value fails the item.
+The same rule applies to the library file and to records fetched by DOI, PMID or ISBN. See
+`spec/features/metadata.md`.
+
 ### DOI Input Patterns
 
 All recognized as DOI:
