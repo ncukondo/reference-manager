@@ -101,11 +101,14 @@ The checker distinguishes two types of metadata drift:
 - Containment coefficient = |A∩B| / min(|A|, |B|)
 - Title is "similar" if: Jaccard ≥ 0.5 OR Containment ≥ 0.8
 
-**Author similarity** (family name overlap):
+**Author similarity** (overlap of family names, and of whole names of organizations):
 - Overlap = |local_families ∩ remote_families| / |local_families|
 - Asymmetric: measures how many local authors appear in remote record
 - Author is "similar" if: overlap ≥ 0.5
 - Skipped if either side has no authors
+
+**Organizations** (#187): Crossref gives one as `name`, which is compared with and shown like a `literal`. It equals
+the same name stored as a `family` name without a given name.
 
 **Overall classification**:
 - Title mismatched OR author mismatched → `metadata_mismatch`

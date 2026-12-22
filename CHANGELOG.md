@@ -20,9 +20,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BibTeX is read with its format given**, not guessed from the content: a `.bib` file or `-i bibtex` input that
   holds another format (RIS, CSL-JSON, Bib.TXT) was read as that, and now fails with
   `No valid BIBTEX entries found`. Name the file by its format, or give it with `-i`
-- **BibTeX keeps full-width spaces** (#186): U+3000 (`医療　安全`) became an ASCII space in every field. A name
-  written with one (`山田　太郎`) is now kept whole as the family name, as from RIS; before, it was split at the
-  space with the family and given names swapped. The id is the BibTeX key as before
+- **BibTeX keeps full-width spaces** (#186): U+3000 (`医療　安全`) became an ASCII space in every field. In names, it
+  separates the parts as a space does (see below). The id is the BibTeX key as before
+- **Organizations as authors and editors, and Japanese names** (#187)
+  - BibTeX: a name wholly in one more pair of braces (`{{World Health Organization}}`) is stored as an organization
+    (`literal`), not as a family name. `{van der Berg}, Jan` stays a person
+  - NBIB: organizations (`CN`) are added among the authors; before, they were dropped. An entry whose only author is
+    one gets an id from it, instead of `anon-...`
+  - NBIB: a second `PMID` starts a new entry, also without a blank line; before, the entries were merged silently
+  - A Japanese name without a comma (`山田 太郎`, with an ASCII or a full-width space) is read as family and given
+    name from BibTeX and RIS. Before, BibTeX had them swapped, and RIS kept the name whole. A BibTeX file that writes
+    the given name first (`太郎 山田`) needs commas now (`山田, 太郎`), and an organization of two such words
+    (`{架空 学会}`) needs braces
+  - RIS: a full-width space in other names (`John　Smith`) is read as a space
+  - BibTeX output writes organizations in braces, so that they are read back as such, and now has an `editor` field
+  - `ref check` compares and shows organizations, which it saw as an author without a name
+  - `ref remove` names organizations when it asks for confirmation, and `ref search` sorts by their names
+  - References in the library are not changed, and those stored with swapped or unsplit names are found as duplicates
+    only by an identifier such as the DOI, not by title, author and year. To find names without a given name that
+    hold a space (organizations as family names, and unsplit names):
+
+    ```bash
+    ref export --all | jq -r '.[] | select(any((.author, .editor)[]?; (.given | not) and ((.family // "") | test("\\s")))) | .id'
+    ```
+
+    To list Japanese names in two parts or with a space, to check their order:
+
+    ```bash
+    ref export --all | jq -r '.[] | .id as $id | (.author, .editor)[]? | select([.family, .given, .literal] | map(values) | join(" ") | test("^[\\p{Han}\\p{Hiragana}\\p{Katakana}ー]+\\s+[\\p{Han}\\p{Hiragana}\\p{Katakana}ー]+$")) | "\($id): \(tojson)"'
+    ```
+
+    Correct them with `ref edit <id>` (for an organization, write `literal:` instead of `family:`)
 
 ## [0.39.0] - 2026-12-23
 

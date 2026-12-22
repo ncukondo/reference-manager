@@ -52,14 +52,14 @@ NBIB is the tagged MEDLINE format exported from PubMed's "Send to: Citation mana
 
 **Note**: NBIB and RIS share similar tagged structure. Some MEDLINE-specific fields may not be fully preserved during conversion to CSL-JSON.
 
-Each entry (separated by a blank line) becomes one reference:
+Each entry becomes one reference. A blank line ends an entry, and so does a second `PMID` (#187):
 
 | NBIB | CSL-JSON | Rule |
 |------|----------|------|
 | `PMID` | `PMID` | Set after citation-js, which drops every RIS tag it could become (#167). Duplicates are found by it |
 | `PMC` | `PMCID` | As `PMID`. `MID` (NIHMS manuscript ID) has no CSL-JSON field and is not kept |
 | `AID … [doi]`, else `LID … [doi]` | `DOI` | The space before `[doi]` is optional |
-| `FAU`, `AU` | `author` | One per person, see below (#168) |
+| `FAU`, `AU`, `CN` | `author` | One per person (#168) or organization (#187), see below |
 | `PT` | `type` | The first `PT` with a known type (`Journal Article`, `Book`, ...), else `article-journal`. PubMed writes several per entry |
 | `IS` | `ISSN` | The first, without `(Print)`, `(Electronic)` or `(Linking)` |
 | `DP` | `issued` | Year only |
@@ -70,7 +70,8 @@ Each entry (separated by a blank line) becomes one reference:
 yet and whose family name (before the comma; letter case and accents ignored, so "Müller, Jörg" and
 "Muller J" match) starts it; that author is written once, with the
 `FAU` name. An `AU` without such an `FAU` is an author of its own, in its place, as a literal name. An `FAU`
-without `AU` is kept. `AD` (affiliation) is not kept. See: `src/features/import/parser.ts`.
+without `AU` is kept. `CN` (corporate name) is a literal name, in its place among the authors, also with a
+comma or of one word. `AD` (affiliation) is not kept. See: `src/features/import/parser.ts`.
 
 ### Line Endings
 
@@ -195,21 +196,47 @@ that (#159):
 - In `doi` and `url`, which citation-js keeps verbatim, the backslash before `_ % & # $` is removed
   (`10.1000/a\_b` becomes `10.1000/a_b`)
 
-Other commands are left to citation-js. A braced organization name (`{{World Health Organization}}`) becomes
-a `family` name. See: `src/features/import/bibtex-fields.ts`.
+Other commands are left to citation-js. See: `src/features/import/bibtex-fields.ts`.
 
 ### BibTeX Ideographic Spaces
 
 U+3000 (`医療　安全`) is kept in every field, in names and in the key (#186). citation-js reads it as a space, so a
 private-use character that the input does not hold stands in for it and is turned back after it. Exceptions, where
 it is read as a space, no part of the value:
+- Outside braces in a name without kanji and kana, and between the two parts of a Japanese name (see Names below)
 - Around `and` and `,` in names, and around `and` in lists (`publisher`, `school`, `language`, ...), outside braces
 - Next to an ASCII space in a name, and at the ends of a name
 - Between a LaTeX command and its argument (`\url　{...}`), where it is dropped
 - In dates (`year`, `date`, `month`, ...), and between the parts of an entry
 
-A name is one word for citation-js then: `{山田　太郎}` becomes the `family` name `山田　太郎`, as from RIS.
 See: `src/features/import/bibtex-spaces.ts`.
+
+### Names (BibTeX, RIS)
+
+Authors, editors and the other names (#187). citation-js reads a BibTeX name without a comma as "given family",
+and one of several words in RIS as a literal; that is kept except as follows:
+
+| Name | BibTeX | RIS |
+|------|--------|-----|
+| Organization | Wholly in braces, one more pair than the value (`{{UNESCO}}`, `{{A Group} and Doe, Jane}`): `literal` | Several words without a comma: `literal` |
+| Japanese, without a comma, of two parts (`山田 太郎`) | `family` 山田, `given` 太郎 | The same |
+| Without kanji and kana, with U+3000 (`John　Smith`) | Read as with a space: `given` John, `family` Smith | Read as with a space: `literal` "John Smith" |
+
+- **Braces**: a braced part of a name protects that part only: `{van der Berg}, Jan` and `Jan {van der Berg}` are
+  a person. Without braces, `World Health Organization` is one too (`family` Organization)
+- **RIS organizations** of one word (`UNESCO`: `family`) or with a comma (`Ministry of Health, Labour and Welfare`:
+  `family` and `given`) cannot be told from a person, and are read as one
+- **Japanese names** are wholly in kanji and kana, the parts separated by white space (ASCII or U+3000). Japanese
+  databases and authors write the family name first, against the rule of BibTeX; a list that follows that rule
+  (`太郎 山田`) needs commas. An organization written so (`架空 学会`) is read as a person: in BibTeX, braces keep it
+  a `literal`. A name of one part or more than two, or with other characters (`山田　Taro`), is left to citation-js
+- BibTeX output (`ref export -o bibtex`) writes a `literal` in braces, in `author` and `editor`, so that reading it
+  gives the same name
+
+References in the library are not changed. An organization stored as a `family` name by an earlier version gets the
+same id and is found as a duplicate by title, author and year. A name stored in another order (`family` 太郎, or
+"Organization, World Health"), or a Japanese name stored as one `literal` or `family`, is not: the authors differ, so
+only an identifier such as the DOI finds the duplicate. See: `src/features/import/names.ts`.
 
 ### Ids of Imported Entries
 
