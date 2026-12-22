@@ -1,18 +1,6 @@
 import { writeFileAtomic } from "../../utils/file.js";
+import { joinKeywords } from "./keyword";
 import type { CslItem, CslLibrary } from "./types";
-
-/**
- * Convert keyword array to semicolon-separated string
- * @param keywords - Array of keywords or undefined
- * @returns Semicolon-separated string or undefined
- */
-function serializeKeyword(keywords: string[] | undefined): string | undefined {
-  if (!keywords || keywords.length === 0) {
-    return undefined;
-  }
-
-  return keywords.join("; ");
-}
 
 /**
  * Convert a CSL item to its spec-compliant serializable form.
@@ -20,14 +8,14 @@ function serializeKeyword(keywords: string[] | undefined): string | undefined {
  * The in-memory `keyword` field is an array, but CSL-JSON expects a
  * semicolon-separated string. This normalizes `keyword` and omits the field
  * when it is empty or undefined. Use this at any output boundary (storage
- * write, `export` command) so emitted CSL-JSON is always valid.
+ * write, JSON output of any command) so emitted CSL-JSON is always valid.
  *
  * @param item - CSL item with in-memory (array) keyword
  * @returns Item with `keyword` normalized to a string (or omitted)
  */
 export function toSerializableCslItem(item: CslItem): Record<string, unknown> {
   const { keyword, ...rest } = item;
-  const serializedKeyword = serializeKeyword(keyword);
+  const serializedKeyword = joinKeywords(keyword);
 
   if (serializedKeyword === undefined) {
     return rest;
