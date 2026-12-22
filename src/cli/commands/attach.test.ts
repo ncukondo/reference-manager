@@ -80,6 +80,9 @@ vi.mock("../helpers.js", async (importOriginal) => {
     setExitCodeAfterSave: (...args: unknown[]) => mockSetExitCodeAfterSave(...args),
     readChoice: (...args: unknown[]) => mockReadChoice(...args),
     readConfirmation: (...args: unknown[]) => mockReadConfirmation(...args),
+    // The prompts of the sync steps, which end the command when the user cancels
+    askChoice: (...args: unknown[]) => mockReadChoice(...args),
+    askConfirmation: (...args: unknown[]) => mockReadConfirmation(...args),
   };
 });
 
@@ -1213,6 +1216,39 @@ describe("attach command", () => {
       const choices = (mockReadChoice.mock.calls[0][1] as { value: string }[]).map((c) => c.value);
       expect(choices).not.toContain("fulltext");
       expect(mockSyncAttachments.mock.calls[1][1]).not.toHaveProperty("fix");
+    });
+
+    it("should change nothing and exit with 2 when a question is cancelled (TTY sync)", async () => {
+      const { PromptCancelledError } =
+        await vi.importActual<typeof import("../helpers.js")>("../helpers.js");
+      mockIsTTY.mockReturnValue(true);
+      mockSyncAttachments.mockResolvedValueOnce(
+        dryRun([{ filename: "paper.pdf", role: "other", label: "paper" }], [])
+      );
+      // Ctrl+D at the question about the role
+      mockReadChoice.mockRejectedValueOnce(new PromptCancelledError());
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await handleAttachSyncAction("Smith-2024", {}, {});
+
+      expect(mockSyncAttachments).toHaveBeenCalledTimes(1);
+      expect(write.mock.calls.map((c) => String(c[0])).join("")).toContain("Cancelled.\n");
+      expect(mockSetExitCode).toHaveBeenCalledWith(2);
+      expect(mockSetExitCode).not.toHaveBeenCalledWith(0);
+    });
+
+    it("should exit with 0 when the user answers no (TTY sync)", async () => {
+      mockIsTTY.mockReturnValue(true);
+      mockSyncAttachments.mockResolvedValueOnce(
+        dryRun([{ filename: "notes.md", role: "notes" }], [])
+      );
+      mockReadConfirmation.mockResolvedValue(false);
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await handleAttachSyncAction("Smith-2024", {}, {});
+
+      expect(write.mock.calls.map((c) => String(c[0])).join("")).toContain("No changes applied.");
+      expect(mockSetExitCode).toHaveBeenCalledWith(0);
     });
 
     it("should offer fulltext for the second PDF only if the first was not chosen (TTY)", async () => {

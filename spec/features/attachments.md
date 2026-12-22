@@ -547,6 +547,10 @@ Changes applied.
 
 Files matching the naming convention skip the prompt entirely.
 
+Ctrl+D or Ctrl+C at any of these questions (in `attach sync` and in `attach open`) cancels: nothing is
+changed, and the command prints `Cancelled.` and exits with `2` (see `spec/architecture/cli.md`).
+Answering no to `Add new files to metadata?` changes nothing too, but exits with `0`.
+
 **Rename behavior:**
 
 After role and label assignment, if the file's current name doesn't match the naming convention (`{role}[-{label}].{ext}`):

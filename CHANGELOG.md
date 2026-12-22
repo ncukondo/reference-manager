@@ -212,7 +212,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (a recorded `fulltext.md` leaves `fulltext` free for a PDF). A new file named as the fulltext of a format
   that has one (`fulltext-v2.pdf`) gets `supplement` with its label; of `fulltext.pdf` and `fulltext-v2.pdf`
   both new, `fulltext.pdf` stays the fulltext. In a terminal, sync asks first whether to remove missing
-  files, then for roles, and offers no `fulltext` for a format that has one. Sync refuses to record a
+  files, then for roles, and offers no `fulltext` for a format that has one; Ctrl+D or Ctrl+C at these
+  questions cancels (`Cancelled.`, exit code 2, as `remove`). Sync refuses to record a
   second fulltext of a format, and changes nothing. New files are taken in the order of their names in
   NFC. Where a list already records two, the first is used by `fulltext` and
   `attach open/get --role fulltext`, and `fulltext detach` names each file it detaches; see "More than

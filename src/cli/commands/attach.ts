@@ -42,12 +42,13 @@ import {
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
+  PromptCancelledError,
   asArgument,
+  askChoice,
+  askConfirmation,
   describeUnrecordedFile,
   isTTY,
   loadConfigWithOverrides,
-  readChoice,
-  readConfirmation,
   readIdentifierFromStdin,
   setExitCode,
   setExitCodeAfterSave,
@@ -809,7 +810,7 @@ async function promptForRenames(
 ): Promise<Record<string, string>> {
   const accepted: Record<string, string> = {};
   for (const [oldName, newName] of Object.entries(renameMap)) {
-    const shouldRename = await readConfirmation(`Rename ${oldName} \u2192 ${newName}?`);
+    const shouldRename = await askConfirmation(`Rename ${oldName} \u2192 ${newName}?`);
     if (shouldRename) {
       accepted[oldName] = newName;
     }
@@ -902,7 +903,7 @@ export async function syncNewFilesWithRolePrompt(
   showFilePreview(previewFiles, acceptedRenames);
 
   // Confirm
-  const shouldApply = await readConfirmation("\nAdd new files to metadata?");
+  const shouldApply = await askConfirmation("\nAdd new files to metadata?");
   if (!shouldApply) {
     process.stderr.write("No changes applied.\n");
     return;
@@ -1015,6 +1016,7 @@ export async function handleAttachOpenAction(
 
     setExitCode(ExitCode.SUCCESS);
   } catch (error) {
+    if (isCancelled(error)) return;
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
     setExitCode(ExitCode.INTERNAL_ERROR);
   }
@@ -1241,7 +1243,7 @@ async function askRole(file: InferredFile, isTaken: boolean, context: InferredFi
     : suggestRoleFromContext(file.filename, [...context]);
   const defaultIndex = suggested ? roleChoices.findIndex((c) => c.value === suggested) : -1;
 
-  return readChoice(
+  return askChoice(
     `\nRole for "${file.filename}"?`,
     roleChoices,
     defaultIndex >= 0 ? defaultIndex : undefined
@@ -1290,7 +1292,18 @@ async function askToRemoveMissing(dryRunResult: SyncAttachmentResult): Promise<b
   const lines: string[] = [];
   formatMissingFilesSection({ ...dryRunResult, applied: false }, lines);
   process.stderr.write(`${lines.join("\n").trimEnd()}\n`);
-  return readConfirmation("Remove missing files from metadata?");
+  return askConfirmation("Remove missing files from metadata?");
+}
+
+/**
+ * A question of the sync steps ended without an answer (Ctrl+D, Ctrl+C): nothing was changed, and the
+ * command ends as `remove` does.
+ */
+function isCancelled(error: unknown): boolean {
+  if (!(error instanceof PromptCancelledError)) return false;
+  process.stderr.write("\nCancelled.\n");
+  setExitCode(ExitCode.CANCELLED);
+  return true;
 }
 
 /**
@@ -1340,7 +1353,7 @@ async function runInteractiveSyncMode(
     process.stderr.write(`${formatSyncPreview(previewResult)}\n`);
   }
 
-  const shouldApplyNew = hasNewFiles && (await readConfirmation("Add new files to metadata?"));
+  const shouldApplyNew = hasNewFiles && (await askConfirmation("Add new files to metadata?"));
 
   if (!shouldApplyNew && !shouldApplyFix) {
     process.stderr.write("No changes applied.\n");
@@ -1495,6 +1508,7 @@ export async function handleAttachSyncAction(
     process.stderr.write(`${formatAttachSyncOutput(result)}\n`);
     setExitCode(getAttachExitCode(result));
   } catch (error) {
+    if (isCancelled(error)) return;
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
     setExitCode(ExitCode.INTERNAL_ERROR);
   }
