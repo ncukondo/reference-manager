@@ -752,6 +752,36 @@ describe("edit command", () => {
       expect(output).toContain("Smith-2024a (ID collision resolved: Smith-2024 → Smith-2024a)");
     });
 
+    it("does not report a collision when the edited ID was free (#160)", () => {
+      const custom = {
+        uuid: "test-uuid",
+        created_at: "2024-01-01T00:00:00.000Z",
+        timestamp: "2024-01-01T00:00:00.000Z",
+      };
+      const oldItem: CslItem = { id: "Old-2024", type: "article", title: "T", custom };
+      const newItem: CslItem = { id: "New-2024", type: "article", title: "T", custom };
+      const result: EditCommandResult = {
+        success: true,
+        updatedCount: 1,
+        updatedIds: ["New-2024"],
+        results: [
+          {
+            id: "New-2024",
+            state: "updated",
+            oldItem,
+            item: newItem,
+            idChanged: true,
+            newId: "New-2024",
+          },
+        ],
+      };
+
+      const output = formatEditOutput(result);
+      expect(output).not.toContain("collision");
+      expect(output).toContain("  - New-2024\n");
+      expect(output).toContain('id: "Old-2024" → "New-2024"');
+    });
+
     it("does not show (was:) when id is not changed", () => {
       const oldItem: CslItem = {
         id: "Smith-2024",

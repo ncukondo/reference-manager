@@ -71,19 +71,34 @@ describe("update command", () => {
       expect(output).toBe("Update failed: ID collision for Smith-2020");
     });
 
-    it("should format update with ID change", () => {
+    it("should name the requested and the given ID after a collision", () => {
       const result: UpdateOperationResult = {
         updated: true,
-        item: createItem("Smith-2020-1", "Test Title"),
+        item: createItem("Jones-2020a", "Test Title"),
         idChanged: true,
-        newId: "Smith-2020-1",
+        newId: "Jones-2020a",
       };
 
-      const output = formatUpdateOutput(result, "Smith-2020");
+      const output = formatUpdateOutput(result, "Smith-2020", "Jones-2020");
 
       expect(output).toBe(
-        "Updated: [Smith-2020-1] Test Title\nID collision resolved: Smith-2020 → Smith-2020-1"
+        "Updated: [Jones-2020a] Test Title\nID collision resolved: Jones-2020 → Jones-2020a"
       );
+    });
+
+    it("should not report a collision when the requested ID was free (#160)", () => {
+      const result: UpdateOperationResult = {
+        updated: true,
+        item: createItem("Jones-2020", "Test Title"),
+        oldItem: createItem("Smith-2020", "Test Title"),
+        idChanged: true,
+        newId: "Jones-2020",
+      };
+
+      const output = formatUpdateOutput(result, "Smith-2020", "Jones-2020");
+
+      expect(output).not.toContain("collision");
+      expect(output).toBe('Updated: [Jones-2020] Test Title\n  id: "Smith-2020" → "Jones-2020"');
     });
 
     it("should format update without item details", () => {

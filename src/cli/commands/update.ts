@@ -272,9 +272,15 @@ function formatNotUpdated(result: UpdateCommandResult, identifier: string): stri
  *
  * @param result - Update result
  * @param identifier - The identifier that was used
+ * @param requestedId - The id the updates asked for, if any. A collision is reported only when the
+ *   reference got another one; a free id is shown among the changed fields
  * @returns Formatted output string
  */
-export function formatUpdateOutput(result: UpdateCommandResult, identifier: string): string {
+export function formatUpdateOutput(
+  result: UpdateCommandResult,
+  identifier: string,
+  requestedId?: string
+): string {
   if (!result.updated) {
     return formatNotUpdated(result, identifier);
   }
@@ -288,8 +294,8 @@ export function formatUpdateOutput(result: UpdateCommandResult, identifier: stri
     parts.push(`Updated reference: ${identifier}`);
   }
 
-  if (result.idChanged && result.newId) {
-    parts.push(`ID collision resolved: ${identifier} → ${result.newId}`);
+  if (result.idChanged && result.newId && result.newId !== requestedId) {
+    parts.push(`ID collision resolved: ${requestedId ?? identifier} → ${result.newId}`);
   }
 
   if (result.oldItem && item) {
@@ -462,7 +468,7 @@ export async function handleUpdateAction(
       const jsonOutput = formatUpdateJsonOutput(result, identifier, jsonOptions);
       process.stdout.write(`${JSON.stringify(jsonOutput)}\n`);
     } else {
-      const output = formatUpdateOutput(result, identifier);
+      const output = formatUpdateOutput(result, identifier, validatedUpdates.id);
       process.stderr.write(`${output}\n`);
     }
 
