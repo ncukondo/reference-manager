@@ -6,8 +6,8 @@ Fix what is left of the import cleanup for BibTeX, RIS and NBIB (#159, found in 
 
 - An HTML entity in a keyword (`R&amp;D`) is split at its `;`, and in BibTeX it switches the whole list to
   `;` mode. The same keyword can be kept twice (`MH  - Humans` plus `OT  - humans`).
-- BibTeX spacing commands (`\,` and the like) are kept as written, and an escaped comma-like `\,` in
-  `keywords` splits a keyword. `doi` and `url` keep LaTeX escapes (`\_`, `\%`).
+- BibTeX spacing commands (`\,` and the like) are kept as written, and in `keywords` the comma of
+  `\,` splits a keyword. `doi` and `url` keep LaTeX escapes (`\_`, `\%`).
 - The RIS rules for MeSH keywords and wrapped lines are not in the spec; a wrapped `KW` value is split.
 - RIS and NBIB items keep the `temp_id_…` id that citation-js gives an entry without one, instead of the
   author-year id that other imports get.
@@ -36,40 +36,49 @@ Fix what is left of the import cleanup for BibTeX, RIS and NBIB (#159, found in 
 
 ### Step 1: Keyword entities, duplicates and wrapped RIS keywords
 
-- [ ] Write test: `src/features/import/keywords.test.ts`, `src/features/import/parser.test.ts`
-- [ ] Verify Red
-- [ ] Implement: `src/features/import/keywords.ts`
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Write test: `src/features/import/keywords.test.ts`, `src/features/import/parser.test.ts`
+- [x] Verify Red
+- [x] Implement: `src/features/import/keywords.ts`
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 2: BibTeX spacing commands and escapes in `doi`/`url`
 
-- [ ] Write test: `src/features/import/parser.test.ts`
-- [ ] Verify Red
-- [ ] Implement: `src/features/import/parser.ts`
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Write test: `src/features/import/parser.test.ts`, `src/features/import/bibtex-fields.test.ts`
+- [x] Verify Red
+- [x] Implement: `src/features/import/bibtex-fields.ts`, `src/features/import/parser.ts`
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 3: No `temp_id_` id from RIS and NBIB
 
-- [ ] Write test: `src/features/import/parser.test.ts`, `src/features/operations/add.test.ts` or importer test
-- [ ] Verify Red
-- [ ] Implement: `src/features/import/parser.ts`
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Write test: `src/features/import/parser.test.ts`, `src/features/operations/add.integration.test.ts`
+- [x] Verify Red
+- [x] Implement: `src/features/import/parser.ts`
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 4: Spec, README, CHANGELOG
 
-- [ ] `spec/features/add.md`: keyword table, RIS rules, BibTeX symbols, ids
-- [ ] README (en, ja) where import is described
-- [ ] CHANGELOG: changes and how to find `temp_id_` ids
+- [x] `spec/features/add.md`: keyword table, RIS rules, BibTeX symbols, ids
+- [x] README (en, ja): no change needed; neither describes how imports are cleaned
+- [x] CHANGELOG: changes and how to find `temp_id_` ids
+
+## Manual Verification
+
+**Script**: `test-fixtures/test-import-cleanup.sh` (built CLI, everything in a temp directory)
+
+- [x] BibTeX: key kept as id, `\,` as a space, doubled braces removed, `doi`/`url` unescaped, keyword entities and duplicates
+- [x] RIS: author-year id, keyword entities, duplicates, wrapped `KW` line, MeSH heading kept
+- [x] NBIB: author-year id, PMID kept, `MH`/`OT` duplicates dropped, entity decoded
 
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] CHANGELOG.md updated
+- [x] All tests pass (`npm run test`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] Manual verification: `./test-fixtures/test-import-cleanup.sh`, `./test-fixtures/test-import-keywords.sh`
+- [x] CHANGELOG.md updated
 - [ ] Close linked issue (include `Closes #159` in PR description)
 - [ ] Move this file to `spec/tasks/completed/`
