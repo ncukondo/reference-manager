@@ -1,4 +1,5 @@
 import type { CitationKeyFormat } from "../../config/schema.js";
+import { toSerializableCslLibrary } from "../../core/csl-json/serializer.js";
 import { type ItemFormat, formatItems } from "../../features/format/index.js";
 import type { ListResult } from "../../features/operations/list.js";
 import {
@@ -166,7 +167,7 @@ export function formatListOutput(
   if (format === "json") {
     // JSON output includes pagination metadata
     return JSON.stringify({
-      items: result.items,
+      items: toSerializableCslLibrary(result.items),
       total: result.total,
       limit: result.limit,
       offset: result.offset,

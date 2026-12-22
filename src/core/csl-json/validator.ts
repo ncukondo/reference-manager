@@ -54,6 +54,8 @@ function getAtPath(data: unknown, path: PropertyKey[]): unknown {
 
 /** Tell the user how to repair the value at `path`. */
 function suggestFix(item: unknown, path: PropertyKey[], issue: ZodIssue): string | undefined {
+  // A check of its own names the fix in `params.fix` (e.g. `keyword`)
+  if (issue.code === "custom" && typeof issue.params?.fix === "string") return issue.params.fix;
   if (issue.code !== "invalid_type" || path.length === 0) return undefined;
 
   const value = getAtPath(item, path);

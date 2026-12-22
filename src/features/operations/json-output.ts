@@ -4,6 +4,7 @@
  * This module provides machine-readable JSON output for external tool integration.
  */
 
+import { type SerializedCslItem, toSerializableCslItem } from "../../core/csl-json/serializer.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { AttachmentCleanupResult } from "../attachments/cleanup.js";
 import type { DuplicateType } from "../duplicate/types.js";
@@ -26,7 +27,7 @@ export interface AddJsonOutputItem {
   idChanged?: boolean;
   originalId?: string;
   warnings?: string[];
-  item?: CslItem;
+  item?: SerializedCslItem;
 }
 
 export interface SkippedJsonOutputItem {
@@ -65,7 +66,7 @@ export interface RemoveJsonOutput {
   title?: string;
   /** Deleted and remaining attachment files (only if there were any on disk) */
   attachments?: AttachmentCleanupResult;
-  item?: CslItem;
+  item?: SerializedCslItem;
   error?: string;
 }
 
@@ -82,8 +83,8 @@ export interface UpdateJsonOutput {
   changes?: string[];
   idChanged?: boolean;
   previousId?: string;
-  before?: CslItem;
-  after?: CslItem;
+  before?: SerializedCslItem;
+  after?: SerializedCslItem;
   error?: string;
 }
 
@@ -127,7 +128,7 @@ export function formatAddJsonOutput(
     if (full) {
       const cslItem = items.get(item.id);
       if (cslItem) {
-        output.item = cslItem;
+        output.item = toSerializableCslItem(cslItem);
       }
     }
 
@@ -193,7 +194,7 @@ export function formatRemoveJsonOutput(
   };
 
   if (full) {
-    output.item = result.removedItem;
+    output.item = toSerializableCslItem(result.removedItem);
   }
 
   return output;
@@ -220,8 +221,8 @@ function formatUpdateErrorJson(originalId: string, errorType?: string): UpdateJs
  * Add full output fields (before/after) to the output object
  */
 function addFullOutputFields(output: UpdateJsonOutput, item: CslItem, before?: CslItem): void {
-  if (before) output.before = before;
-  output.after = item;
+  if (before) output.before = toSerializableCslItem(before);
+  output.after = toSerializableCslItem(item);
 }
 
 /**
@@ -326,7 +327,7 @@ export interface DeprecateJsonOutput {
   cleared?: boolean;
   /** True when --unset ran against a reference that carried no mark */
   unchanged?: boolean;
-  item?: CslItem;
+  item?: SerializedCslItem;
   error?: string;
 }
 
@@ -406,7 +407,7 @@ export function formatDeprecateJsonOutput(
   }
 
   if (full && item) {
-    output.item = item;
+    output.item = toSerializableCslItem(item);
   }
 
   return output;

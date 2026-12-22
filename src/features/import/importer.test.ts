@@ -192,6 +192,31 @@ describe("importer", () => {
         expect(results[0]).toMatchObject({ success: false, reason: "validation_error" });
       });
 
+      it("should accept keyword in the CSL-JSON string form and as an array (#153)", async () => {
+        const content = JSON.stringify([
+          { id: "s", type: "book", keyword: "alpha; Diabetes Mellitus, Type 2" },
+          { id: "a", type: "book", keyword: ["alpha", "Diabetes Mellitus, Type 2"] },
+        ]);
+
+        const { results } = await importFromContent(content, "json", {});
+
+        for (const result of results) {
+          expect(result).toMatchObject({
+            success: true,
+            item: { keyword: ["alpha", "Diabetes Mellitus, Type 2"] },
+          });
+        }
+      });
+
+      it("should reject a keyword that is neither a string nor an array of strings", async () => {
+        const item = { id: "n", type: "book", keyword: 5 };
+
+        const { results } = await importFromContent(JSON.stringify(item), "json", {});
+
+        expect(results[0]).toMatchObject({ success: false, reason: "validation_error" });
+        expect(results[0]?.success === false && results[0].error).toContain("[n] keyword");
+      });
+
       it("should handle invalid JSON", async () => {
         const content = "{ invalid json }";
 

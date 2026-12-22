@@ -6,6 +6,7 @@
  */
 
 import path from "node:path";
+import { type SerializedCslItem, toSerializableCslItem } from "../../core/csl-json/serializer.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { buildUuidIndex, getSupersededMark, resolveFinalSuccessor } from "../superseded/index.js";
 
@@ -59,7 +60,8 @@ export interface NormalizedReference {
   attachments: NormalizedAttachment[] | null;
   /** Null when the reference is not superseded, or when no library was supplied to resolve against */
   superseded: NormalizedSuperseded | null;
-  raw: CslItem;
+  /** The item as CSL-JSON, as `export` gives it */
+  raw: SerializedCslItem;
 }
 
 export interface NormalizeOptions {
@@ -177,6 +179,6 @@ export function normalizeReference(item: CslItem, options?: NormalizeOptions): N
     fulltext,
     attachments,
     superseded: normalizeSuperseded(item, options),
-    raw: item,
+    raw: toSerializableCslItem(item),
   };
 }

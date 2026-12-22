@@ -1,4 +1,5 @@
 import { Cite, plugins } from "@citation-js/core";
+import { toSerializableCslLibrary } from "../../core/csl-json/serializer.js";
 import "@citation-js/plugin-csl";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { formatBibliography, formatInText } from "./citation-fallback.js";
@@ -90,8 +91,8 @@ export function formatBibliographyCSL(items: CslItem[], options: CitationFormatO
   }
 
   try {
-    // Create Cite instance with CSL-JSON data
-    const cite = new Cite(items);
+    // Create Cite instance with CSL-JSON data (keyword as the CSL-JSON string)
+    const cite = new Cite(toSerializableCslLibrary(items));
 
     // Format as bibliography
     const result = cite.format("bibliography", {
@@ -136,8 +137,8 @@ export function formatInTextCSL(items: CslItem[], options: CitationFormatOptions
   }
 
   try {
-    // Create Cite instance with CSL-JSON data
-    const cite = new Cite(items);
+    // Create Cite instance with CSL-JSON data (keyword as the CSL-JSON string)
+    const cite = new Cite(toSerializableCslLibrary(items));
 
     // Format as in-text citation
     const result = cite.format("citation", {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Config } from "../../config/schema.js";
+import { splitKeywords } from "../../core/csl-json/keyword.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { CslValidationError } from "../../core/csl-json/validator.js";
 import { type IdentifierType, MANAGED_CUSTOM_FIELDS } from "../../core/library-interface.js";
@@ -87,9 +88,9 @@ const STRING_FIELDS = new Set([
 ]);
 
 /**
- * Array fields that support +=/-= operators.
+ * Array fields that support +=/-= operators. `keyword` is handled on its own: see `applyKeyword`.
  */
-const ARRAY_FIELDS = new Set(["custom.tags", "custom.additional_urls", "keyword"]);
+const ARRAY_FIELDS = new Set(["custom.tags", "custom.additional_urls"]);
 
 /**
  * Name fields (author, editor).
@@ -131,6 +132,16 @@ function applyArrayOperator(
 }
 
 /**
+ * `keyword` takes the CSL-JSON string form, as in a JSON update: keywords separated by ";", where
+ * a comma is part of a keyword. `+=` and `-=` take one or more keywords the same way (#153).
+ */
+function applyKeyword(operator: SetOperator, value: string): unknown {
+  if (operator === "=") return value;
+  const keywords = splitKeywords(value) ?? [];
+  return operator === "+=" ? { $add: keywords } : { $remove: keywords };
+}
+
+/**
  * Handle custom.* array fields.
  */
 function handleCustomArrayField(
@@ -157,6 +168,11 @@ function applySingleOperation(result: Record<string, unknown>, op: SetOperation)
 
   if (STRING_FIELDS.has(field)) {
     result[field] = value === "" ? undefined : value;
+    return;
+  }
+
+  if (field === "keyword") {
+    result[field] = applyKeyword(operator, value);
     return;
   }
 

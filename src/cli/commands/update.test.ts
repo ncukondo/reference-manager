@@ -379,14 +379,22 @@ describe("update command", () => {
       expect(result).toEqual({ id: "new-key" });
     });
 
-    it("should set keyword array", () => {
+    it("should set keyword in its CSL-JSON string form, where a comma is part of a keyword (#153)", () => {
       const operations: SetOperation[] = [
-        { field: "keyword", operator: "=", value: "keyword1,keyword2" },
+        { field: "keyword", operator: "=", value: "alpha; Diabetes Mellitus, Type 2" },
       ];
 
       const result = applySetOperations(operations);
 
-      expect(result).toEqual({ keyword: ["keyword1", "keyword2"] });
+      expect(result).toEqual({ keyword: "alpha; Diabetes Mellitus, Type 2" });
+    });
+
+    it("should remove keyword with an empty value (#153)", () => {
+      const operations: SetOperation[] = [{ field: "keyword", operator: "=", value: "" }];
+
+      const result = applySetOperations(operations);
+
+      expect(result).toEqual({ keyword: "" });
     });
 
     it("should add to keyword array", () => {
@@ -394,7 +402,25 @@ describe("update command", () => {
 
       const result = applySetOperations(operations);
 
-      expect(result).toEqual({ keyword: { $add: "newkw" } });
+      expect(result).toEqual({ keyword: { $add: ["newkw"] } });
+    });
+
+    it("should add and remove several keywords separated by semicolons (#153)", () => {
+      const operations: SetOperation[] = [
+        { field: "keyword", operator: "+=", value: "a; Diabetes Mellitus, Type 2" },
+      ];
+      expect(applySetOperations(operations)).toEqual({
+        keyword: { $add: ["a", "Diabetes Mellitus, Type 2"] },
+      });
+
+      const removal: SetOperation[] = [{ field: "keyword", operator: "-=", value: "a; b" }];
+      expect(applySetOperations(removal)).toEqual({ keyword: { $remove: ["a", "b"] } });
+    });
+
+    it("should keep splitting custom.tags on commas", () => {
+      const operations: SetOperation[] = [{ field: "custom.tags", operator: "=", value: "a, b" }];
+
+      expect(applySetOperations(operations)).toEqual({ custom: { tags: ["a", "b"] } });
     });
 
     it("should throw on protected field (custom.uuid)", () => {
@@ -506,6 +532,22 @@ describe("update command", () => {
       const result = resolveArrayOperations(updates, existing);
 
       expect(result.keyword).toEqual(["kw2"]);
+    });
+
+    it("should add several keywords, skipping those already there (#153)", () => {
+      const updates = { keyword: { $add: ["kw2", "kw3", "kw4"] } };
+
+      const result = resolveArrayOperations(updates, createExistingItem());
+
+      expect(result.keyword).toEqual(["kw1", "kw2", "kw3", "kw4"]);
+    });
+
+    it("should remove several keywords (#153)", () => {
+      const updates = { keyword: { $remove: ["kw1", "kw2"] } };
+
+      const result = resolveArrayOperations(updates, createExistingItem());
+
+      expect(result.keyword).toEqual([]);
     });
 
     it("should pass through non-array operations unchanged", () => {

@@ -1,4 +1,5 @@
 import type { Config } from "../../config/schema.js";
+import { type SerializedCslItem, toSerializableCslItem } from "../../core/csl-json/serializer.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
 import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
@@ -258,14 +259,14 @@ export interface FormatCheckJsonOptions {
 export function formatCheckJsonOutput(
   result: CheckOperationResult,
   options?: FormatCheckJsonOptions
-): CheckOperationResult & { results: (CheckResult & { item?: CslItem })[] } {
+): CheckOperationResult & { results: (CheckResult & { item?: SerializedCslItem })[] } {
   if (!options?.full || !options.items) {
     return result;
   }
 
   const results = result.results.map((r) => {
     const item = options.items?.get(r.id);
-    return item ? { ...r, item } : r;
+    return item ? { ...r, item: toSerializableCslItem(item) } : r;
   });
 
   return { ...result, results };

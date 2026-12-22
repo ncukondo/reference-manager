@@ -237,6 +237,7 @@ ref update [identifier] [file] [options]
 | `field=value` | Set simple field | `--set "title=New Title"` |
 | `field=` | Clear field | `--set "abstract="` |
 | `field=a,b,c` | Replace array | `--set "custom.tags=a,b,c"` |
+| `keyword=a; b` | Replace keywords (`;`-separated, a comma is part of a keyword) | `--set "keyword=AI; Diabetes Mellitus, Type 2"` |
 | `field+=value` | Add to array | `--set "custom.tags+=urgent"` |
 | `field-=value` | Remove from array | `--set "custom.tags-=done"` |
 | `author=Family, Given` | Set author | `--set "author=Smith, John"` |
@@ -246,7 +247,8 @@ ref update [identifier] [file] [options]
 
 **Settable Fields:**
 - String: `title`, `abstract`, `type`, `DOI`, `PMID`, `PMCID`, `ISBN`, `ISSN`, `URL`, `publisher`, `publisher-place`, `page`, `volume`, `issue`, `container-title`, `note`, `id`
-- Array (+=/−=): `custom.tags`, `custom.additional_urls`, `keyword`
+- Array (+=/−=): `custom.tags`, `custom.additional_urls` (comma-separated); `keyword` (`;`-separated,
+  `+=`/`-=` take one or more keywords; see `spec/features/metadata.md`)
 - Name: `author`, `editor` (simple format only)
 - Date: `issued.raw`, `accessed.raw`
 

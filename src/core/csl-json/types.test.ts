@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CslItemSchema } from "./types.js";
+import { CslItemSchema, FetchedCslItemSchema } from "./types.js";
 
 describe("CslCustomSchema typed fields", () => {
   const baseItem = { id: "test-1", type: "article-journal" };
@@ -354,5 +354,47 @@ describe("CslCustomSchema typed fields", () => {
     ])("rejects an invalid %s", (_name, fields) => {
       expect(CslItemSchema.safeParse({ ...baseItem, ...fields }).success).toBe(false);
     });
+  });
+});
+
+describe("keyword (#153)", () => {
+  const baseItem = { id: "k", type: "book" };
+
+  it.each([
+    [
+      "the CSL-JSON string",
+      "alpha; Diabetes Mellitus, Type 2",
+      ["alpha", "Diabetes Mellitus, Type 2"],
+    ],
+    ["an array", ["alpha", "beta; gamma", " "], ["alpha", "beta", "gamma"]],
+  ])("turns %s into the in-memory array", (_name, keyword, expected) => {
+    const result = CslItemSchema.safeParse({ ...baseItem, keyword });
+
+    expect(result.success && result.data.keyword).toEqual(expected);
+  });
+
+  it("leaves no keyword for an empty string", () => {
+    const result = CslItemSchema.safeParse({ ...baseItem, keyword: "" });
+
+    expect(result.success).toBe(true);
+    expect(result.success && result.data.keyword).toBeUndefined();
+  });
+
+  it("accepts the string form in a record fetched from a service", () => {
+    const result = FetchedCslItemSchema.safeParse({ ...baseItem, keyword: "alpha; beta" });
+
+    expect(result.success && result.data.keyword).toEqual(["alpha", "beta"]);
+  });
+
+  it.each([
+    ["a number", 5, "keyword"],
+    ["null", null, "keyword"],
+    ["an object", {}, "keyword"],
+    ["an array with a non-string", ["alpha", 3], "keyword.1"],
+  ])("rejects %s and names the field", (_name, keyword, field) => {
+    const result = CslItemSchema.safeParse({ ...baseItem, keyword });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.path.join("."))).toEqual([field]);
   });
 });

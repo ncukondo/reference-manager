@@ -5,28 +5,6 @@ import type { CslLibrary } from "./types";
 import { type ValidateCslJsonOptions, validateCslJson } from "./validator";
 
 /**
- * Convert keyword field from semicolon-separated string to array
- * @param keyword - Semicolon-separated string or undefined
- * @returns Array of keywords or undefined
- */
-export function parseKeyword(keyword: unknown): string[] | undefined {
-  if (typeof keyword !== "string") {
-    return undefined;
-  }
-
-  if (keyword.trim() === "") {
-    return undefined;
-  }
-
-  const keywords = keyword
-    .split(";")
-    .map((k) => k.trim())
-    .filter((k) => k !== "");
-
-  return keywords.length > 0 ? keywords : undefined;
-}
-
-/**
  * Parse a CSL-JSON file and ensure all entries have valid UUIDs and timestamps
  * @param filePath - Path to the CSL-JSON file
  * @returns Array of CSL-JSON items with guaranteed UUIDs and timestamps
@@ -77,10 +55,9 @@ function parseCslJsonContent(
     );
   }
 
-  rawData = withKeywordArrays(rawData);
-
-  // Validate strictly. An invalid item is reported, never skipped or repaired: the next save
-  // rewrites the whole file, so anything dropped here would be lost for good.
+  // Validate strictly; the schema turns `keyword` into the in-memory array. An invalid item is
+  // reported, never skipped or repaired: the next save rewrites the whole file, so anything dropped
+  // here would be lost for good.
   const library = validateCslJson(rawData, {
     heading: `Invalid CSL-JSON structure in ${filePath}`,
     footer: "Correct the file in a text editor, then run the command again.",
@@ -101,21 +78,6 @@ function parseCslJsonContent(
   return processedLibrary;
 }
 
-/** Convert keyword fields from string to array before validation */
-function withKeywordArrays(rawData: unknown): unknown {
-  if (!Array.isArray(rawData)) return rawData;
-  return rawData.map((item: unknown) => {
-    if (item && typeof item === "object" && "keyword" in item) {
-      const itemWithKeyword = item as Record<string, unknown>;
-      return {
-        ...itemWithKeyword,
-        keyword: parseKeyword(itemWithKeyword.keyword),
-      };
-    }
-    return item;
-  });
-}
-
 /**
  * Check content about to be written to a library file the way reading the file checks it.
  * Checking the items in memory is not enough: a value such as a Date passes there, but is
@@ -123,5 +85,5 @@ function withKeywordArrays(rawData: unknown): unknown {
  * @throws CslValidationError if the content could not be read back
  */
 export function assertReadableCslJson(content: string, options: ValidateCslJsonOptions): void {
-  validateCslJson(withKeywordArrays(JSON.parse(content)), options);
+  validateCslJson(JSON.parse(content), options);
 }

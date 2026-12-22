@@ -401,3 +401,26 @@ describe("CSL-JSON Validator", () => {
     });
   });
 });
+
+describe("keyword errors (#153)", () => {
+  const messageFor = (keyword: unknown): string => {
+    try {
+      validateCslJson([{ id: "kw-2024", type: "book", keyword }]);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    throw new Error("expected a validation error");
+  };
+
+  it("tells how to write keywords of another type", () => {
+    expect(messageFor(5)).toContain(
+      '[kw-2024] keyword: expected a string of keywords separated by ";" or an array of strings, received number (item 1) → write the keywords as one string separated by ";"'
+    );
+  });
+
+  it("points at the element of an array that is not a string, with a fix", () => {
+    expect(messageFor(["alpha", 3])).toContain(
+      '[kw-2024] keyword[1]: expected string, received number (item 1) → replace it with "3"'
+    );
+  });
+});
