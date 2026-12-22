@@ -349,9 +349,9 @@ When editing multiple references:
 ### Temporary File
 
 - Location: System temp directory (`os.tmpdir()`)
-- Naming: `ref-edit-{timestamp}.{yaml|json}`
+- Naming: `ref-edit-{timestamp}-{random}.{yaml|json}`, created only if absent, so edits started at the same moment never share a file
 - Encoding: UTF-8
-- Deleted after successful save or abort
+- Deleted when everything in it was saved or the edit was aborted; otherwise kept (see Keeping the Edited Text)
 
 ### TTY Requirement
 

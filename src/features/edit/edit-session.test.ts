@@ -63,6 +63,21 @@ describe("edit-session", () => {
       const fileName = path.basename(filePath);
       expect(fileName).toMatch(/^ref-edit-/);
     });
+
+    it("gives two edits started in the same millisecond their own files", () => {
+      const now = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+      try {
+        const first = createTempFile("first", "yaml");
+        const second = createTempFile("second", "yaml");
+        tempFiles.push(first, second);
+
+        expect(second).not.toBe(first);
+        expect(fs.readFileSync(first, "utf-8")).toBe("first");
+        expect(fs.readFileSync(second, "utf-8")).toBe("second");
+      } finally {
+        now.mockRestore();
+      }
+    });
   });
 
   describe("openEditor", () => {
