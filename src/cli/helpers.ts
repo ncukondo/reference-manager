@@ -65,7 +65,8 @@ export function parseJsonInput(input: string): unknown {
   }
 
   try {
-    return JSON.parse(input);
+    // A byte order mark, as some editors on Windows write: add ignores it too
+    return JSON.parse(input.replace(/^\uFEFF/, ""));
   } catch (error) {
     throw new InputParseError(
       `Parse error: Invalid JSON: ${error instanceof Error ? error.message : String(error)}`
@@ -365,7 +366,8 @@ export async function readStdinBuffer(): Promise<Buffer> {
  * gives nothing when stdin is a file (`ref update <id> < file`, #158).
  */
 export function readStream(input: NodeJS.ReadableStream): Promise<Buffer> {
-  if ((input as { readableEnded?: boolean }).readableEnded) {
+  const state = input as { readableEnded?: boolean; destroyed?: boolean };
+  if (state.readableEnded || state.destroyed) {
     return Promise.resolve(Buffer.alloc(0));
   }
   return new Promise<Buffer>((resolve, reject) => {
@@ -373,6 +375,7 @@ export function readStream(input: NodeJS.ReadableStream): Promise<Buffer> {
     const onData = (chunk: Buffer | string) => {
       chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
     };
+    // A stream destroyed without an error closes without end: what was read is all there is
     const onEnd = () => {
       cleanUp();
       resolve(Buffer.concat(chunks));
@@ -384,10 +387,12 @@ export function readStream(input: NodeJS.ReadableStream): Promise<Buffer> {
     const cleanUp = () => {
       input.off("data", onData);
       input.off("end", onEnd);
+      input.off("close", onEnd);
       input.off("error", onError);
     };
     input.on("data", onData);
     input.once("end", onEnd);
+    input.once("close", onEnd);
     input.once("error", onError);
   });
 }
@@ -407,6 +412,8 @@ export const ExitCode = {
   SUCCESS: 0,
   /** General error (e.g., not found, validation failed) */
   ERROR: 1,
+  /** The user cancelled at a prompt (Ctrl+D, Ctrl+C, or no); shared with conflicts */
+  CANCELLED: 2,
   /** Internal/unexpected error */
   INTERNAL_ERROR: 4,
   /** Interrupted by SIGINT */

@@ -133,6 +133,12 @@ function describeRuntime(getCli: () => Runtime) {
       expect(titleOf("smith2020")).toBe("New title");
     });
 
+    it("update reads JSON that starts with a byte order mark", async () => {
+      const result = await ref(["update", "smith2020"], stdinOf(kind, '\uFEFF{"title":"BOM"}'));
+      expect(result.code).toBe(0);
+      expect(titleOf("smith2020")).toBe("BOM");
+    });
+
     it("update --set reads the identifier", async () => {
       const result = await ref(
         ["update", "--set", "title=Set title"],
@@ -192,8 +198,14 @@ function describeRuntime(getCli: () => Runtime) {
       const result = await ref(["completion", "install"], "null");
       expect(result.timedOut).toBe(false);
       expect(result.code).toBe(1);
-      expect(result.stderr).toContain("needs a terminal");
+      expect(result.stderr).toContain("Error: ref completion install needs a terminal");
       expect(fs.readdirSync(directory)).not.toContain(".bashrc");
+    });
+
+    it("completion without an action names itself so", async () => {
+      const result = await ref(["completion"], "null");
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("Error: ref completion needs a terminal");
     });
   });
 }

@@ -573,15 +573,24 @@ describe("completion", () => {
     });
 
     it.each([
-      ["at the shell", [undefined]],
-      ["at the location", ["1", undefined]],
-      ["at the other file", ["1", "n", undefined]],
-      ["with an empty other file", ["1", "n", ""]],
-    ])("is cancelled by Ctrl+D %s", async (_, typed) => {
+      ["Ctrl+D at the shell", [undefined]],
+      ["Ctrl+D at the location", ["1", undefined]],
+      ["Ctrl+D at the other file", ["1", "n", undefined]],
+      ["an empty other file", ["1", "n", ""]],
+    ])("is cancelled by %s, with the exit code of a cancel", async (_, typed) => {
       const installer = await install(typed);
       expect(installer).not.toHaveBeenCalled();
       expect(stderr).toContain("Cancelled.");
-      expect(process.exitCode).toBe(1);
+      expect(process.exitCode).toBe(2);
+    });
+
+    it("names the command as it was typed when there is no terminal", async () => {
+      useTerminal(false);
+      await installCompletion("completion");
+      expect(stderr).toContain("Error: ref completion needs a terminal");
+      stderr = "";
+      await installCompletion();
+      expect(stderr).toContain("Error: ref completion install needs a terminal");
     });
   });
 

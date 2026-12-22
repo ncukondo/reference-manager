@@ -477,10 +477,10 @@ async function askLocation(): Promise<string | undefined> {
  * at the end of input (Ctrl+D, or a stdin that is not a terminal) that one never ends, and loops in
  * the Bun binary (#158).
  */
-export async function installCompletion(): Promise<void> {
+export async function installCompletion(commandName = "completion install"): Promise<void> {
   if (!process.stdin.isTTY) {
     process.stderr.write(
-      "Error: completion install needs a terminal, to ask which shell you use. Run it in a terminal.\n"
+      `Error: ref ${commandName} needs a terminal, to ask which shell you use. Run it in a terminal.\n`
     );
     setExitCode(ExitCode.ERROR);
     return;
@@ -488,7 +488,7 @@ export async function installCompletion(): Promise<void> {
   const location = await askLocation();
   if (!location) {
     process.stderr.write("Cancelled.\n");
-    setExitCode(ExitCode.ERROR);
+    setExitCode(ExitCode.CANCELLED);
     return;
   }
   const installer = await import("tabtab/lib/installer.js");
@@ -555,9 +555,10 @@ export function registerCompletionCommand(program: Command): void {
     .command("completion")
     .description("Install or uninstall shell completion")
     .argument("[action]", "Action to perform (install or uninstall)", "install")
-    .action(async (action: string) => {
+    .action(async (action: string, _options: unknown, command: Command) => {
       if (action === "install") {
-        await installCompletion();
+        // `ref completion` installs too
+        await installCompletion(command.args.length > 0 ? "completion install" : "completion");
       } else if (action === "uninstall") {
         await uninstallCompletion();
       } else {

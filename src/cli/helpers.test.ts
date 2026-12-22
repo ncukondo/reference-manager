@@ -27,6 +27,16 @@ import {
   writeOutputWithClipboard,
 } from "./helpers.js";
 
+describe("parseJsonInput with a byte order mark", () => {
+  it("should ignore a BOM at the start, as add does", () => {
+    expect(parseJsonInput('\uFEFF{"title":"New"}')).toEqual({ title: "New" });
+  });
+
+  it("should still find the input empty with only a BOM", () => {
+    expect(() => parseJsonInput("\uFEFF")).toThrow("Empty input");
+  });
+});
+
 describe("readJsonInput", () => {
   let testDir: string;
 
@@ -309,6 +319,22 @@ describe("readStream", () => {
     const stream = Readable.from([]);
     stream.resume();
     await once(stream, "end");
+    await expect(readStream(stream)).resolves.toEqual(Buffer.alloc(0));
+  });
+
+  it("should end with what was read when the stream closes without end", async () => {
+    const stream = new Readable({ read() {} });
+    const reading = readStream(stream);
+    stream.push("partial");
+    await new Promise((resolve) => setImmediate(resolve));
+    stream.destroy();
+    await expect(reading).resolves.toEqual(Buffer.from("partial"));
+  });
+
+  it("should give nothing for a stream that was destroyed", async () => {
+    const stream = new Readable({ read() {} });
+    stream.destroy();
+    await once(stream, "close");
     await expect(readStream(stream)).resolves.toEqual(Buffer.alloc(0));
   });
 
