@@ -315,7 +315,7 @@ async function setAsideAll(copies: ConflictCopy[], context: Context): Promise<bo
         // A new copy under the name would not be told about if it was ignored
         const reason = error instanceof Error ? error.message : String(error);
         process.stderr.write(
-          `Warning: what ref knew of ${copy.name}, such as a mark to ignore it, could not be removed: ${reason}. Run 'ref conflicts ignore --undo ${copy.name}' once a new copy has that name.\n`
+          `Warning: what ref knew of ${copy.name}, such as a mark to ignore it, could not be removed: ${reason}. Run 'ref conflicts ignore --undo "${copy.name}"' once a new copy has that name.\n`
         );
       });
     } catch (error) {
@@ -353,7 +353,7 @@ function refuseClientNames(copies: ConflictCopy[]): boolean {
   const refused = copies.filter((copy) => copy.clientMarked);
   for (const copy of refused) {
     process.stderr.write(
-      `Error: ${copy.name} has a name that a sync client gives to conflict copies, and reuses for new ones. --by-name is for files that you named yourself; 'ref conflicts ignore ${copy.name}' ignores it until it changes.\n`
+      `Error: ${copy.name} has a name that a sync client gives to conflict copies, and reuses for new ones. --by-name is for files that you named yourself; 'ref conflicts ignore "${copy.name}"' ignores it until it changes.\n`
     );
   }
   if (refused.length > 0) setExitCode(ExitCode.ERROR);
