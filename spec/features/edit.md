@@ -262,7 +262,9 @@ Kept texts are not left for ever (#161): before it makes a new text, `ref edit` 
 (`ref edit deletes it after 7 days.`), so the user knows to save or copy the text before. A text that cannot be
 deleted (an editor on Windows still has it open) is tried again by the next `ref edit`. Only files named
 `ref-edit-*.yaml` or `ref-edit-*.json` in that folder are deleted. Versions before 0.39.0 kept texts in the temp
-directory itself; those are not deleted, as other programs' files are there too.
+directory itself; those are not deleted, as other programs' files are there too. The age is that of the last
+change, so the text of an editor left open for more than 7 days without saving can be deleted by another
+`ref edit`.
 
 ### References That Share a UUID
 
@@ -398,8 +400,13 @@ When editing multiple references:
 
 ### Temporary File
 
-- Location: `reference-manager/edit/` in the system temp directory (`os.tmpdir()`), created when missing.
-  A folder of its own, so that removing old kept texts touches no other program's files
+- Location: `reference-manager-<uid>/edit/` in the system temp directory (`os.tmpdir()`), a folder for each
+  account, as accounts can share the temp directory (`reference-manager/edit/` on Windows, whose temp directory
+  is the account's own). A folder of its own, so that removing old kept texts touches no other program's files
+- Access: for the account only. The folders are created with mode 0700 and the text with 0600. A folder that is
+  there already is used only if it belongs to the account, is not a link and no one else can write to it;
+  otherwise `ref edit` fails and names it
+  (See: `src/features/edit/edit-session.ts`)
 - Naming: `ref-edit-{timestamp}-{random}.{yaml|json}`, created only if absent, so edits started at the same moment never share a file
 - Encoding: UTF-8
 - Deleted when everything in it was saved or the edit was aborted; otherwise kept for 7 days (see Keeping the

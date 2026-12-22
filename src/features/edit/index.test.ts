@@ -9,6 +9,7 @@ vi.mock("./edit-session.js", () => ({
   writeTempFile: vi.fn(),
   deleteTempFile: vi.fn(),
   removeOldEditTexts: vi.fn(),
+  prepareEditTextDirectory: vi.fn(),
 }));
 
 vi.mock("./validation-prompt.js", () => ({
@@ -19,6 +20,7 @@ import {
   createTempFile,
   deleteTempFile,
   openEditor,
+  prepareEditTextDirectory,
   readTempFile,
   removeOldEditTexts,
   writeTempFile,
@@ -68,11 +70,17 @@ describe("edit feature entry point", () => {
 
   describe("executeEdit", () => {
     it("deletes old kept texts before it makes the new one", async () => {
+      vi.mocked(prepareEditTextDirectory).mockReturnValue("/tmp/edit-texts");
       mockReadTempFile.mockReturnValue("- id: Smith-2024\n  type: article-journal\n");
 
       await executeEdit([sampleItem], { format: "yaml", editor: "vim" });
 
-      expect(removeOldEditTexts).toHaveBeenCalledTimes(1);
+      expect(removeOldEditTexts).toHaveBeenCalledWith("/tmp/edit-texts");
+      expect(mockCreateTempFile).toHaveBeenCalledWith(
+        expect.any(String),
+        "yaml",
+        "/tmp/edit-texts"
+      );
       expect(vi.mocked(removeOldEditTexts).mock.invocationCallOrder[0]).toBeLessThan(
         mockCreateTempFile.mock.invocationCallOrder[0] as number
       );

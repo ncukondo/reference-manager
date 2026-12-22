@@ -62,8 +62,9 @@ Breaking changes, each described below:
     config says
 
 - **Texts that `ref edit` keeps are deleted after 7 days** (#161): a text that was not saved stayed in the
-  temp directory for ever. It is now kept in `reference-manager/edit/` there, and `ref edit` deletes the kept
-  texts that were last changed more than 7 days ago; the message says so (`ref edit deletes it after 7 days.`).
+  temp directory for ever. It is now kept in a folder of each account there (`reference-manager-<uid>/edit/`;
+  `reference-manager/edit/` on Windows), which only the account can use, and `ref edit` deletes the kept texts
+  that were last changed more than 7 days ago; the message says so (`ref edit deletes it after 7 days.`).
   Texts that earlier versions kept are directly in the temp directory (`ref-edit-*.yaml`, `ref-edit-*.json`)
   and are left alone; delete them by hand
 

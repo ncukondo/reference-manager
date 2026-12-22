@@ -15,6 +15,7 @@ import {
   createTempFile,
   deleteTempFile,
   openEditor,
+  prepareEditTextDirectory,
   readTempFile,
   removeOldEditTexts,
   writeTempFile,
@@ -82,8 +83,9 @@ export async function executeEdit(items: CslItem[], options: EditOptions): Promi
     const serialized = serialize(items, format);
 
     // 2. Create temp file, after deleting the texts kept by earlier edits long ago
-    removeOldEditTexts();
-    tempFilePath = createTempFile(serialized, format);
+    const directory = prepareEditTextDirectory();
+    removeOldEditTexts(directory);
+    tempFilePath = createTempFile(serialized, format, directory);
 
     // Edit-validate loop
     while (true) {
