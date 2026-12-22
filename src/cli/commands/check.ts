@@ -338,6 +338,7 @@ export function formatFixSummary(result: FixInteractionResult): string {
   const removed = result.removed.length > 0 ? `, ${result.removed.length} removed` : "";
   const summary = `Fix summary: ${result.applied} applied, ${result.skipped} skipped${removed}`;
   if (!result.error) return summary;
+  if (result.applied === 0) return `${summary}\nStopped: ${result.error}. No fix was saved.`;
   const saved =
     result.applied === 1
       ? "The 1 fix applied before was saved"

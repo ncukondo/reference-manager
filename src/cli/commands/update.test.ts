@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryLibrary } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
+import { resolveArrayOperations } from "../../features/operations/array-operations.js";
 import { formatUpdateJsonOutput } from "../../features/operations/json-output.js";
 import type { UpdateOperationResult } from "../../features/operations/update.js";
 import type { ExecutionContext } from "../execution-context.js";
@@ -10,7 +11,6 @@ import {
   executeUpdate,
   formatUpdateOutput,
   parseSetOption,
-  resolveArrayOperations,
 } from "./update.js";
 
 describe("update command", () => {

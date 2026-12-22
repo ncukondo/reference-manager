@@ -5,11 +5,6 @@ import { CslValidationError } from "../../core/csl-json/validator.js";
 import { type IdentifierType, MANAGED_CUSTOM_FIELDS } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
 import { formatChangeDetails } from "../../features/operations/change-details.js";
-
-export {
-  hasArrayOperations,
-  resolveArrayOperations,
-} from "../../features/operations/array-operations.js";
 import { type UpdateOperationResult, updateReference } from "../../features/operations/update.js";
 import { InputParseError, UserInputError } from "../../utils/errors.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";

@@ -548,5 +548,11 @@ describe("check command", () => {
           "Stopped: The lock was not free. The 1 fix applied before was saved; the others were not."
       );
     });
+
+    it("should say that no fix was saved when none was applied before", () => {
+      expect(formatFixSummary({ ...counts, applied: 0, error: "The lock was not free" })).toBe(
+        "Fix summary: 0 applied, 1 skipped\nStopped: The lock was not free. No fix was saved."
+      );
+    });
   });
 });
