@@ -226,6 +226,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   comments, and each BibTeX, RIS or NBIB entry without a field that could be read are reported as failed
   instead of added. `ref add` exits with 1 when nothing was added and an input failed. A CSL-JSON `[]`
   (for example the export of an empty library) still adds nothing without failing
+- **`ref add` keeps the PMID of a PubMed `.nbib` file** (#167): it was dropped, so a later
+  `ref add pmid:…` of the same article was not found as a duplicate, and `ref check` could not ask PubMed
+  about it. The PMID and the PMCID (`PMC`) are now kept, and the DOI is also read from `LID` when no
+  `AID` has one
+- **`ref add` adds each author of a PubMed `.nbib` file once** (#168): every author was added twice, with
+  the full name (`FAU`) and as a literal short name (`AU`, "Smith JA"). The full name is used, and the
+  short one only for an author without a full name (records before 2002). References added before are not
+  changed. To list them (each also lacks its PMID), run
+  `jq -r '.[] | select(any(.author[]?; has("literal")) and any(.author[]?; has("family"))) | .id' library.json`
+  on your library file, then remove the `literal` authors with `ref edit <id>`, or remove the references
+  and add the `.nbib` file again. References with an organisation as an author are listed too
+- **`ref add` reads a PubMed record with several publication types as one reference**: a `.nbib`
+  record with several `PT` lines (`Journal Article`, `Research Support, …`) was read as several, the first
+  one empty, and an empty reference was added next to it. To list those added before, run
+  `jq -r '.[] | select((keys - ["id", "type", "citation-key", "custom"]) == []) | .id' library.json`.
+  The ISSN no longer keeps PubMed's `(Electronic)` or `(Print)`
 - **`ref add` sends your contact address, or none** (#162): DOI and ISBN imports sent a contact address
   fixed in the source to Crossref, Google Books and Open Library. They now send the `email` setting
   (or `REFERENCE_MANAGER_EMAIL`), and no address when it is not set. `ref check --fix` does the same.
