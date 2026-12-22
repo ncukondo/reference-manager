@@ -196,6 +196,15 @@ export async function readIdentifierFromStdin(): Promise<string | undefined> {
 }
 
 /**
+ * Keep the event loop alive while stdin is read. A file given as stdin (with REF_SKIP_TTY_CHECK=1,
+ * which pretends to have a terminal) is a stream without ref(), that keeps the loop alive anyway.
+ */
+function refStdin(): void {
+  const input: { ref?: () => unknown } = process.stdin;
+  if (typeof input.ref === "function") input.ref();
+}
+
+/**
  * Read confirmation from user (y/N)
  * @param prompt - Confirmation prompt message
  * @returns True if user confirmed (y/yes), false otherwise
@@ -204,6 +213,10 @@ export async function readConfirmation(prompt: string): Promise<boolean> {
   // If not TTY, auto-confirm
   if (!isTTY()) {
     return true;
+  }
+  // Ctrl+D at an earlier prompt, or a file given as stdin: no answer will come
+  if (process.stdin.readableEnded) {
+    return false;
   }
 
   // Ensure stdin is in normal mode (Ink may leave it in raw mode)
@@ -214,7 +227,7 @@ export async function readConfirmation(prompt: string): Promise<boolean> {
   // Resume stdin and ref it to keep the event loop alive
   // Ink may have unref'd stdin, causing Node.js to exit prematurely
   process.stdin.resume();
-  process.stdin.ref();
+  refStdin();
 
   const rl = readline.createInterface({
     input: process.stdin,
@@ -290,8 +303,8 @@ export async function readChoice(
     return selected ? selected.value : getDefault();
   };
 
-  // If not TTY, return default choice
-  if (!isTTY()) {
+  // If not TTY, or if no answer will come (stdin has ended), return default choice
+  if (!isTTY() || process.stdin.readableEnded) {
     return getDefault();
   }
 
@@ -302,7 +315,7 @@ export async function readChoice(
 
   // Resume stdin and ref it to keep the event loop alive
   process.stdin.resume();
-  process.stdin.ref();
+  refStdin();
 
   const rl = readline.createInterface({
     input: process.stdin,

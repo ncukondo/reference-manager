@@ -17,6 +17,8 @@ export interface ShowPathsOptions {
   user?: boolean;
   /** Show only local config path */
   local?: boolean;
+  /** The global --config file: listed, as the file that set/unset/edit change */
+  configPath?: string;
 }
 
 /**
@@ -70,6 +72,13 @@ export function showConfigPaths(options: ShowPathsOptions, context?: PathContext
   if (envConfigPath) {
     lines.push(
       `Env:     ${envConfigPath} (${getExistenceStatus(envConfigPath)}) (REFERENCE_MANAGER_CONFIG)`
+    );
+  }
+
+  // --config file (if given)
+  if (options.configPath) {
+    lines.push(
+      `Config:  ${options.configPath} (${getExistenceStatus(options.configPath)}) (--config)`
     );
   }
 

@@ -208,6 +208,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   When Crossref or Open Library limits or blocks requests sent without an address, `ref add` says how to
   set one, on its own line. `ref check` sends the same User-Agent to Crossref. See "Contact Address" in
   the README
+- **`ref --config <file> config set|unset|edit` change that file only** (#155): they ignored `--config`
+  and changed the local or user config. `--config` together with `--local` or `--user` is now an error.
+  `ref config path` lists the `--config` file
+- **Prompts no longer fail without a terminal under `REF_SKIP_TTY_CHECK=1`** (#155): with a file as stdin
+  (e.g. `/dev/null`) they failed with `process.stdin.ref is not a function`. A prompt on a stdin that has
+  ended (that file, or Ctrl+D at an earlier prompt) now answers no / the default instead of never settling
+- **Verification scripts no longer touch your config, library or cache** (#155): eight scripts in
+  `test-fixtures/` used your HOME and XDG directories, and three read your config. Every script now
+  sources `test-fixtures/lib/isolation.sh` (temporary HOME, XDG, temp and lock directories and config;
+  works in its temporary directory, so no local `.reference-manager.config.toml` is read; your
+  `REFERENCE_MANAGER_*` settings, e-mail addresses and API keys unset) and passes `--config` and
+  `--library`; `src/test-isolation.test.ts` checks them
 - **Tests no longer open files with the system's applications** (#145): two e2e tests ran
   `ref fulltext open` with the real opener, so on WSL a fake PDF reached Windows and Acrobat showed an
   error. `REFERENCE_MANAGER_NO_OPEN=1` now turns opening off (the path is still resolved and reported);
