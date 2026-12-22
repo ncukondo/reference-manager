@@ -8,13 +8,13 @@ set -euo pipefail
 # Uses only a temporary config, library and user directories.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-cd "$SCRIPT_DIR/.."
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 source "$SCRIPT_DIR/lib/isolation.sh"
 
 WORK="$TEST_DIR"
 LIB="$WORK/library.json"
 
-ref() { node bin/cli.js --no-update-check --config "$CONFIG" --library "$LIB" "$@"; }
+ref() { node "$PROJECT_DIR/bin/cli.js" --no-update-check --config "$CONFIG" --library "$LIB" "$@"; }
 
 cat > "$LIB" <<'JSON'
 [

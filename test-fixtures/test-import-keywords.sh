@@ -10,8 +10,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 source "$SCRIPT_DIR/lib/isolation.sh"
-WORK="$TEST_DIR"
-cd "$WORK"
+WORK="$TEST_DIR" # also the working directory
 
 cat > refs.bib <<'E1'
 @article{bib1,

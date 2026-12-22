@@ -10,12 +10,11 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 source "$SCRIPT_DIR/lib/isolation.sh"
 
 LIBRARY="$TEST_DIR/library.json"
-CONFIG="$TEST_DIR/config.toml"
 BACKUPS="$TEST_DIR/backups"
 cat > "$CONFIG" <<EOF
-library = "$LIBRARY"
+library = "$(native_path "$LIBRARY")"
 [backup]
-directory = "$BACKUPS"
+directory = "$(native_path "$BACKUPS")"
 EOF
 
 ref() { node "$PROJECT_DIR/bin/cli.js" --no-update-check --config "$CONFIG" --library "$LIBRARY" "$@"; }

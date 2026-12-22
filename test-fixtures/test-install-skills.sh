@@ -4,12 +4,11 @@ set -euo pipefail
 # Manual verification script for `ref install --skills`
 # Usage: ./test-fixtures/test-install-skills.sh [command]
 #   command: the binary or command line to test, e.g. "node $PWD/bin/cli.js" (default: ref)
-#   Give an absolute path: the script works in its temporary directory.
+#   A path in it must be absolute: the script works in its temporary directory.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BINARY="${1:-ref}"
 source "$SCRIPT_DIR/lib/isolation.sh"
-WORK_DIR="$TEST_DIR/work"
 LIBRARY="$TEST_DIR/library.json"
 echo "[]" > "$LIBRARY"
 # `command`: with the default, `ref` is the program, not this function
@@ -35,8 +34,8 @@ echo "=== ref install --skills ==="
 
 # Test 1: Fresh install creates files
 echo "[1] Fresh install"
-mkdir -p "$WORK_DIR"
-cd "$WORK_DIR"
+mkdir -p "$TEST_DIR/work"
+cd "$TEST_DIR/work"
 ref install skills
 check ".agents/skills/ref/SKILL.md exists" test -f .agents/skills/ref/SKILL.md
 check ".agents/skills/ref/references/systematic-review.md exists" test -f .agents/skills/ref/references/systematic-review.md

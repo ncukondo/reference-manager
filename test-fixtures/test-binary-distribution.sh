@@ -5,7 +5,9 @@ set -euo pipefail
 # Usage: ./test-fixtures/test-binary-distribution.sh [path-to-binary]
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-BINARY="${1:-./dist/ref-linux-x64}"
+BINARY="${1:-$SCRIPT_DIR/../dist/ref-linux-x64}"
+# Absolute: lib/isolation.sh changes to its test directory
+if [[ "$BINARY" == */* ]]; then BINARY="$(cd "$(dirname "$BINARY")" && pwd)/$(basename "$BINARY")"; fi
 PASS=0
 FAIL=0
 source "$SCRIPT_DIR/lib/isolation.sh"

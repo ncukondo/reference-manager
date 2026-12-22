@@ -6,15 +6,16 @@ set -euo pipefail
 #
 # Run `npm run build` first — this exercises the built CLI, not the sources.
 
-# CLI: the command line to test (default: node bin/cli.js, run from the repository root)
+# CLI: the command line to test, with absolute paths (default: node <repository>/bin/cli.js)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 PASS=0
 FAIL=0
 source "$SCRIPT_DIR/lib/isolation.sh"
 
 LIB="$TEST_DIR/library.json"
 # shellcheck disable=SC2086 # CLI may be a command line
-cli() { ${CLI:-node bin/cli.js} --config "$CONFIG" --library "$LIB" "$@"; }
+cli() { ${CLI:-node "$PROJECT_DIR/bin/cli.js"} --config "$CONFIG" --library "$LIB" "$@"; }
 
 cat > "$LIB" <<'JSON'
 [
