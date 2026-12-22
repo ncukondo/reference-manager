@@ -33,10 +33,12 @@ client keeps elsewhere (Google's `Lost & Found`, version histories), a copy that
 stem.
 
 A candidate's name is **marked by a client** if what lies between the stem and the extension has one of the
-forms that clients give: ` (… conflicted copy …)` (Dropbox, Nextcloud), ` (… 競合したコピー …)` (Dropbox in
-Japanese), ` [Conflict]` (Google), `.sync-conflict-<date>-<time>[-<device>]` (Syncthing), ` <1–3 digits>` (iCloud
-on a Mac) or `(<1–3 digits>)` (iCloud for Windows, Google). The word alone elsewhere does not mark a name
-(`library_conflicts_notes.json`). A copy held by an interrupted `set-aside` (`<name>.set-aside-<pid>-<ms>`)
+forms that clients give: ` (…conflict…)` or ` (…競合…)` in parentheses after a space (Dropbox's `conflicted
+copy`, `Case Conflict`, `Selective Sync Conflict` and Japanese `競合コピー`; Nextcloud's `conflicted copy`;
+Seafile's `SFConflict`), ` [Conflict…]` (Google), `_conflict-<date>-<time>` (ownCloud, older Nextcloud),
+`.sync-conflict-<date>-<time>[-<device>]` (Syncthing), ` <1–3 digits>` (iCloud on a Mac) or `(<1–3 digits>)`
+(iCloud for Windows, Google). The word alone elsewhere does not mark a name (`library_conflicts_notes.json`,
+`library-conflicts.json`). A copy held by an interrupted `set-aside` (`<name>.set-aside-<pid>-<ms>`)
 keeps the mark of its name. Users rarely give such names. OneDrive's `-<computer name>` and Box's
 `(<address>)` look like names that a user gives (`library-thesis.json`), so they are not marked.
 
@@ -88,8 +90,10 @@ compared with the library's and the backups' each time: a copy whose content the
 becomes `known-state`. A verdict made while the library has no references is not kept: a library not yet
 synced to this computer can still get them. Entries of files that are gone are dropped, except marks to
 ignore a content: a mark to ignore a name goes with its file, since a client may give the name to a new copy.
-A file that is there but cannot be read at the moment keeps its entry, and a folder that is missing (a drive
-not mounted) changes nothing. A cache that cannot be read is empty; one that cannot be written is not an
+A file that is there but cannot be examined or read at the moment (`lstat` or the read fails with anything
+but ENOENT) keeps its entry, and a folder that is missing (a drive not mounted) changes nothing. A search
+that saves keeps an entry made since it read the cache (such as a mark set by `ignore --by-name` on a file
+that appeared after the search listed the folder). A cache that cannot be read is empty; one that cannot be written is not an
 error.
 
 The marks to ignore belong to `ref conflicts ignore`. The cache is changed under the library's lock
@@ -195,7 +199,9 @@ For each copy:
 The sync client passes the deletion on, so other computers no longer see the copy. Then what the cache keeps
 of the name is removed, marks to ignore included: clients reuse names (OneDrive's `library-<computer>.json`,
 iCloud's `library 2.json`), and a new copy under the name must be told about. If that fails, a warning says
-how to take the mark back. stdout: `Set aside <name>: <stored path>`. A copy that fails is named on stderr; the others go on; exit 1.
+how to take the mark back. A copy left under the name of step 1 is stored, and its held name forgotten, as
+any other; the stored file takes its original name (`<UTC time>-library-PC.json.gz`). stdout:
+`Set aside <name>: <stored path>`. A copy that fails is named on stderr; the others go on; exit 1.
 
 See: `src/features/conflict-copies/set-aside.ts`
 
@@ -209,7 +215,10 @@ copies; the error offers giving the file a name of one's own, or `set-aside`. A 
 the file is named again (`no longer ignored by name`), once the file is like the library while it was not
 when ignored: a client may have reused a name such as `library-<computer>.json` for a copy. Ignoring it by name
 again renews the mark for its present state. `--undo` takes both marks back, also given with `--by-name`.
-Commands in messages quote a name for the shell when needed (`'library (Taro'\''s conflicted copy).json'`). The marks
+A command suggested in a message gives a name bare if no shell needs quotes for it, otherwise in double quotes
+(`"library (Taro's conflicted copy).json"`), which cmd.exe, PowerShell and POSIX shells all take. A name with a
+character that one of them expands even in double quotes (`$`, a backquote, `\`, `!`, `%`, `"`) is given as
+`<file>`, with the name after it. The marks
 are kept on this computer only. stdout: `Ignoring <name> until it changes.` / `Ignoring <name> by name, whatever its
 content.` / `No longer ignoring <name>.`
 

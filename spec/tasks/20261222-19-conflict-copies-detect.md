@@ -133,6 +133,17 @@ set aside and ignore copies with `ref conflicts`. Merging (ADR-019 steps 2 and 3
 - [x] Spec, ADR-019 (client forms, like the library, the copy with most references deleted, cost), READMEs,
       CHANGELOG
 
+### Step 12: Later items of the fifth review of #191
+
+- [x] Write tests: client names that were missed (Dropbox 競合コピー, Case Conflict, Selective Sync Conflict,
+      ownCloud `_conflict-`, Seafile `SFConflict`) and names still not marked; names for cmd.exe, PowerShell
+      and POSIX shells; a failing `lstat` keeps the marks; a mark set for a file that appeared during a
+      search stays; a held copy stored by its original name
+- [x] Verify Red against the previous code
+- [x] Implement in `names.ts`, `find.ts`, `set-aside.ts`, `conflicts.ts`; one JSDoc in `backup.ts`
+- [x] Verify Green, Lint/Type check
+- [x] Spec, ADR-019 (client forms, the deleted-most copy), READMEs
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-conflict-copies.sh`

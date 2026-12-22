@@ -95,9 +95,11 @@ Either the uuid or the id is enough to count a reference as shared: two PCs that
 give its references different ones (review of #191). A JSON array is a version of the library if:
 
 - its name is **marked by a client**: between the stem and the extension, one of the forms that clients give,
-  ` (… conflicted copy …)` (Dropbox, Nextcloud), ` (… 競合したコピー …)`, ` [Conflict]` (Google),
-  `.sync-conflict-<date>-<time>[-<device>]` (Syncthing), ` <n>` (iCloud on a Mac) or `(<n>)` (iCloud for
-  Windows, Google), with n of 1 to 3 digits; not the word alone elsewhere (`library_conflicts_notes.json`). A
+  ` (…conflict…)` or ` (…競合…)` in parentheses after a space (Dropbox's `conflicted copy`, `Case Conflict`,
+  `Selective Sync Conflict`, Japanese `競合コピー`; Nextcloud; Seafile's `SFConflict`), ` [Conflict…]` (Google),
+  `_conflict-<date>-<time>` (ownCloud, older Nextcloud), `.sync-conflict-<date>-<time>[-<device>]`
+  (Syncthing), ` <n>` (iCloud on a Mac) or `(<n>)` (iCloud for Windows, Google), with n of 1 to 3 digits;
+  not the word alone elsewhere (`library_conflicts_notes.json`, `library-conflicts.json`). A
   copy held by an interrupted `set-aside` keeps the mark. Users rarely name files so, and such a copy is found
   whatever it shares, also when all its references were replaced; or
 - at least half of the smaller of the two is shared; if the smaller has fewer than 5 references, one shared
@@ -132,9 +134,10 @@ clients reuse names; a file that is only unreadable for a moment keeps it.
 
 A copy under a name ignored by name in which the other PC deleted more than half of the library's references
 is not like the library, so the mark still hides it (fourth review of #191). Decided: accepted. Such a copy
-holds deletions, which lose nothing if missed, and the edits of the references left; for it to be hidden, the
-user must have ignored that very name, and the client must have put the copy there without the file ever
-being gone, since the mark goes with the file. Counting the copy's size instead would lift the mark for every library
+holds deletions, which lose nothing if missed, the edits of the references left, and any references that the
+other PC added, which stay hidden as in the missed 11-of-20 case above. For it to be hidden, the user must
+have ignored that very name, and the client must have put the copy there without `ref` running while the file
+was absent, since the mark goes when a search sees the file gone. Counting the copy's size instead would lift the mark for every library
 kept by name that grows. A cached verdict is compared with the library's and the
 backups' hashes again on every search, so a copy whose content the library has taken over becomes
 `known-state`.
