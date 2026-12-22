@@ -52,6 +52,32 @@ NBIB is the tagged MEDLINE format exported from PubMed's "Send to: Citation mana
 
 **Note**: NBIB and RIS share similar tagged structure. Some MEDLINE-specific fields may not be fully preserved during conversion to CSL-JSON.
 
+### Line Endings
+
+Files and stdin in BibTeX, RIS and NBIB may use LF, CRLF (Windows) or CR line endings, also mixed. They are
+read the same: the tag formats match whole lines, so a line that kept its CR would not be read (#152).
+
+### Inputs With Nothing to Import
+
+An input from which no reference can be read is a failure (`parse_error`), never an empty success:
+
+| Input | Result |
+|-------|--------|
+| File without entries: empty, whitespace only, or BibTeX with only `%` comments | One failure: `No <format> entries found` |
+| Stdin of that kind with `-i <format>`, when it is not only whitespace | One failure: `No <format> entries found` |
+| BibTeX file with only `@comment{...}` (or `@string{...}`) | One failure: `Failed to parse BIBTEX: This format is not supported or recognized` |
+| BibTeX, RIS or NBIB entry with no field besides `id`, `type`, `citation-key` and `custom` | A failure for that entry: `<format> entry <n> has no fields that could be read`; the other entries are added |
+
+These are no failure, and `ref add` exits with 0 after adding nothing:
+
+| Input | Why |
+|-------|-----|
+| CSL-JSON `[]` | A well-formed document with no references, such as `ref export --all` of an empty library |
+| Empty or whitespace-only stdin | No input: the CLI drops it before importing |
+
+A CSL-JSON item is kept as written, even with only `id` and `type`: nothing was converted, so nothing was
+lost. See: `src/features/import/importer.ts`.
+
 ### Keywords (BibTeX, RIS, NBIB)
 
 Keywords are converted to the in-memory `keyword` array on import (see `spec/features/metadata.md`).

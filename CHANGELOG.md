@@ -195,6 +195,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`ref add` reads files with CRLF line endings** (#152): a PubMed `.nbib` file with Windows line endings
+  was added as an empty reference and reported as success. NBIB, RIS and BibTeX files and stdin are now read
+  the same with LF, CRLF or CR line endings
+- **`ref add` fails on inputs with nothing to import** (#152): an empty file, a BibTeX file with only `%`
+  comments, and each BibTeX, RIS or NBIB entry without a field that could be read are reported as failed
+  instead of added. `ref add` exits with 1 when nothing was added and an input failed. A CSL-JSON `[]`
+  (for example the export of an empty library) still adds nothing without failing
 - **`ref add` sends your contact address, or none** (#162): DOI and ISBN imports sent a contact address
   fixed in the source to Crossref, Google Books and Open Library. They now send the `email` setting
   (or `REFERENCE_MANAGER_EMAIL`), and no address when it is not set. `ref check --fix` does the same.

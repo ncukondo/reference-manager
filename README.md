@@ -304,6 +304,7 @@ ref export --all -o bibtex                    # BibTeX format
 ref add paper.json                    # From CSL-JSON file
 ref add references.bib                # From BibTeX
 ref add export.ris                    # From RIS
+ref add pubmed.nbib                   # From PubMed (MEDLINE .nbib)
 ref add "10.1038/nature12373"         # From DOI
 ref add pmid:25056061                 # From PubMed ID
 ref add "ISBN:978-4-00-000000-0"      # From ISBN
@@ -356,6 +357,10 @@ ref cite smith2024 --in-text                 # In-text citation: (Smith, 2024)
 ref cite smith2024 --csl-file ./custom.csl   # Use custom CSL file
 ref cite smith2024 --locale ja-JP            # Japanese locale
 ```
+
+Files may use LF, CRLF or CR line endings. An input from which no reference can be read (an empty file,
+or only entries without fields) is reported as failed, and `ref add` exits with 1 when nothing was added
+and an input failed. A CSL-JSON file with `[]` adds nothing without failing.
 
 ### Fulltext Management
 
