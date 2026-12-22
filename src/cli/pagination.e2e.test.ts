@@ -338,8 +338,78 @@ describe("Pagination E2E", () => {
       expect(result.exitCode).toBe(0);
       // Should contain BibTeX entries
       expect(result.stdout).toContain("@");
-      // Should show pagination header in stdout (non-JSON formats include header in output)
-      expect(result.stdout).toContain("Showing 1-2 of 5 references");
+      // BibTeX is data: the header goes to stderr (#177)
+      expect(result.stdout).not.toContain("Showing");
+      expect(result.stderr).toContain("# Showing 1-2 of 5 references");
+    });
+  });
+
+  describe("header with machine-readable output (#177)", () => {
+    it.each([
+      ["list", []],
+      ["search", ["a"]],
+    ])("%s --limit --ids-only writes only ids to stdout", async (command, query) => {
+      const result = await runCli([
+        command,
+        ...query,
+        "--library",
+        libraryPath,
+        "-n",
+        "2",
+        "--ids-only",
+      ]);
+
+      expect(result.exitCode).toBe(0);
+      const lines = result.stdout.trim().split("\n");
+      expect(lines).toHaveLength(2);
+      for (const line of lines) expect(line).toMatch(/^[a-z]+\d{4}$/);
+      expect(result.stderr).toContain("# Showing 1-2 of");
+    });
+
+    it("search --limit --pandoc-key writes only keys to stdout", async () => {
+      const result = await runCli([
+        "search",
+        "learning",
+        "--library",
+        libraryPath,
+        "-n",
+        "1",
+        "--pandoc-key",
+      ]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.trim()).toMatch(/^@[a-z]+\d{4}$/);
+      expect(result.stderr).toContain("# Showing 1-1 of");
+    });
+
+    it("shows no header when the limit covers all results", async () => {
+      const result = await runCli([
+        "list",
+        "--library",
+        libraryPath,
+        "--limit",
+        "10",
+        "--ids-only",
+      ]);
+      const pretty = await runCli(["list", "--library", libraryPath, "--limit", "10"]);
+
+      expect(result.stdout.trim().split("\n")).toHaveLength(5);
+      expect(result.stdout + result.stderr).not.toContain("Showing");
+      expect(pretty.stdout + pretty.stderr).not.toContain("Showing");
+    });
+
+    it("--quiet leaves the header out of stderr", async () => {
+      const result = await runCli([
+        "list",
+        "--library",
+        libraryPath,
+        "-n",
+        "2",
+        "--ids-only",
+        "--quiet",
+      ]);
+
+      expect(result.stderr).not.toContain("Showing");
     });
   });
 

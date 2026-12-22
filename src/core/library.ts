@@ -62,6 +62,25 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** Problems of the file system in words: Node's messages name the system call (#160) */
+const READ_PROBLEMS: Record<string, string> = {
+  EISDIR: "it is a folder, not a file",
+  ENOTDIR: "a part of its path is a file, not a folder",
+  EACCES: "permission denied",
+  EPERM: "permission denied",
+  EBUSY: "it is in use by another program",
+  ELOOP: "a symbolic link leads back to itself",
+  EIO: "the drive reported an error",
+};
+
+/** Puts a file system error that reading the library gave in words. Its type and code stay. */
+function describeReadError(error: unknown, filePath: string): void {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (!(error instanceof Error) || typeof code !== "string") return;
+  const problem = READ_PROBLEMS[code] ?? `system error ${code}`;
+  error.message = `Cannot read the library ${filePath}: ${problem}`;
+}
+
 /** The library file is missing, damaged, or cannot be read, so a change has nothing to start from. */
 class UnreadableLibraryError extends Error {}
 
@@ -145,6 +164,7 @@ export class Library {
       if (content) this.replaceMemory(content);
       else this.warnIfNotNew();
     } catch (error) {
+      describeReadError(error, this.filePath);
       const backup = this.describeNewestBackup();
       // Its type stays, as callers look at it
       if (backup && error instanceof Error) error.message += `\n${backup}`;

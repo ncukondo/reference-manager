@@ -103,6 +103,18 @@ describe("Library", () => {
       expect(item5?.id).toBe("yamada-2021");
     });
 
+    it("should say in words that the library is a folder (#160)", async () => {
+      await mkdir(testFilePath);
+
+      const error = await Library.load(testFilePath).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe(
+        `Cannot read the library ${testFilePath}: it is a folder, not a file`
+      );
+      expect((error as NodeJS.ErrnoException).code).toBe("EISDIR");
+    });
+
     it("should handle empty library file", async () => {
       await writeFile(testFilePath, JSON.stringify([], null, 2), "utf-8");
 

@@ -114,14 +114,22 @@ REFERENCE_MANAGER_CLI_DEFAULT_LIMIT=50
 
 ### Non-JSON Output (CLI)
 
-Header line shows pagination info when limit is applied:
+A header line tells which part of the results is shown, when it is not all of them (`--limit` below the
+total, or `--offset`):
 
 ```
 # Showing 1-10 of 150 references
 [reference output...]
 ```
 
-No header when showing all results.
+- No header when showing all results, also when `--limit` is above the total
+- Pretty output (the default) has it as its first line on stdout
+- The formats that programs read (`--ids-only`, `--uuid-only`, `--key`, `--pandoc-key`, `--latex-key`,
+  `--bibtex`, and `--output` with these) write it to stderr, so that a pipe gets only data (#177).
+  `--quiet` leaves it out there
+- JSON has no header: `total`, `offset` and `nextOffset` say the same
+
+See: `src/cli/pagination-header.ts`
 
 ## Secondary Sort
 

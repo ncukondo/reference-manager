@@ -2,6 +2,12 @@
  * Config show subcommand - displays effective configuration
  */
 
+import {
+  getConfigKeysInOrder,
+  isSecretConfigKey,
+  parseConfigKey,
+  toInternalPath,
+} from "../../config/key-parser.js";
 import type { Config } from "../../config/schema.js";
 
 /**
@@ -17,50 +23,54 @@ export interface ShowConfigOptions {
 }
 
 /**
- * Convert Config object to snake_case keys for TOML/JSON output
+ * Convert Config object to snake_case keys for TOML/JSON output: every key that `config keys`
+ * lists, also those not set, in the order of the registry, and the custom converters. A list of its
+ * own left some out (#160). Secrets are hidden.
  */
 function toSnakeCaseConfig(config: Config): Record<string, unknown> {
   const result: Record<string, unknown> = {};
-
-  result.library = config.library;
-  result.log_level = config.logLevel;
-
-  result.backup = {
-    max_generations: config.backup.maxGenerations,
-    max_age_days: config.backup.maxAgeDays,
-    directory: config.backup.directory,
-  };
-
-  result.citation = {
-    default_style: config.citation.defaultStyle,
-    csl_directory: config.citation.cslDirectory,
-    default_locale: config.citation.defaultLocale,
-    default_format: config.citation.defaultFormat,
-  };
-
-  result.pubmed = {
-    email: config.pubmed.email,
-    api_key: config.pubmed.apiKey,
-  };
-
-  result.attachments = {
-    directory: config.attachments.directory,
-  };
-
-  result.cli = {
-    default_limit: config.cli.defaultLimit,
-    default_sort: config.cli.defaultSort,
-    default_order: config.cli.defaultOrder,
-    tui: {
-      limit: config.cli.tui.limit,
-      debounce_ms: config.cli.tui.debounceMs,
-    },
-    edit: {
-      default_format: config.cli.edit.defaultFormat,
-    },
-  };
-
+  for (const key of getConfigKeysInOrder()) {
+    const value = getPath(config, toInternalPath(key));
+    setPath(result, parseConfigKey(key), isSecretConfigKey(key) ? maskSecret(value) : value);
+  }
+  const converters = config.fulltext?.converters ?? {};
+  for (const [name, converter] of Object.entries(converters)) {
+    for (const [field, value] of Object.entries(converter)) {
+      setPath(result, ["fulltext", "converters", name, camelToSnake(field)], value);
+    }
+  }
   return result;
+}
+
+/**
+ * A secret, such as an API key, as `config show` prints it: whether it is set, and its last 4
+ * characters if it is long enough to keep them from telling much. `config get <key>` gives it whole.
+ */
+function maskSecret(value: unknown): unknown {
+  if (typeof value !== "string" || value === "") return value;
+  return value.length >= 12 ? `****${value.slice(-4)}` : "****";
+}
+
+function getPath(obj: unknown, path: string[]): unknown {
+  let current = obj;
+  for (const segment of path) {
+    if (typeof current !== "object" || current === null) return undefined;
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
+}
+
+function setPath(obj: Record<string, unknown>, path: string[], value: unknown): void {
+  let current = obj;
+  for (const segment of path.slice(0, -1)) {
+    current[segment] ??= {};
+    current = current[segment] as Record<string, unknown>;
+  }
+  current[path.at(-1) as string] = value;
+}
+
+function camelToSnake(name: string): string {
+  return name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 }
 
 /**

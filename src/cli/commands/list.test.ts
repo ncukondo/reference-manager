@@ -6,6 +6,7 @@ import {
   type ListCommandOptions,
   type ListCommandResult,
   executeList,
+  formatListNotice,
   formatListOutput,
 } from "./list.js";
 
@@ -292,6 +293,59 @@ describe("list command", () => {
       const output = formatListOutput(result, {});
 
       expect(output).toContain("# Showing 1-1 of 2 references");
+    });
+
+    describe("pagination header (#177)", () => {
+      const page = (
+        items: CslItem[],
+        total: number,
+        limit: number,
+        offset = 0
+      ): ListCommandResult => ({
+        items,
+        total,
+        limit,
+        offset,
+        nextOffset: offset + items.length < total ? offset + items.length : null,
+      });
+
+      it("is not shown when all results are shown", () => {
+        const result = page(mockItems, 2, 10);
+        expect(formatListOutput(result, {})).not.toContain("# Showing");
+        expect(formatListNotice(result, { idsOnly: true })).toBeUndefined();
+      });
+
+      it("is shown after an offset, without a limit", () => {
+        const result = page([mockItems[1]], 2, 0, 1);
+        expect(formatListOutput(result, {})).toContain("# Showing 2-2 of 2 references");
+      });
+
+      it.each([
+        ["--ids-only", { idsOnly: true }, "ref1"],
+        ["--uuid-only", { uuidOnly: true }, "uuid-1"],
+        ["--pandoc-key", { pandocKey: true }, "@ref1"],
+        ["--latex-key", { latexKey: true }, "\\cite{ref1}"],
+        ["--output ids", { output: "ids" as const }, "ref1"],
+      ])("is kept out of the output of %s, and goes to stderr", (_flag, flags, expected) => {
+        const result = page([mockItems[0]], 2, 1);
+        const options = { ...flags };
+        expect(formatListOutput(result, options)).toBe(expected);
+        expect(formatListNotice(result, options)).toBe("# Showing 1-1 of 2 references");
+      });
+
+      it("is kept out of BibTeX output", () => {
+        const result = page([mockItems[0]], 2, 1);
+        const output = formatListOutput(result, { bibtex: true });
+        expect(output).not.toContain("# Showing");
+        expect(output.startsWith("@")).toBe(true);
+        expect(formatListNotice(result, { bibtex: true })).toBe("# Showing 1-1 of 2 references");
+      });
+
+      it("goes to stdout only in pretty output, and not to stderr in JSON", () => {
+        const result = page([mockItems[0]], 2, 1);
+        expect(formatListNotice(result, {})).toBeUndefined();
+        expect(formatListNotice(result, { json: true })).toBeUndefined();
+      });
     });
   });
 });
