@@ -1103,6 +1103,107 @@ describe("Attach Command E2E", () => {
       expect(listResult.stdout).toContain("fulltext");
     });
 
+    it("should not record a second fulltext PDF and report what was recorded (#154, #169)", async () => {
+      // 1. Record a fulltext PDF
+      const paper = path.join(testDir, "paper.pdf");
+      await fs.writeFile(paper, "main pdf", "utf-8");
+      const addResult = await runWithAttachments([
+        "attach",
+        "add",
+        "Smith-2024",
+        paper,
+        "--role",
+        "fulltext",
+        "--library",
+        libraryPath,
+      ]);
+      expect(addResult.exitCode).toBe(0);
+      const refDirs = await fs.readdir(attachmentsDir);
+      const refDir = path.join(attachmentsDir, refDirs[0]);
+
+      // 2. Put a supplement PDF and a second file named as fulltext in the folder
+      await fs.writeFile(path.join(refDir, "mmc1.pdf"), "supplement pdf", "utf-8");
+      await fs.writeFile(path.join(refDir, "fulltext-v2.pdf"), "another pdf", "utf-8");
+
+      // 3. Dry run shows supplement for both
+      const dryRun = await runWithAttachments([
+        "attach",
+        "sync",
+        "Smith-2024",
+        "--library",
+        libraryPath,
+      ]);
+      expect(dryRun.exitCode).toBe(0);
+      expect(dryRun.stderr).toContain("role: supplement (suggested, inferred: other)");
+      expect(dryRun.stderr).toContain("role: supplement (suggested, inferred: fulltext)");
+
+      // 4. --yes records them as supplement, and says so under the new names
+      const syncResult = await runWithAttachments([
+        "attach",
+        "sync",
+        "Smith-2024",
+        "--yes",
+        "--library",
+        libraryPath,
+      ]);
+      expect(syncResult.exitCode).toBe(0);
+      expect(syncResult.stderr).toContain("Added 2 files:");
+      expect(syncResult.stderr).toContain(
+        'supplement-v2.pdf (renamed from fulltext-v2.pdf) → role: supplement, label: "v2"'
+      );
+      expect(syncResult.stderr).toContain(
+        "supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement"
+      );
+      expect(syncResult.stderr).not.toContain("role: other");
+
+      // 5. Only one fulltext is recorded
+      const listResult = await runWithAttachments([
+        "attach",
+        "list",
+        "Smith-2024",
+        "--library",
+        libraryPath,
+      ]);
+      expect(listResult.exitCode).toBe(0);
+      const fulltextSection = listResult.stdout.split("supplement:")[0] ?? "";
+      expect(fulltextSection).toContain("fulltext.pdf");
+      expect(fulltextSection).not.toContain("mmc1");
+      expect(fulltextSection).not.toContain("v2");
+      expect((await fs.readdir(refDir)).sort()).toEqual([
+        "fulltext.pdf",
+        "supplement-mmc1.pdf",
+        "supplement-v2.pdf",
+      ]);
+    });
+
+    it("should report the kept name with the applied role with --no-rename (#169)", async () => {
+      await runWithAttachments([
+        "attach",
+        "open",
+        "Smith-2024",
+        "--print",
+        "--no-sync",
+        "--library",
+        libraryPath,
+      ]);
+      const refDirs = await fs.readdir(attachmentsDir);
+      const refDir = path.join(attachmentsDir, refDirs[0]);
+      await fs.writeFile(path.join(refDir, "mmc1.pdf"), "pdf", "utf-8");
+
+      const syncResult = await runWithAttachments([
+        "attach",
+        "sync",
+        "Smith-2024",
+        "--yes",
+        "--no-rename",
+        "--library",
+        libraryPath,
+      ]);
+
+      expect(syncResult.exitCode).toBe(0);
+      expect(syncResult.stderr).toContain("Added 1 file:\n  mmc1.pdf → role: fulltext\n");
+    });
+
     it("should handle mixed standard and non-standard filenames", async () => {
       // 1. Create directory
       const openResult = await runWithAttachments([

@@ -22,55 +22,55 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 
 ### Step 1: Suggestions see the recorded files and each other
 
-- [ ] Write test: `src/cli/commands/attach.test.ts` (recorded fulltext PDF → new PDF gets
+- [x] Write test: `src/cli/commands/attach.test.ts` (recorded fulltext PDF → new PDF gets
       `supplement`; two unknown PDFs → only the first gets `fulltext`; a new file named as fulltext
       while one of its format is recorded → `supplement`, label kept; TTY prompt offers no `fulltext`
       for a format that has one, and asks about the named one too)
-- [ ] Verify Red
-- [ ] Implement: the dry run returns the recorded list; suggestions and prompts take it as context
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Verify Red
+- [x] Implement: the dry run returns the recorded list; suggestions and prompts take it as context
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 2: Never record a second fulltext of a format
 
-- [ ] Write test: `src/features/operations/attachments/sync.test.ts` (an added fulltext whose format
+- [x] Write test: `src/features/operations/attachments/sync.test.ts` (an added fulltext whose format
       is recorded: refused, nothing changed; recorded meanwhile by another command: "changed meanwhile")
-- [ ] Verify Red
-- [ ] Implement: check under the lock, with the other checks of ADR-018
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Verify Red
+- [x] Implement: check under the lock, with the other checks of ADR-018
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 3: Report what was recorded
 
-- [ ] Write test: `sync.test.ts` (result lists added files with recorded name, role, label, old name
+- [x] Write test: `sync.test.ts` (result lists added files with recorded name, role, label, old name
       if renamed; a rename that was skipped keeps the old name) and `attach.test.ts` (output)
-- [ ] Verify Red
-- [ ] Implement
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Verify Red
+- [x] Implement
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 4: More than one fulltext of a format (from earlier versions)
 
-- [ ] Write test: the first recorded is used by `fulltext get/open` and `attach open/get --role`
-- [ ] Spec: `spec/features/attachments.md`
+- [x] Write test: the first recorded is used by `fulltext get/open` and `attach open/get --role`
+- [x] Spec: `spec/features/attachments.md` ("More than one fulltext of a format")
 
 ## Manual Verification
 
-**Script**: `test-fixtures/test-attach-sync-roles.sh`
+**Script**: `test-fixtures/test-sync-role-assignment.sh` (Tests 6–8 added)
 
 Non-TTY tests (automated):
-- [ ] Recorded `fulltext.pdf` + new `mmc1.pdf`: `--yes` records `supplement-mmc1.pdf` as supplement,
-      and the report says so
-- [ ] Two unknown PDFs: one fulltext, one supplement
-- [ ] `--no-rename`: report shows the kept name with the applied role
+- [x] Recorded fulltext PDF + new `mmc1.pdf` and `fulltext-v2.pdf`: `--yes` records
+      `supplement-mmc1.pdf` and `supplement-v2.pdf` as supplement, and the report says so
+- [x] Two unknown PDFs: one fulltext, one supplement
+- [x] `--no-rename`: report shows the kept name with the applied role
 
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] Manual verification: `./test-fixtures/test-attach-sync-roles.sh`
-- [ ] CHANGELOG.md updated
+- [x] All tests pass (`npm run test`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] Manual verification: `bash test-fixtures/test-sync-role-assignment.sh` (16 passed)
+- [x] CHANGELOG.md updated
 - [ ] Close linked issues (`Closes #154`, `Closes #169` in PR description)
 - [ ] Move this file to `spec/tasks/completed/`

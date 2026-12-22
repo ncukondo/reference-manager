@@ -55,6 +55,13 @@ Attachment information is stored in the `custom.attachments` field:
 | `notes` | User-created notes/summaries | Multiple allowed, any format |
 | `draft` | Draft versions, revisions | Multiple allowed, any format |
 
+**More than one fulltext of a format:** `attach add`, `fulltext attach` and `attach sync` never record a
+second fulltext file of a format. Lists written by `attach sync` of earlier versions may record two fulltext PDFs.
+Then the first one in the list (the one recorded first) is the fulltext: `fulltext get`, `fulltext open`,
+`fulltext detach --pdf`/`--markdown`, `attach open --role fulltext` and `attach get --role fulltext` use it.
+`fulltext detach` without a format detaches all of them. Reach another one by its name
+(`attach open <ref-id> <filename>`), or detach it and add it again with another role.
+
 #### Custom Roles
 
 Any string not matching reserved roles is allowed as a custom role:
@@ -447,9 +454,10 @@ ref attach sync --all                        # Sync all references
 1. Scan directory for files not in metadata. Files that other commands are adding or deleting
    (`.refmgr-<uuid>.tmp`, `.refmgr-<uuid>.deleted`) are ignored; those older than a day are deleted
 2. Infer role/label from filename pattern
-3. For ambiguous files (role = "other"), apply context-based role suggestion
+3. For ambiguous files (role = "other"), apply context-based role suggestion; a file named as the
+   fulltext of a format that has one gets another role (see below)
 4. In TTY mode, prompt for confirmation/override of suggested roles
-5. Report (dry-run) or apply changes
+5. Report (dry-run) or apply changes, and report what was recorded
 
 **`--yes` behavior:**
 
@@ -477,10 +485,28 @@ When filename inference yields `role: "other"`, the system suggests a more likel
 | Condition | Suggested Role |
 |-----------|---------------|
 | `.pdf` file, no fulltext attachment exists | fulltext |
-| `.pdf` file, fulltext already exists | supplement |
+| `.pdf` file, fulltext already exists (recorded, or a new file of this sync) | supplement |
 | `.md`/`.txt` file | notes |
 | Data file (`.xlsx`, `.csv`, `.tsv`, `.zip`, `.tar.gz`) | supplement |
 | Otherwise | other (no suggestion) |
+
+"Already exists" counts the files that the list records (without the missing ones that `--fix`
+removes), the new files named by the convention, and the roles suggested for the new files before
+(in the order of their names). So of two new PDFs with unknown names, only the first gets `fulltext`.
+
+**One fulltext of each format:** a list records one fulltext file of each format (PDF, Markdown). A
+new file named as the fulltext of a format that has one (`fulltext-v2.pdf` while `fulltext.pdf` is
+recorded, or the second of two such new files) is not recorded as fulltext: it gets `supplement`,
+with its label (`supplement-v2.pdf`). In TTY mode, the user is asked for its role, and `fulltext` is not
+among the choices for a format that has one, for any new file.
+
+Under the lock, sync checks this against the list as it is then: if a new file would be recorded as
+the second fulltext of its format (given by `roleOverrides`, or named so by a caller that applies no
+suggestions), nothing is changed:
+`Cannot record <name> as fulltext: a fulltext PDF is already recorded (<name>). Nothing was changed`.
+If that fulltext was recorded by another command after sync read the list, the roles were chosen
+without it: `<name> was changed meanwhile by another command. Nothing was changed: run the command
+again`.
 
 In TTY mode, suggestions are used as default values in interactive prompts. In non-TTY mode, `--yes` applies suggestions automatically (see below).
 
@@ -531,6 +557,25 @@ then the old name is removed. If a name differs only in case, the file is rename
 nothing is changed and the files keep the names that the library records.
 
 When rename is declined or skipped, the file keeps its original name in both disk and metadata.
+
+**Report after the changes:**
+
+The report shows each new file as it was recorded: the name in the list, the old name if it was
+renamed, and the role and label applied (not the ones inferred from the old name). A file that another
+command recorded meanwhile is not counted.
+
+```
+$ ref attach sync Smith-2024 --yes
+Added 2 files:
+  supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement
+  supplement-data.csv → role: supplement, label: "data"
+
+Changes applied.
+```
+
+`attach sync` has no `-o json`. The sync operation (`syncAttachments`) returns the same as
+`addedFiles` (`filename`, `role`, `label`, `renamedFrom`), and the list as it read it as
+`existingFiles`.
 
 **Role overrides (programmatic):**
 

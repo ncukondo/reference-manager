@@ -206,6 +206,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`ref attach sync --yes` no longer records a second fulltext PDF** (#154): it suggested `fulltext` for a
+  new PDF while a fulltext PDF was recorded, and for each of two new PDFs with unknown names. Suggestions now
+  count the recorded files and the earlier suggestions: such a PDF gets `supplement`. A new file named as the
+  fulltext of a format that has one (`fulltext-v2.pdf`) gets `supplement` with its label; in a terminal,
+  sync asks, and offers no `fulltext` for a format that has one. Sync refuses to record a second fulltext
+  of a format, and changes nothing. Where a list already records two, the first is used by `fulltext` and
+  `attach open/get --role fulltext`; see "More than one fulltext of a format" in
+  `spec/features/attachments.md`
+- **`ref attach sync --yes` reports what it recorded** (#169): it showed the name and role before the change
+  (`mmc1.pdf → role: other`). It now shows the name in the list, the old name if the file was renamed, and
+  the role and label applied (`supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`). The sync
+  operation returns them as `addedFiles`
+
 - **An array `keyword` in `library.json` is no longer lost** (#153): it was dropped when the file was read
   and gone after the next change to the reference. It is now read, and written back as the CSL-JSON string
   (`"a; b"`). A `keyword` of another type (number, object, `null`) is reported with the reference and the
