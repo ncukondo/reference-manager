@@ -609,8 +609,9 @@ ref config set email user@example.com
 | Google Books、Open Library | `ref add <ISBN>` | Open Libraryは毎秒1件ではなく3件まで（アドレスは両方に送られる） |
 | PubMed、Unpaywall、NCBI | `ref add <PMID>`、`ref check`、`ref fulltext` | `pubmed.email`・`fulltext.sources.unpaywall_email`・`fulltext.sources.ncbi_email`が未設定のときに使う |
 
-指定しなければ連絡先は送りません。その場合、連絡先が必須のUnpaywallは使いません。CrossrefやOpen Libraryから
-問い合わせが多すぎると返されたときは、エラーに`email`の設定方法が表示されます。
+指定しなければ連絡先は送りません。その場合、連絡先が必須のUnpaywallは使いません。空白だけのアドレスは指定なしと
+同じです。`REFERENCE_MANAGER_EMAIL=`（空で設定）は、設定ファイルにかかわらず連絡先を送りません。`ref add`で
+CrossrefやOpen Libraryから問い合わせが多すぎると返されたときは、`ref add`が`email`の設定方法を表示します。
 
 > **更新するとき：** 一般的な環境変数`EMAIL`（gitやメールのツールなども読む）は読まなくなりました。これに頼って
 > いた場合は、代わりに`REFERENCE_MANAGER_EMAIL`を設定するか、`ref config set email <アドレス>`を実行してください。

@@ -39,7 +39,8 @@ const RATE_LIMITS = {
     withoutApiKey: 3, // 3 req/sec
     withApiKey: 10, // 10 req/sec
   },
-  // DOI lookups; requests are sequential, within both pools' concurrency limit (1 and 3).
+  // DOI lookups. ref add sends them one at a time, within both pools' concurrency limits (1 and 3);
+  // ref check runs several checks at once and can exceed them (see spec/features/add.md).
   // See: https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/
   crossref: {
     publicPool: 5, // 5 req/sec without a contact address

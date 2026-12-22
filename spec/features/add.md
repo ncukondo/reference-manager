@@ -203,10 +203,17 @@ other programs use it, and an address set for them is not one the user chose to 
 
 - Without an address, requests carry none: the User-Agent is `reference-manager/<version> (<project URL>)`
 - The source and the tests hold no real address; tests use `example.com`
-- No service requires an address, so there is no notice on every request. When a service answers 429
-  (rate limited) or 403 (blocked) and no address is set, the error tells how to set `email`
+- A blank address is no address on every path. A set `REFERENCE_MANAGER_EMAIL` wins even when empty, as
+  the other variables do: `REFERENCE_MANAGER_EMAIL=` sends no address whatever the config says. A blank
+  value in the config is unset, so a service's own address falls back to `email`
+- No service requires an address, so there is no notice on every request. When Crossref or Open Library
+  answers 429 (rate limited) or 403 (blocked) and no address is set, the error ends with a hint naming
+  that service. Google Books, whose limit does not depend on a contact, gets none; nor does a failure
+  whose service is not known (citation-js does not say which URL failed: its request log tells)
+- Text output of `ref add` prints each hint once, whole, after the list of failures, which is cut to 80
+  characters. JSON output keeps the hint at the end of `error`
 
-See: `buildUserAgent` in `src/features/import/fetcher.ts`
+See: `src/features/import/contact.ts`
 
 ## Rate Limiting
 
@@ -219,5 +226,6 @@ See: `buildUserAgent` in `src/features/import/fetcher.ts`
 | Google Books (ISBN) | 1,000 req/day |
 | arXiv | 1 req/3sec (see arXiv API ToS) |
 
-Crossref's limits are for DOI lookups; requests are sent one at a time, within both pools' concurrency
-limits. Source: Crossref REST API "Access and authentication".
+Crossref's limits are for DOI lookups. `ref add` sends them one at a time, within both pools' concurrency
+limits (1 and 3); `ref check` checks several references at once and can exceed them (to do). Source:
+Crossref REST API "Access and authentication".

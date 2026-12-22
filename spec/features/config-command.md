@@ -386,6 +386,9 @@ The following environment variables override config file values:
 
 When these are set, `config get` returns the environment value, and `config set` warns the user.
 
+A set variable wins even when empty. For the e-mail addresses, an empty or blank value means no address:
+`REFERENCE_MANAGER_EMAIL=` sends none whatever `email` says (see `features/add.md`, Contact Address).
+
 ## Validation
 
 All values are validated using Zod schemas before writing:

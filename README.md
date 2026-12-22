@@ -761,8 +761,10 @@ ref config set email user@example.com
 | Google Books, Open Library | `ref add <ISBN>` | Open Library allows 3 requests/second instead of 1 (both receive the address) |
 | PubMed, Unpaywall, NCBI | `ref add <PMID>`, `ref check`, `ref fulltext` | Used when `pubmed.email`, `fulltext.sources.unpaywall_email` or `fulltext.sources.ncbi_email` is not set |
 
-Without an address, reference-manager sends none; Unpaywall is then skipped, as it requires one. When
-Crossref or Open Library answers that you sent too many requests, the error says how to set `email`.
+Without an address, reference-manager sends none; Unpaywall is then skipped, as it requires one. A blank
+address counts as none, and `REFERENCE_MANAGER_EMAIL=` (set but empty) sends none whatever the config
+says. When Crossref or Open Library answers `ref add` that you sent too many requests, `ref add` says how
+to set `email`.
 
 > **Upgrading:** reference-manager no longer reads the general `EMAIL` environment variable, which other
 > programs (git, mail tools) also read. If you relied on it, set `REFERENCE_MANAGER_EMAIL` or

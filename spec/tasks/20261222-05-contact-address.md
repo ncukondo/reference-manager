@@ -21,9 +21,9 @@ What the services ask, from their public documents:
 | PMC Citation Exporter (PMID) | Not asked (3 req/s, no concurrency) | `pubmed.email` is still sent as before |
 | arXiv API | Not asked | — |
 
-Guidance: none on every request (no service requires an address). When a service answers 429 (rate
-limit) or 403 (blocked) and no address is set, the error says how to set `email`. The README and the spec
-explain the setting.
+Guidance: none on every request (no service requires an address). When Crossref or Open Library answers
+429 (rate limit) or 403 (blocked) and no address is set, the error ends with a hint naming that service;
+`ref add` prints it whole on its own line. The README and the spec explain the setting.
 
 ## References
 
@@ -80,12 +80,38 @@ explain the setting.
   examples use `example.com`
 - [x] CHANGELOG
 
+### Step 6: Review of PR #163
+
+- [x] The hint is printed whole on its own line in `ref add`'s text output (errors are cut to 80
+  characters); JSON output unchanged — `src/cli/commands/add.test.ts`
+- [x] The hint names the service that answered (Crossref, Open Library); none for Google Books or an
+  unknown service — `src/features/import/contact.test.ts`, `fetcher.test.ts`
+- [x] Blank addresses are no address on every path (loader, PubMed, `ref check`, Unpaywall, NCBI, the
+  Crossref pool); a set but empty `REFERENCE_MANAGER_EMAIL` sends none — `loader.test.ts`,
+  `pubmed-client.test.ts`, `crossref-client.test.ts`
+- [x] `ref check`'s Crossref requests send the tool's User-Agent
+- [x] Documents: README (en, ja), spec, CHANGELOG
+
+## Left for Later Steps
+
+Found during the work or the review; not fixed here:
+
+- `ref check` checks 5 references at once, so its Crossref requests can exceed the concurrency limits
+  (1 without a contact address, 3 with one); the limiter only spaces their starts. When Crossref answers
+  429, `ref check` reports `[OK]`
+- `ref check --fix` re-fetches a PMID with `fetchPmids([pmid], {})`: no `pubmed.email`, no API key
+- Open Library allows 1 request per second (3 with a contact address), but ISBN requests share one
+  limiter of 10 per second with Google Books (both are asked inside `Cite.async`)
+- Adding many uncached DOIs is as slow as Crossref's limits: about 20 s per 100 without an address
+  (10 s with one), with no progress output
+- `ref add --verbose` does not reach `add`: the program-level `--verbose` takes the flag (#160)
+
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
+- [x] All tests pass (`npm run test`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
 - [x] CHANGELOG.md updated
-- [ ] Close linked issue (include `Closes #162` in PR description)
-- [ ] Move this file to `spec/tasks/completed/`
+- [x] Close linked issue (include `Closes #162` in PR description)
+- [ ] Move this file to `spec/tasks/completed/` (on main after merge)
