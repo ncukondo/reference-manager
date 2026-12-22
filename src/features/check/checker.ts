@@ -250,8 +250,9 @@ async function checkPubmed(
   const response = await queryPubmed(pmid, config?.pubmed);
   if (response.success) {
     result.answered = true;
-    if (response.isRetracted) result.findings.push(pubmedFinding("retracted"));
-    if (response.hasConcern) result.findings.push(pubmedFinding("concern"));
+    if (response.isRetracted) {
+      result.findings.push({ type: "retracted", message: PUBMED_MESSAGES.retracted });
+    }
   } else if (response.reason === "fetch_error") {
     result.unverified.push(serviceFailed("pubmed", ["updates"], response.error));
   } else {
@@ -263,10 +264,6 @@ async function checkPubmed(
 
   if (comparesMetadata) await comparePubmedMetadata(result, item, pmid, config);
   return result;
-}
-
-function pubmedFinding(type: "retracted" | "concern"): CheckFinding {
-  return { type, message: PUBMED_MESSAGES[type] };
 }
 
 /** Why nothing of a reference could be checked with PubMed */

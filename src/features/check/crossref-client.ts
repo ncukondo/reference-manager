@@ -12,7 +12,10 @@ export interface CrossrefUpdateInfo {
   /** The notice, or the new version */
   doi?: string;
   label?: string;
+  /** `2024-06-01`, or as much as is known: `2024-06`, `2024` */
   date?: string;
+  /** The work was updated under its own DOI, which is `doi` */
+  isInPlace?: boolean;
 }
 
 export interface RemoteMetadata {
@@ -41,18 +44,17 @@ export type CrossrefResult =
   | { success: false; error: string; reason: "not_found" | "fetch_error" };
 
 /**
- * Format date-parts from Crossref API response to ISO date string.
+ * Format date-parts from Crossref API response: an ISO date, or only the year, or the year and month, if
+ * that is all there is.
  */
 function formatDateParts(updated: unknown): { date?: string } {
-  if (!updated || typeof updated !== "object") return {};
-  const dateParts = (updated as Record<string, unknown>)["date-parts"];
-  if (!Array.isArray(dateParts) || dateParts.length === 0) return {};
-  const parts = dateParts[0] as number[];
-  if (!Array.isArray(parts) || parts.length === 0) return {};
-  const [year, month, day] = parts;
-  const m = String(month ?? 1).padStart(2, "0");
-  const d = String(day ?? 1).padStart(2, "0");
-  return { date: `${year}-${m}-${d}` };
+  const dateParts = isRecord(updated) ? updated["date-parts"] : undefined;
+  const parts: unknown[] =
+    Array.isArray(dateParts) && Array.isArray(dateParts[0]) ? dateParts[0] : [];
+  const missing = parts.findIndex((part) => !Number.isInteger(part));
+  const known = parts.slice(0, missing < 0 ? 3 : Math.min(missing, 3));
+  if (known.length === 0) return {};
+  return { date: known.map((part) => String(part).padStart(2, "0")).join("-") };
 }
 
 /**
@@ -122,26 +124,59 @@ function toUpdateInfo(entry: unknown): CrossrefUpdateInfo | undefined {
   };
 }
 
+/** DOI to compare by */
+const doiKey = (doi: string | undefined) => normalizeDoi(doi ?? "").toLowerCase();
+
 /**
- * Extract the updates of the work of a Crossref message, without duplicates. Only `updated-by` names
- * them: `update-to` is in the record of a notice, and names the work that the notice is about (#199).
- * @returns `complete: false` if the field or an entry is not of the documented form
+ * Extract the updates of the work of a Crossref message, without duplicates. `updated-by` names them.
+ * `update-to` is in the record of a notice, and names the work that the notice is about: it counts only
+ * if that is the work itself, updated under its own DOI (#199).
+ * @param doi - The DOI that was asked for
+ * @returns `complete: false` if a field or an entry is not of the documented form
  */
-function extractUpdates(message: Record<string, unknown>): {
+function extractUpdates(
+  message: Record<string, unknown>,
+  doi: string
+): {
   updates: CrossrefUpdateInfo[];
   complete: boolean;
 } {
-  const field = message["updated-by"] ?? [];
-  const entries = Array.isArray(field) ? field.map(toUpdateInfo) : [];
+  const own = new Set([doi, String(message.DOI ?? "")].map(doiKey));
+  const fields = [message["updated-by"] ?? [], message["update-to"] ?? []];
+  const [updatedBy = [], updateTo = []] = fields.map((f) => (Array.isArray(f) ? f : []));
+
+  const isOfOther = (entry: unknown) =>
+    isRecord(entry) && typeof entry.DOI === "string" && !own.has(doiKey(entry.DOI));
+  const inPlace = updateTo.filter((entry) => !isOfOther(entry)).map(toUpdateInfo);
+  const entries = [
+    ...updatedBy.map(toUpdateInfo),
+    // Without a DOI it is not known whom it is about
+    ...inPlace.map((update) => (update?.doi ? update : undefined)),
+  ];
+
   const updates = new Map<string, CrossrefUpdateInfo>();
   for (const update of entries) {
-    const key = `${update?.type}:${update?.doi?.toLowerCase() ?? ""}`;
-    if (update && !updates.has(key)) updates.set(key, update);
+    if (!update) continue;
+    const key = `${update.type}:${doiKey(update.doi)}`;
+    const isInPlace = update.doi !== undefined && own.has(doiKey(update.doi));
+    // The first entry counts; another one may have a date that it lacks
+    updates.set(key, { ...update, ...updates.get(key), ...(isInPlace && { isInPlace }) });
   }
   return {
     updates: [...updates.values()],
-    complete: Array.isArray(field) && !entries.includes(undefined),
+    complete: fields.every(Array.isArray) && !entries.includes(undefined),
   };
+}
+
+const DOI_PATTERN = /^10\.\d{4,}\/\S+$/;
+
+/** The DOI of a related work; `other` if it has another identifier, undefined if it cannot be read */
+function relatedDoi(entry: unknown): { doi: string } | "other" | undefined {
+  if (!isRecord(entry) || typeof entry.id !== "string") return undefined;
+  const doi = normalizeDoi(entry.id);
+  const idType = entry["id-type"] ?? (DOI_PATTERN.test(doi) ? "doi" : undefined);
+  if (!doi || typeof idType !== "string") return undefined;
+  return idType.toLowerCase() === "doi" ? { doi } : "other";
 }
 
 /**
@@ -154,17 +189,14 @@ function extractPublishedDois(message: Record<string, unknown>): {
 } {
   const relations = message.relation ?? {};
   if (!isRecord(relations)) return { dois: [], complete: false };
-  const entries = [relations["is-preprint-of"] ?? []].flat();
+  const entries = [relations["is-preprint-of"] ?? []].flat().map(relatedDoi);
   const dois = new Map<string, string>();
-  let complete = true;
   for (const entry of entries) {
-    const doi = isRecord(entry) && typeof entry.id === "string" ? normalizeDoi(entry.id) : "";
-    if (!isRecord(entry) || !doi) complete = false;
-    else if (entry["id-type"] === "doi" && !dois.has(doi.toLowerCase())) {
-      dois.set(doi.toLowerCase(), doi);
+    if (typeof entry === "object" && !dois.has(doiKey(entry.doi))) {
+      dois.set(doiKey(entry.doi), entry.doi);
     }
   }
-  return { dois: [...dois.values()], complete };
+  return { dois: [...dois.values()], complete: !entries.includes(undefined) };
 }
 
 function readRecord(
@@ -172,7 +204,7 @@ function readRecord(
   message: Record<string, unknown>,
   metadata: RemoteMetadata | undefined
 ): CrossrefResult {
-  const { updates, complete } = extractUpdates(message);
+  const { updates, complete } = extractUpdates(message, doi);
   const published = extractPublishedDois(message);
   return {
     success: true,

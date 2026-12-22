@@ -51,7 +51,7 @@ export interface CheckNotice {
   date?: string;
 }
 
-/** The text of a finding of PubMed, which gives no details */
+/** The text of a finding of PubMed, which gives no details. `concern` only in checks saved before #199 */
 export const PUBMED_MESSAGES: { [type in CheckStatus]?: string } & Record<
   "retracted" | "concern",
   string

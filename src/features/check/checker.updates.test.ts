@@ -114,6 +114,41 @@ it.each(["retraction", "withdrawal", "new_version", "correction"])(
   }
 );
 
+describe("an update under the reference's own DOI", () => {
+  const own = (type: string) => ({ "update-to": [{ type, DOI: "10.1234/X", updated }] });
+
+  it.each([
+    ["retraction", "retracted"],
+    ["withdrawal", "withdrawn"],
+    ["partial_retraction", "partially_retracted"],
+  ])("is found: %s", async (type, finding) => {
+    const { status, findings } = await check(own(type));
+    expect(status).toBe("warning");
+    expect(findings).toMatchObject([{ type: finding }]);
+  });
+
+  it.each([
+    ["correction", "Correction published on 2024-06-01"],
+    ["new_version", "New version published under the same DOI on 2024-06-01"],
+    ["new_edition", "New edition published under the same DOI on 2024-06-01"],
+  ])("is a notice, as there is no other work to go to: %s", async (type, message) => {
+    const { status, notices } = await check(own(type));
+    expect(status).toBe("ok");
+    expect(notices).toMatchObject([{ type, message }]);
+  });
+});
+
+it("does not make up a day for a date without one", async () => {
+  const update = { type: "retraction", updated: { "date-parts": [[2024]] } };
+  const { findings } = await check({ "updated-by": [update] });
+  expect(findings[0]?.message).toBe("This article was retracted in 2024");
+});
+
+it("says nothing of the notice of a retraction or concern in PubMed", async () => {
+  const types = ["Retraction of Publication", "Retraction Notice", "Expression of Concern"];
+  expect(await check({}, types)).toMatchObject({ status: "ok", findings: [] });
+});
+
 describe("a preprint", () => {
   const PUBLISHED = "10.5678/published";
   const relation = { "is-preprint-of": [{ "id-type": "doi", id: PUBLISHED }] };

@@ -522,7 +522,6 @@ describe("queryCrossref", () => {
     it("should not take what the work updates for updates of the work itself", async () => {
       const updated = { type: "retraction", DOI: "10.1234/retracted-article" };
       expect(await query({ "update-to": [updated] })).toEqual({ success: true, updates: [] });
-      expect(await query({ "update-to": "not a list" })).not.toHaveProperty("updatesError");
 
       const correction = { type: "correction", DOI: "10.1234/correction" };
       const { updates } = await query({ "update-to": [updated], "updated-by": [correction] });
@@ -550,6 +549,61 @@ describe("queryCrossref", () => {
       expect(updates).toEqual([{ type: "expression_of_concern", doi: "10.1234/Notice" }]);
     });
 
+    it.each([
+      ["the same DOI", "10.1234/test"],
+      ["the DOI in another case", "10.1234/TEST"],
+      ["the DOI as a URL", "https://doi.org/10.1234/test"],
+    ])("should read an update of the work under its own DOI: %s", async (_name, doi) => {
+      const own = { type: "retraction", DOI: doi };
+      const other = { type: "retraction", DOI: "10.1234/other" };
+      const updates = [{ type: "retraction", doi, isInPlace: true }];
+      expect((await query({ "update-to": [other, own] })).updates).toEqual(updates);
+
+      const both = { "updated-by": [own], "update-to": [{ ...own, DOI: "10.1234/test" }] };
+      expect((await query(both)).updates).toEqual(updates);
+    });
+
+    it("should know its own DOI if the record has another one than was asked for", async () => {
+      const own = { type: "withdrawal", DOI: "10.1234/primary" };
+      const { updates } = await query({ DOI: "10.1234/primary", "update-to": [own] });
+      expect(updates).toHaveLength(1);
+    });
+
+    it("should not guess whom an update is about that names no DOI", async () => {
+      for (const field of ["text", [{ type: "retraction" }], [null], [{ DOI: "10.1234/test" }]]) {
+        const result = await query({ "update-to": field });
+        expect(result.updates).toEqual([]);
+        expect(result.updatesError).toContain("unreadable updates");
+      }
+    });
+
+    it("should take the date from whichever of two entries of one update has it", async () => {
+      const entry = { type: "retraction", DOI: "10.1234/notice" };
+      const dated = { ...entry, updated: { "date-parts": [[2024, 6, 1]] } };
+      for (const entries of [
+        [entry, dated],
+        [dated, entry],
+      ]) {
+        const { updates } = await query({ "updated-by": entries });
+        expect(updates).toEqual([
+          { type: "retraction", doi: "10.1234/notice", date: "2024-06-01" },
+        ]);
+      }
+    });
+
+    it.each([
+      [[[2024]], "2024"],
+      [[[2024, 6]], "2024-06"],
+      [[[2024, null, 3]], "2024"],
+      [[[null]], undefined],
+      [[["2024"]], undefined],
+      [[[]], undefined],
+      [[null], undefined],
+    ])("should read the date-parts %j as %s", async (parts, date) => {
+      const update = { type: "retraction", updated: { "date-parts": parts } };
+      expect((await query({ "updated-by": [update] })).updates[0]?.date).toBe(date);
+    });
+
     it("should not read an update with an empty type", async () => {
       const result = await query({ "updated-by": [{ type: " ", DOI: "10.1234/x" }] });
       expect(result.updates).toEqual([]);
@@ -571,6 +625,11 @@ describe("queryCrossref", () => {
       ["a list", { "is-preprint-of": [published("10.5678/published")] }],
       ["one object", { "is-preprint-of": published("10.5678/published") }],
       ["a DOI as a URL", { "is-preprint-of": [published("https://doi.org/10.5678/published")] }],
+      [
+        "an id-type in another case",
+        { "is-preprint-of": [{ "id-type": "DOI", id: "10.5678/published" }] },
+      ],
+      ["a DOI without an id-type", { "is-preprint-of": [{ id: "10.5678/published" }] }],
       [
         "the same DOI twice",
         { "is-preprint-of": [published("10.5678/published"), published("10.5678/PUBLISHED")] },
@@ -601,6 +660,7 @@ describe("queryCrossref", () => {
     it.each([
       ["a text", "text"],
       ["a relation that is a text", { "is-preprint-of": "10.5678/published" }],
+      ["neither an id-type nor a DOI", { "is-preprint-of": [{ id: "example" }] }],
       ["a DOI that is not a text", { "is-preprint-of": [published(1)] }],
     ])("should be unreadable from %s", async (_name, relation) => {
       expect((await query(relation)).updatesError).toContain("unreadable updates");

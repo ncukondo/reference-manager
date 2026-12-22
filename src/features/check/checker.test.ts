@@ -266,7 +266,6 @@ describe("checkReference", () => {
       mockPubmed.mockResolvedValueOnce({
         success: true,
         isRetracted: true,
-        hasConcern: false,
       });
 
       const item: CslItem = {
@@ -295,7 +294,6 @@ describe("checkReference", () => {
       mockPubmed.mockResolvedValueOnce({
         success: true,
         isRetracted: false,
-        hasConcern: false,
       });
 
       const item: CslItem = {
@@ -311,29 +309,6 @@ describe("checkReference", () => {
 
       expect(result.checkedSources).toContain("crossref");
       expect(result.checkedSources).toContain("pubmed");
-    });
-
-    it("should detect PubMed expression of concern", async () => {
-      const { queryPubmed } = await import("./pubmed-client.js");
-      const mockPubmed = vi.mocked(queryPubmed);
-      mockPubmed.mockResolvedValueOnce({
-        success: true,
-        isRetracted: false,
-        hasConcern: true,
-      });
-
-      const item: CslItem = {
-        id: "concern-pmid-2024",
-        type: "article-journal",
-        PMID: "12345678",
-        custom: { uuid: "uuid-concern-pmid" },
-      };
-
-      const result = await checkReference(item);
-
-      expect(result.status).toBe("warning");
-      expect(result.findings).toHaveLength(1);
-      expect(result.findings[0].type).toBe("concern");
     });
 
     it("should handle PubMed API errors gracefully", async () => {
@@ -530,7 +505,6 @@ describe("checkReference", () => {
         mockPubmed.mockResolvedValueOnce({
           success: true,
           isRetracted: false,
-          hasConcern: false,
         });
 
         mockFetchPmids.mockResolvedValueOnce([
@@ -584,7 +558,6 @@ describe("checkReference", () => {
         mockPubmed.mockResolvedValueOnce({
           success: true,
           isRetracted: false,
-          hasConcern: false,
         });
 
         mockFetchPmids.mockResolvedValueOnce([
@@ -622,7 +595,6 @@ describe("checkReference", () => {
         mockPubmed.mockResolvedValueOnce({
           success: true,
           isRetracted: false,
-          hasConcern: false,
         });
 
         const item: CslItem = {
@@ -650,7 +622,6 @@ describe("checkReference", () => {
         mockPubmed.mockResolvedValueOnce({
           success: true,
           isRetracted: false,
-          hasConcern: false,
         });
 
         const item: CslItem = {

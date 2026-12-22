@@ -26,6 +26,9 @@ const VERSIONS = new Map<string, string>([
 ]);
 
 const NOTICES = new Map<string, string>([
+  // Only those under the same DOI: there is no other work to go to
+  ["new_version", "New version published under the same DOI"],
+  ["new_edition", "New edition published under the same DOI"],
   ["addendum", "Addendum published"],
   ["clarification", "Clarification published"],
   ["correction", "Correction published"],
@@ -48,7 +51,7 @@ export function interpretUpdates(
 
   for (const update of updates) {
     const event = EVENTS.get(update.type);
-    const version = VERSIONS.get(update.type);
+    const version = update.isInPlace ? undefined : VERSIONS.get(update.type);
     if (event) {
       findings.push(eventFinding(event, update));
     } else if (!version) {
@@ -61,7 +64,9 @@ export function interpretUpdates(
 }
 
 function withDate(message: string, date: string | undefined): string {
-  return date ? `${message} on ${date}` : message;
+  if (!date) return message;
+  const isDay = date.split("-").length === 3;
+  return `${message} ${isDay ? "on" : "in"} ${date}`;
 }
 
 function eventFinding({ type, message }: Meaning, { doi, date }: CrossrefUpdateInfo): CheckFinding {
