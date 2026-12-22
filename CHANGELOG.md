@@ -206,6 +206,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`ref add <DOI>` adds DOIs registered with JaLC** (#118): J-STAGE journals such as 医学教育 failed with
+  `Invalid CSL-JSON data for DOI …: [`, because doi.org's record for them has no `type`
+  - Every DOI record (doi.org, Crossref REST API, JaLC REST API) is normalized before it is checked: a
+    missing `type` becomes `article-journal` when the record names a journal, volume, issue or pages, else
+    `book` with an ISBN, else `document`; an article's `number` becomes its `issue`; a list of ISSNs or
+    ISBNs keeps the first; Crossref's type names (`journal-article`, …) become CSL's
+  - When doi.org fails, or its record is still invalid, `ref add` asks doi.org which agency registered
+    the DOI and then that agency's API: Crossref REST API (as before) or the JaLC REST API. DOIs of other
+    agencies (DataCite, …) get no second request, and an unregistered DOI is reported as not found. The
+    agency lookup (5 requests/second) and JaLC (1 request/second) receive no contact address
+  - A record that is still invalid names the field and the problem (`title: expected string, received
+    number`), in text output too; the same for records fetched by PMID, ISBN and arXiv ID
+  - Japanese titles and names (`family`/`given`) are saved as fetched
+
 - **The command examples of the Agent Skills and READMEs work** (#171, #170): AI agents copy the Skills
   that `ref install skills` writes, and their first command failed. Reinstall them with
   `ref install skills --force`

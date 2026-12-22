@@ -230,6 +230,44 @@ reference-manager add 12345678 -o json
 reference-manager add 12345678 -o json --full
 ```
 
+## DOI Records
+
+`ref add <DOI>` asks doi.org by content negotiation (citation-js). Its CSL-JSON depends on the agency that
+registered the DOI: JaLC's (J-STAGE) has no `type`, names the issue `number` and lists ISSNs (#118).
+
+**Normalization**, applied to every DOI record (doi.org, Crossref REST API, JaLC REST API) before it is
+validated:
+
+| Field | Rule |
+|-------|------|
+| `type` missing | `article-journal` if any of `container-title`, `volume`, `issue`, `number`, `page` is present; else `book` if `ISBN` is present; else `document` |
+| `type` of the Crossref REST API | Crossref's names become CSL's (`journal-article` → `article-journal`, `book-chapter` → `chapter`, `proceedings-article` → `paper-conference`, ...), as citation-js does for doi.org |
+| `number` | Becomes `issue` for `article-journal`, `article-magazine`, `article-newspaper` without `issue`; other types keep it (a report number) |
+| `title`, `container-title`, `container-title-short`, `ISSN`, `ISBN` as lists | The first element |
+| `id` missing | The DOI |
+
+Values are kept as fetched otherwise: Japanese titles and names (`family`/`given`) are saved unchanged.
+
+**Fallback**, when content negotiation fails or its record is invalid even once normalized: doi.org's
+`/doiRA/<DOI>` tells the registration agency, and its API is asked.
+
+| Agency (doiRA) | Next request |
+|----------------|--------------|
+| Crossref | Crossref REST API (`api.crossref.org/works/<DOI>`) |
+| JaLC | JaLC REST API (`api.japanlinkcenter.org/dois/<DOI>`): titles, names, journal and publisher in the record's `content_language`; `content_type` JA → `article-journal`, BK → `book`, RD → `dataset` |
+| Other (DataCite, mEDRA, ...) | None: the content negotiation error is reported |
+| `status` instead (DOI does not exist) | None: reported as `not_found` |
+| No answer (doi.org down, ...) | Crossref REST API, as before |
+
+- At most 3 requests per DOI; a DOI doi.org answers for validly takes 1
+- When doi.org returned a record and the fallback fails, the record's validation error is reported: it
+  says more than the fallback's failure
+- Validation errors name each problem (`Invalid CSL-JSON data for DOI <DOI>:` then `  - [<DOI>] title:
+  expected string, received number → ...`), for PMID, ISBN and arXiv too. Text output lists the lines,
+  where it cut the zod dump at `[` before
+
+See: `src/features/import/fetcher.ts`
+
 ## Dependencies
 
 - `@citation-js/plugin-bibtex`: BibTeX parsing
@@ -249,6 +287,7 @@ other programs use it, and an address set for them is not one the user chose to 
 | Service | Gets `email` as | Why |
 |---------|-----------------|-----|
 | Crossref (DOI: doi.org content negotiation, REST API fallback) | `mailto:` in the User-Agent | Optional; puts requests in the polite pool (higher limits) and lets Crossref contact the user before blocking |
+| doi.org registration agency lookup, JaLC REST API (DOI fallback) | Not sent | Not asked |
 | Google Books, Open Library (ISBN, through citation-js) | `mailto:` in the User-Agent | Open Library asks frequent clients for a contact (higher limit). citation-js has one User-Agent for both |
 | PMC Citation Exporter (PMID) | `email` query parameter, from `pubmed.email` (fallback: `email`) | Not asked; sent as before |
 | arXiv | Not sent | Not asked |
@@ -275,6 +314,8 @@ See: `src/features/import/contact.ts`
 | PubMed (with API key) | 10 req/sec |
 | Crossref (DOI), no contact address (public pool) | 5 req/sec |
 | Crossref (DOI), with `email` (polite pool) | 10 req/sec |
+| doi.org registration agency lookup (DOI fallback) | 5 req/sec (no published limit; as Crossref's public pool) |
+| JaLC REST API (DOI fallback) | 1 req/sec (no published limit) |
 | Google Books (ISBN) | 1,000 req/day |
 | arXiv | 1 req/3sec (see arXiv API ToS) |
 

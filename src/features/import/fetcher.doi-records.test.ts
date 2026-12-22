@@ -383,7 +383,7 @@ describe("fallback by registration agency", () => {
     expect(result.success).toBe(false);
     expect(result.reason).toBe("fetch_error");
     expect(result.error).toBe(
-      "doi.org could not return metadata for DOI 10.5281/zenodo.1 (registered with DataCite): Server responded with status code 500"
+      "doi.org failed for DataCite DOI 10.5281/zenodo.1: Server responded with status code 500"
     );
     expect(requestedUrls()).toEqual([`${DOI_RA_URL}10.5281/zenodo.1`]);
   });

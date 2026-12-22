@@ -605,7 +605,7 @@ async function fetchDoiFromAgency(
             : String(contentNegotiationError);
       return {
         success: false,
-        error: `doi.org could not return metadata for DOI ${doi} (registered with ${ra}): ${cause}`,
+        error: `doi.org failed for ${ra} DOI ${doi}: ${cause}`,
         reason: "fetch_error",
       };
     }
