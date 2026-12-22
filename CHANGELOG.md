@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     output and in `warnings` of `-o json`. Records with an unknown type lost all their fields before, as did those
     of type `WEB`, which are now read as web pages. The warning names the tags that are dropped
   - A malformed type line (`TY  -JOUR`, `TY - BOOK`) starts a record, instead of being joined to the value above it
-- **BibTeX is read with its format given**, not guessed from the content
+- **BibTeX is read with its format given**, not guessed from the content: a `.bib` file or `-i bibtex` input that
+  holds another format (RIS, CSL-JSON, Bib.TXT) was read as that, and now fails with
+  `No valid BIBTEX entries found`. Name the file by its format, or give it with `-i`
 - **BibTeX keeps full-width spaces** (#186): U+3000 (`医療　安全`) became an ASCII space in every field. A name
   written with one (`山田　太郎`) is now kept whole as the family name, as from RIS; before, it was split at the
   space with the family and given names swapped. The id is the BibTeX key as before

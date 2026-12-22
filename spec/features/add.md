@@ -162,8 +162,10 @@ usual `ER  -`, and merged such records; so the records are split before it, and 
   its number and the reason (`RIS entry 3: Failed to convert DA,PY to issued (PY given 2 times)`); the others are added
 - A record with an empty or unknown type, or without a `TY` line, is read as `GEN` and added as `document`, with a
   warning that names it (`RIS entry 2 has an empty type (TY), imported as document`): below the added reference in
-  text output, in its `warnings` in JSON. Tags with a value that citation-js does not read of a `GEN` record are
-  dropped, and named at the end of the warning (`... imported as document without IS, JA`)
+  text output, in its `warnings` in JSON. Tags with a value that citation-js never reads
+  of a `GEN` record are dropped, and named at the end of the warning (`... imported as document without IS, JA`).
+  Not named is a tag that loses to another one for the same field (`T1` and `TI`, `JO` and `T2`, `N2` and `AB`): as
+  in a record of any type, citation-js keeps one of them
 - `WEB` is read as `ELEC` (`webpage`): citation-js knows the type but reads no field of it
 
 Entries are numbered from 1, in the order of the file, counting those that fail. An NBIB entry is one RIS record,
@@ -181,7 +183,7 @@ converted on its own too, so its identifiers stay with it. See: `src/features/im
 ### BibTeX Format
 
 BibTeX input is read as BibTeX, with citation-js's format given and not guessed, as for RIS. Text outside the
-entries is ignored.
+entries is ignored, and a file or `-i bibtex` input of another format has no entries: it fails.
 
 ### BibTeX Symbols
 
