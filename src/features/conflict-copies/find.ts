@@ -14,6 +14,7 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { CslItem } from "../../core/csl-json/types";
+import { isValidUuid } from "../../core/identifier/uuid";
 import { getLibraryBackupDirectory, listBackups } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
 import { isConflictCopyName } from "./names";
@@ -180,7 +181,8 @@ class Judge {
       if (typeof item !== "object" || item === null) return false;
       const { id, custom } = item as { id?: unknown; custom?: { uuid?: unknown } };
       const uuid = custom?.uuid;
-      if (typeof uuid === "string" && uuid !== "") return uuids.has(uuid);
+      // Reading gives a reference without a valid uuid a new one, which is not in the file
+      if (typeof uuid === "string" && isValidUuid(uuid)) return uuids.has(uuid);
       return typeof id === "string" && ids.has(id);
     });
     return { verdict: isShared ? "has-changes" : "not-a-library", cacheable: true };

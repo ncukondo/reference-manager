@@ -30,6 +30,11 @@ import {
 import { handleCheckAction } from "./commands/check.js";
 import { handleCiteAction } from "./commands/cite.js";
 import { registerConfigCommand } from "./commands/config.js";
+import {
+  handleConflictsIgnoreAction,
+  handleConflictsListAction,
+  handleConflictsSetAsideAction,
+} from "./commands/conflicts.js";
 import { handleDeprecateAction } from "./commands/deprecate.js";
 import { handleDuplicatesAction } from "./commands/duplicates.js";
 import { handleEditAction } from "./commands/edit.js";
@@ -130,6 +135,7 @@ export function createProgram(): Command {
   registerUpdateCommand(program);
   registerDeprecateCommand(program);
   registerDuplicatesCommand(program);
+  registerConflictsCommand(program);
   registerEditCommand(program);
   registerCheckCommand(program);
   registerCiteCommand(program);
@@ -655,6 +661,44 @@ function registerDuplicatesCommand(program: Command): void {
     .option("-o, --output <format>", "Output format: json|text", "text")
     .action(async (options) => {
       await handleDuplicatesAction(options, program.opts());
+    });
+}
+
+/**
+ * Register 'conflicts' command with subcommands (ADR-019)
+ */
+function registerConflictsCommand(program: Command): void {
+  const conflictsCmd = program
+    .command("conflicts")
+    .description(
+      "List files beside the library that may be conflict copies made by a sync client.\n\n" +
+        "OneDrive, Dropbox, iCloud and others keep such a copy when two computers change the " +
+        "library before it is synced. See spec/features/conflict-copies.md."
+    )
+    .option("-o, --output <format>", "Output format: text|json", "text")
+    .action(async (options) => {
+      await handleConflictsListAction(options, program.opts());
+    });
+
+  conflictsCmd
+    .command("set-aside")
+    .description(
+      "Move copies out of the library's folder into its backup directory, compressed. " +
+        "Without files: all copies in a known state"
+    )
+    .argument("[files...]", "File names in the library's folder, or paths")
+    .option("-f, --force", "Also set aside copies with changes, and files that are not a library")
+    .action(async (files: string[], options) => {
+      await handleConflictsSetAsideAction(files, options, program.opts());
+    });
+
+  conflictsCmd
+    .command("ignore")
+    .description("Stop naming a copy on every command until its content changes")
+    .argument("<files...>", "File names in the library's folder, or paths")
+    .option("--undo", "Name the copy again")
+    .action(async (files: string[], options) => {
+      await handleConflictsIgnoreAction(files, options, program.opts());
     });
 }
 
