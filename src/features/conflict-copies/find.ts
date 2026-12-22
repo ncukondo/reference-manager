@@ -490,13 +490,13 @@ function withoutMarks(entry: CacheEntry): CacheEntry {
  * A mark to ignore a content stays while the file is away, as a sync client may bring it back. A mark
  * to ignore a name goes: a client may give the name to a new copy.
  *
- * @param seen - The cache that the search read: an entry that is not in it was made since, for a file
- * that the search did not see, and stays as it is
+ * @param seen - The cache that the search read: an entry that differs from it, or that is not in it, was
+ * changed since by another command, for a file that the search did not see, and stays as it is
  */
 function keepMarksOfAbsentFiles(next: Cache, cache: Cache, seen: Cache = cache): void {
   for (const [name, entry] of Object.entries(cache)) {
     if (next[name]) continue;
-    if (!seen[name]) {
+    if (JSON.stringify(entry) !== JSON.stringify(seen[name])) {
       next[name] = entry;
     } else if (entry.ignoredHash) {
       const { ignoredByName: _name, ignoredLikeLibrary: _like, ...kept } = entry;

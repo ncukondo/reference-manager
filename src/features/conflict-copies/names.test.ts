@@ -71,6 +71,9 @@ describe("isClientMarkedName", () => {
     ["Dropbox, selective sync", "library (Selective Sync Conflict).json"],
     ["ownCloud and older Nextcloud", "library_conflict-20261222-093612.json"],
     ["Seafile", "library (SFConflict taro@example.com 2026-12-22-09-36-12).json"],
+    ["Dropbox, ignored item", "library (Ignored Item Conflict).json"],
+    ["Dropbox, encoding", "library (Unicode Encoding Conflict).json"],
+    ["Google Drive, numbered mark", "library [Conflict 1].json"],
   ])("marks %s: %s", (_client, name) => {
     expect(isClientMarkedName("library.json", name)).toBe(true);
   });
@@ -84,6 +87,10 @@ describe("isClientMarkedName", () => {
     ["the word conflict in a user's name", "library_conflicts_notes.json"],
     ["the word conflicts after a hyphen", "library-conflicts.json"],
     ["a conflict mark without its time", "library_conflict.json"],
+    ["the word in a user's parentheses", "library (conflict notes).json"],
+    ["the plural in a user's parentheses", "library (no conflicts).json"],
+    ["競合 in a user's parentheses", "library (競合メモ).json"],
+    ["the plural in a user's brackets", "library [conflicts 2025].json"],
     ["the word conflict after other words", "library-notes-on-conflict.json"],
     [
       "a copy of a user's file held by set-aside",

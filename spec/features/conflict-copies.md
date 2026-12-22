@@ -33,12 +33,15 @@ client keeps elsewhere (Google's `Lost & Found`, version histories), a copy that
 stem.
 
 A candidate's name is **marked by a client** if what lies between the stem and the extension has one of the
-forms that clients give: ` (…conflict…)` or ` (…競合…)` in parentheses after a space (Dropbox's `conflicted
-copy`, `Case Conflict`, `Selective Sync Conflict` and Japanese `競合コピー`; Nextcloud's `conflicted copy`;
-Seafile's `SFConflict`), ` [Conflict…]` (Google), `_conflict-<date>-<time>` (ownCloud, older Nextcloud),
+forms that clients give: in parentheses after a space, a client's words (Dropbox's `conflicted copy`,
+`Case Conflict`, `Selective Sync Conflict`, `Ignored Item Conflict`, `Unicode Encoding Conflict` and Japanese
+`競合コピー` / `競合したコピー`; Nextcloud's `conflicted copy`; Seafile's `SFConflict`), ` [Conflict]` or
+` [Conflict <n>]` (Google), `_conflict-<date>-<time>` (ownCloud, older Nextcloud),
 `.sync-conflict-<date>-<time>[-<device>]` (Syncthing), ` <1–3 digits>` (iCloud on a Mac) or `(<1–3 digits>)`
 (iCloud for Windows, Google). The word alone elsewhere does not mark a name (`library_conflicts_notes.json`,
-`library-conflicts.json`). A copy held by an interrupted `set-aside` (`<name>.set-aside-<pid>-<ms>`)
+`library-conflicts.json`, `library (conflict notes).json`, `library (競合メモ).json`). Not marked either, and
+found by content only: Dropbox in languages whose label has no such word (German `Konflikt`, French
+`conflit`), and a client's numbered duplicate of a marked name (`library [Conflict] (1).json`). A copy held by an interrupted `set-aside` (`<name>.set-aside-<pid>-<ms>`)
 keeps the mark of its name. Users rarely give such names. OneDrive's `-<computer name>` and Box's
 `(<address>)` look like names that a user gives (`library-thesis.json`), so they are not marked.
 
@@ -92,9 +95,9 @@ synced to this computer can still get them. Entries of files that are gone are d
 ignore a content: a mark to ignore a name goes with its file, since a client may give the name to a new copy.
 A file that is there but cannot be examined or read at the moment (`lstat` or the read fails with anything
 but ENOENT) keeps its entry, and a folder that is missing (a drive not mounted) changes nothing. A search
-that saves keeps an entry made since it read the cache (such as a mark set by `ignore --by-name` on a file
-that appeared after the search listed the folder). A cache that cannot be read is empty; one that cannot be written is not an
-error.
+that saves keeps, for a file that it did not see, an entry that another command made or changed since the
+search read the cache (such as a mark set by `ignore --by-name` on a file that came back after the search
+listed the folder). A cache that cannot be read is empty; one that cannot be written is not an error.
 
 The marks to ignore belong to `ref conflicts ignore`. The cache is changed under the library's lock
 (ADR-018), on the cache as it is then: a search takes the marks from it, and `ignore` changes only the mark of

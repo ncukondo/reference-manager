@@ -590,6 +590,38 @@ describe("findConflictCopies", () => {
       expect(copies.find((copy) => copy.name === "library-thesis.json")?.ignored).toBe(true);
     });
 
+    it("keeps a name mark set during a search for a file that the search knew but did not see", async () => {
+      const thesis = join(folder, "library-thesis.json");
+      const content = serialize([item("a", "uuid-a", "Thesis")]);
+      writeFileSync(thesis, content);
+      await findConflictCopies(options());
+      // Gone for a moment, such as while a sync client replaces it
+      rmSync(thesis);
+      const { fs } = countingFileSystem();
+      let raced = false;
+      const racing: ConflictCopyFileSystem = {
+        ...fs,
+        readFile: async (path) => {
+          const read = await fs.readFile(path);
+          if (path === cachePath() && !raced) {
+            raced = true;
+            // After this search listed the folder: back, and ignored by name at once
+            writeFileSync(thesis, content);
+            const found = await findConflictCopies(options());
+            const copy = found.find((candidate) => candidate.name === "library-thesis.json");
+            if (!copy) throw new Error("no copy");
+            await ignoreConflictCopy(copy, options(), { byName: true });
+          }
+          return read;
+        },
+      };
+
+      await findConflictCopies(options({ fs: racing }));
+
+      const copies = await findConflictCopies(options());
+      expect(copies.find((copy) => copy.name === "library-thesis.json")?.ignored).toBe(true);
+    });
+
     it("keeps the marks of a file that cannot be read at the moment", async () => {
       const path = join(folder, "library-thesis.json");
       writeFileSync(path, serialize([item("a", "uuid-a", "Thesis")]));

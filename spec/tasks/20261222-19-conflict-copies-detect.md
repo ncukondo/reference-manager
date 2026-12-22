@@ -144,6 +144,16 @@ set aside and ignore copies with `ref conflicts`. Merging (ADR-019 steps 2 and 3
 - [x] Verify Green, Lint/Type check
 - [x] Spec, ADR-019 (client forms, the deleted-most copy), READMEs
 
+### Step 13: Later items of the sixth review of #191
+
+- [x] Write tests: a name mark set during a search for a file that the search knew but did not see stays;
+      user names with `conflict` or `競合` in parentheses or brackets are not marked, and Dropbox's other
+      conflict labels and a numbered Google mark are
+- [x] Verify Red against the previous code
+- [x] Implement: keep an entry that differs from the cache the search read; the clients' words only
+- [x] Verify Green, Lint/Type check
+- [x] Spec, ADR-019 (client words, line wrapping)
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-conflict-copies.sh`

@@ -37,12 +37,14 @@ export function isConflictCopyName(libraryName: string, name: string): boolean {
  * is not taken for one.
  */
 const CLIENT_MARKS = [
-  // In parentheses after a space: Dropbox ("(Taro's conflicted copy 2026-12-22)", "(Case Conflict)",
-  // "(Selective Sync Conflict)", in Japanese "(Taro の競合コピー 2026-12-22)"), Nextcloud ("(conflicted
+  // In parentheses after a space, with the words that the clients write, not any "conflict" that a user
+  // may write there ("library (conflict notes).json"): Dropbox ("(Taro's conflicted copy 2026-12-22)",
+  // "(Case Conflict)", "(Selective Sync Conflict)", "(Ignored Item Conflict)", "(Unicode Encoding
+  // Conflict)", in Japanese "(Taro の競合コピー 2026-12-22)" or "の競合したコピー"), Nextcloud ("(conflicted
   // copy 2026-12-22 093612)") and Seafile ("(SFConflict taro@example.com 2026-12-22-09-36-12)")
-  /^ \(.*(conflict|競合).*\)$/,
-  // Google Drive: "library [Conflict].json"
-  /^ \[conflict.*\]$/,
+  /^ \(.*(conflicted copy|case conflict|sync conflict|item conflict|encoding conflict|sfconflict|競合(した)?コピー).*\)$/,
+  // Google Drive: "library [Conflict].json", possibly numbered
+  /^ \[conflict( \d{1,3})?\]$/,
   // ownCloud and older Nextcloud clients: "library_conflict-20261222-093612.json"
   /^_conflict-\d{8}-\d{6}$/,
   // Syncthing: "library.sync-conflict-20261222-093612-ABCDEFG.json"
