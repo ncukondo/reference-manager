@@ -54,15 +54,30 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 - [x] Write test: the first recorded is used by `fulltext get/open` and `attach open/get --role`
 - [x] Spec: `spec/features/attachments.md` ("More than one fulltext of a format")
 
+### Step 5: Review of PR #173
+
+- [x] Suggestions count only a fulltext of the same format (recorded `fulltext.md` + new PDF → fulltext)
+- [x] Of new `fulltext.pdf` and `fulltext-v2.pdf`, `fulltext.pdf` stays the fulltext (tested in disk order)
+- [x] The check for a second fulltext runs in the change, so again when it runs again under the lock
+      (`sync.restart.test.ts`, with the real `Library`)
+- [x] TTY sync asks about missing files before roles; a removed missing fulltext leaves `fulltext` offered
+- [x] Without `--fix`, missing files are not reported as removed; `removedFiles` lists those removed
+- [x] Names in NFC order
+- [x] Tests: `addedFiles` omits a file recorded meanwhile; CLI-level "changed meanwhile"
+      (`attach.sync.test.ts`)
+- [x] "could not be classified" only before files that were not; `fulltext detach` names each file
+
 ## Manual Verification
 
-**Script**: `test-fixtures/test-sync-role-assignment.sh` (Tests 6–8 added)
+**Script**: `test-fixtures/test-sync-role-assignment.sh` (Tests 6–10 added)
 
 Non-TTY tests (automated):
 - [x] Recorded fulltext PDF + new `mmc1.pdf` and `fulltext-v2.pdf`: `--yes` records
       `supplement-mmc1.pdf` and `supplement-v2.pdf` as supplement, and the report says so
 - [x] Two unknown PDFs: one fulltext, one supplement
 - [x] `--no-rename`: report shows the kept name with the applied role
+- [x] New `fulltext.pdf` and `fulltext-v2.pdf`: `fulltext.pdf` stays the fulltext
+- [x] Recorded `fulltext.md`, new `paper.pdf`: recorded as the fulltext PDF
 
 ## Completion Checklist
 
@@ -70,7 +85,7 @@ Non-TTY tests (automated):
 - [x] Lint passes (`npm run lint`)
 - [x] Type check passes (`npm run typecheck`)
 - [x] Build succeeds (`npm run build`)
-- [x] Manual verification: `bash test-fixtures/test-sync-role-assignment.sh` (16 passed)
+- [x] Manual verification: `bash test-fixtures/test-sync-role-assignment.sh` (18 passed)
 - [x] CHANGELOG.md updated
 - [ ] Close linked issues (`Closes #154`, `Closes #169` in PR description)
 - [ ] Move this file to `spec/tasks/completed/`

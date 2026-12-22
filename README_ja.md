@@ -375,7 +375,8 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # ファイル�
 
 `attach sync` は、規則に合わない名前のファイル（`mmc1.pdf`）に役割を勧め、それに合う名前に変えます
 （`supplement-mmc1.pdf`）。PDF を `fulltext` にするのは、全文の PDF がまだ記録されていないときだけです。
-記録されていれば `supplement` にします（`fulltext-….pdf` という名前でも同じです）。`--yes` のときは、
+記録されていれば `supplement` にします（`fulltext-….pdf` という名前でも同じです。`fulltext.pdf` と
+`fulltext-v2.pdf` がともに新しいときは `fulltext.pdf` を全文にします）。`--yes` のときは、
 記録したとおりに表示します: `supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`。
 `--yes` なしで先に勧めを確かめられます。名前を変えないときは `--no-rename` を付けます。
 

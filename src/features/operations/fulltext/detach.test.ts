@@ -178,6 +178,34 @@ describe("fulltextDetach", () => {
       expect(mockedDetachAttachment).toHaveBeenCalledTimes(2);
     });
 
+    it("should return each file detached, also two of one format", async () => {
+      const item = createItem("test-id", {
+        directory: "test-id-12345678",
+        files: [
+          { filename: "fulltext.pdf", role: "fulltext" },
+          { filename: "fulltext-mmc1.pdf", role: "fulltext" },
+        ],
+      });
+      vi.mocked(mockLibrary.find).mockResolvedValue(item);
+      mockedDetachAttachment
+        .mockResolvedValueOnce({ success: true, detached: ["fulltext.pdf"], deleted: [] })
+        .mockResolvedValueOnce({
+          success: true,
+          detached: ["fulltext-mmc1.pdf"],
+          deleted: ["fulltext-mmc1.pdf"],
+        });
+
+      const result = await fulltextDetach(mockLibrary, {
+        identifier: "test-id",
+        fulltextDirectory: "/fulltext",
+      });
+
+      expect(result.files).toEqual([
+        { type: "pdf", filename: "fulltext.pdf", deleted: false },
+        { type: "pdf", filename: "fulltext-mmc1.pdf", deleted: true },
+      ]);
+    });
+
     it("should delete files when removeFiles option is true", async () => {
       const item = createItem("test-id", {
         directory: "test-id-12345678",

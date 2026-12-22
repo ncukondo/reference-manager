@@ -23,7 +23,12 @@ import {
   temporaryName,
 } from "../../attachments/file-steps.js";
 import { parseFilename } from "../../attachments/filename.js";
-import { findFulltextOfFormat, getExtension, isReservedRole } from "../../attachments/types.js";
+import {
+  findFulltextOfFormat,
+  getExtension,
+  isFulltextName,
+  isReservedRole,
+} from "../../attachments/types.js";
 import type { AttachmentFile, Attachments } from "../../attachments/types.js";
 import { type AttachmentsOutcome, describeAttachmentsProblem, updateAttachments } from "./save.js";
 
@@ -83,6 +88,11 @@ export interface SyncAttachmentResult {
   existingFiles?: AttachmentFile[];
   /** If changes were applied: the new files as they were recorded (none were, without `yes`) */
   addedFiles?: AddedFile[];
+  /**
+   * If missing files were removed (`fix`): those whose entries were removed. Another command may
+   * have removed the others meanwhile. Without `fix`, the entries of missing files are kept.
+   */
+  removedFiles?: string[];
   error?: string;
 }
 
@@ -111,11 +121,10 @@ export function suggestRoleFromContext(
     return "supplement";
   }
 
-  // PDF or Markdown: suggest fulltext if none exists, otherwise supplement
+  // PDF or Markdown: suggest fulltext if there is none of its format, otherwise supplement
   const isDocumentLike = ext.endsWith(".pdf") || ext.endsWith(".md");
   if (isDocumentLike) {
-    const hasFulltext = existingFiles.some((f) => f.role === "fulltext");
-    return hasFulltext ? "supplement" : "fulltext";
+    return findFulltextOfFormat(existingFiles, filename) ? "supplement" : "fulltext";
   }
 
   return null;
@@ -167,11 +176,18 @@ async function getFilesOnDisk(dirPath: string): Promise<string[]> {
       }
     }
 
-    // In the same order on every system
-    return files.sort();
+    // In the same order on every system; macOS may give the names in NFD
+    return files.sort(compareNames);
   } catch {
     return [];
   }
+}
+
+/** By code unit of the names in NFC, then of the names as they are */
+function compareNames(a: string, b: string): number {
+  const [nfcA, nfcB] = [a.normalize("NFC"), b.normalize("NFC")];
+  if (nfcA !== nfcB) return nfcA < nfcB ? -1 : 1;
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /**
@@ -253,44 +269,46 @@ interface SyncPlan {
   removed: string[];
   /** The new files as they are recorded */
   addedFiles: AddedFile[];
-  /** Why the list must not be saved, found when it was changed */
-  refused?: NothingChangedError;
 }
 
 /**
  * A list records one fulltext file of each format (PDF, Markdown). A new file is not recorded as the
- * second: if the first was recorded after sync read the list, the roles were chosen without it.
+ * second: if the first was recorded after sync read the list, the roles were chosen without it. Of
+ * two new ones, the one named `fulltext.<ext>` is the fulltext, else the first.
+ * Runs in the change of the list, so again whenever the change runs again under the lock.
  *
- * @param files - The list as it is to be saved, the new files last
+ * @param kept - The entries of the list that are kept
  * @param readNames - The names that the list recorded when sync read it
+ * @throws NothingChangedError
  */
 function checkFulltexts(
-  files: AttachmentFile[],
+  kept: AttachmentFile[],
   addedFiles: AddedFile[],
   readNames: Set<string>
-): NothingChangedError | undefined {
-  const addedNames = new Set(addedFiles.map((f) => f.filename));
-  for (const added of addedFiles.filter((f) => f.role === "fulltext")) {
-    const before = files.slice(
-      0,
-      files.findIndex((f) => f.filename === added.filename)
-    );
-    const other = findFulltextOfFormat(before, added.filename);
+): void {
+  const format = (name: string) => getExtension(name).toUpperCase();
+  const cannot = (f: AddedFile) => `Cannot record ${f.renamedFrom ?? f.filename} as fulltext`;
+  const fulltexts = addedFiles.filter((f) => f.role === "fulltext");
+  for (const added of fulltexts) {
+    const other = findFulltextOfFormat(kept, added.filename);
     if (!other) continue;
-    const format = getExtension(added.filename).toUpperCase();
-    const cannot = `Cannot record ${added.renamedFrom ?? added.filename} as fulltext`;
-    if (addedNames.has(other.filename)) {
-      const otherName = addedFiles.find((f) => f.filename === other.filename)?.renamedFrom;
-      return new NothingChangedError(
-        `${cannot}: ${otherName ?? other.filename} is a fulltext ${format} too`
-      );
-    }
-    if (!readNames.has(other.filename)) return new ChangedMeanwhileError(other.filename);
-    return new NothingChangedError(
-      `${cannot}: a fulltext ${format} is already recorded (${other.filename})`
+    if (!readNames.has(other.filename)) throw new ChangedMeanwhileError(other.filename);
+    throw new NothingChangedError(
+      `${cannot(added)}: a fulltext ${format(added.filename)} is already recorded (${other.filename})`
     );
   }
-  return undefined;
+  const byName = (f: AddedFile) => isFulltextName(f.renamedFrom ?? f.filename);
+  const ranked = [...fulltexts.filter(byName), ...fulltexts.filter((f) => !byName(f))];
+  const accepted: AddedFile[] = [];
+  for (const added of ranked) {
+    const first = findFulltextOfFormat(accepted, added.filename);
+    if (first) {
+      throw new NothingChangedError(
+        `${cannot(added)}: ${first.renamedFrom ?? first.filename} is a fulltext ${format(added.filename)} too`
+      );
+    }
+    accepted.push(added);
+  }
 }
 
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code;
@@ -360,7 +378,6 @@ async function checkUnchanged(
   prepared: PreparedRename[],
   plan: SyncPlan
 ): Promise<void> {
-  if (plan.refused) throw plan.refused;
   for (const r of prepared) {
     if (plan.recorded.has(r.oldName) || (await fileIdentity(r.from)) !== r.identity) {
       throw new ChangedMeanwhileError(r.oldName);
@@ -452,7 +469,7 @@ async function applySync(
   library: LibraryAccess,
   item: CslItem,
   changes: SyncChanges
-): Promise<{ error: string } | { addedFiles: AddedFile[] }> {
+): Promise<{ error: string } | { addedFiles: AddedFile[]; removedFiles: string[] }> {
   const { identifier, dirPath, attachments, newFiles, missingFiles, roleOverrides } = changes;
   const { shouldApplyNew, shouldApplyFix, renames } = changes;
   const prepared = shouldApplyNew && renames ? await prepareRenames(dirPath, renames) : [];
@@ -472,17 +489,14 @@ async function applySync(
         const added = shouldApplyNew ? newFiles.filter((f) => !recorded.has(f.filename)) : [];
         const addedFiles = added.map((f) => recordedAs(f, roleOverrides, appliedRenames));
         const removed = shouldApplyFix ? missingFiles.filter((name) => recorded.has(name)) : [];
-        const files = [
-          ...base.files.filter((f) => !removed.includes(f.filename)),
-          ...addedFiles.map(({ renamedFrom: _, ...entry }) => entry),
-        ];
-        const refused = checkFulltexts(files, addedFiles, readNames);
+        const kept = base.files.filter((f) => !removed.includes(f.filename));
+        checkFulltexts(kept, addedFiles, readNames);
+        const files = [...kept, ...addedFiles.map(({ renamedFrom: _, ...entry }) => entry)];
         const plan: SyncPlan = {
           recorded,
           added: added.map((f) => f.filename),
           removed,
           addedFiles,
-          ...(refused && { refused }),
         };
         return { attachments: { ...base, files }, result: plan };
       },
@@ -503,7 +517,7 @@ async function applySync(
   if (limit.hasTimedOut) return { error: limit.createError().message };
   await removeCopies(prepared);
   if (saved.problem) return { error: describeAttachmentsProblem(identifier, saved) };
-  return { addedFiles: saved.result.addedFiles };
+  return { addedFiles: saved.result.addedFiles, removedFiles: saved.result.removed };
 }
 
 /**
@@ -560,6 +574,7 @@ export async function syncAttachments(
   const shouldApply = shouldApplyNew || shouldApplyFix;
 
   let addedFiles: AddedFile[] | undefined;
+  let removedFiles: string[] | undefined;
   if (shouldApply) {
     const applied = await applySync(library, item, {
       identifier,
@@ -574,6 +589,7 @@ export async function syncAttachments(
     });
     if ("error" in applied) return errorResult(applied.error);
     addedFiles = applied.addedFiles;
+    if (shouldApplyFix) removedFiles = applied.removedFiles;
   }
 
   return {
@@ -583,5 +599,6 @@ export async function syncAttachments(
     applied: shouldApply,
     existingFiles: metadataFiles,
     ...(addedFiles && { addedFiles }),
+    ...(removedFiles && { removedFiles }),
   };
 }

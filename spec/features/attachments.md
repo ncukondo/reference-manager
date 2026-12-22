@@ -59,7 +59,8 @@ Attachment information is stored in the `custom.attachments` field:
 second fulltext file of a format. Lists written by `attach sync` of earlier versions may record two fulltext PDFs.
 Then the first one in the list (the one recorded first) is the fulltext: `fulltext get`, `fulltext open`,
 `fulltext detach --pdf`/`--markdown`, `attach open --role fulltext` and `attach get --role fulltext` use it.
-`fulltext detach` without a format detaches all of them. Reach another one by its name
+`fulltext detach` without a format detaches all of them, and names each file
+(`Detached pdf: fulltext.pdf`). Reach another one by its name
 (`attach open <ref-id> <filename>`), or detach it and add it again with another role.
 
 #### Custom Roles
@@ -484,23 +485,31 @@ When filename inference yields `role: "other"`, the system suggests a more likel
 
 | Condition | Suggested Role |
 |-----------|---------------|
-| `.pdf` file, no fulltext attachment exists | fulltext |
-| `.pdf` file, fulltext already exists (recorded, or a new file of this sync) | supplement |
+| `.pdf` file, no fulltext PDF exists | fulltext |
+| `.pdf` file, a fulltext PDF already exists (recorded, or a new file of this sync) | supplement |
 | `.md`/`.txt` file | notes |
 | Data file (`.xlsx`, `.csv`, `.tsv`, `.zip`, `.tar.gz`) | supplement |
 | Otherwise | other (no suggestion) |
 
+Only a fulltext of the same format counts: a recorded `fulltext.md` leaves `fulltext` free for a PDF.
 "Already exists" counts the files that the list records (without the missing ones that `--fix`
-removes), the new files named by the convention, and the roles suggested for the new files before
-(in the order of their names). So of two new PDFs with unknown names, only the first gets `fulltext`.
+removes), the new files named by the convention, and the roles suggested for the new files before.
+New files are taken in the order of their names, compared by UTF-16 code unit after NFC
+normalization (macOS may give names in NFD), so the order is the same on every system. So of two new
+PDFs with unknown names, only the first gets `fulltext`.
 
 **One fulltext of each format:** a list records one fulltext file of each format (PDF, Markdown). A
 new file named as the fulltext of a format that has one (`fulltext-v2.pdf` while `fulltext.pdf` is
-recorded, or the second of two such new files) is not recorded as fulltext: it gets `supplement`,
-with its label (`supplement-v2.pdf`). In TTY mode, the user is asked for its role, and `fulltext` is not
-among the choices for a format that has one, for any new file.
+recorded) is not recorded as fulltext: it gets `supplement`, with its label (`supplement-v2.pdf`). Of
+two such new files of a format, the one named `fulltext.<ext>` stays the fulltext, whatever the order
+of names (`fulltext-v2.pdf` sorts before `fulltext.pdf`); of two with labels, the first. In TTY mode,
+the user is asked for its role, and `fulltext` is not among the choices for a format that has one,
+for any new file. `attach sync` in TTY mode asks whether to remove the missing files before it asks
+for roles: a missing fulltext whose entry is removed leaves `fulltext` free (and offered); one that
+is kept does not.
 
-Under the lock, sync checks this against the list as it is then: if a new file would be recorded as
+Under the lock, sync checks this against the list as it is then, each time the change runs (it runs
+again when another program changed the file under the lock): if a new file would be recorded as
 the second fulltext of its format (given by `roleOverrides`, or named so by a caller that applies no
 suggestions), nothing is changed:
 `Cannot record <name> as fulltext: a fulltext PDF is already recorded (<name>). Nothing was changed`.
@@ -562,7 +571,9 @@ When rename is declined or skipped, the file keeps its original name in both dis
 
 The report shows each new file as it was recorded: the name in the list, the old name if it was
 renamed, and the role and label applied (not the ones inferred from the old name). A file that another
-command recorded meanwhile is not counted.
+command recorded meanwhile is not counted. Missing files are listed as `Removed … from metadata` only
+with `--fix`, and only those whose entries were removed; without `--fix` they are listed as missing,
+with the hint to run with `--fix`.
 
 ```
 $ ref attach sync Smith-2024 --yes
@@ -574,8 +585,8 @@ Changes applied.
 ```
 
 `attach sync` has no `-o json`. The sync operation (`syncAttachments`) returns the same as
-`addedFiles` (`filename`, `role`, `label`, `renamedFrom`), and the list as it read it as
-`existingFiles`.
+`addedFiles` (`filename`, `role`, `label`, `renamedFrom`), the entries removed by `fix` as
+`removedFiles`, and the list as it read it as `existingFiles`.
 
 **Role overrides (programmatic):**
 

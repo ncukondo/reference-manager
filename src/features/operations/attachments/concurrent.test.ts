@@ -213,9 +213,15 @@ describe("attachment operations after another command has changed the list", () 
     await createFiles("notes-old.md", "notes-new.md");
     library.changeAfterFind(setList(listOf(file("notes-old.md"), file("notes-new.md"))));
 
-    await syncAttachments(library, { identifier: "a", yes: true, attachmentsDirectory: base });
+    const result = await syncAttachments(library, {
+      identifier: "a",
+      yes: true,
+      attachmentsDirectory: base,
+    });
 
     expect(filenames()).toEqual(["notes-old.md", "notes-new.md"]);
+    // Recorded by the other command, not by sync
+    expect(result.addedFiles).toEqual([]);
   });
 
   it("sync --fix removes only the missing files from the current list", async () => {

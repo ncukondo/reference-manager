@@ -1176,6 +1176,39 @@ describe("Attach Command E2E", () => {
       ]);
     });
 
+    it("should keep fulltext.pdf as the fulltext when fulltext-v2.pdf is new too (#154)", async () => {
+      await runWithAttachments([
+        "attach",
+        "open",
+        "Smith-2024",
+        "--print",
+        "--no-sync",
+        "--library",
+        libraryPath,
+      ]);
+      const refDirs = await fs.readdir(attachmentsDir);
+      const refDir = path.join(attachmentsDir, refDirs[0]);
+      // Both new; "fulltext-v2.pdf" comes first in the order of names
+      await fs.writeFile(path.join(refDir, "fulltext-v2.pdf"), "v2", "utf-8");
+      await fs.writeFile(path.join(refDir, "fulltext.pdf"), "main", "utf-8");
+
+      const syncResult = await runWithAttachments([
+        "attach",
+        "sync",
+        "Smith-2024",
+        "--yes",
+        "--library",
+        libraryPath,
+      ]);
+
+      expect(syncResult.exitCode).toBe(0);
+      expect(syncResult.stderr).toContain("  fulltext.pdf → role: fulltext\n");
+      expect(syncResult.stderr).toContain(
+        'supplement-v2.pdf (renamed from fulltext-v2.pdf) → role: supplement, label: "v2"'
+      );
+      expect((await fs.readdir(refDir)).sort()).toEqual(["fulltext.pdf", "supplement-v2.pdf"]);
+    });
+
     it("should report the kept name with the applied role with --no-rename (#169)", async () => {
       await runWithAttachments([
         "attach",

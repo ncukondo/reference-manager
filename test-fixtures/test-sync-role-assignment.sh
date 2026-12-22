@@ -248,6 +248,39 @@ else
 fi
 echo ""
 
+# --- Test 9: fulltext.pdf and fulltext-v2.pdf both new: fulltext.pdf stays the fulltext (#154) ---
+echo "=== Test 9: fulltext.pdf wins over fulltext-v2.pdf ==="
+
+SMITH_DIR=$(ref attach open Smith-2024 --print --no-sync 2>/dev/null)
+ref attach detach Smith-2024 --role fulltext --all --remove-files > /dev/null 2>&1 || true
+echo "v2" > "$SMITH_DIR/fulltext-v2.pdf"
+echo "main" > "$SMITH_DIR/fulltext.pdf"
+OUTPUT=$(ref attach sync Smith-2024 --yes 2>&1 || true)
+if echo "$OUTPUT" | grep -qF "  fulltext.pdf → role: fulltext" &&
+  echo "$OUTPUT" | grep -qF "supplement-v2.pdf (renamed from fulltext-v2.pdf)"; then
+  pass "fulltext.pdf recorded as fulltext, fulltext-v2.pdf as supplement-v2.pdf"
+else
+  fail "fulltext.pdf should stay the fulltext" "$OUTPUT"
+fi
+echo ""
+
+# --- Test 10: a recorded fulltext Markdown leaves fulltext free for a PDF (#154) ---
+echo "=== Test 10: fulltext.md recorded, new paper.pdf ==="
+
+PAPER_DIR=$(ref attach open Jones-2025 --print --no-sync 2>/dev/null)
+ref attach detach Jones-2025 --role fulltext --all > /dev/null 2>&1 || true
+rm -f "$PAPER_DIR"/fulltext*
+echo "# md" > "$TEST_DIR/paper.md"
+ref attach add Jones-2025 "$TEST_DIR/paper.md" --role fulltext > /dev/null 2>&1
+echo "pdf" > "$PAPER_DIR/paper.pdf"
+OUTPUT=$(ref attach sync Jones-2025 --yes 2>&1 || true)
+if echo "$OUTPUT" | grep -qF "fulltext-paper.pdf (renamed from paper.pdf) → role: fulltext"; then
+  pass "paper.pdf recorded as the fulltext PDF"
+else
+  fail "paper.pdf should become the fulltext PDF" "$OUTPUT"
+fi
+echo ""
+
 # --- Summary (lib/isolation.sh removes TEST_DIR) ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -12,6 +12,7 @@ import {
   RESERVED_ROLES,
   findFulltextOfFormat,
   getExtension,
+  isFulltextName,
 } from "../../features/attachments/types.js";
 import {
   type AddAttachmentResult,
@@ -440,15 +441,18 @@ function formatNewFilesSection(result: SyncAttachmentResult, lines: string[]): v
  * Format missing files section
  */
 function formatMissingFilesSection(result: SyncAttachmentResult, lines: string[]): void {
-  const count = result.missingFiles.length;
+  // After --fix: the entries that were removed. Otherwise the entries are kept
+  const isRemoved = result.applied && result.removedFiles !== undefined;
+  const files = isRemoved ? (result.removedFiles ?? []) : result.missingFiles;
+  const count = files.length;
   if (count === 0) return;
 
-  const header = result.applied
+  const header = isRemoved
     ? `Removed ${count} missing ${pluralize(count, "file")} from metadata:`
     : `Missing ${count} ${pluralize(count, "file")} (in metadata but not on disk):`;
   lines.push(header);
 
-  for (const filename of result.missingFiles) {
+  for (const filename of files) {
     lines.push(`  ${filename}`);
   }
   lines.push("");
@@ -473,8 +477,13 @@ function knownRoles(
 ): { context: InferredFile[]; taken: Set<string> } {
   const context: InferredFile[] = existingFiles.map(({ filename, role }) => ({ filename, role }));
   const taken = new Set<string>();
-  for (const file of newFiles) {
-    if (file.role === "other") continue;
+  // `fulltext.<ext>` first: of two new fulltext files of a format, it is the fulltext
+  const isNamedFulltext = (f: InferredFile) => f.role === "fulltext" && isFulltextName(f.filename);
+  const named = newFiles.filter((f) => f.role !== "other");
+  for (const file of [
+    ...named.filter(isNamedFulltext),
+    ...named.filter((f) => !isNamedFulltext(f)),
+  ]) {
     if (file.role === "fulltext" && findFulltextOfFormat(context, file.filename)) {
       taken.add(file.filename);
       continue;
@@ -636,6 +645,9 @@ export function formatAttachSyncOutput(result: SyncAttachmentResult): string {
 
   if (result.applied) {
     lines.push("Changes applied.");
+    if (hasMissingFiles && result.removedFiles === undefined) {
+      lines.push("Run with --fix to remove missing files from metadata");
+    }
   } else {
     // Show clear dry-run message for non-TTY mode
     lines.push("");
@@ -1251,14 +1263,13 @@ async function promptForUnknownRoles(
   const { context, taken } = knownRoles(newFiles, existingFiles);
   const filesToAsk = newFiles.filter((f) => f.role === "other" || taken.has(f.filename));
 
-  if (filesToAsk.length === 0) return overrides;
-
-  if (filesToAsk.some((f) => f.role === "other")) {
-    process.stderr.write("\nSome files could not be classified by filename:\n");
-  }
-
+  let isUnclassifiedSaid = false;
   for (const file of filesToAsk) {
     const isTaken = taken.has(file.filename);
+    if (!isTaken && !isUnclassifiedSaid) {
+      process.stderr.write("\nSome files could not be classified by filename:\n");
+      isUnclassifiedSaid = true;
+    }
     const selectedRole = await askRole(file, isTaken, context);
 
     if (isTaken) {
@@ -1272,6 +1283,14 @@ async function promptForUnknownRoles(
   }
 
   return overrides;
+}
+
+/** Show the missing files and ask whether to remove their entries (TTY). */
+async function askToRemoveMissing(dryRunResult: SyncAttachmentResult): Promise<boolean> {
+  const lines: string[] = [];
+  formatMissingFilesSection({ ...dryRunResult, applied: false }, lines);
+  process.stderr.write(`${lines.join("\n").trimEnd()}\n`);
+  return readConfirmation("Remove missing files from metadata?");
 }
 
 /**
@@ -1301,10 +1320,13 @@ async function runInteractiveSyncMode(
     return;
   }
 
+  // First whether to remove the missing files: a missing fulltext that is removed leaves its role free
+  const shouldApplyFix = hasMissingFiles && (await askToRemoveMissing(dryRunResult));
+
   // Prompt for role assignment on unknown files (TTY)
   const roleOverrides = await promptForUnknownRoles(
     dryRunResult.newFiles,
-    dryRunResult.existingFiles
+    keptFiles(dryRunResult, shouldApplyFix)
   );
 
   // Compute potential renames and prompt for each
@@ -1313,14 +1335,12 @@ async function runInteractiveSyncMode(
 
   // Build preview with overrides applied
   const previewFiles = buildPreviewFiles(dryRunResult.newFiles, roleOverrides);
-  const previewResult = { ...dryRunResult, newFiles: previewFiles };
-
-  // Show preview
-  process.stderr.write(`${formatSyncPreview(previewResult)}\n`);
+  if (hasNewFiles) {
+    const previewResult = { ...dryRunResult, newFiles: previewFiles, missingFiles: [] };
+    process.stderr.write(`${formatSyncPreview(previewResult)}\n`);
+  }
 
   const shouldApplyNew = hasNewFiles && (await readConfirmation("Add new files to metadata?"));
-  const shouldApplyFix =
-    hasMissingFiles && (await readConfirmation("Remove missing files from metadata?"));
 
   if (!shouldApplyNew && !shouldApplyFix) {
     process.stderr.write("No changes applied.\n");

@@ -42,7 +42,17 @@ export interface FulltextDetachResult {
   success: boolean;
   detached?: FulltextType[];
   deleted?: FulltextType[];
+  /** Each file detached; a list written by an earlier version may have two of a format */
+  files?: DetachedFulltext[];
   error?: string;
+}
+
+/** A fulltext file that was detached */
+export interface DetachedFulltext {
+  type: FulltextType;
+  filename: string;
+  /** Whether the file was deleted too */
+  deleted: boolean;
 }
 
 /**
@@ -69,9 +79,8 @@ async function detachFiles(
   removeFiles: boolean | undefined,
   idType: IdentifierType,
   fulltextDirectory: string
-): Promise<{ detached: FulltextType[]; deleted: FulltextType[] }> {
-  const detached: FulltextType[] = [];
-  const deleted: FulltextType[] = [];
+): Promise<DetachedFulltext[]> {
+  const detached: DetachedFulltext[] = [];
 
   for (const file of files) {
     const result = await detachAttachment(library, {
@@ -86,30 +95,29 @@ async function detachFiles(
       const ext = file.filename.split(".").pop() || "";
       const format = extensionToFormat(ext);
       if (format) {
-        detached.push(format);
-        if (result.deleted.length > 0) {
-          deleted.push(format);
-        }
+        detached.push({
+          type: format,
+          filename: file.filename,
+          deleted: result.deleted.length > 0,
+        });
       }
     }
   }
 
-  return { detached, deleted };
+  return detached;
 }
 
 /**
  * Build result from detach operations
  */
-function buildResult(
-  detached: FulltextType[],
-  deleted: FulltextType[],
-  identifier: string
-): FulltextDetachResult {
-  if (detached.length === 0) {
+function buildResult(files: DetachedFulltext[], identifier: string): FulltextDetachResult {
+  if (files.length === 0) {
     return { success: false, error: `Failed to detach fulltext from '${identifier}'` };
   }
 
-  const result: FulltextDetachResult = { success: true, detached };
+  const detached = files.map((f) => f.type);
+  const deleted = files.filter((f) => f.deleted).map((f) => f.type);
+  const result: FulltextDetachResult = { success: true, detached, files };
   if (deleted.length > 0) {
     result.deleted = deleted;
   }
@@ -152,7 +160,7 @@ export async function fulltextDetach(
   }
 
   // Perform detach operations
-  const { detached, deleted } = await detachFiles(
+  const files = await detachFiles(
     library,
     filesToDetach,
     identifier,
@@ -161,5 +169,5 @@ export async function fulltextDetach(
     fulltextDirectory
   );
 
-  return buildResult(detached, deleted, identifier);
+  return buildResult(files, identifier);
 }

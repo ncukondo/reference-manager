@@ -52,6 +52,14 @@ export function findFulltextOfFormat<T extends Pick<AttachmentFile, "filename" |
 }
 
 /**
+ * Whether the name is that of the convention for a fulltext file: `fulltext.<ext>`, without a label.
+ * Of two new fulltext files of a format, this one is the fulltext.
+ */
+export function isFulltextName(filename: string): boolean {
+  return path.parse(filename).name === "fulltext";
+}
+
+/**
  * Check if fulltext files satisfy the constraint: max 2 files (1 PDF + 1 Markdown)
  */
 export function isValidFulltextFiles(files: AttachmentFile[]): boolean {
