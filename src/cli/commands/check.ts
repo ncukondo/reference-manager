@@ -234,8 +234,22 @@ export function formatCheckTextOutput(result: CheckOperationResult): string {
   lines.push(`Summary: ${parts.join(", ")}`);
 
   lines.push(...formatNotSaved(result.notSaved ?? []));
+  lines.push(...formatRepeated(result.repeated ?? []));
 
   return lines.join("\n");
+}
+
+/** Ids and uuids that several references have, with how to correct each. */
+function formatRepeated(repeated: NonNullable<CheckOperationResult["repeated"]>): string[] {
+  if (repeated.length === 0) return [];
+  const count = (key: "id" | "uuid") => {
+    const n = repeated.filter((r) => r.key === key).length;
+    return n === 0 ? [] : [`${n} ${key}${n === 1 ? "" : "s"}`];
+  };
+  return [
+    `Not unique, so commands refuse them: ${[...count("id"), ...count("uuid")].join(", ")}`,
+    ...repeated.map(({ message }) => `  ${message}`),
+  ];
 }
 
 /** Results that could not be saved into their references, and why. */
@@ -308,8 +322,14 @@ export async function handleCheckAction(
     // Interactive repair if --fix and there are warnings
     if (options.fix && result.summary.warnings > 0 && allRefs) {
       const { runFixInteraction } = await import("../../features/check/fix-interaction.js");
-      const findItem = (id: string): ReturnType<typeof allRefs.find> =>
-        allRefs.find((item) => item.id === id);
+      // A uuid that the file lacks is made up again if the file has changed since it was read
+      const findItem = ({ id, uuid }: CheckResult): CslItem | undefined => {
+        const withId = allRefs.filter((item) => item.id === id);
+        return (
+          allRefs.find((item) => item.custom?.uuid === uuid) ??
+          (withId.length === 1 ? withId[0] : undefined)
+        );
+      };
 
       const fixResult = await runFixInteraction(
         result.results,

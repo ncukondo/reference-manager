@@ -531,6 +531,23 @@ describe("check command", () => {
         "  a: It was removed meanwhile",
       ]);
     });
+    it("should name the ids and uuids that several references have, at the end", () => {
+      const output = formatCheckTextOutput({
+        results: [],
+        notSaved: [{ id: "a", reason: "It was removed meanwhile" }],
+        repeated: [
+          { key: "id", value: "b", ids: ["b", "b"], message: "2 references have the id ..." },
+          { key: "uuid", value: "u", ids: ["c", "d"], message: "2 references have the uuid ..." },
+        ],
+        summary: { total: 0, ok: 0, warnings: 0, skipped: 0 },
+      });
+
+      expect(output.split("\n").slice(-3)).toEqual([
+        "Not unique, so commands refuse them: 1 id, 1 uuid",
+        "  2 references have the id ...",
+        "  2 references have the uuid ...",
+      ]);
+    });
   });
 
   describe("formatFixSummary", () => {

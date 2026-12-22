@@ -257,6 +257,45 @@ describe("checkReferences", () => {
       ]);
     });
 
+    it("should report ids and uuids that several references have, with how to correct them", async () => {
+      const { checkReference } = await import("../check/checker.js");
+      vi.mocked(checkReference).mockImplementation(ok);
+      library = new InMemoryLibrary([
+        { ...itemNoDoi, id: "twice", title: "First" },
+        { ...itemNoDoi, id: "twice", title: "Second", custom: { uuid: uuidOf("5") } },
+        { ...itemWithDoi, id: "orig" },
+        { ...itemWithDoi, id: "copy" },
+        itemWithPmid,
+      ]);
+
+      const result = await checkReferences(library, { identifiers: ["jones-2023"] });
+
+      expect(result.repeated).toEqual([
+        {
+          key: "id",
+          value: "twice",
+          ids: ["twice", "twice"],
+          message: expect.stringContaining(`--uuid ${uuidOf("3")}`),
+        },
+        {
+          key: "uuid",
+          value: uuidOf("1"),
+          ids: ["orig", "copy"],
+          message: expect.stringContaining("Choose one by its id instead: orig, copy."),
+        },
+      ]);
+      expect(result.results.map(({ id }) => id)).toEqual(["jones-2023"]);
+    });
+
+    it("should report nothing if every id and uuid is unique", async () => {
+      const { checkReference } = await import("../check/checker.js");
+      vi.mocked(checkReference).mockImplementation(ok);
+
+      const result = await checkReferences(library, { identifiers: ["jones-2023"] });
+
+      expect(result).not.toHaveProperty("repeated");
+    });
+
     it("should name a reference that was removed meanwhile", async () => {
       const { checkReference } = await import("../check/checker.js");
       vi.mocked(checkReference).mockImplementation(async (item) => {

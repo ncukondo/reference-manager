@@ -1,3 +1,4 @@
+import { AmbiguousReferenceError } from "../../core/ambiguous-reference-error.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
 import type { CheckResult } from "../check/types.js";
@@ -20,10 +21,25 @@ export interface UnsavedCheckResult {
   reason: string;
 }
 
+/**
+ * An id or uuid that several references of the library have, as in a hand-edited or merged
+ * library. Commands refuse it, as it is not certain which reference is meant.
+ */
+export interface RepeatedIdentifier {
+  key: "id" | "uuid";
+  value: string;
+  /** The ids of the references that have it */
+  ids: string[];
+  /** Names them, and tells how to choose one or correct the library file */
+  message: string;
+}
+
 export interface CheckOperationResult {
   results: CheckResult[];
   /** Results that could not be saved; absent if all were */
   notSaved?: UnsavedCheckResult[];
+  /** Of the whole library, not only of the checked references; absent if there are none */
+  repeated?: RepeatedIdentifier[];
   summary: {
     total: number;
     ok: number;
@@ -55,6 +71,7 @@ export async function checkReferences(
   const save = options.save !== false;
   const skipDays = options.skipDays ?? 7;
 
+  const repeated = await findRepeatedIdentifiers(library);
   const items = await resolveItems(library, options);
   const tasks = items.map((item, index) => ({
     index,
@@ -78,8 +95,54 @@ export async function checkReferences(
   return {
     results,
     ...(notSaved.length > 0 && { notSaved }),
+    ...(repeated.length > 0 && { repeated }),
     summary: computeSummary(results),
   };
+}
+
+/** Ids and uuids that several references have, with what the library says about each. */
+async function findRepeatedIdentifiers(library: LibraryAccess): Promise<RepeatedIdentifier[]> {
+  const items = await library.getAll();
+  const repeated: RepeatedIdentifier[] = [];
+  for (const key of ["id", "uuid"] as const) {
+    const keyOf = (item: CslItem) => (key === "id" ? item.id : item.custom?.uuid);
+    for (const [value, ids] of groupIds(items, keyOf)) {
+      if (ids.length < 2) continue;
+      repeated.push({ key, value, ids, message: await describeRepeated(library, key, value) });
+    }
+  }
+  return repeated;
+}
+
+/** The ids of the references, by a value that they have. */
+function groupIds(
+  items: CslItem[],
+  keyOf: (item: CslItem) => string | undefined
+): Map<string, string[]> {
+  const groups = new Map<string, string[]>();
+  for (const item of items) {
+    const value = keyOf(item);
+    if (!value) continue;
+    const group = groups.get(value);
+    if (group) group.push(item.id);
+    else groups.set(value, [item.id]);
+  }
+  return groups;
+}
+
+/** The message of a lookup of the value: it knows which uuids are in the library file. */
+async function describeRepeated(
+  library: LibraryAccess,
+  key: "id" | "uuid",
+  value: string
+): Promise<string> {
+  try {
+    await library.find(value, { idType: key });
+  } catch (error) {
+    if (error instanceof AmbiguousReferenceError) return error.message;
+    throw error;
+  }
+  return `Several references have the ${key} "${value}".`;
 }
 
 /**
