@@ -55,6 +55,7 @@ export default defineConfig({
         "ink",
         "react",
         "tabtab",
+        "tabtab/lib/installer.js",
         "playwright-core",
         "@mozilla/readability",
         "turndown",
