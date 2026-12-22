@@ -72,8 +72,8 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 6: `add`
 
-- [ ] A reference with the uuid of one in the library is a duplicate (by its identifiers) unless `--force`
-- [ ] When `add` gives a new uuid, `custom.attachments` is dropped
+- [x] A reference with the uuid of one in the library is a duplicate (by its identifiers) unless `--force`
+- [x] When `add` gives a new uuid, `custom.attachments` is dropped
 
 ### Step 7: Acceptance tests with processes (Node and the Bun binary)
 

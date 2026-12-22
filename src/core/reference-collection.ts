@@ -208,11 +208,13 @@ export class ReferenceCollection implements LibraryDraft {
    */
   add(requested: CslItem): CslItem {
     // A uuid that another reference has would make the two impossible to tell apart, as after
-    // `ref export`, a change and `ref add`. A new one is made up below
+    // `ref export`, a change and `ref add`. A new one is made up below. The attachments belong to
+    // the uuid they were recorded with: a copy that kept them would share the folder of the
+    // original, and deleting its files would delete those of the original
     const uuid = requested?.custom?.uuid;
     const item =
-      uuid && this.uuidIndex.has(uuid)
-        ? { ...requested, custom: { ...requested.custom, uuid: undefined } }
+      requested?.custom && (!uuid || this.uuidIndex.has(uuid))
+        ? { ...requested, custom: { ...requested.custom, uuid: undefined, attachments: undefined } }
         : requested;
     // Check now, to tell which item is invalid. The id may be absent here; it is generated below.
     assertValidCslItem(

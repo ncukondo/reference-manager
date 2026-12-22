@@ -213,6 +213,10 @@ function addImported(
   return results.map((result) => addSingleResult(result, draft, duplicates, usedIds));
 }
 
+function withoutUuid(item: CslItem): CslItem {
+  return item.custom ? { ...item, custom: { ...item.custom, uuid: undefined } } : item;
+}
+
 /**
  * Process a single import result
  * @param usedIds - The id of an added item is put in
@@ -227,7 +231,9 @@ function addSingleResult(
 
   const item = result.item;
 
-  const duplicate = duplicates?.findFirst(item);
+  // An item with the uuid of a reference in the library is a copy of it, as one's own export:
+  // a duplicate by its identifiers like any other
+  const duplicate = duplicates?.findFirst(withoutUuid(item));
   if (duplicate) {
     return {
       type: "skipped",
