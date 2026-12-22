@@ -1048,6 +1048,84 @@ describe("keywords", () => {
       expect(parse("keywords = {alpha}")).toEqual(["alpha"]);
     });
 
+    it("should decode entities and keep the list comma-separated (#159)", () => {
+      expect(parse("keywords = {Health &amp; safety, Risk, R&amp;D}")).toEqual([
+        "Health & safety",
+        "Risk",
+        "R&D",
+      ]);
+    });
+
+    it("should drop duplicate keywords ignoring letter case (#159)", () => {
+      expect(parse("keywords = {alpha, Beta, ALPHA, beta, alpha}")).toEqual(["alpha", "Beta"]);
+    });
+
+    it("should read a LaTeX spacing command as a space, not a separator (#159)", () => {
+      expect(parse("keywords = {10\\,mg dose, a\\, b, c}")).toEqual(["10 mg dose", "a b", "c"]);
+    });
+
+    it("should not separate at the ';' of an entity it does not decode (#159)", () => {
+      expect(parse("keywords = {Health&nbsp;care, Caf&eacute;, R&amp;amp;D, Risk}")).toEqual([
+        "Health\u00a0care",
+        "Café",
+        "R&D",
+        "Risk",
+      ]);
+    });
+
+    it.each([
+      ["keywords = {R\\&D; Innovation; Policy}", ["R&D", "Innovation", "Policy"]],
+      ["keywords = {AT&T;Verizon}", ["AT&T", "Verizon"]],
+      ["keywords = {S&P; Dow}", ["S&P", "Dow"]],
+      ["keywords = {Foo&bogus;bar, x}", ["Foo&bogus", "bar, x"]],
+    ])("should still separate at the ';' after an abbreviation with '&': %s", (field, expected) => {
+      expect(parse(field)).toEqual(expected);
+    });
+
+    it("should read a reference to a LaTeX special character as that character (#159)", () => {
+      expect(
+        parse("keywords = {a&#123;b, c&#125;d, e&#36;f, g&#92;textbf{h}, i&amp;#123;j, k&#37;l}")
+      ).toEqual(["a{b", "c}d", "e$f", "g\\textbfh", "i{j", "k%l"]);
+    });
+
+    it.each([
+      ["keywords = {a\\&#123;b, c\\&#125;d, e\\&#36;f}", ["a{b", "c}d", "e$f"]],
+      ["keywords = {a\\&#92;b, c\\&#126;d, e\\&#37;f, g\\&lt;h}", ["a\\b", "c~d", "e%f", "g<h"]],
+      ["keywords = {R\\&D; Innovation}", ["R&D", "Innovation"]],
+    ])("should read '\\&' before an entity as its '&' (#159): %s", (field, expected) => {
+      expect(parse(field)).toEqual(expected);
+    });
+
+    it("should read the other entries of a file with '\\&' before an entity", () => {
+      const result = parseBibtex(
+        "@article{a, title = {A}, keywords = {x\\&#123;y}}\n@article{b, title = {B}, keywords = {z}}"
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.items.map((item) => item.keyword)).toEqual([["x{y"], ["z"]]);
+    });
+
+    it("should read the other entries of a file with such a reference", () => {
+      const result = parseBibtex(
+        "@article{a, title = {A}, keywords = {x&#123;y}}\n@article{b, title = {B}, keywords = {z}}"
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.items.map((item) => item.keyword)).toEqual([["x{y"], ["z"]]);
+    });
+
+    it("should read a ',' or ';' written as a character reference as a written one", () => {
+      expect(parse("keywords = {a&#44;b, c}")).toEqual(["a", "b", "c"]);
+      // A decoded ";" makes the list ";"-separated, as a written one does
+      expect(parse("keywords = {a&#59;b, c}")).toEqual(["a", "b, c"]);
+    });
+
+    it("should read \\; as a space, not a separator (#159)", () => {
+      expect(parse("keywords = {a\\;b, c}")).toEqual(["a b", "c"]);
+    });
+
+    it("should keep a comma list wholly in one more brace group as one keyword", () => {
+      expect(parse("keywords = {{alpha, beta, gamma}}")).toEqual(["alpha, beta, gamma"]);
+    });
+
     it("should omit the field when there are no keywords", () => {
       const result = parseBibtex("@article{a, title = {T}, keywords = { , }}");
       expect(result.items[0]).not.toHaveProperty("keyword");
@@ -1091,6 +1169,74 @@ describe("keywords", () => {
       expect(parse("KW  - alpha\nKW  - beta, gamma", "\r\n")).toEqual(["alpha", "beta, gamma"]);
     });
 
+    it("should decode entities in keywords (#159)", () => {
+      expect(parse("KW  - R&amp;D\nKW  - A &lt; B\nKW  - Health &#38; safety")).toEqual([
+        "R&D",
+        "A < B",
+        "Health & safety",
+      ]);
+    });
+
+    it("should drop duplicate keywords ignoring letter case (#159)", () => {
+      expect(parse("KW  - Humans\nKW  - alpha\nKW  - humans\nKW  - Humans")).toEqual([
+        "Humans",
+        "alpha",
+      ]);
+    });
+
+    it("should keep MeSH headings as written (#159)", () => {
+      expect(
+        parse("KW  - *Diabetes Mellitus, Type 2/drug therapy\nKW  - Insulin/*therapeutic use")
+      ).toEqual(["*Diabetes Mellitus, Type 2/drug therapy", "Insulin/*therapeutic use"]);
+    });
+
+    it("should not separate at the ';' of an entity it does not decode (#159)", () => {
+      expect(parse("KW  - Health&nbsp;care\nKW  - R&amp;amp;D\nKW  - Caf&eacute;")).toEqual([
+        "Health\u00a0care",
+        "R&D",
+        "Café",
+      ]);
+    });
+
+    it("should keep an ideographic space in a keyword (#159)", () => {
+      expect(parse("KW  - 医療\u3000安全\nKW  - a  b")).toEqual(["医療\u3000安全", "a b"]);
+    });
+
+    it("should still separate at the ';' after an abbreviation with '&' (#159)", () => {
+      expect(parse("KW  - R&D;Innovation\nKW  - AT&T;Verizon")).toEqual([
+        "R&D",
+        "Innovation",
+        "AT&T",
+        "Verizon",
+      ]);
+    });
+
+    it("should not end the record at a line break written as a reference (#159)", () => {
+      const result = parseRis(
+        "TY  - JOUR\nTI  - T\nKW  - Foo&#13;&#10;ER  - \nKW  - b&#10;TI  - X\nER  - "
+      );
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0]?.title).toBe("T");
+      expect(result.items[0]?.keyword).toEqual(["Foo ER -", "b TI - X"]);
+    });
+
+    it("should separate at a ';' written as a character reference, but not at a ','", () => {
+      expect(parse("KW  - a&#59;b&#44;c")).toEqual(["a", "b,c"]);
+    });
+
+    it("should join an indented line to the keyword above with CRLF line endings (#159)", () => {
+      expect(parse("KW  - A long\n      keyword\nKW  - beta", "\r\n")).toEqual([
+        "A long keyword",
+        "beta",
+      ]);
+    });
+
+    it("should join an indented line to the keyword above (#159)", () => {
+      expect(
+        parse("KW  - A very long keyword that\n      continues, with a comma\nKW  - beta")
+      ).toEqual(["A very long keyword that continues, with a comma", "beta"]);
+    });
+
     it("should omit the field when KW is empty", () => {
       const result = parseRis("TY  - JOUR\nTI  - T\nKW  - \nER  - ");
       expect(result.items[0]).not.toHaveProperty("keyword");
@@ -1116,6 +1262,124 @@ OT  - 1,2-Dichloroethane`;
         "1,2-Dichloroethane",
       ]);
     });
+  });
+});
+
+describe("NBIB keywords (#159)", () => {
+  it("should decode entities and drop duplicates of MH and OT terms", () => {
+    const nbib = `PMID- 12345678
+TI  - T
+FAU - Smith, John
+DP  - 2024 Jan
+MH  - Humans
+MH  - *Diabetes Mellitus, Type 2/drug therapy
+OT  - humans
+OT  - R&amp;D
+OT  - r&amp;d`;
+    const item = parseNbib(nbib).items[0];
+    expect(item?.keyword).toEqual(["Humans", "*Diabetes Mellitus, Type 2/drug therapy", "R&D"]);
+  });
+
+  it("should still separate at the ';' after an abbreviation with '&'", () => {
+    const nbib = "PMID- 1\nTI  - T\nOT  - R&D;x\nOT  - Line&#10;break";
+    expect(parseNbib(nbib).items[0]?.keyword).toEqual(["R&D", "x", "Line break"]);
+  });
+
+  it("should keep an ideographic space in a keyword", () => {
+    const nbib = "PMID- 1\nTI  - T\nOT  - 医療\u3000安全";
+    expect(parseNbib(nbib).items[0]?.keyword).toEqual(["医療\u3000安全"]);
+  });
+});
+
+describe("RIS wrapped lines (#159)", () => {
+  it("should join a wrapped title and abstract with a space", () => {
+    const ris = `TY  - JOUR
+TI  - A long title that
+      continues here
+AB  - First part of the abstract
+second part of the abstract
+AU  - Doe, Jane
+ER  - `;
+    const item = parseRis(ris).items[0];
+    expect(item?.title).toBe("A long title that continues here");
+    expect(item?.abstract).toBe("First part of the abstract second part of the abstract");
+  });
+});
+
+describe("BibTeX symbols (#159)", () => {
+  const parseOne = (fields: string) => {
+    const result = parseBibtex(
+      `@article{key2020, author = {Smith, John}, year = {2020}, ${fields}}`
+    );
+    expect(result.error).toBeUndefined();
+    return result.items[0];
+  };
+
+  it("should turn LaTeX spacing commands into a space", () => {
+    const item = parseOne(
+      "title = {10\\,mg, 5\\;s, 3\\:h, 2\\>d and x\\!y}, abstract = {We gave 10\\,mg.}"
+    );
+    expect(item?.title).toBe("10 mg, 5 s, 3 h, 2 d and xy");
+    expect(item?.abstract).toBe("We gave 10 mg.");
+  });
+
+  it("should not change a line break followed by a comma", () => {
+    const item = parseOne("note = {a\\\\, b}");
+    expect(item?.note).not.toContain("a b");
+  });
+
+  it("should remove the backslash of escaped characters in doi and url", () => {
+    const item = parseOne(
+      "doi = {10.1000/a\\_b\\%c}, url = {https://example.com/a\\_b\\%20c\\#d\\&e}"
+    );
+    expect(item?.DOI).toBe("10.1000/a_b%c");
+    expect(item?.URL).toBe("https://example.com/a_b%20c#d&e");
+  });
+
+  it("should remove doubled braces", () => {
+    const item = parseOne(
+      "title = {{The {DNA} of Things}}, journal = {{Journal of Tests}}, editor = {{{World Health Organization}}}"
+    );
+    expect(item?.title).toBe("The DNA of Things");
+    expect(item?.["container-title"]).toBe("Journal of Tests");
+    // citation-js names a braced organization by `family` alone
+    expect(item?.editor).toEqual([{ family: "World Health Organization" }]);
+  });
+});
+
+describe("ids (#159)", () => {
+  it("should keep the BibTeX key as the id", () => {
+    expect(parseBibtex("@article{smith2020, title = {T}}").items[0]?.id).toBe("smith2020");
+  });
+
+  it("should leave the id of RIS records empty, not a temporary id", () => {
+    const ris = "TY  - JOUR\nTI  - A\nER  - \n\nTY  - JOUR\nTI  - B\nER  - ";
+    expect(parseRis(ris).items.map((item) => item.id)).toEqual(["", ""]);
+  });
+
+  it("should keep the id of a RIS record that has an ID tag", () => {
+    expect(parseRis("TY  - JOUR\nID  - smith2020\nTI  - A\nER  - ").items[0]?.id).toBe("smith2020");
+  });
+
+  it("should clear a BibTeX key that looks like a temporary id, citation-key too", () => {
+    const item = parseBibtex("@article{temp_id_42, title = {T}}").items[0];
+    expect(item?.id).toBe("");
+    expect(item).not.toHaveProperty("citation-key");
+  });
+
+  it("should keep a BibTeX key that only starts like a temporary id", () => {
+    const item = parseBibtex("@article{temp_id_42x, title = {T}}").items[0];
+    expect(item?.id).toBe("temp_id_42x");
+    expect(item?.["citation-key"]).toBe("temp_id_42x");
+  });
+
+  it("should clear a RIS ID that looks like a temporary id", () => {
+    expect(parseRis("TY  - JOUR\nID  - temp_id_42\nTI  - A\nER  - ").items[0]?.id).toBe("");
+  });
+
+  it("should leave the id of NBIB entries empty, not a temporary id", () => {
+    const nbib = "PMID- 1\nTI  - A\n\nPMID- 2\nTI  - B";
+    expect(parseNbib(nbib).items.map((item) => item.id)).toEqual(["", ""]);
   });
 });
 
