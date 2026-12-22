@@ -162,8 +162,9 @@ describe("Fulltext Command E2E", () => {
     });
 
     it("should attach with explicit --pdf flag", async () => {
+      // A PDF saved with another extension
       const filePath = path.join(testDir, "document.txt");
-      await fs.writeFile(filePath, "Some content", "utf-8");
+      await fs.writeFile(filePath, "%PDF-1.4\nSome content", "utf-8");
 
       const result = await runWithFulltext([
         "fulltext",
@@ -180,6 +181,99 @@ describe("Fulltext Command E2E", () => {
       // Named as the type given (#180)
       const [dir] = await fs.readdir(fulltextDir);
       expect(await fs.readdir(path.join(fulltextDir, dir))).toEqual(["fulltext.pdf"]);
+    });
+
+    describe("a type given that does not match the file (#180)", () => {
+      const attach = (file: string, ...flags: string[]) =>
+        runWithFulltext([
+          "fulltext",
+          "attach",
+          "Smith-2024",
+          ...flags,
+          file,
+          "--library",
+          libraryPath,
+        ]);
+      const recorded = async () => {
+        const saved = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
+        return saved[0].custom.attachments?.files ?? [];
+      };
+
+      it("should refuse --markdown for a .pdf file and --pdf for a .md file", async () => {
+        const pdfPath = path.join(testDir, "paper.pdf");
+        await fs.writeFile(pdfPath, "%PDF-1.4\n", "utf-8");
+        const mdPath = path.join(testDir, "paper.md");
+        await fs.writeFile(mdPath, "# Paper", "utf-8");
+
+        const asMarkdown = await attach(pdfPath, "--markdown");
+        const asPdf = await attach(mdPath, "--pdf");
+
+        expect(asMarkdown.exitCode).toBe(1);
+        expect(asMarkdown.stderr).toContain("paper.pdf is a PDF file, not Markdown");
+        expect(asPdf.exitCode).toBe(1);
+        expect(asPdf.stderr).toContain("paper.md is a Markdown file, not PDF");
+        expect(await recorded()).toEqual([]);
+      });
+
+      it("should refuse --pdf for a file that does not start as a PDF", async () => {
+        const txtPath = path.join(testDir, "document.txt");
+        await fs.writeFile(txtPath, "Plain text", "utf-8");
+
+        const result = await attach(txtPath, "--pdf");
+
+        expect(result.exitCode).toBe(1);
+        expect(result.stderr).toContain(
+          "document.txt is not a PDF file (it does not start with %PDF-)"
+        );
+        expect(await recorded()).toEqual([]);
+      });
+
+      it("should record a text file given with --markdown as fulltext.md", async () => {
+        const txtPath = path.join(testDir, "notes.txt");
+        await fs.writeFile(txtPath, "Plain text is Markdown", "utf-8");
+
+        const result = await attach(txtPath, "--markdown");
+
+        expect(result.exitCode).toBe(0);
+        expect(await recorded()).toEqual([{ filename: "fulltext.md", role: "fulltext" }]);
+      });
+    });
+
+    it("should replace with --force a fulltext recorded under another name (#180)", async () => {
+      const directory = "Smith-2024-123e4567";
+      const library = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
+      library[0].custom.attachments = {
+        directory,
+        files: [{ filename: "FULLTEXT.pdf", role: "fulltext" }],
+      };
+      await fs.writeFile(libraryPath, JSON.stringify(library, null, 2), "utf-8");
+      await fs.mkdir(path.join(fulltextDir, directory));
+      await fs.writeFile(path.join(fulltextDir, directory, "FULLTEXT.pdf"), "%PDF-old", "utf-8");
+      const newPath = path.join(testDir, "new.pdf");
+      await fs.writeFile(newPath, "%PDF-new", "utf-8");
+      const attachNew = (...flags: string[]) =>
+        runWithFulltext([
+          "fulltext",
+          "attach",
+          "Smith-2024",
+          newPath,
+          ...flags,
+          "--library",
+          libraryPath,
+        ]);
+
+      const withoutForce = await attachNew();
+      const withForce = await attachNew("--force");
+
+      expect(withoutForce.exitCode).toBe(1);
+      expect(withForce.exitCode).toBe(0);
+      const saved = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
+      expect(saved[0].custom.attachments.files).toEqual([
+        { filename: "FULLTEXT.pdf", role: "fulltext" },
+      ]);
+      expect(await fs.readFile(path.join(fulltextDir, directory, "FULLTEXT.pdf"), "utf-8")).toBe(
+        "%PDF-new"
+      );
     });
 
     it("should return error for non-existent reference", async () => {

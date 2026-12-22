@@ -19,6 +19,7 @@ import {
   type AttachmentFile,
   type Attachments,
   checkFulltext,
+  findFulltextOfFormat,
   getExtension,
 } from "../../attachments/types.js";
 import {
@@ -118,7 +119,7 @@ function validateFulltextConstraint(
 
   const problem = checkFulltext(existingFiles, newFile.filename);
   if (problem?.kind === "format") {
-    return "A fulltext is a PDF or Markdown file (.pdf, .md)";
+    return "A fulltext is a PDF or Markdown file (.pdf, .md). Attach other files with another role, such as --role supplement";
   }
   const sameName = existingFiles.some(
     (f) => f.role === "fulltext" && f.filename === newFile.filename
@@ -174,6 +175,23 @@ function checkRecordedFiles(
 }
 
 /**
+ * The name the new file is recorded under: `{role}[-{label}].{ext}`, with the extension in lower case
+ * (`.markdown` as `.md` for a fulltext, as `fulltext attach` names it). With `force`, a fulltext of the
+ * format recorded under another name (`Fulltext.pdf`, `fulltext-v2.pdf`) is replaced under that name.
+ */
+function recordedName(
+  { filePath, role, label, extension }: AddAttachmentOptions,
+  existingFiles: AttachmentFile[],
+  force: boolean
+): string {
+  const ext = (extension ?? extname(filePath).slice(1)).toLowerCase();
+  const isFulltext = role === "fulltext";
+  const filename = generateFilename(role, isFulltext && ext === "markdown" ? "md" : ext, label);
+  if (!force || !isFulltext || findExistingFile(existingFiles, filename)) return filename;
+  return findFulltextOfFormat(existingFiles, filename)?.filename ?? filename;
+}
+
+/**
  * Add an attachment to a reference
  */
 export async function addAttachment(
@@ -209,13 +227,11 @@ export async function addAttachment(
     return { success: false, error: sourceError };
   }
 
-  // Generate filename
-  const ext = (options.extension ?? extname(filePath).slice(1)).toLowerCase();
-  const filename = generateFilename(role, ext, label);
-
   // Get existing attachments
   const existingAttachments = item.custom?.attachments;
   const existingFiles = existingAttachments?.files ?? [];
+
+  const filename = recordedName(options, existingFiles, force);
 
   // Create new attachment file entry
   const newFile: AttachmentFile = {
