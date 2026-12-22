@@ -427,6 +427,8 @@ ref check --all --fix
 
 結果はデフォルトで`custom.check`に保存され、再チェックのスキップ判定に使用されます。
 
+`ref check`は、ライブラリの中で複数の文献が持つidとuuidも、それぞれの直し方とともに示します（[同じidの文献](#同じidの文献)を参照）。
+
 ### editコマンド
 
 外部エディタを使って文献をインタラクティブに編集：
@@ -786,6 +788,23 @@ reference-managerは追加メタデータ用に`custom`オブジェクトでCSL-
   }
 }
 ```
+
+### 同じidの文献
+
+手で編集したりマージしたりしたライブラリには、同じ`id`や同じ`custom.uuid`の文献が2件以上あることがあります。
+どちらを指すかを推測するコマンドはありません。`show`、`cite`、`edit`、`update`、`remove`などは、そのidでは何も変えずに止まり、該当する文献を示します（終了コード1）：
+
+```text
+Error: 2 references have the id "smith2024": "Title A" (uuid 1111...), "Title B" (uuid 2222...). ...
+Choose one by its uuid, as in `--uuid 1111...`. To tell them apart for good, give one of them another id:
+`ref update --uuid 2222... --set id=<new-id>`.
+```
+
+- `--uuid <uuid>`で1件を選べます。`ref update --uuid <uuid> --set id=<新しいid>`で一方のidを変えると、以後は区別できます
+- uuidも同じ場合や、ライブラリファイルにuuidがない場合は、ライブラリファイルをテキストエディタで開き、不要な方を削除するか、一方のidを変えてその`"uuid"`の行を削除してください（新しいuuidが付きます）
+- `ref check`は、どの文献をチェックしても、ライブラリ全体のこのようなidとuuidをすべて示します。重複していないidの1件で足ります（例：`ref check <id> --no-save`）。すべてをチェックするなら`ref check --all --no-save`です
+- 選択画面（端末でidを指定せずにコマンドを実行したとき）では、どちらの文献も選べます
+- 1回の`ref add`で同じ文献を2件追加することはなくなりました。同じ入力の中で前の項目と重複する項目（同じDOIが2回など）は、ライブラリとの重複と同じくスキップされます（`--force`を除く）
 
 ## プロジェクトステータス
 

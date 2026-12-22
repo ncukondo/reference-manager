@@ -257,6 +257,53 @@ describe("checkReferences", () => {
       ]);
     });
 
+    it("should report ids and uuids that several references have, with how to correct them", async () => {
+      const { checkReference } = await import("../check/checker.js");
+      vi.mocked(checkReference).mockImplementation(ok);
+      library = new InMemoryLibrary([
+        { ...itemNoDoi, id: "twice", title: "First" },
+        { ...itemNoDoi, id: "twice", title: "Second", custom: { uuid: uuidOf("5") } },
+        { ...itemWithDoi, id: "orig" },
+        { ...itemWithDoi, id: "copy" },
+        itemWithPmid,
+      ]);
+
+      const result = await checkReferences(library, { identifiers: ["jones-2023"] });
+
+      expect(result.repeated).toEqual([
+        {
+          key: "id",
+          value: "twice",
+          references: [
+            { id: "twice", title: "First", uuid: uuidOf("3") },
+            { id: "twice", title: "Second", uuid: uuidOf("5") },
+          ],
+          message: expect.stringContaining(`--uuid ${uuidOf("3")}`),
+        },
+        {
+          key: "uuid",
+          value: uuidOf("1"),
+          references: [
+            expect.objectContaining({ id: "orig", uuid: uuidOf("1") }),
+            expect.objectContaining({ id: "copy", uuid: uuidOf("1") }),
+          ],
+          message: expect.stringContaining("Choose one by its id instead: orig, copy."),
+        },
+      ]);
+      // A report on the library: no command was refused
+      expect(result.repeated?.[0]?.message).not.toContain("nothing was done");
+      expect(result.results.map(({ id }) => id)).toEqual(["jones-2023"]);
+    });
+
+    it("should report nothing if every id and uuid is unique", async () => {
+      const { checkReference } = await import("../check/checker.js");
+      vi.mocked(checkReference).mockImplementation(ok);
+
+      const result = await checkReferences(library, { identifiers: ["jones-2023"] });
+
+      expect(result).not.toHaveProperty("repeated");
+    });
+
     it("should name a reference that was removed meanwhile", async () => {
       const { checkReference } = await import("../check/checker.js");
       vi.mocked(checkReference).mockImplementation(async (item) => {

@@ -1,4 +1,5 @@
 import { isEqual, isPlainObject } from "../utils/object";
+import { type AmbiguousMatch, AmbiguousReferenceError } from "./ambiguous-reference-error";
 import { splitKeywords } from "./csl-json/keyword";
 import type { CslItem } from "./csl-json/types";
 import {
@@ -128,6 +129,13 @@ function resolveRemovals(existingItem: CslItem, updates: Partial<CslItem>): Part
  * Changing a reference replaces its item, so copies can share the items. Callers must not modify an
  * item they got from here.
  */
+type ValueKind = "doi" | "pmid" | "isbn";
+
+/** The key of a value in its index: DOIs are case-insensitive (`10.1038/ABC` = `10.1038/abc`) */
+function indexKey(kind: ValueKind, value: string): string {
+  return kind === "doi" ? value.toLowerCase() : value;
+}
+
 export class ReferenceCollection implements LibraryDraft {
   private references: Reference[] = [];
   private uuidIndex = new Map<string, Reference>();
@@ -135,6 +143,8 @@ export class ReferenceCollection implements LibraryDraft {
   private doiIndex = new Map<string, Reference>();
   private pmidIndex = new Map<string, Reference>();
   private isbnIndex = new Map<string, Reference>();
+  /** DOIs, PMIDs and ISBNs (as `valueKey()`) that several references have had */
+  private repeatedValues = new Set<string>();
   /**
    * Uuids that several references have had, as in a hand-edited or merged library. A reference read
    * earlier with one of them is not found again: which one it is would be a guess
@@ -177,6 +187,7 @@ export class ReferenceCollection implements LibraryDraft {
     copy.doiIndex = new Map(this.doiIndex);
     copy.pmidIndex = new Map(this.pmidIndex);
     copy.isbnIndex = new Map(this.isbnIndex);
+    copy.repeatedValues = new Set(this.repeatedValues);
     copy.repeatedUuids = new Set(this.repeatedUuids);
     copy.repeatedIds = new Set(this.repeatedIds);
     return copy;
@@ -277,20 +288,58 @@ export class ReferenceCollection implements LibraryDraft {
     return { removed: this.removeReference(ref), removedItem };
   }
 
+  /** @throws AmbiguousReferenceError if several references have the id or uuid */
   private resolve(target: ReferenceTarget, idType?: IdentifierType): Reference | undefined {
     if (typeof target !== "string") return this.resolveItem(target);
     switch (idType) {
       case "uuid":
+        if (this.repeatedUuids.has(target)) {
+          return this.onlyOne(target, "uuid", (ref) => ref.getUuid() === target);
+        }
         return this.uuidIndex.get(target) ?? this.resolveGeneratedUuid(target);
       case "doi":
-        return this.doiIndex.get(target);
       case "pmid":
-        return this.pmidIndex.get(target);
       case "isbn":
-        return this.isbnIndex.get(target);
+        return this.valueIndexes()[idType].index.get(indexKey(idType, target));
       default: // "id" or unknown
-        return this.idIndex.get(target);
+        return this.resolveId(target);
     }
+  }
+
+  /** @throws AmbiguousReferenceError if several references have the id */
+  private resolveId(id: string): Reference | undefined {
+    if (!this.repeatedIds.has(id)) return this.idIndex.get(id);
+    return this.onlyOne(id, "id", (ref) => ref.getId() === id);
+  }
+
+  /**
+   * The reference that has an identifier which several references have had: the indices have only
+   * one of them, or none after one was removed.
+   * @throws AmbiguousReferenceError if several have it now
+   */
+  private onlyOne(
+    identifier: string,
+    idType: "id" | "uuid",
+    has: (ref: Reference) => boolean
+  ): Reference | undefined {
+    const matches = this.references.filter(has);
+    if (matches.length < 2) return matches[0];
+    throw new AmbiguousReferenceError(
+      identifier,
+      idType,
+      matches.map((ref) => this.describeMatch(ref))
+    );
+  }
+
+  private describeMatch(ref: Reference): AmbiguousMatch {
+    const { id, title } = ref.getItem();
+    const uuid = ref.getUuid();
+    return {
+      id,
+      ...(typeof title === "string" && title && { title }),
+      // A uuid that every read makes up again cannot choose the reference in another command
+      ...(!this.generatedUuids.has(uuid) && { uuid }),
+    };
   }
 
   /** Find a reference again that was read earlier, also if its id has changed meanwhile. */
@@ -321,12 +370,13 @@ export class ReferenceCollection implements LibraryDraft {
     return others.length === 0 ? ref : "ambiguous";
   }
 
-  /** The reference with this generated uuid, unless its id occurs twice. */
+  /**
+   * The reference with this generated uuid, found by its id.
+   * @throws AmbiguousReferenceError if several references have the id
+   */
   private resolveGeneratedUuid(uuid: string): Reference | undefined {
     const id = this.generatedUuids.get(uuid);
-    if (id === undefined) return undefined;
-    const found = this.locateById(id);
-    return typeof found === "string" ? undefined : found;
+    return id === undefined ? undefined : this.resolveId(id);
   }
 
   /**
@@ -341,23 +391,26 @@ export class ReferenceCollection implements LibraryDraft {
     if (this.idIndex.has(ref.getId())) this.repeatedIds.add(ref.getId());
     this.idIndex.set(ref.getId(), ref);
 
-    // DOI index
-    const doi = ref.getDoi();
-    if (doi) {
-      this.doiIndex.set(doi, ref);
+    // DOI, PMID and ISBN indices
+    for (const [kind, { index, valueOfRef }] of Object.entries(this.valueIndexes())) {
+      const value = valueOfRef(ref);
+      if (!value) continue;
+      const key = indexKey(kind as ValueKind, value);
+      if (index.has(key)) this.repeatedValues.add(`${kind}:${key}`);
+      index.set(key, ref);
     }
+  }
 
-    // PMID index
-    const pmid = ref.getPmid();
-    if (pmid) {
-      this.pmidIndex.set(pmid, ref);
-    }
-
-    // ISBN index
-    const isbn = ref.getIsbn();
-    if (isbn) {
-      this.isbnIndex.set(isbn, ref);
-    }
+  /** The indices by DOI, PMID and ISBN, with the value of a reference for each. */
+  private valueIndexes(): Record<
+    ValueKind,
+    { index: Map<string, Reference>; valueOfRef: (ref: Reference) => string | undefined }
+  > {
+    return {
+      doi: { index: this.doiIndex, valueOfRef: (ref) => ref.getDoi() },
+      pmid: { index: this.pmidIndex, valueOfRef: (ref) => ref.getPmid() },
+      isbn: { index: this.isbnIndex, valueOfRef: (ref) => ref.getIsbn() },
+    };
   }
 
   /**
@@ -534,23 +587,48 @@ export class ReferenceCollection implements LibraryDraft {
    * Remove a reference from all indices.
    */
   private removeFromIndices(ref: Reference): void {
-    this.uuidIndex.delete(ref.getUuid());
-    this.idIndex.delete(ref.getId());
+    const uuid = ref.getUuid();
+    this.dropFromIndex(this.uuidIndex, uuid, ref, () =>
+      this.repeatedUuids.has(uuid)
+        ? this.references.find((r) => r !== ref && r.getUuid() === uuid)
+        : undefined
+    );
+    const id = ref.getId();
+    this.dropFromIndex(this.idIndex, id, ref, () =>
+      this.repeatedIds.has(id)
+        ? this.references.find((r) => r !== ref && r.getId() === id)
+        : undefined
+    );
 
-    const doi = ref.getDoi();
-    if (doi) {
-      this.doiIndex.delete(doi);
+    for (const [kind, { index, valueOfRef }] of Object.entries(this.valueIndexes())) {
+      const value = valueOfRef(ref);
+      if (!value) continue;
+      const key = indexKey(kind as ValueKind, value);
+      this.dropFromIndex(index, key, ref, () =>
+        this.repeatedValues.has(`${kind}:${key}`)
+          ? this.references.find((r) => {
+              const other = r === ref ? undefined : valueOfRef(r);
+              return other !== undefined && indexKey(kind as ValueKind, other) === key;
+            })
+          : undefined
+      );
     }
+  }
 
-    const pmid = ref.getPmid();
-    if (pmid) {
-      this.pmidIndex.delete(pmid);
-    }
-
-    const isbn = ref.getIsbn();
-    if (isbn) {
-      this.isbnIndex.delete(isbn);
-    }
+  /**
+   * Take a reference out of one index. A key that another reference also has stays, pointing to
+   * that one, so that it is still found and still counts when a new id or uuid is checked
+   */
+  private dropFromIndex(
+    index: Map<string, Reference>,
+    key: string,
+    ref: Reference,
+    another: () => Reference | undefined = () => undefined
+  ): void {
+    if (index.get(key) !== ref) return;
+    const remaining = another();
+    if (remaining) index.set(key, remaining);
+    else index.delete(key);
   }
 
   /**

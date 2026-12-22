@@ -79,7 +79,8 @@ describe("fix-interaction", () => {
       },
     ];
 
-    const findItem = (id: string): CslItem | undefined => items.find((i) => i.id === id);
+    const findItem = ({ uuid }: CheckResult): CslItem | undefined =>
+      items.find((i) => i.custom?.uuid === uuid);
 
     const result: FixInteractionResult = await runFixInteraction(
       results,
@@ -106,7 +107,8 @@ describe("fix-interaction", () => {
       },
     ];
 
-    const findItem = (id: string): CslItem | undefined => items.find((i) => i.id === id);
+    const findItem = ({ uuid }: CheckResult): CslItem | undefined =>
+      items.find((i) => i.custom?.uuid === uuid);
 
     const result = await runFixInteraction(results, mockLibrary as never, findItem);
 
@@ -137,12 +139,32 @@ describe("fix-interaction", () => {
       },
     ];
 
-    const findItem = (id: string): CslItem | undefined => items.find((i) => i.id === id);
+    const findItem = ({ uuid }: CheckResult): CslItem | undefined =>
+      items.find((i) => i.custom?.uuid === uuid);
 
     const result = await runFixInteraction(results, mockLibrary as never, findItem);
 
     expect(result.totalFindings).toBe(1);
     expect(mockGetActions).toHaveBeenCalledWith(results[0].findings[0]);
+  });
+
+  it("should look up the reference of a result by the result, not by its id alone", async () => {
+    const { runFixInteraction } = await import("./fix-interaction.js");
+    const results: CheckResult[] = [
+      {
+        id: "same-id",
+        uuid: "uuid-2",
+        status: "warning",
+        findings: [],
+        checkedAt: "2026-02-15T10:00:00.000Z",
+        checkedSources: ["crossref"],
+      },
+    ];
+    const findItem = vi.fn((_result: CheckResult): CslItem | undefined => undefined);
+
+    await runFixInteraction(results, mockLibrary as never, findItem);
+
+    expect(findItem).toHaveBeenCalledWith(results[0]);
   });
 
   it("should skip if item not found", async () => {
@@ -159,7 +181,7 @@ describe("fix-interaction", () => {
       },
     ];
 
-    const findItem = (_id: string): CslItem | undefined => undefined;
+    const findItem = (_result: CheckResult): CslItem | undefined => undefined;
 
     const result = await runFixInteraction(results, mockLibrary as never, findItem);
 

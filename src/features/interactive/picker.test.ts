@@ -87,13 +87,23 @@ describe("selection screen", () => {
     expect(selected[0]).toBe(second);
   });
 
-  it("gives the citation keys to commands that work with them", async () => {
-    const selection = selectReferencesOrExit(items, { multiSelect: true }, config);
+  it("gives the uuids to commands if another reference has one of the ids (#156)", async () => {
+    const withUuid = (item: CslItem, n: number) => ({ ...item, custom: { uuid: `uuid-${n}` } });
+    const own = items.map(withUuid);
+    const selection = selectReferencesOrExit(own, { multiSelect: true }, config);
     await terminal.toggle("Beta twin");
     await terminal.toggle("Gamma");
     terminal.press("enter");
 
-    expect(await selection).toEqual(["a", "g"]);
+    expect(await selection).toEqual({ identifiers: ["uuid-1", "uuid-2"], byUuid: true });
+  });
+
+  it("gives the ids to commands if no other reference has them", async () => {
+    const selection = selectReferencesOrExit(items, { multiSelect: true }, config);
+    await terminal.toggle("Gamma");
+    terminal.press("enter");
+
+    expect(await selection).toEqual({ identifiers: [gamma.id], byUuid: false });
   });
 
   it.each([alpha, beta])("ref search -t acts on the marked reference: $title", async (item) => {
@@ -122,6 +132,7 @@ describe("selection screen", () => {
     await terminal.toggle(item.title as string);
     terminal.press("enter");
 
-    expect(await flow).toEqual({ identifiers: ["a"], cancelled: false });
+    // The uuid, which these share; commands refuse it then
+    expect(await flow).toEqual({ identifiers: [UUID], cancelled: false });
   });
 });

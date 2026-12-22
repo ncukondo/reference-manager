@@ -102,14 +102,16 @@ describe("detectDuplicate", () => {
       expect(result.matches[0].type).toBe("doi");
     });
 
-    it("should be case-sensitive for DOI", () => {
+    it("should be case-insensitive for DOI", () => {
       const itemWithDifferentCase: CslItem = {
-        ...original,
-        DOI: "10.1038/S41558-023-0001", // Different case
+        ...duplicateDoi,
+        DOI: "https://doi.org/10.1038/S41558-023-0001", // Different case
       };
       const result = detectDuplicate(itemWithDifferentCase, [original]);
 
-      expect(result.isDuplicate).toBe(false);
+      expect(result.isDuplicate).toBe(true);
+      expect(result.matches[0]?.type).toBe("doi");
+      expect(result.matches[0]?.details.doi).toBe(original.DOI);
     });
 
     it("should not detect duplicate when DOI is different", () => {

@@ -112,10 +112,14 @@ describe.each(["yaml", "json"] as const)("edit (%s) of references with one uuid"
 
   it("does not guess between two with the same id and uuid", async () => {
     library = new InMemoryLibrary([createItem("x", "Work"), createItem("x", "Other")]);
-    expect((await edit(["x"], (text) => text)).states).toEqual([["x", "unchanged"]]);
+    vi.mocked(openEditor).mockClear();
 
-    const { result, states } = await edit(["x"], (text) => text.replace("Other", "New"));
-    expect(states).toEqual([["x", "ambiguous"]]);
+    const result = await executeEditCommand({ identifiers: ["x"], format, editor: "editor" }, {
+      library,
+    } as unknown as ExecutionContext);
+    expect(result.results).toEqual([]);
+    expect(result.error).toMatch(/^2 references have the id "x".*same uuid.*text editor/);
+    expect(openEditor).not.toHaveBeenCalled();
     expect(summary().map(([, title]) => title)).toEqual(["Work", "Other"]);
     expect(getEditExitCode(result)).toBe(ExitCode.ERROR);
   });

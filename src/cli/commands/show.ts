@@ -11,10 +11,12 @@ import { Library } from "../../core/library.js";
 import { formatBibtex } from "../../features/format/bibtex.js";
 import { normalizeReference } from "../../features/format/show-normalizer.js";
 import { formatShowPretty } from "../../features/format/show-pretty.js";
+import type { Selection } from "../../features/interactive/selection-target.js";
 import { isSuperseded } from "../../features/superseded/index.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
+  exitCodeOf,
   exitWithError,
   isTTY,
   loadConfigWithOverrides,
@@ -76,17 +78,15 @@ export function formatShowOutput(
 async function executeInteractiveSelect(
   context: ExecutionContext,
   config: Config
-): Promise<string> {
+): Promise<Selection> {
   const { withAlternateScreen } = await import("../../features/interactive/alternate-screen.js");
   const { selectReferencesOrExit } = await import("../../features/interactive/reference-select.js");
 
   const allReferences = await context.library.getAll();
 
-  const identifiers = await withAlternateScreen(() =>
+  return withAlternateScreen(() =>
     selectReferencesOrExit(allReferences, { multiSelect: false }, config.cli.tui)
   );
-
-  return identifiers[0] ?? "";
 }
 
 export async function handleShowAction(
@@ -99,11 +99,14 @@ export async function handleShowAction(
     const context = await createExecutionContext(config, Library.load);
 
     let resolvedIdentifier: string;
+    let lookup = options;
 
     if (identifier) {
       resolvedIdentifier = identifier;
     } else if (isTTY()) {
-      resolvedIdentifier = await executeInteractiveSelect(context, config);
+      const selection = await executeInteractiveSelect(context, config);
+      resolvedIdentifier = selection.identifiers[0] ?? "";
+      lookup = { ...options, uuid: selection.byUuid };
     } else {
       const stdinId = await readIdentifierFromStdin();
       if (!stdinId) {
@@ -113,7 +116,7 @@ export async function handleShowAction(
       resolvedIdentifier = stdinId;
     }
 
-    const item = await executeShow(resolvedIdentifier, options, context);
+    const item = await executeShow(resolvedIdentifier, lookup, context);
 
     if (!item) {
       exitWithError(`Reference not found: ${resolvedIdentifier}`);
@@ -134,6 +137,6 @@ export async function handleShowAction(
     setExitCode(ExitCode.SUCCESS);
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }

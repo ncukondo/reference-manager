@@ -5,6 +5,7 @@ import type { CiteOperationOptions, CiteResult } from "../../features/operations
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
+  exitCodeOf,
   isTTY,
   loadConfigWithOverrides,
   readIdentifiersFromStdin,
@@ -138,8 +139,9 @@ async function executeInteractiveCite(
   options: Omit<CiteCommandOptions, "identifiers">,
   context: ExecutionContext,
   config: Config
-): Promise<CiteCommandResult> {
+): Promise<{ result: CiteCommandResult; byUuid: boolean }> {
   const { withAlternateScreen } = await import("../../features/interactive/alternate-screen.js");
+  const { identifiersOfSelected } = await import("../../features/interactive/selection-target.js");
   const { runCiteFlow } = await import("../../features/interactive/apps/index.js");
   const { buildStyleChoices, listCustomStyles } = await import(
     "../../features/interactive/style-select.js"
@@ -156,7 +158,7 @@ async function executeInteractiveCite(
   if (allReferences.length === 0) {
     process.stderr.write("No references in library.\n");
     setExitCode(ExitCode.SUCCESS);
-    return { results: [] };
+    return { result: { results: [] }, byUuid: false };
   }
 
   // Create search function
@@ -183,14 +185,22 @@ async function executeInteractiveCite(
 
   if (result.cancelled || result.identifiers.length === 0) {
     setExitCode(ExitCode.SUCCESS);
-    return { results: [] };
+    return { result: { results: [] }, byUuid: false };
   }
 
-  const style = result.style ?? options.style;
-  return executeCite(
-    { ...options, ...(style && { style }), identifiers: result.identifiers },
-    context
+  // The flow gives uuids; ids name the references, unless another reference has one of them
+  const selected = result.identifiers.flatMap(
+    (uuid) => allReferences.find((item) => item.custom?.uuid === uuid) ?? []
   );
+  const { identifiers, byUuid } = identifiersOfSelected(selected, allReferences);
+  const style = result.style ?? options.style;
+  return {
+    result: await executeCite(
+      { ...options, ...(style && { style }), identifiers, uuid: byUuid },
+      context
+    ),
+    byUuid,
+  };
 }
 
 /**
@@ -230,12 +240,13 @@ export async function handleCiteAction(
 
     let result: CiteCommandResult;
     let isTuiMode = false;
+    let useUuid = options.uuid ?? false;
 
     if (identifiers.length === 0) {
       if (isTTY()) {
         // TTY mode: interactive selection
         isTuiMode = true;
-        result = await executeInteractiveCite(options, context, config);
+        ({ result, byUuid: useUuid } = await executeInteractiveCite(options, context, config));
       } else {
         // Non-TTY mode: read from stdin (pipeline support)
         const stdinIds = await readIdentifiersFromStdin();
@@ -263,17 +274,13 @@ export async function handleCiteAction(
       process.stderr.write(`${errors}\n`);
     }
 
-    await reportSuperseded(
-      await resolveCitedItems(result, context, options.uuid ?? false),
-      context,
-      {
-        silent: config.logLevel === "silent",
-      }
-    );
+    await reportSuperseded(await resolveCitedItems(result, context, useUuid), context, {
+      silent: config.logLevel === "silent",
+    });
 
     setExitCode(getCiteExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }

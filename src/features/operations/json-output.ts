@@ -35,6 +35,8 @@ export interface SkippedJsonOutputItem {
   reason: "duplicate";
   existingId: string;
   duplicateType: DuplicateType;
+  /** The match was added earlier from the same input */
+  inSameInput?: true;
 }
 
 export interface FailedJsonOutputItem {
@@ -140,6 +142,7 @@ export function formatAddJsonOutput(
     reason: "duplicate" as const,
     existingId: item.existingId,
     duplicateType: item.duplicateType,
+    ...(item.inSameInput && { inSameInput: true as const }),
   }));
 
   const failed: FailedJsonOutputItem[] = result.failed.map((item) => ({

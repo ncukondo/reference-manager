@@ -78,6 +78,7 @@ import type { CliOptions } from "./helpers.js";
 import {
   ExitCode,
   endIfFilesDoNotAnswer,
+  exitCodeOf,
   exitWithError,
   loadConfigWithOverrides,
   readStdinContent,
@@ -263,7 +264,7 @@ async function handleExportAction(
     setExitCode(getExportExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -308,7 +309,8 @@ async function handleSearchAction(
           config.logLevel === "silent"
         );
       }
-      setExitCode(ExitCode.SUCCESS);
+      // An action can have failed for one of the selected references
+      if (!process.exitCode) setExitCode(ExitCode.SUCCESS);
       return;
     }
 
@@ -340,7 +342,7 @@ async function handleSearchAction(
     setExitCode(ExitCode.SUCCESS);
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -743,6 +745,10 @@ function registerCiteCommand(program: Command): void {
  */
 function registerAttachCommand(program: Command): void {
   const attachCmd = program.command("attach").description("Manage file attachments for references");
+  // `attach` takes --uuid itself, so commander gives it the --uuid of `attach add --uuid …` too, and
+  // the subcommand would look the uuid up as an id
+  const withUuidOfAttach = <T extends { uuid?: boolean }>(options: T): T =>
+    attachCmd.opts().uuid ? { ...options, uuid: true } : options;
 
   // Default action: `ref attach [identifier]` delegates to open behavior
   attachCmd
@@ -762,7 +768,7 @@ function registerAttachCommand(program: Command): void {
     .option("--no-sync", "Skip interactive sync prompt")
     .option("--uuid", "Interpret identifier as UUID")
     .action(async (identifier: string | undefined, filename: string | undefined, options) => {
-      await handleAttachOpenAction(identifier, filename, options, program.opts());
+      await handleAttachOpenAction(identifier, filename, withUuidOfAttach(options), program.opts());
     });
 
   attachCmd
@@ -779,7 +785,7 @@ function registerAttachCommand(program: Command): void {
     .option("-f, --force", "Overwrite existing attachment")
     .option("--uuid", "Interpret identifier as UUID")
     .action(async (identifier: string | undefined, filePath: string, options) => {
-      await handleAttachAddAction(identifier, filePath, options, program.opts());
+      await handleAttachAddAction(identifier, filePath, withUuidOfAttach(options), program.opts());
     });
 
   attachCmd
@@ -789,7 +795,7 @@ function registerAttachCommand(program: Command): void {
     .option("--role <role>", "Filter by role")
     .option("--uuid", "Interpret identifier as UUID")
     .action(async (identifier: string | undefined, options) => {
-      await handleAttachListAction(identifier, options, program.opts());
+      await handleAttachListAction(identifier, withUuidOfAttach(options), program.opts());
     });
 
   attachCmd
@@ -801,7 +807,7 @@ function registerAttachCommand(program: Command): void {
     .option("--stdout", "Output file content to stdout")
     .option("--uuid", "Interpret identifier as UUID")
     .action(async (identifier: string | undefined, filename: string | undefined, options) => {
-      await handleAttachGetAction(identifier, filename, options, program.opts());
+      await handleAttachGetAction(identifier, filename, withUuidOfAttach(options), program.opts());
     });
 
   attachCmd
@@ -814,7 +820,12 @@ function registerAttachCommand(program: Command): void {
     .option("--remove-files", "Also delete files from disk")
     .option("--uuid", "Interpret identifier as UUID")
     .action(async (identifier: string | undefined, filename: string | undefined, options) => {
-      await handleAttachDetachAction(identifier, filename, options, program.opts());
+      await handleAttachDetachAction(
+        identifier,
+        filename,
+        withUuidOfAttach(options),
+        program.opts()
+      );
     });
 
   attachCmd
@@ -826,7 +837,7 @@ function registerAttachCommand(program: Command): void {
     .option("--no-rename", "Skip file renaming (keep original filenames)")
     .option("--uuid", "Interpret identifier as UUID")
     .action(async (identifier: string | undefined, options) => {
-      await handleAttachSyncAction(identifier, options, program.opts());
+      await handleAttachSyncAction(identifier, withUuidOfAttach(options), program.opts());
     });
 }
 

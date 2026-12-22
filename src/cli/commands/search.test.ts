@@ -459,10 +459,17 @@ describe("search command", () => {
       ...overrides,
     });
 
-    const createContext = (): ExecutionContext =>
+    /** A library where another reference has the id ref1, so it is named by its uuid (#156) */
+    const createContext = (
+      references: CslItem[] = [
+        createItem("ref1"),
+        createItem("ref1", { custom: { uuid: "uuid-twin", created_at: "", timestamp: "" } }),
+        createItem("ref2"),
+      ]
+    ): ExecutionContext =>
       ({
         type: "local",
-        library: {},
+        library: { getAll: async () => references },
       }) as unknown as ExecutionContext;
 
     const createConfig = (overrides?: Partial<Config>): Config =>
@@ -539,8 +546,9 @@ describe("search command", () => {
       const config = createConfig();
       await fn("open-fulltext", [item], context, config);
 
+      // By its uuid: another reference may have its id
       expect(mockExecuteFulltextOpen).toHaveBeenCalledWith(
-        { identifier: "ref1", fulltextDirectory: "/tmp/test-attachments" },
+        { identifier: "uuid-ref1", idType: "uuid", fulltextDirectory: "/tmp/test-attachments" },
         context
       );
       expect(stderrSpy).toHaveBeenCalledWith("No fulltext attached to reference: ref1\n");
@@ -567,14 +575,14 @@ describe("search command", () => {
       await fn("manage-attachments", [item], context, config);
 
       expect(mockExecuteAttachOpen).toHaveBeenCalledWith(
-        { identifier: "ref1", attachmentsDirectory: "/tmp/test-attachments" },
+        { identifier: "uuid-ref1", idType: "uuid", attachmentsDirectory: "/tmp/test-attachments" },
         context
       );
       expect(mockRunInteractiveMode).toHaveBeenCalledWith(
-        "ref1",
+        "uuid-ref1",
         "/tmp/test-attachments/ref1",
         "/tmp/test-attachments",
-        undefined,
+        "uuid",
         context
       );
 
@@ -605,6 +613,36 @@ describe("search command", () => {
       vi.doUnmock("./attach.js");
     });
 
+    it("should name a selected reference by its id if no other has it", async () => {
+      const mockExecuteFulltextOpen = vi.fn().mockResolvedValue({ success: true });
+      vi.doMock("./fulltext.js", () => ({ executeFulltextOpen: mockExecuteFulltextOpen }));
+      const mockExecuteEditCommand = vi.fn().mockResolvedValue({ success: true });
+      vi.doMock("./edit.js", () => ({
+        executeEditCommand: mockExecuteEditCommand,
+        getEditExitCode: () => 0,
+        formatEditOutput: () => "",
+      }));
+
+      const { executeSideEffectAction: fn } = await import("./search.js");
+
+      const items = [createItem("ref1"), createItem("ref2")];
+      const context = createContext(items);
+      await fn("open-fulltext", [createItem("ref2")], context, createConfig());
+      await fn("edit", items, context, createConfig());
+
+      expect(mockExecuteFulltextOpen).toHaveBeenCalledWith(
+        { identifier: "ref2", idType: "id", fulltextDirectory: "/tmp/test-attachments" },
+        context
+      );
+      expect(mockExecuteEditCommand).toHaveBeenCalledWith(
+        { identifiers: ["ref1", "ref2"], useUuid: false, format: "yaml" },
+        context
+      );
+
+      vi.doUnmock("./fulltext.js");
+      vi.doUnmock("./edit.js");
+    });
+
     it("should call executeEditCommand for edit action", async () => {
       const mockExecuteEditCommand = vi.fn().mockResolvedValue({ success: false });
 
@@ -622,7 +660,7 @@ describe("search command", () => {
       await fn("edit", items, context, config);
 
       expect(mockExecuteEditCommand).toHaveBeenCalledWith(
-        { identifiers: ["ref1", "ref2"], format: "yaml" },
+        { identifiers: ["uuid-ref1", "uuid-ref2"], useUuid: true, format: "yaml" },
         context
       );
       expect(stderrSpy).toHaveBeenCalledWith("Failed: 1\n");
@@ -733,6 +771,47 @@ describe("search command", () => {
       ]);
 
       vi.doUnmock("./remove.js");
+    });
+
+    it("should say why a reference cannot be removed, and go on with the others", async () => {
+      const { AmbiguousReferenceError } = await import("../../core/ambiguous-reference-error.js");
+      const ambiguous = new AmbiguousReferenceError("uuid-ref1", "uuid", [
+        { id: "ref1" },
+        { id: "ref1" },
+      ]);
+      const mockExecuteRemove = vi.fn().mockResolvedValue({ removed: true });
+      vi.doMock("./remove.js", () => ({
+        executeRemove: mockExecuteRemove,
+        confirmRemoveIfNeeded: vi.fn().mockResolvedValue(true),
+        formatRemoveOutput: () => "Removed",
+        assertUnambiguous: vi.fn(async (_library, target: { identifier: string }) => {
+          if (target.identifier === "uuid-ref1") throw ambiguous;
+        }),
+        removalTargetOf: (item: CslItem) => ({ identifier: `uuid-${item.id}`, idType: "uuid" }),
+        getAttachmentLocations: () => "locations",
+      }));
+      const { executeSideEffectAction: fn } = await import("./search.js");
+      const exitCode = process.exitCode;
+
+      try {
+        await fn(
+          "remove",
+          [createItem("ref1"), createItem("ref2")],
+          createContext(),
+          createConfig()
+        );
+
+        expect(stderrSpy).toHaveBeenCalledWith(`Error: ${ambiguous.message}\n`);
+        expect(mockExecuteRemove).toHaveBeenCalledTimes(1);
+        expect(mockExecuteRemove).toHaveBeenCalledWith(
+          expect.objectContaining({ identifier: "uuid-ref2" }),
+          expect.anything()
+        );
+        expect(process.exitCode).toBe(1);
+      } finally {
+        process.exitCode = exitCode;
+        vi.doUnmock("./remove.js");
+      }
     });
 
     it("should return early for single-item actions when items array is empty", async () => {

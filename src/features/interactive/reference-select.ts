@@ -9,6 +9,7 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import { search } from "../search/matcher.js";
 import { tokenize } from "../search/tokenizer.js";
 import { type SearchPromptConfig, runSearchPrompt } from "./search-prompt.js";
+import { type Selection, identifiersOfSelected } from "./selection-target.js";
 import { checkTTY } from "./tty.js";
 
 /**
@@ -97,18 +98,19 @@ export interface SelectReferencesOrExitOptions {
  * common patterns:
  * - Exits with code 0 if library is empty
  * - Exits with code 0 if selection is cancelled
- * - Returns selected identifiers
+ * - Names the selected references by their ids, or by their uuids if another reference has one of
+ *   the ids (#156): see `identifiersOfSelected()`
  *
  * @param allReferences - All references available for selection
  * @param options - Selection options
  * @param config - Interactive prompt configuration
- * @returns Array of selected reference IDs (never empty)
+ * @returns The selected references (never empty)
  */
 export async function selectReferencesOrExit(
   allReferences: CslItem[],
   options: SelectReferencesOrExitOptions,
   config: SearchPromptConfig
-): Promise<string[]> {
+): Promise<Selection> {
   if (allReferences.length === 0) {
     process.stderr.write("No references in library.\n");
     process.exit(0);
@@ -120,7 +122,7 @@ export async function selectReferencesOrExit(
     process.exit(0);
   }
 
-  return selectResult.selected.map((item) => item.id);
+  return identifiersOfSelected(selectResult.selected, allReferences);
 }
 
 /**

@@ -1,3 +1,7 @@
+import {
+  AmbiguousReferenceError,
+  canBeChosenOnScreen,
+} from "../../core/ambiguous-reference-error.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
 import {
@@ -35,34 +39,7 @@ export interface RemoveResult {
   attachments?: AttachmentCleanupResult;
 }
 
-/**
- * More than one reference matches, so it is not certain which one is meant. The message is for the
- * user.
- */
-export class AmbiguousReferenceError extends Error {
-  override readonly name = "AmbiguousReferenceError";
-}
-
-/**
- * Tell how to remove one of several matching references, whatever interface the user has.
- *
- * Does not list the uuids: the library file may lack them, and then every start makes up new ones.
- */
-function describeAmbiguity(identifier: string, idType: "id" | "uuid", matches: CslItem[]): string {
-  const allDiffer = (values: (string | undefined)[]) => new Set(values).size === matches.length;
-  let hint =
-    "They also have the same uuid, so correct the library file in a text editor: delete the entry you do not need, or give it another id.";
-  if (idType === "uuid") {
-    hint = allDiffer(matches.map((item) => item.id))
-      ? `Remove one by its id instead: ${matches.map((item) => item.id).join(", ")}.`
-      : "Correct the library file in a text editor: delete the entry you do not need, or its uuid.";
-  } else if (allDiffer(matches.map((item) => item.custom?.uuid))) {
-    hint =
-      "To choose one, run `ref remove` without an identifier in a terminal and select it from the list. If the library file has a uuid for it, `ref remove --uuid <uuid>` works too.";
-  }
-  const titles = matches.map((item) => (item.title ? `"${item.title}"` : "(no title)")).join(", ");
-  return `${matches.length} references have the ${idType} "${identifier}": ${titles}. Nothing was removed. ${hint}`;
-}
+export { AmbiguousReferenceError };
 
 /**
  * Refuse an id or uuid that several references share, as can happen in a hand-edited or merged
@@ -74,20 +51,24 @@ export async function assertUnambiguous(
   library: LibraryAccess,
   target: Pick<RemoveOperationOptions, "identifier" | "idType">
 ): Promise<void> {
-  assertUnambiguousIn(await library.getAll(), target);
+  try {
+    await library.find(target.identifier, { idType: target.idType ?? "id" });
+  } catch (error) {
+    throw withSelectionHint(error);
+  }
 }
 
-function assertUnambiguousIn(
-  items: CslItem[],
-  { identifier, idType = "id" }: Pick<RemoveOperationOptions, "identifier" | "idType">
-): void {
-  if (idType !== "id" && idType !== "uuid") return;
-  const matches = items.filter(
-    (item) => (idType === "uuid" ? item.custom?.uuid : item.id) === identifier
+/** Add how the selection screen of `ref remove` can choose one, if it can. */
+function withSelectionHint(error: unknown): unknown {
+  if (!(error instanceof AmbiguousReferenceError) || !canBeChosenOnScreen(error)) return error;
+  // The message offers --uuid already if every one of them has it in the file
+  if (error.matches.every(({ uuid }) => uuid)) return error;
+  return new AmbiguousReferenceError(
+    error.identifier,
+    error.idType,
+    error.matches,
+    "Or run `ref remove` without an identifier in a terminal and select it from the list."
   );
-  if (matches.length > 1) {
-    throw new AmbiguousReferenceError(describeAmbiguity(identifier, idType, matches));
-  }
 }
 
 /** Options that remove exactly this reference: ids can occur twice, and can be reassigned. */
@@ -132,10 +113,11 @@ export async function removeReference(
 ): Promise<RemoveResult> {
   const { identifier, idType = "id", locations, deleteAttachments = false } = options;
 
-  const { removed, removedItem } = await library.write((draft) => {
-    assertUnambiguousIn(draft.getAll(), { identifier, idType });
-    return draft.remove(identifier, { idType });
-  });
+  const { removed, removedItem } = await library
+    .write((draft) => draft.remove(identifier, { idType }))
+    .catch((error: unknown) => {
+      throw withSelectionHint(error);
+    });
   if (!removed) {
     return { removed: false };
   }

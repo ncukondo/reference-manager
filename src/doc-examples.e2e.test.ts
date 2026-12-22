@@ -250,7 +250,9 @@ async function setUp(bare: string, full: string): Promise<void> {
   writeConfig(bare);
   writeFileSync(join(bare, "library.json"), "[]");
   writeFileSync(join(bare, "items.json"), JSON.stringify(ITEMS));
-  await runAll(bare, [["add", "items.json"]]);
+  // The two Carless references are duplicates on purpose, for `duplicates` and `deprecate`: one
+  // `add` would skip the second (#156)
+  await runAll(bare, [["add", "items.json", "--force"]]);
   rmSync(join(bare, "backups"), { recursive: true, force: true });
 
   cpSync(bare, full, { recursive: true });

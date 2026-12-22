@@ -296,7 +296,7 @@ describe("remove with attachments", () => {
 
       expect(JSON.parse(stdout)).toMatchObject({
         success: false,
-        error: expect.stringContaining("Nothing was removed"),
+        error: expect.stringContaining("nothing was done"),
       });
       expect(process.exitCode).toBe(1);
       expect(await titlesInFile()).toEqual(["Alpha", "Beta"]);
@@ -326,7 +326,7 @@ describe("remove with attachments", () => {
 
       await run("a", { force: true });
 
-      expect(stderr).toMatch(/^Error: 2 references have the id "a".*Nothing was removed/);
+      expect(stderr).toMatch(/^Error: 2 references have the id "a".*nothing was done/);
       expect(process.exitCode).toBe(1);
       expect(await titlesInFile()).toEqual(["Alpha", "Beta"]);
     });

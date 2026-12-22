@@ -82,7 +82,7 @@ describe("remove with the selection screen", () => {
     ["Beta", "Alpha"],
   ])("removes %s with its files and leaves %s", async (selected, other) => {
     await run("a");
-    expect(stderr).toContain("Nothing was removed");
+    expect(stderr).toContain("select it from the list");
     expect(stderr).toContain("run `ref remove` without an identifier");
     // A made-up uuid would not be found by the next command
     expect(stderr).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);

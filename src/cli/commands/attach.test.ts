@@ -1781,6 +1781,30 @@ describe("attach command", () => {
       expect(output).toContain("ref attach sync Smith-2024 --yes --no-rename");
     });
 
+    it("should name a reference given by its uuid with --uuid in the apply commands", () => {
+      const result: SyncAttachmentResult = {
+        success: true,
+        newFiles: [{ filename: "mmc1.pdf", role: "other" }],
+        missingFiles: ["old.pdf"],
+        applied: false,
+      };
+      const renames: Record<string, string> = { "mmc1.pdf": "fulltext-mmc1.pdf" };
+      const uuid = "11111111-1111-4111-8111-111111111111";
+
+      const output = formatSyncPreviewWithSuggestions(
+        result,
+        { "mmc1.pdf": { role: "fulltext" } },
+        renames,
+        uuid,
+        true
+      );
+
+      expect(output).toContain(`Sync preview for ${uuid}:`);
+      expect(output).toContain(`To apply: ref attach sync ${uuid} --uuid --yes`);
+      expect(output).toContain(`ref attach sync ${uuid} --uuid --yes --no-rename`);
+      expect(output).toContain(`ref attach sync ${uuid} --uuid --fix`);
+    });
+
     it("should not show rename line when no renames", () => {
       const result: SyncAttachmentResult = {
         success: true,

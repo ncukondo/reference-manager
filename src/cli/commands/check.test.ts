@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CslItem } from "../../core/csl-json/types.js";
+import type { CheckResult } from "../../features/check/types.js";
 import type { CheckOperationResult } from "../../features/operations/check.js";
 import type { ExecutionContext } from "../execution-context.js";
 import {
@@ -8,6 +10,7 @@ import {
   formatCheckTextOutput,
   formatFixSummary,
   handleCheckAction,
+  itemOfResult,
 } from "./check.js";
 
 describe("check command", () => {
@@ -268,6 +271,35 @@ describe("check command", () => {
       expect(output).toContain("ref update smith-2024");
     });
 
+    it("should suggest `ref update` with --uuid for a reference whose id another has", () => {
+      const result = (id: string, uuid: string) => ({
+        id,
+        uuid,
+        status: "warning" as const,
+        findings: [{ type: "metadata_mismatch" as const, message: "Mismatch" }],
+        checkedAt: "2026-02-15T10:00:00.000Z",
+        checkedSources: ["crossref"],
+      });
+
+      const output = formatCheckTextOutput({
+        results: [result("same", "u-1"), result("same", "made-up"), result("solo", "u-3")],
+        repeated: [
+          {
+            key: "id",
+            value: "same",
+            references: [{ id: "same", uuid: "u-1" }, { id: "same" }],
+            message: "2 references have the id ...",
+          },
+        ],
+        summary: { total: 3, ok: 0, warnings: 3, skipped: 0 },
+      });
+
+      expect(output).toContain("Run: ref update u-1 --uuid");
+      // Without a uuid in the file, there is nothing to name it by
+      expect(output).toContain("Run: ref update same\n");
+      expect(output).toContain("Run: ref update solo");
+    });
+
     it("should format metadata outdated with field diffs", () => {
       const result: CheckOperationResult = {
         results: [
@@ -408,10 +440,48 @@ describe("check command", () => {
         summary: { total: 1, ok: 1, warnings: 0, skipped: 0 },
       };
 
-      const items = new Map([["smith-2024", item]]);
+      const items = new Map([["uuid-1", item]]);
       const output = formatCheckJsonOutput(result, { full: true, items });
 
       expect((output.results[0] as Record<string, unknown>).item).toEqual(item);
+    });
+
+    it("should give each of two results with the same id its own reference", () => {
+      const refs: CslItem[] = ["First", "Second"].map((title, i) => ({
+        id: "same",
+        type: "article-journal",
+        title,
+        custom: { uuid: `uuid-${i}`, created_at: "", timestamp: "" },
+      }));
+      const results = refs.map((ref) => ({
+        id: "same",
+        uuid: ref.custom?.uuid ?? "",
+        status: "ok" as const,
+        findings: [],
+        checkedAt: "2026-02-15T10:00:00.000Z",
+        checkedSources: ["crossref"],
+      }));
+      const items = new Map(
+        results.map((r) => [r.uuid, itemOfResult(refs, r)] as [string, CslItem])
+      );
+
+      const output = formatCheckJsonOutput(
+        { results, summary: { total: 2, ok: 2, warnings: 0, skipped: 0 } },
+        { full: true, items }
+      );
+
+      expect(output.results.map((r) => r.item?.title)).toEqual(["First", "Second"]);
+    });
+
+    it("should find a reference by a unique id if its uuid is not known", () => {
+      const refs: CslItem[] = [
+        { id: "a", type: "book", custom: { uuid: "new-uuid", created_at: "", timestamp: "" } },
+        { id: "b", type: "book" },
+        { id: "b", type: "book" },
+      ];
+      const result = { id: "a", uuid: "old-uuid" } as CheckResult;
+      expect(itemOfResult(refs, result)?.id).toBe("a");
+      expect(itemOfResult(refs, { ...result, id: "b" })).toBeUndefined();
     });
   });
 
@@ -529,6 +599,33 @@ describe("check command", () => {
       expect(output.split("\n").slice(-2)).toEqual([
         "Not saved: the result of 1 reference",
         "  a: It was removed meanwhile",
+      ]);
+    });
+    it("should name the ids and uuids that several references have, at the end", () => {
+      const output = formatCheckTextOutput({
+        results: [],
+        notSaved: [{ id: "a", reason: "It was removed meanwhile" }],
+        repeated: [
+          {
+            key: "id",
+            value: "b",
+            references: [{ id: "b" }, { id: "b" }],
+            message: "2 references have the id ...",
+          },
+          {
+            key: "uuid",
+            value: "u",
+            references: [{ id: "c" }, { id: "d" }],
+            message: "2 references have the uuid ...",
+          },
+        ],
+        summary: { total: 0, ok: 0, warnings: 0, skipped: 0 },
+      });
+
+      expect(output.split("\n").slice(-3)).toEqual([
+        "Not unique, so commands refuse them: 1 id, 1 uuid",
+        "  2 references have the id ...",
+        "  2 references have the uuid ...",
       ]);
     });
   });

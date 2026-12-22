@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AmbiguousReferenceError } from "./ambiguous-reference-error";
 import type { CslItem } from "./csl-json/types";
 import { ReferenceCollection } from "./reference-collection";
 
@@ -292,6 +293,161 @@ describe("ReferenceCollection", () => {
       ).copy();
       current.remove(item("a", UUIDS[2]));
       expect(current.find(read)?.custom?.uuid).toBe(UUIDS[1]);
+    });
+  });
+  describe("with an id or uuid that several references have", () => {
+    const twoWithId = () =>
+      new ReferenceCollection([
+        item("a", UUIDS[0], { title: "First" }),
+        item("b", UUIDS[1]),
+        item("a", UUIDS[2], { title: "Second" }),
+      ]);
+
+    const thrown = (action: () => unknown): AmbiguousReferenceError => {
+      try {
+        action();
+      } catch (error) {
+        if (error instanceof AmbiguousReferenceError) return error;
+        throw error;
+      }
+      throw new Error("Nothing was thrown");
+    };
+
+    it("should refuse to find, update or remove by that id", () => {
+      const collection = twoWithId();
+      expect(() => collection.find("a")).toThrow(AmbiguousReferenceError);
+      expect(() => collection.update("a", { title: "x" })).toThrow(AmbiguousReferenceError);
+      expect(() => collection.remove("a")).toThrow(AmbiguousReferenceError);
+      expect(collection.isChanged()).toBe(false);
+      expect(collection.getAll().map(({ title }) => title)).toEqual(["First", "b", "Second"]);
+    });
+
+    it("should still find the others, and each of them by its uuid", () => {
+      const collection = twoWithId();
+      expect(collection.find("b")?.id).toBe("b");
+      expect(collection.find(UUIDS[0], { idType: "uuid" })?.title).toBe("First");
+      expect(collection.find(UUIDS[2], { idType: "uuid" })?.title).toBe("Second");
+      collection.update(UUIDS[2], { id: "a2" }, { idType: "uuid" });
+      expect(collection.find("a")?.title).toBe("First");
+      expect(collection.find("a2")?.title).toBe("Second");
+    });
+
+    it("should name the references and their uuids, and how to choose one", () => {
+      const error = thrown(() => twoWithId().find("a"));
+      expect(error.identifier).toBe("a");
+      expect(error.idType).toBe("id");
+      expect(error.matches).toEqual([
+        { id: "a", title: "First", uuid: UUIDS[0] },
+        { id: "a", title: "Second", uuid: UUIDS[2] },
+      ]);
+      expect(error.message).toContain('2 references have the id "a"');
+      expect(error.message).toContain(`"First" (uuid ${UUIDS[0]})`);
+      expect(error.message).toContain(`--uuid ${UUIDS[0]}`);
+      expect(error.message).toContain(`ref update --uuid ${UUIDS[2]} --set id=`);
+    });
+
+    it("should not offer a uuid that is not in the library file", () => {
+      const collection = new ReferenceCollection(
+        [item("a", UUIDS[0], { title: "First" }), item("a", UUIDS[2], { title: "Second" })],
+        new Map([
+          [UUIDS[0], "a"],
+          [UUIDS[2], "a"],
+          // Made up in an earlier read
+          [UUIDS[1], "a"],
+        ])
+      );
+      const error = thrown(() => collection.find("a"));
+      expect(error.matches).toEqual([
+        { id: "a", title: "First" },
+        { id: "a", title: "Second" },
+      ]);
+      expect(error.message).not.toContain("--uuid");
+      expect(error.message).toContain("text editor");
+      // A uuid made up in an earlier read is found by its id
+      expect(() => collection.find(UUIDS[1], { idType: "uuid" })).toThrow(AmbiguousReferenceError);
+    });
+
+    it("should tell how to correct the file if the id and the uuid are both the same", () => {
+      const collection = new ReferenceCollection([
+        item("a", UUIDS[0], { title: "First" }),
+        item("a", UUIDS[0], { title: "Second" }),
+      ]);
+      for (const error of [
+        thrown(() => collection.find("a")),
+        thrown(() => collection.find(UUIDS[0], { idType: "uuid" })),
+      ]) {
+        expect(error.message).not.toContain("--uuid");
+        expect(error.message).toContain("text editor");
+        expect(error.message).toContain('"uuid" line');
+      }
+    });
+
+    it("should refuse a uuid that several references have and offer their ids", () => {
+      const collection = new ReferenceCollection([
+        item("a", UUIDS[0], { title: "First" }),
+        item("b", UUIDS[0], { title: "Second" }),
+      ]);
+      const error = thrown(() => collection.update(UUIDS[0], { title: "x" }, { idType: "uuid" }));
+      expect(error.idType).toBe("uuid");
+      expect(error.message).toContain(`2 references have the uuid "${UUIDS[0]}"`);
+      expect(error.message).toContain("a, b");
+      expect(collection.find("a")?.title).toBe("First");
+    });
+
+    it("should still see the id of the other one after one of two is renamed", () => {
+      const collection = twoWithId().copy();
+      collection.update(UUIDS[2], { id: "a2" }, { idType: "uuid" });
+
+      expect(collection.update("b", { id: "a" })).toEqual({
+        updated: false,
+        errorType: "id_collision",
+      });
+      expect(collection.update("b", { id: "a" }, { onIdCollision: "suffix" }).newId).not.toBe("a");
+      expect(collection.getAll().filter(({ id }) => id === "a")).toHaveLength(1);
+    });
+
+    it("should still see the uuid of the other one after one of two is removed", () => {
+      const collection = new ReferenceCollection([item("x", UUIDS[0]), item("y", UUIDS[0])]).copy();
+      collection.remove("y");
+
+      const added = collection.add(item("z", UUIDS[0]));
+
+      expect(added.custom?.uuid).not.toBe(UUIDS[0]);
+      expect(collection.find(UUIDS[0], { idType: "uuid" })?.id).toBe("x");
+    });
+
+    it.each([
+      ["DOI", { DOI: "10.1/x" }, "doi", "10.1/x"],
+      ["PMID", { PMID: "123" }, "pmid", "123"],
+      ["ISBN", { ISBN: "9780000000001" }, "isbn", "9780000000001"],
+    ] as const)(
+      "should still find the other reference by its %s after one of two is removed or changed",
+      (_, fields, idType, value) => {
+        const collection = new ReferenceCollection([
+          item("x", UUIDS[0], fields),
+          item("y", UUIDS[1], fields),
+          item("z", UUIDS[2], fields),
+        ]).copy();
+        collection.remove("z");
+        collection.update("y", { title: "Changed" });
+        expect(collection.find(value, { idType })?.id).toBe("y");
+
+        collection.update("y", { DOI: undefined, PMID: undefined, ISBN: undefined });
+        expect(collection.find(value, { idType })?.id).toBe("x");
+      }
+    );
+
+    it("should find a DOI written in another case", () => {
+      const collection = new ReferenceCollection([item("x", UUIDS[0], { DOI: "10.1038/ABC" })]);
+
+      expect(collection.find("10.1038/abc", { idType: "doi" })?.id).toBe("x");
+      expect(collection.find("10.1038/Abc", { idType: "doi" })?.DOI).toBe("10.1038/ABC");
+    });
+
+    it("should find a uuid again that only one reference has now", () => {
+      const collection = new ReferenceCollection([item("a", UUIDS[0]), item("b", UUIDS[0])]).copy();
+      collection.remove("b");
+      expect(collection.find(UUIDS[0], { idType: "uuid" })?.id).toBe("a");
     });
   });
 });

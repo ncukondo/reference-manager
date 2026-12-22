@@ -256,7 +256,7 @@ describe("applyFixAction", () => {
 
       expect(result).toMatchObject({
         applied: false,
-        message: expect.stringContaining("Nothing was removed"),
+        message: expect.stringContaining("nothing was done"),
       });
       expect(library.items).toHaveLength(2);
     });
@@ -829,6 +829,26 @@ describe("add_published_and_supersede", () => {
       type: "article-journal",
       title: "Published Title",
       DOI: "10.5678/published",
+      custom: { uuid: uuidOf("existing") },
+    };
+    library = new InMemoryLibrary([preprint, existing]);
+
+    const { fetchDoi } = await import("../import/fetcher.js");
+
+    const result = await applyFixAction(library, at(0), finding, "add_published_and_supersede");
+
+    expect(result.applied).toBe(true);
+    expect(fetchDoi).not.toHaveBeenCalled();
+    expect(library.items).toHaveLength(2);
+    expect(at(0).custom?.superseded_by).toBe(uuidOf("existing"));
+  });
+
+  it("reuses a published version whose DOI is written in another case", async () => {
+    const existing: CslItem = {
+      id: "already-here",
+      type: "article-journal",
+      title: "Published Title",
+      DOI: "10.5678/PUBLISHED",
       custom: { uuid: uuidOf("existing") },
     };
     library = new InMemoryLibrary([preprint, existing]);

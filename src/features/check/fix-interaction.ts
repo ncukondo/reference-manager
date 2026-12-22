@@ -136,7 +136,8 @@ async function processFinding(
 export async function runFixInteraction(
   results: CheckResult[],
   library: LibraryAccess,
-  findItem: (id: string) => CslItem | undefined,
+  /** The reference of a result: by its uuid, as another reference may have its id */
+  findItem: (result: CheckResult) => CslItem | undefined,
   locations?: AttachmentLocations,
   /** The user's contact address, sent with the DOI requests (#162) */
   contact: ContactOptions = {}
@@ -151,7 +152,7 @@ export async function runFixInteraction(
   const warningResults = results.filter((r) => r.status === "warning");
 
   for (const checkResult of warningResults) {
-    let item = findItem(checkResult.id);
+    let item = findItem(checkResult);
     if (!item) continue;
 
     for (const finding of checkResult.findings) {

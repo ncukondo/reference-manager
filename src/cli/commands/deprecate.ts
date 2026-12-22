@@ -3,7 +3,7 @@ import type { IdentifierType } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
 import { type DeprecateResult, deprecateReference } from "../../features/operations/deprecate.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
-import { ExitCode, loadConfigWithOverrides, setExitCode } from "../helpers.js";
+import { ExitCode, exitCodeOf, loadConfigWithOverrides, setExitCode } from "../helpers.js";
 
 /**
  * Options for the deprecate command.
@@ -176,6 +176,6 @@ export async function handleDeprecateAction(
       identifier,
       asJson
     );
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
