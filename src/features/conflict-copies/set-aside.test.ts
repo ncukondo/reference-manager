@@ -90,6 +90,18 @@ describe("setAsideConflictCopy", () => {
     expect(statSync(result.path).mode & 0o777).toBe(0o600);
   });
 
+  it("stores a copy left under its held name by its original name", async () => {
+    const heldPath = join(testDir, "library-PC.set-aside-4242-1766395000000.json");
+    writeFileSync(heldPath, content);
+    const result = await setAsideConflictCopy(
+      { ...copy, name: "library-PC.set-aside-4242-1766395000000.json", path: heldPath },
+      options()
+    );
+
+    expect(result.path).toBe(join(setAsideDir(), "20261222T093612345Z-library-PC.json.gz"));
+    expect(existsSync(heldPath)).toBe(false);
+  });
+
   it("keeps a copy that changed since it was listed", async () => {
     writeFileSync(copyPath, `${content} `);
 

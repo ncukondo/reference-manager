@@ -37,13 +37,14 @@ export function isConflictCopyName(libraryName: string, name: string): boolean {
  * is not taken for one.
  */
 const CLIENT_MARKS = [
-  // Dropbox ("library (Taro's conflicted copy 2026-12-22).json") and Nextcloud
-  // ("library (conflicted copy 2026-12-22 093612).json")
-  /^ \(.*conflicted copy.*\)$/,
-  // Dropbox in Japanese: "library (Taro の競合したコピー 2026-12-22).json"
-  /^ \(.*競合したコピー.*\)$/,
+  // In parentheses after a space: Dropbox ("(Taro's conflicted copy 2026-12-22)", "(Case Conflict)",
+  // "(Selective Sync Conflict)", in Japanese "(Taro の競合コピー 2026-12-22)"), Nextcloud ("(conflicted
+  // copy 2026-12-22 093612)") and Seafile ("(SFConflict taro@example.com 2026-12-22-09-36-12)")
+  /^ \(.*(conflict|競合).*\)$/,
   // Google Drive: "library [Conflict].json"
-  /^ \[conflict\]$/,
+  /^ \[conflict.*\]$/,
+  // ownCloud and older Nextcloud clients: "library_conflict-20261222-093612.json"
+  /^_conflict-\d{8}-\d{6}$/,
   // Syncthing: "library.sync-conflict-20261222-093612-ABCDEFG.json"
   /^\.sync-conflict-\d{8}-\d{6}(-[0-9a-z]+)?$/,
   // iCloud Drive on a Mac: "library 2.json"; a year such as "library 2024.json" is not one
@@ -71,4 +72,13 @@ export function isClientMarkedName(libraryName: string, name: string): boolean {
     .slice(stem.length, candidate.length - extension.length)
     .replace(HELD_SUFFIX, "");
   return CLIENT_MARKS.some((pattern) => pattern.test(mark));
+}
+
+/** The name of a copy that `set-aside` held and left, without what it added; other names as they are */
+export function originalNameOf(name: string): string {
+  // A library without an extension
+  if (HELD_SUFFIX.test(name)) return name.replace(HELD_SUFFIX, "");
+  const extension = extname(name);
+  const stem = name.slice(0, name.length - extension.length);
+  return `${stem.replace(HELD_SUFFIX, "")}${extension}`;
 }

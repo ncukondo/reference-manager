@@ -104,12 +104,23 @@ const ADVICE_WITHOUT_LIBRARY = [
 ];
 
 /**
- * A file name for a command line: as it is if the shell takes it so, otherwise in single quotes, in
- * which nothing is expanded (`library (Taro's conflicted copy).json`)
+ * A file name as an argument that cmd.exe, PowerShell and POSIX shells all take as it is: bare if it
+ * needs no quotes in any of them, otherwise in double quotes, which all three know. None if a shell
+ * expands one of its characters even in double quotes: `$` and backquotes (POSIX shells, PowerShell),
+ * `\` and `!` (POSIX shells), `%` and `!` (cmd.exe), or a double quote.
  */
-export function quoteFileName(name: string): string {
-  if (/^[\w.@%+,:=/-]+$/.test(name)) return name;
-  return `'${name.replaceAll("'", "'\\''")}'`;
+export function formatFileArgument(name: string): string | undefined {
+  if (/^[\w.+:=-]+$/.test(name)) return name;
+  if (/["$`\\!%]/.test(name)) return undefined;
+  return `"${name}"`;
+}
+
+/** A command with a file name, or with `<file>` and the name after it if it cannot be given safely */
+function suggestCommand(command: string, name: string): string {
+  const argument = formatFileArgument(name);
+  return argument === undefined
+    ? `${command} <file> (<file>: ${name}, quoted for your shell)`
+    : `${command} ${argument}`;
 }
 
 /** What the user can do about the copies listed */
@@ -339,7 +350,7 @@ async function setAsideAll(copies: ConflictCopy[], context: Context): Promise<bo
         // A new copy under the name would not be told about if it was ignored
         const reason = error instanceof Error ? error.message : String(error);
         process.stderr.write(
-          `Warning: what ref knew of ${copy.name}, such as a mark to ignore it, could not be removed: ${reason}. Once a new copy has that name, run: ref conflicts ignore --undo ${quoteFileName(copy.name)}\n`
+          `Warning: what ref knew of ${copy.name}, such as a mark to ignore it, could not be removed: ${reason}. Once a new copy has that name, run: ${suggestCommand("ref conflicts ignore --undo", copy.name)}\n`
         );
       });
     } catch (error) {
@@ -377,7 +388,7 @@ function refuseClientNames(copies: ConflictCopy[]): boolean {
   const refused = copies.filter((copy) => copy.clientMarked);
   for (const copy of refused) {
     process.stderr.write(
-      `Error: ${copy.name} has a name that a sync client gives to conflict copies, and reuses for new ones: --by-name is for files that you named yourself. If you keep it there on purpose, give it a name of your own, or set it aside. To ignore it until it changes: ref conflicts ignore ${quoteFileName(copy.name)}\n`
+      `Error: ${copy.name} has a name that a sync client gives to conflict copies, and reuses for new ones: --by-name is for files that you named yourself. If you keep it there on purpose, give it a name of your own, or set it aside. To ignore it until it changes: ${suggestCommand("ref conflicts ignore", copy.name)}\n`
     );
   }
   if (refused.length > 0) setExitCode(ExitCode.ERROR);

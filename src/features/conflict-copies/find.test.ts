@@ -540,6 +540,56 @@ describe("findConflictCopies", () => {
       expect(found.find((copy) => copy.name === "library-old.json")?.ignored).toBe(true);
     });
 
+    it("keeps the marks of a file whose details cannot be had at the moment", async () => {
+      const path = join(folder, "library-thesis.json");
+      writeFileSync(path, serialize([item("a", "uuid-a", "Thesis")]));
+      const [copy] = await findConflictCopies(options());
+      if (!copy) throw new Error("no copy");
+      await ignoreConflictCopy(copy, options(), { byName: true });
+      const { fs } = countingFileSystem();
+      const failing: ConflictCopyFileSystem = {
+        ...fs,
+        lstat: async (file) => {
+          if (file === path) throw Object.assign(new Error("EIO"), { code: "EIO" });
+          return fs.lstat(file);
+        },
+      };
+      expect(await findConflictCopies(options({ fs: failing }))).toEqual([]);
+
+      expect(await findConflictCopies(options())).toMatchObject([{ ignored: true }]);
+    });
+
+    it("keeps a name mark set for a file that appeared while another command searched", async () => {
+      writeFileSync(join(folder, "library-PC.json"), serialize([item("a", "uuid-a", "New")]));
+      await findConflictCopies(options());
+      // Changed, so that the search below saves the cache
+      writeFileSync(join(folder, "library-PC.json"), serialize([item("a", "uuid-a", "Newer")]));
+      const thesis = join(folder, "library-thesis.json");
+      const { fs } = countingFileSystem();
+      let raced = false;
+      const racing: ConflictCopyFileSystem = {
+        ...fs,
+        readFile: async (path) => {
+          const content = await fs.readFile(path);
+          if (path === cachePath() && !raced) {
+            raced = true;
+            // After this search listed the folder: a new file, ignored by name at once
+            writeFileSync(thesis, serialize([item("a", "uuid-a", "Thesis")]));
+            const found = await findConflictCopies(options());
+            const copy = found.find((candidate) => candidate.name === "library-thesis.json");
+            if (!copy) throw new Error("no copy");
+            await ignoreConflictCopy(copy, options(), { byName: true });
+          }
+          return content;
+        },
+      };
+
+      await findConflictCopies(options({ fs: racing }));
+
+      const copies = await findConflictCopies(options());
+      expect(copies.find((copy) => copy.name === "library-thesis.json")?.ignored).toBe(true);
+    });
+
     it("keeps the marks of a file that cannot be read at the moment", async () => {
       const path = join(folder, "library-thesis.json");
       writeFileSync(path, serialize([item("a", "uuid-a", "Thesis")]));

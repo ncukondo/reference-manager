@@ -19,6 +19,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { getLibraryBackupDirectory } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
 import type { ConflictCopy } from "./find";
+import { originalNameOf } from "./names";
 
 /** The copy is not the one that was listed: someone changed or replaced it meanwhile. */
 export class ConflictCopyChangedError extends Error {}
@@ -175,8 +176,9 @@ async function storeCompressed(
  * a copy left there by a process that stopped is found again.
  */
 function getHeldPath(copy: ConflictCopy, now: number): string {
-  const extension = extname(copy.name);
-  const stem = copy.name.slice(0, copy.name.length - extension.length);
+  const name = originalNameOf(copy.name);
+  const extension = extname(name);
+  const stem = name.slice(0, name.length - extension.length);
   return join(dirname(copy.path), `${stem}.set-aside-${process.pid}-${now}${extension}`);
 }
 
@@ -229,7 +231,8 @@ export async function setAsideConflictCopy(
     SET_ASIDE_FOLDER
   );
   await mkdir(folder, { recursive: true });
-  const base = `${new Date(now).toISOString().replace(/[-:.]/g, "")}-${copy.name}`;
+  // A copy left under its held name by an earlier set-aside is stored by the name it had
+  const base = `${new Date(now).toISOString().replace(/[-:.]/g, "")}-${originalNameOf(copy.name)}`;
 
   const heldPath = getHeldPath(copy, now);
   if (await exists(heldPath)) throw new Error(`${basename(heldPath)} exists already`);

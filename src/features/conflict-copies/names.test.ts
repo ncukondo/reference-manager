@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isClientMarkedName, isConflictCopyName } from "./names";
+import { isClientMarkedName, isConflictCopyName, originalNameOf } from "./names";
 
 describe("isConflictCopyName", () => {
   // Names that sync clients give a conflict copy of library.json (ADR-019)
@@ -66,6 +66,11 @@ describe("isClientMarkedName", () => {
     ["Nextcloud", "library (conflicted copy 2026-12-22 093612).json"],
     ["Syncthing", "library.sync-conflict-20261222-093612-ABCDEFG.json"],
     ["a copy held by an interrupted set-aside", "library (1).set-aside-4242-1766395000000.json"],
+    ["Dropbox, Japanese label as written", "library (Taro の競合コピー 2026-12-22).json"],
+    ["Dropbox, case conflict", "library (Case Conflict).json"],
+    ["Dropbox, selective sync", "library (Selective Sync Conflict).json"],
+    ["ownCloud and older Nextcloud", "library_conflict-20261222-093612.json"],
+    ["Seafile", "library (SFConflict taro@example.com 2026-12-22-09-36-12).json"],
   ])("marks %s: %s", (_client, name) => {
     expect(isClientMarkedName("library.json", name)).toBe(true);
   });
@@ -77,6 +82,8 @@ describe("isClientMarkedName", () => {
     ["a year", "library 2024.json"],
     ["a word", "library-thesis.json"],
     ["the word conflict in a user's name", "library_conflicts_notes.json"],
+    ["the word conflicts after a hyphen", "library-conflicts.json"],
+    ["a conflict mark without its time", "library_conflict.json"],
     ["the word conflict after other words", "library-notes-on-conflict.json"],
     [
       "a copy of a user's file held by set-aside",
@@ -85,5 +92,19 @@ describe("isClientMarkedName", () => {
     ["not a candidate", "references (1).json"],
   ])("does not mark %s: %s", (_case, name) => {
     expect(isClientMarkedName("library.json", name)).toBe(false);
+  });
+});
+
+describe("originalNameOf", () => {
+  it("takes off what set-aside adds while it holds a copy", () => {
+    expect(originalNameOf("library (1).set-aside-4242-1766395000000.json")).toBe(
+      "library (1).json"
+    );
+    expect(originalNameOf("library-PC.set-aside-1-2")).toBe("library-PC");
+  });
+
+  it("leaves other names alone", () => {
+    expect(originalNameOf("library (1).json")).toBe("library (1).json");
+    expect(originalNameOf("library-set-aside.json")).toBe("library-set-aside.json");
   });
 });

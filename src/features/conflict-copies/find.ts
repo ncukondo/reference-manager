@@ -316,12 +316,13 @@ interface Candidate {
 
 /**
  * @param realPath - The library's real path: copies lie beside the real file, also of a missing one
- * @returns undefined if the library's folder is missing
+ * @returns undefined if the library's folder is missing; `unavailable`: names of files that are there
+ * but whose details cannot be had at the moment
  */
 async function listCandidates(
   realPath: string,
   fs: ConflictCopyFileSystem
-): Promise<Candidate[] | undefined> {
+): Promise<{ candidates: Candidate[]; unavailable: string[] } | undefined> {
   const folder = dirname(realPath);
   const libraryName = basename(realPath);
   let names: string[];
@@ -333,6 +334,7 @@ async function listCandidates(
   }
 
   const candidates: Candidate[] = [];
+  const unavailable: string[] = [];
   for (const name of names) {
     if (!isConflictCopyName(libraryName, name)) continue;
     const path = join(folder, name);
@@ -343,11 +345,12 @@ async function listCandidates(
         const clientMarked = isClientMarkedName(libraryName, name);
         candidates.push({ name, path, size: stats.size, mtimeMs: stats.mtimeMs, clientMarked });
       }
-    } catch {
+    } catch (error) {
       // Gone meanwhile, or not readable now; looked at again by the next command
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") unavailable.push(name);
     }
   }
-  return candidates;
+  return { candidates, unavailable };
 }
 
 /**
@@ -381,6 +384,38 @@ async function judgeCandidate(
   return { hash, ...(await judge.judge(content, hash, candidate.clientMarked)) };
 }
 
+/** The copy as found, and what the cache keeps of it */
+function describeCopy(
+  candidate: Candidate,
+  known: CacheEntry | undefined,
+  judged: Judgement & { hash: string }
+): { copy: ConflictCopy; entry: CacheEntry } {
+  const { hash, verdict, cacheable, likeLibrary } = judged;
+  // A name mark is for another library; a file that has come to hold most of this one may be a copy
+  // under a reused name, such as OneDrive's library-<computer>.json
+  const nameMarkLapsed =
+    known?.ignoredByName === true && likeLibrary && known.ignoredLikeLibrary !== true;
+  const ignoredByName = known?.ignoredByName === true && !nameMarkLapsed;
+  return {
+    copy: {
+      ...candidate,
+      hash,
+      verdict,
+      ignored: ignoredByName || known?.ignoredHash === hash,
+      ignoredByName,
+      nameMarkLapsed,
+      likeLibrary,
+    },
+    entry: {
+      size: candidate.size,
+      mtimeMs: candidate.mtimeMs,
+      hash,
+      ...(cacheable && { verdict, ...(likeLibrary && { likeLibrary }) }),
+      ...takeMarks(known),
+    },
+  };
+}
+
 /**
  * Find the files beside the library that can be conflict copies of it, oldest first.
  *
@@ -395,9 +430,10 @@ export async function findConflictCopies(
 ): Promise<ConflictCopy[]> {
   const fs = options.fs ?? defaultFileSystem;
   const realPath = resolveLibraryPath(options.libraryPath);
-  const candidates = await listCandidates(realPath, fs);
+  const listed = await listCandidates(realPath, fs);
   // A folder that is missing, such as on a drive not mounted now, changes nothing that is known
-  if (!candidates) return [];
+  if (!listed) return [];
+  const { candidates, unavailable } = listed;
 
   const backupDir = getBackupDirectoryOfRealPath(realPath, options.backupDirectory);
   const cachePath = join(backupDir, CACHE_FILE_NAME);
@@ -415,34 +451,19 @@ export async function findConflictCopies(
       if (known) next[candidate.name] = known;
       continue;
     }
-    const { hash, verdict, cacheable, likeLibrary } = judged;
-
-    // A name mark is for another library; a file that has come to hold most of this one may be a copy
-    // under a reused name, such as OneDrive's library-<computer>.json
-    const nameMarkLapsed =
-      known?.ignoredByName === true && likeLibrary && known.ignoredLikeLibrary !== true;
-    const ignoredByName = known?.ignoredByName === true && !nameMarkLapsed;
-    copies.push({
-      ...candidate,
-      hash,
-      verdict,
-      ignored: ignoredByName || known?.ignoredHash === hash,
-      ignoredByName,
-      nameMarkLapsed,
-      likeLibrary,
-    });
-    next[candidate.name] = {
-      size: candidate.size,
-      mtimeMs: candidate.mtimeMs,
-      hash,
-      ...(cacheable && { verdict, ...(likeLibrary && { likeLibrary }) }),
-      ...takeMarks(known),
-    };
+    const { copy, entry } = describeCopy(candidate, known, judged);
+    copies.push(copy);
+    next[candidate.name] = entry;
+  }
+  // There, but not to be looked at now: what is known of them stays
+  for (const name of unavailable) {
+    const known = cache[name];
+    if (known) next[name] = known;
   }
   keepMarksOfAbsentFiles(next, cache);
 
   if (JSON.stringify(next) !== JSON.stringify(cache)) {
-    await saveVerdicts(cachePath, next, options).catch(() => {
+    await saveVerdicts(cachePath, next, cache, options).catch(() => {
       // Only a cache: the verdicts are found again next time
     });
   }
@@ -468,10 +489,16 @@ function withoutMarks(entry: CacheEntry): CacheEntry {
 /**
  * A mark to ignore a content stays while the file is away, as a sync client may bring it back. A mark
  * to ignore a name goes: a client may give the name to a new copy.
+ *
+ * @param seen - The cache that the search read: an entry that is not in it was made since, for a file
+ * that the search did not see, and stays as it is
  */
-function keepMarksOfAbsentFiles(next: Cache, cache: Cache): void {
+function keepMarksOfAbsentFiles(next: Cache, cache: Cache, seen: Cache = cache): void {
   for (const [name, entry] of Object.entries(cache)) {
-    if (!next[name] && entry.ignoredHash) {
+    if (next[name]) continue;
+    if (!seen[name]) {
+      next[name] = entry;
+    } else if (entry.ignoredHash) {
       const { ignoredByName: _name, ignoredLikeLibrary: _like, ...kept } = entry;
       next[name] = kept;
     }
@@ -508,6 +535,7 @@ async function updateCache(
 async function saveVerdicts(
   cachePath: string,
   next: Cache,
+  seen: Cache,
   options: FindConflictCopiesOptions
 ): Promise<void> {
   await updateCache(cachePath, options, (current) => {
@@ -515,7 +543,7 @@ async function saveVerdicts(
     for (const [name, entry] of Object.entries(next)) {
       merged[name] = { ...withoutMarks(entry), ...takeMarks(current[name]) };
     }
-    keepMarksOfAbsentFiles(merged, current);
+    keepMarksOfAbsentFiles(merged, current, seen);
     return merged;
   });
 }

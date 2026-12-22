@@ -16,6 +16,7 @@ import { withLibraryLock } from "../../core/library-lock";
 import { getLibraryBackupDirectory } from "../../utils/backup";
 import { displayWidth } from "../../utils/display-width";
 import {
+  formatFileArgument,
   handleConflictsIgnoreAction,
   handleConflictsListAction,
   handleConflictsSetAsideAction,
@@ -381,9 +382,26 @@ describe("ref conflicts", () => {
 
       await handleConflictsIgnoreAction([name], { byName: true }, globalOpts());
 
+      // Double quotes: cmd.exe, PowerShell and POSIX shells all take them so
       expect(err()).toContain(
-        "ref conflicts ignore 'library (Taro'\\''s conflicted copy 2026-12-22).json'"
+        'ref conflicts ignore "library (Taro\'s conflicted copy 2026-12-22).json"'
       );
+    });
+
+    it("refuses --by-name for a set-aside copy held under a client's name", async () => {
+      writeCopy(
+        "library (1).set-aside-4242-1766395000000.json",
+        JSON.stringify([reference("C")]),
+        20
+      );
+
+      await handleConflictsIgnoreAction(
+        ["library (1).set-aside-4242-1766395000000.json"],
+        { byName: true },
+        globalOpts()
+      );
+
+      expect(process.exitCode).toBe(1);
     });
 
     it("refuses --by-name for a name that a sync client gives", async () => {
@@ -435,5 +453,33 @@ describe("ref conflicts", () => {
 
       expect(out()).toMatch(/library-old\.json +has changes, ignored/);
     });
+  });
+});
+
+describe("formatFileArgument", () => {
+  it.each([
+    ["a plain name, as it is", "library-PC.json", "library-PC.json"],
+    ["spaces and parentheses, in double quotes", "library (1).json", '"library (1).json"'],
+    [
+      "an apostrophe, in double quotes",
+      "library (Taro's copy).json",
+      '"library (Taro\'s copy).json"',
+    ],
+    ["a comma, which PowerShell splits, in double quotes", "library,1.json", '"library,1.json"'],
+    ["non-ASCII, in double quotes", "library-山田.json", '"library-山田.json"'],
+  ])("gives %s", (_case, name, argument) => {
+    expect(formatFileArgument(name)).toBe(argument);
+  });
+
+  // Expanded inside double quotes: $ and ` (POSIX, PowerShell), \ and ! (POSIX), % and ! (cmd.exe)
+  it.each([
+    "library $HOME.json",
+    "library `x`.json",
+    "library 100%.json",
+    "library!.json",
+    'a"b.json',
+    "a\\b.json",
+  ])("gives none for %s", (name) => {
+    expect(formatFileArgument(name)).toBeUndefined();
   });
 });

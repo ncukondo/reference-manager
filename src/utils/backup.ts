@@ -61,8 +61,10 @@ const BACKUP_FILE_PATTERN =
 const TEMPORARY_FILE_PATTERN =
   /^(\d{8}T\d{9}Z-[0-9a-f]{12}\.json\.gz|last-invalid\.json)\.\d+\.tmp$/;
 
-/** The real path, also of a missing file: its backups are looked for when it has disappeared. */
-/** The library's real path, also of a missing file: the real folder and its name */
+/**
+ * The library's real path, also of a missing file (the real folder and its name): its backups are
+ * looked for when it has disappeared.
+ */
 export function resolveLibraryPath(libraryPath: string): string {
   try {
     return realpathSync.native(libraryPath);
