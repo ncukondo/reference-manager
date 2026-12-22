@@ -103,7 +103,7 @@ export async function queryCrossref(
   doi: string,
   config?: { email?: string }
 ): Promise<CrossrefResult> {
-  const rateLimiter = getRateLimiter("crossref", {});
+  const rateLimiter = getRateLimiter("crossref", config?.email ? { crossrefContact: true } : {});
   await rateLimiter.acquire();
 
   try {

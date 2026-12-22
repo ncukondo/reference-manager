@@ -352,7 +352,10 @@ export async function fetchDoi(doi: string, contact: ContactOptions = {}): Promi
   }
 
   // Apply rate limiting (crossref)
-  const rateLimiter = getRateLimiter("crossref", {});
+  const rateLimiter = getRateLimiter(
+    "crossref",
+    hasContact(contact) ? { crossrefContact: true } : {}
+  );
   await rateLimiter.acquire();
 
   try {

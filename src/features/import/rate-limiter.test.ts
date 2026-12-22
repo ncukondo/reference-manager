@@ -109,13 +109,22 @@ describe("RateLimiter", () => {
       expect(limiter.intervalMs).toBe(100);
     });
 
-    it("should use 50 req/sec for Crossref", () => {
+    // Crossref's public pool allows 5 DOI lookups per second; a contact address puts the requests
+    // in the polite pool, which allows 10 (#162)
+    it("should use 5 req/sec for Crossref without a contact address", () => {
       const config: RateLimiterConfig = {};
 
       const limiter = getRateLimiter("crossref", config);
 
-      expect(limiter.requestsPerSecond).toBe(50);
-      expect(limiter.intervalMs).toBe(20);
+      expect(limiter.requestsPerSecond).toBe(5);
+      expect(limiter.intervalMs).toBe(200);
+    });
+
+    it("should use 10 req/sec for Crossref with a contact address", () => {
+      const limiter = getRateLimiter("crossref", { crossrefContact: true });
+
+      expect(limiter.requestsPerSecond).toBe(10);
+      expect(limiter.intervalMs).toBe(100);
     });
 
     it("should use 1 req/sec for arXiv", () => {
@@ -210,8 +219,14 @@ describe("RateLimiter", () => {
       {
         api: "crossref",
         config: {},
-        expectedRate: 50,
-        description: "Crossref",
+        expectedRate: 5,
+        description: "Crossref without a contact address",
+      },
+      {
+        api: "crossref",
+        config: { crossrefContact: true },
+        expectedRate: 10,
+        description: "Crossref with a contact address",
       },
     ];
 

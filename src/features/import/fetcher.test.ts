@@ -29,7 +29,7 @@ import {
   fetchIsbn,
   fetchPmids,
 } from "./fetcher.js";
-import { resetRateLimiters } from "./rate-limiter.js";
+import { getRateLimiter, resetRateLimiters } from "./rate-limiter.js";
 
 // The contact address is the user's (#162): the source holds none, and without one the requests
 // carry none.
@@ -177,6 +177,19 @@ describe("contact address", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).not.toContain("REFERENCE_MANAGER_EMAIL");
+    });
+  });
+
+  describe("Crossref rate limit", () => {
+    it("uses the polite pool's limit with an address, the public one without", async () => {
+      mockCiteAsync.mockResolvedValue({ get: () => [doiItem] });
+
+      await fetchDoi("10.1000/xyz");
+      expect(getRateLimiter("crossref", {}).requestsPerSecond).toBe(5);
+
+      resetRateLimiters();
+      await fetchDoi("10.1000/xyz", { email });
+      expect(getRateLimiter("crossref", {}).requestsPerSecond).toBe(10);
     });
   });
 
