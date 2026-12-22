@@ -7,6 +7,7 @@ import { stdin, stdout } from "node:process";
 import * as readline from "node:readline";
 import { expandTilde, loadConfig } from "../config/loader.js";
 import type { BackupConfig, Config } from "../config/schema.js";
+import { hasPendingFileOperation } from "../features/attachments/file-steps.js";
 import { InputParseError } from "../utils/errors.js";
 
 /**
@@ -414,6 +415,17 @@ export function setExitCode(code: number): void {
   const { SUCCESS, SIGINT, SIGTERM } = ExitCode;
   if (code !== SUCCESS && (process.exitCode === SIGINT || process.exitCode === SIGTERM)) return;
   process.exitCode = code;
+}
+
+/**
+ * End the process if an attachment folder did not answer in time (ADR-018, section 4). The command
+ * has reported the result as unknown, but the operation that hangs would keep the process alive
+ * until the drive answers. Call when the command is done.
+ */
+export function endIfFilesDoNotAnswer(): void {
+  if (!hasPendingFileOperation()) return;
+  const code = Number(process.exitCode ?? ExitCode.ERROR);
+  process.exit(code === ExitCode.SUCCESS ? ExitCode.ERROR : code);
 }
 
 /**

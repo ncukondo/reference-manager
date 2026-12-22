@@ -269,10 +269,10 @@ describe("fulltext command", () => {
 
         const result = await executeFulltextAttach(options, localContext);
 
-        // With move=true, rename should be called instead of copyFile
+        // With move=true, the source is copied into the folder and deleted after the save
         expect(result.success).toBe(true);
-        expect(mockRename).toHaveBeenCalled();
-        expect(mockCopyFile).not.toHaveBeenCalled();
+        expect(mockCopyFile).toHaveBeenCalled();
+        expect(mockUnlink).toHaveBeenCalledWith("/path/to/paper.pdf");
       });
 
       it("should return existing file info when not forced", async () => {

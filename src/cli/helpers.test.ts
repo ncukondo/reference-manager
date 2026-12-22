@@ -7,7 +7,9 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../config/schema.js";
+import { TimeLimit } from "../features/attachments/file-steps.js";
 import {
+  endIfFilesDoNotAnswer,
   getOutputFormat,
   isTTY,
   loadConfigWithOverrides,
@@ -335,5 +337,36 @@ describe("writeOutputWithClipboard", () => {
     expect(stdoutWrite).toHaveBeenCalledWith("test output\n");
     expect(copyToClipboard).not.toHaveBeenCalled();
     expect(stderrWrite).not.toHaveBeenCalled();
+  });
+});
+
+describe("endIfFilesDoNotAnswer", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.exitCode = undefined;
+  });
+
+  it("should end the process while a file operation that did not answer still runs", async () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => {}) as never);
+    let answer: () => void = () => {};
+    const limit = new TimeLimit("/folder", 10);
+    await limit
+      .run(
+        () =>
+          new Promise<void>((resolve) => {
+            answer = resolve;
+          })
+      )
+      .catch(() => undefined);
+    process.exitCode = 1;
+
+    endIfFilesDoNotAnswer();
+    expect(exit).toHaveBeenCalledWith(1);
+
+    answer();
+    await new Promise((resolve) => setImmediate(resolve));
+    exit.mockClear();
+    endIfFilesDoNotAnswer();
+    expect(exit).not.toHaveBeenCalled();
   });
 });

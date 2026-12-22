@@ -46,17 +46,17 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 ### Step 2: Helpers for files in a reference's folder
 
 - [x] Temporary and set-aside names; those older than a day are deleted
-- [ ] A time limit of 5 s for the steps under the lock; after it, the result is unknown and the command ends
+- [x] A time limit of 5 s for the steps under the lock; after it, the result is unknown and the command ends
 - [x] Copy into the folder, creating it again if a parallel `remove` deletes it
 
 ### Step 3: `attach add` (and `fulltext attach`, which uses it)
 
-- [ ] Add: copy to a temporary name; under the lock check the list, rename, save; a failed save removes the
+- [x] Add: copy to a temporary name; under the lock check the list, rename, save; a failed save removes the
       new file; an unrecorded file of that name is refused without `--force`
-- [ ] Replace (`--force`): save, then rename over the old file; if that fails, the new file is kept beside
+- [x] Replace (`--force`): save, then rename over the old file; if that fails, the new file is kept beside
       it and its path printed
-- [ ] `--move`: the source is deleted last; on the destination itself nothing is deleted
-- [ ] A refused or interrupted write leaves no copy behind
+- [x] `--move`: the source is deleted last; on the destination itself nothing is deleted
+- [x] A refused or interrupted write leaves no copy behind
 
 ### Step 4: Deleting files (`detach --remove-files`, `remove --force`)
 

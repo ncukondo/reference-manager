@@ -104,9 +104,14 @@ export class TimeLimit {
     return this.isOver;
   }
 
+  /** The error of a step that did not answer in time. */
+  createError(): FilesNotAnsweringError {
+    return new FilesNotAnsweringError(this.folder, this.timeoutMs);
+  }
+
   /** @throws FilesNotAnsweringError when the time is over */
   async run<T>(step: () => Promise<T>): Promise<T> {
-    if (this.isOver) throw new FilesNotAnsweringError(this.folder, this.timeoutMs);
+    if (this.isOver) throw this.createError();
     this.deadline ??= performance.now() + this.timeoutMs;
     const { deadline } = this;
     const running = step();
@@ -120,7 +125,7 @@ export class TimeLimit {
             () => pending.delete(settled)
           );
           pending.add(settled);
-          reject(new FilesNotAnsweringError(this.folder, this.timeoutMs));
+          reject(this.createError());
         },
         Math.max(0, deadline - performance.now())
       );
@@ -158,7 +163,7 @@ export async function isSameFile(a: string, b: string): Promise<boolean> {
       stat(a, { bigint: true }),
       stat(b, { bigint: true }),
     ]);
-    return first.ino !== 0n && first.ino === second.ino && first.dev === second.dev;
+    return first.ino > 0n && first.ino === second.ino && first.dev === second.dev;
   } catch {
     return false;
   }

@@ -100,7 +100,7 @@ describe("attachment operations after another command has changed the list", () 
     );
   });
 
-  it("add refuses a second fulltext of one format that was added meanwhile, and names the file", async () => {
+  it("add refuses a second fulltext of one format that was added meanwhile, and leaves no copy", async () => {
     const source = join(base, "source.pdf");
     await writeFile(source, "x");
     library.changeAfterFind(setList(listOf(file("fulltext-other.pdf", "fulltext"))));
@@ -113,9 +113,9 @@ describe("attachment operations after another command has changed the list", () 
     });
 
     expect(result.success).toBe(false);
-    expect(result.error).toContain("fulltext PDF already exists");
-    expect(result.error).toContain(join(base, DIRECTORY, "fulltext.pdf"));
+    expect(result.error).toBe("A fulltext PDF already exists. Nothing was added.");
     expect(filenames()).toEqual(["fulltext-other.pdf"]);
+    expect(await readdir(join(base, DIRECTORY))).toEqual([]);
   });
 
   it("add says so if the reference was removed meanwhile", async () => {
@@ -151,7 +151,7 @@ describe("attachment operations after another command has changed the list", () 
 
     expect(result.success).toBe(false);
     expect(result.error).toContain("References a, copy have the same uuid");
-    expect(result.error).toContain("it gets a new uuid. The file is at ");
+    expect(result.error).toContain("it gets a new uuid. Nothing was added.");
     expect(result.error).not.toContain("..");
   });
 
