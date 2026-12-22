@@ -79,25 +79,30 @@ function hasLaterChange(backup: LibraryVersion, { library, copy }: Sides): boole
 /**
  * Whether something that was changed between two backups is not in the copy as in the newer one: a field,
  * or a whole reference. The other computer may have changed it again; or it never had the change.
+ *
+ * @param isComplete - No state is missing between the two
  */
 function lacksChanges(
   older: LibraryVersion,
   newer: LibraryVersion,
-  { library, copy }: Sides
+  { library, copy }: Sides,
+  isComplete: boolean
 ): boolean {
   const before = new Map(
-    matchReferences({ base: older, library, copy }).map(({ uuid, base }) => [uuid, base])
+    matchReferences({ base: older, library, copy }).map((reference) => [reference.uuid, reference])
   );
   return matchReferences({ base: newer, library, copy }).some((reference) => {
     const { uuid, base, copy: ofCopy } = reference;
-    if (!base) return false;
-    const old = before.get(uuid);
+    const old = before.get(uuid)?.base;
+    // Removed between the two
+    if (!base) return old !== undefined && ofCopy !== undefined;
     if (!ofCopy) {
       const isChanged = !old || differingFields(old, base).length > 0;
       return reference.library !== undefined && isChanged;
     }
-    if (!old) return false;
     const inCopy = differingFields(base, ofCopy);
+    // Added between the two: the copy has it from the newer one, or from a state that is missing
+    if (!old) return !isComplete && inCopy.length > 0;
     return differingFields(old, base).some((field) => inCopy.includes(field));
   });
 }
@@ -130,8 +135,9 @@ class BaseSearch {
 
   async find(): Promise<MergeBase | undefined> {
     const best = await this.findBest();
-    const index = best === undefined ? undefined : await this.skipLaterStates(best);
-    if (index === undefined) return undefined;
+    const safe = best === undefined ? undefined : await this.skipLaterStates(best);
+    if (safe === undefined) return undefined;
+    const index = await this.followCopy(safe);
     const backup = this.options.backups[index] as BackupEntry;
     const differences = (await this.count(index)) ?? 0;
     return { path: backup.path, time: backup.time, differences, version: await this.read(index) };
@@ -166,9 +172,8 @@ class BaseSearch {
    * makes changes appear on both sides. So go back to one that does not look later.
    */
   private async skipLaterStates(best: number): Promise<number | undefined> {
-    // Nothing is missing between it and the one before, which fits less: the split is not before it
-    const isNextToOlder = best + 1 < countRecentBackups(this.options.maxGenerations);
-    if (isNextToOlder && (await this.count(best + 1)) !== undefined) return best;
+    // The one before fits less, so without a state missing between them, the split is not before it
+    if (this.isNext(best + 1, best) && (await this.count(best + 1)) !== undefined) return best;
 
     for (let index = best; ; ) {
       const older = await this.findOlder(index);
@@ -178,12 +183,37 @@ class BaseSearch {
     }
   }
 
+  /**
+   * Several states fit as well if this computer changed only references that the other one changed too.
+   * Go on to a newer one as long as the copy has all that was changed in between: then nothing can look
+   * undone, and what the copy has from this computer does not look like its own changes.
+   */
+  private async followCopy(safe: number): Promise<number> {
+    let index = safe;
+    while (index > 0 && (await this.count(index - 1)) !== undefined) {
+      if (await this.isUnseen(index, index - 1)) break;
+      index--;
+    }
+    return index;
+  }
+
   private async looksLater(index: number, older: number | undefined): Promise<boolean> {
     const version = await this.read(index);
     if (hasLaterChange(version, this.options)) return true;
-    if (older !== undefined) return lacksChanges(await this.read(older), version, this.options);
+    if (older !== undefined) return this.isUnseen(older, index);
     // Of those beyond the limit, the oldest are deleted
     return this.options.backups.length >= this.options.maxGenerations;
+  }
+
+  /** Whether no state is missing between two backups: the newest ones are all kept */
+  private isNext(older: number, newer: number): boolean {
+    return older === newer + 1 && older < countRecentBackups(this.options.maxGenerations);
+  }
+
+  /** Whether the copy lacks something that this computer changed between two backups */
+  private async isUnseen(older: number, newer: number): Promise<boolean> {
+    const [before, after] = [await this.read(older), await this.read(newer)];
+    return lacksChanges(before, after, this.options, this.isNext(older, newer));
   }
 
   private async findOlder(index: number): Promise<number | undefined> {
@@ -212,6 +242,8 @@ class BaseSearch {
     } catch {
       return undefined;
     }
+    // Its content was there since the one before was made
+    if ((backups[index + 1]?.time ?? 0) > copyTime) return undefined;
     const isMadeAfterCopy = (backups[index]?.time ?? 0) > copyTime;
     if (isMadeAfterCopy && !existedBefore(version, copyTime, readAt)) return undefined;
     return countDifferences(version, this.options);

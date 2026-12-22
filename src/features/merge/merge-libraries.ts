@@ -46,6 +46,19 @@ function translatePointers(matched: MatchedReference[]): MatchedReference[] {
   }));
 }
 
+/**
+ * Whether a side changed a reference since the base. Only its time tells of a change that was undone,
+ * or that undid one made after the base. The time of a reference without a uuid may be made up.
+ */
+function createChangeTest(versions: (LibraryVersion | undefined)[]) {
+  const isStored = (item: CslItem) =>
+    !versions.some((version) => version?.generatedUuids?.has(uuidOf(item)));
+  const timeOf = (item: CslItem) => Date.parse(item.custom?.timestamp ?? "");
+  return (base: CslItem, item: CslItem): boolean =>
+    differingFields(base, item).length > 0 ||
+    (isStored(base) && isStored(item) && timeOf(item) > timeOf(base));
+}
+
 class Merge {
   readonly entries: Entry[] = [];
   readonly result: MergeResult = {
@@ -63,6 +76,7 @@ class Merge {
 
   constructor(
     private readonly hasBase: boolean,
+    private readonly isChanged: (base: CslItem, item: CslItem) => boolean,
     private readonly options: MergeOptions
   ) {}
 
@@ -80,7 +94,7 @@ class Merge {
 
   private addFromLibrary({ uuid, base }: MatchedReference, library: CslItem): void {
     const { removed, kept, onlyInLibrary } = this.result;
-    if (base && differingFields(base, library).length === 0) {
+    if (base && !this.isChanged(base, library)) {
       removed.push({ uuid, id: library.id });
       return;
     }
@@ -90,7 +104,7 @@ class Merge {
   }
 
   private addFromCopy({ uuid, base }: MatchedReference, copy: CslItem): void {
-    if (base && differingFields(base, copy).length === 0) return;
+    if (base && !this.isChanged(base, copy)) return;
     if (base) this.result.kept.push({ uuid, id: copy.id, removedFrom: "library" });
     this.entries.push({ item: copy, isAdded: true });
   }
@@ -221,7 +235,7 @@ export function mergeLibraries(
   options: MergeOptions = {}
 ): MergeResult {
   const { base, library, copy } = versions;
-  const merge = new Merge(base !== undefined, options);
+  const merge = new Merge(base !== undefined, createChangeTest([base, library, copy]), options);
   const matched = matchReferences({ library, copy, ...(base && { base }) });
   for (const reference of translatePointers(matched)) merge.add(reference);
   merge.replaceTakenIds();

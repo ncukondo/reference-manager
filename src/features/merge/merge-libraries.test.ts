@@ -339,9 +339,24 @@ describe("a reference on one side only", () => {
     expect(merge([a, b], [a], [a, b]).added).toEqual([]);
   });
 
-  it("does not count another timestamp as a change", () => {
+  it("stays if one side removed it and the other changed it and undid that", () => {
     const touched = reference("b", { custom: { timestamp: T2 } });
-    expect(merge([a, b], [a, touched], [a]).items).toEqual([a]);
+    const ours = merge([a, b], [a, touched], [a]);
+    expect(ours.items).toEqual([a, touched]);
+    expect(ours.kept).toEqual([{ uuid: uuidOf("b"), id: "b", removedFrom: "copy" }]);
+    expect(merge([a, b], [a], [a, touched]).items).toEqual([a, touched]);
+  });
+
+  it("is removed if only the base has a later timestamp, or one was made up", () => {
+    const touched = reference("b", { custom: { timestamp: T2 } });
+    expect(merge([a, touched], [a, b], [a]).items).toEqual([a]);
+    const generatedUuids = new Set([uuidOf("b")]);
+    const result = mergeLibraries({
+      base: version(a, b),
+      library: version(a),
+      copy: { items: [a, touched], generatedUuids },
+    });
+    expect(result.items).toEqual([a]);
   });
 
   it("stays with the changes if one side removed it and the other changed it", () => {

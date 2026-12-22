@@ -126,6 +126,22 @@ describe("chooseBase", () => {
     expect(base?.path).toBe(backups[2]?.path);
   });
 
+  it("chooses the split if the changes just before it are in the copy", async () => {
+    const twice = (minute: number, title: string, fields = {}) =>
+      reference("a", minute, { title, ...fields });
+    const backups = backUp([
+      [10, [b]],
+      [20, [twice(10, "Added"), b]],
+      [40, [twice(20, "At the split"), b]],
+    ]);
+    const library = [twice(40, "From A"), b];
+    const copy = [twice(30, "At the split", { note: "from B" }), b];
+
+    const base = await choose(backups, library, copy);
+
+    expect(base?.path).toBe(backups[0]?.path);
+  });
+
   it("finds the split in a backup made after the copy: its time is when it was replaced", async () => {
     const backups = backUp([
       [50, [a, b]],
