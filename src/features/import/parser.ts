@@ -8,7 +8,6 @@
 
 import { Cite, plugins } from "@citation-js/core";
 import "@citation-js/plugin-bibtex";
-import "@citation-js/plugin-ris";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { cleanBibtexField } from "./bibtex-fields.js";
 import {
@@ -16,14 +15,16 @@ import {
   protectFieldSpaces,
   protectKeySpaces,
   restoreSpaces,
+  trimNames,
 } from "./bibtex-spaces.js";
 import { prepareBibtexKeywords, splitImportedKeywords } from "./keywords.js";
+import { type RisRecord, countTags, formatRisRecord, splitRisRecords } from "./ris-records.js";
 import {
-  type RisRecord,
-  countRepeatedTags,
-  formatRisRecord,
-  splitRisRecords,
-} from "./ris-records.js";
+  DEFAULT_RIS_TYPE,
+  convertRis,
+  resolveRisType,
+  unreadTagsOfDefaultType,
+} from "./ris-types.js";
 
 /**
  * What was read from one record of a RIS or NBIB file: an item, with anything the user should know
@@ -45,14 +46,18 @@ export type ParseResult = {
 };
 
 /**
- * Convert CRLF and CR line endings to LF
+ * Convert CRLF and CR line endings to LF, and drop a byte order mark
  *
  * Files exported on Windows, or by older Mac applications, use them. The tag parsers match whole
  * lines, so a line that kept its CR was not read at all.
  */
 function normalizeLineEndings(content: string): string {
-  return content.replace(/\r\n?/g, "\n");
+  return content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 }
+
+/** citation-js types of a BibTeX file and of its entries: the format is given, never guessed */
+const BIBTEX_FILE_TYPE = "@biblatex/text";
+const BIBTEX_ENTRIES_TYPE = "@biblatex/entries+list";
 
 /**
  * Parse BibTeX content to CSL-JSON
@@ -69,8 +74,9 @@ export function parseBibtex(content: string): ParseResult {
   const standIn = chooseStandIn(trimmed);
   const restore = <T>(value: T): T => (standIn ? restoreSpaces(value, standIn) : value);
   try {
-    const cite = new Cite(prepareBibtex(trimmed, standIn));
-    const items = restore(cite.get({ format: "real", type: "json" }) as CslItem[]);
+    const entries = prepareBibtex(trimmed, standIn);
+    const cite = new Cite(entries, { forceType: BIBTEX_ENTRIES_TYPE });
+    const items = restore(cite.get({ format: "real", type: "json" }) as CslItem[]).map(trimNames);
     if (items.length === 0) {
       return { success: false, items: [], error: "No valid BIBTEX entries found" };
     }
@@ -114,51 +120,27 @@ function toParseResult(records: ParsedRecord[]): ParseResult {
   return { success: false, items, error: errors.join("\n"), records };
 }
 
-/** Type that a record without a usable one is read as; it gives the CSL type `document` */
-const DEFAULT_RIS_TYPE = "GEN";
-
-/** Types that citation-js knows, but converts no field of, and the type they are read as */
-const RIS_TYPE_ALIASES = new Map([["WEB", "ELEC"]]);
-
-const knownRisTypes = new Map<string, boolean>();
-
 /**
- * Whether citation-js converts records of a type: of an unknown one it reads no field but the id
+ * The type to read a record as, and a warning if that is not its own. The warning names the tags
+ * that are dropped with that type.
  */
-function isKnownRisType(type: string): boolean {
-  let known = knownRisTypes.get(type);
-  if (known === undefined) {
-    const [item] = convertRis(`TY  - ${type}\nTI  - Title\nER  - `);
-    known = item?.type !== undefined && item.title !== undefined;
-    knownRisTypes.set(type, known);
+function chooseRisType(record: RisRecord): { type: string; warnings: string[] } {
+  const known = record.type ? resolveRisType(record.type) : undefined;
+  if (known) {
+    return { type: known, warnings: [] };
   }
-  return known;
-}
-
-/** Convert RIS with citation-js, without guessing the format from the text */
-function convertRis(ris: string): CslItem[] {
-  return new Cite(ris, { forceType: "@ris/file" }).get({
-    format: "real",
-    type: "json",
-  }) as CslItem[];
-}
-
-/**
- * The type to read a record as, and a warning if that is not its own
- */
-function chooseRisType(type: string | undefined): { type: string; warnings: string[] } {
-  if (!type) {
-    const problem = type === undefined ? "no TY line" : "an empty type (TY)";
-    return { type: DEFAULT_RIS_TYPE, warnings: [`has ${problem}, imported as document`] };
-  }
-  const upperCase = type.toUpperCase();
-  const known = RIS_TYPE_ALIASES.get(upperCase) ?? upperCase;
-  return isKnownRisType(known)
-    ? { type: known, warnings: [] }
-    : {
-        type: DEFAULT_RIS_TYPE,
-        warnings: [`has the unknown type "${type}", imported as document`],
-      };
+  const problem =
+    record.type === undefined
+      ? "no TY line"
+      : record.type === ""
+        ? "an empty type (TY)"
+        : `the unknown type "${record.type}"`;
+  const unread = unreadTagsOfDefaultType(new Set(countTags(record).keys()));
+  const dropped = unread.length > 0 ? ` without ${unread.join(", ")}` : "";
+  return {
+    type: DEFAULT_RIS_TYPE,
+    warnings: [`has ${problem}, imported as document${dropped}`],
+  };
 }
 
 /**
@@ -168,10 +150,10 @@ function chooseRisType(type: string | undefined): { type: string; warnings: stri
 function describeRisError(error: unknown, record: RisRecord): string {
   const message = error instanceof Error ? error.message : String(error);
   const tags = /^Failed to convert (\S+) to /.exec(message)?.[1]?.split(",") ?? [];
-  const repeated = countRepeatedTags(record);
+  const counts = countTags(record);
   const causes = tags.flatMap((tag) => {
-    const count = repeated.get(tag);
-    return count ? [`${tag} given ${count} times`] : [];
+    const count = counts.get(tag) ?? 0;
+    return count > 1 ? [`${tag} given ${count} times`] : [];
   });
   return causes.length > 0 ? `${message} (${causes.join(", ")})` : message;
 }
@@ -181,7 +163,7 @@ function describeRisError(error: unknown, record: RisRecord): string {
  */
 function parseRisRecord(record: RisRecord): ParsedRecord {
   try {
-    const { type, warnings } = chooseRisType(record.type);
+    const { type, warnings } = chooseRisType(record);
     const items = convertRis(formatRisRecord(record, type));
     const [item] = items;
     if (!item || items.length !== 1) {
@@ -269,7 +251,7 @@ function parseNbibTags(entry: string): NbibTag[] {
 /**
  * Split NBIB content into its entries, leaving out blocks without a tag
  */
-function splitNbibEntries(content: string): NbibTag[][] {
+export function splitNbibEntries(content: string): NbibTag[][] {
   const trimmed = normalizeLineEndings(content).trim();
   if (!trimmed) {
     return [];
@@ -393,8 +375,10 @@ function convertNbibTagToRisLine(tag: string, value: string): string | null {
 
 /**
  * Convert a single NBIB entry to one RIS record
+ *
+ * The PMID and PMCID are not written: see `parseNbib`.
  */
-function convertNbibEntryToRis(tags: NbibTag[]): string {
+export function convertNbibEntryToRis(tags: NbibTag[]): string {
   const risLines = [`TY  - ${nbibRisType(tags)}`];
 
   for (const { tag, value } of tags) {
@@ -441,18 +425,6 @@ function nbibIdentifiers(tags: NbibTag[]): Pick<CslItem, "PMID" | "PMCID"> {
   }
 
   return identifiers;
-}
-
-/**
- * Convert NBIB (PubMed MEDLINE) format to RIS format
- *
- * Each entry becomes one RIS record. The PMID and PMCID are not written: see `parseNbib`.
- *
- * @param content - NBIB content string
- * @returns RIS format string
- */
-export function convertNbibToRis(content: string): string {
-  return splitNbibEntries(content).map(convertNbibEntryToRis).join("\n\n");
 }
 
 /**
@@ -505,13 +477,12 @@ function parseNbibEntry(tags: NbibTag[]): ParsedRecord {
  */
 function prepareBibtex(content: string, standIn: string | undefined): unknown {
   // Run only the first parsing step, which yields entries with their raw field values
-  const entries = plugins.input.chainLink(standIn ? protectKeySpaces(content, standIn) : content);
-  if (Array.isArray(entries)) {
-    for (const entry of entries) {
-      if (entry?.properties) {
-        prepareBibtexFields(entry.properties, standIn);
-      }
-    }
+  const entries = plugins.input.data(
+    standIn ? protectKeySpaces(content, standIn) : content,
+    BIBTEX_FILE_TYPE
+  ) as Array<{ properties: Record<string, unknown> }>;
+  for (const { properties } of entries) {
+    prepareBibtexFields(properties, standIn);
   }
   return entries;
 }

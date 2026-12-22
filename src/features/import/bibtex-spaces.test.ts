@@ -65,6 +65,39 @@ _note="特集_記事"
     expect(item?.publisher).toBe(bib("A_社"));
   });
 
+  it("should separate the languages of a list", () => {
+    expect(read("title = {A}, language = {日本語_and_English}")?.language).toBe(
+      read("title = {A}, language = {日本語 and English}")?.language
+    );
+  });
+
+  it("should leave no space at the ends of a name", () => {
+    expect(read("author = {鈴木 _一郎 and {_架空_学会_} and _見本_, _花子_}")?.author).toEqual([
+      { family: "一郎", given: "鈴木" },
+      { family: bib("架空_学会") },
+      { family: "見本", given: "花子" },
+    ]);
+  });
+
+  it.each([
+    ["\\url_{http://a.example/x}", "http://a.example/x"],
+    ["\\href_{http://a.example/{x}} _{Title_A}_B", "http://a.example/{x}_B"],
+    ["a_\\textit_{b_c}_{d}", "a_<i>b_c</i>_d"],
+    ["\\href{\\url_{http://a.example/}}_{b}_c", "http://a.example/_c"],
+    ["\\textbf{\\emph_{b}}", "<b><i>b</i></b>"],
+    ["\\LaTeX_{x}", "\\LaTeX_x"],
+    ["a\\&_b\\_c", undefined],
+  ])("should read them next to the LaTeX command of %s", (note, expected) => {
+    const result = parseBibtex(
+      `@article{a, note = {${note.replace(/(?<!\\)_/g, SPACE)}}}\n@article{b, title = {B}}`
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.items).toHaveLength(2);
+    expect(result.items[0]?.note).toBe(
+      expected === undefined ? `a&${SPACE}b_c` : bib(expected).replace("{x}", "x")
+    );
+  });
+
   it("should not change dates and URLs", () => {
     const item = read("title = {A}, year = {2020_}, url = {https://example.com/a_b}");
     expect(item?.issued).toEqual({ "date-parts": [[2020]] });

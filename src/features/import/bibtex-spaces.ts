@@ -5,6 +5,10 @@
  * stands in for U+3000 while it runs, and is turned back in its result.
  */
 
+import { plugins } from "@citation-js/core";
+import "@citation-js/plugin-bibtex";
+import type { CslItem } from "../../core/csl-json/types.js";
+
 const IDEOGRAPHIC_SPACE = "\u3000";
 
 /** Stand-ins to choose from: the private-use area without U+E000, which `keywords.ts` uses */
@@ -38,8 +42,16 @@ const NAME_FIELDS = new Set([
 const LIST_FIELDS = new Set([
   "address",
   "institution",
+  "language",
+  "lista",
+  "listb",
+  "listc",
+  "listd",
+  "liste",
+  "listf",
   "location",
   "organization",
+  "origlanguage",
   "origlocation",
   "origpublisher",
   "publisher",
@@ -93,6 +105,56 @@ export function protectKeySpaces(content: string, standIn: string): string {
   );
 }
 
+/** LaTeX commands (without the backslash) and escaped characters */
+const LATEX_COMMAND = /\\([a-zA-Z]+|.)/gs;
+
+/** Number of arguments in braces that citation-js requires after a command */
+function argumentCount(command: string): number {
+  const { argumentCommands, formattingCommands } = plugins.config.get("@bibtex").constants;
+  if (Object.hasOwn(argumentCommands, command)) return argumentCommands[command]?.length ?? 0;
+  return Object.hasOwn(formattingCommands, command) ? 1 : 0;
+}
+
+/** Index after the group in braces that starts at `start`, or the end of the value */
+function endOfGroup(value: string, start: number): number {
+  const token = /\\.|[{}]/gs;
+  token.lastIndex = start;
+  let depth = 0;
+  for (let match = token.exec(value); match; match = token.exec(value)) {
+    if (match[0] === "{") depth++;
+    else if (match[0] === "}" && --depth === 0) return token.lastIndex;
+  }
+  return value.length;
+}
+
+/**
+ * Remove white space with U+3000 between a LaTeX command and its arguments (`\url　{...}`): it is no
+ * text, and with a stand-in there citation-js could not read the file
+ */
+function joinArguments(value: string): string {
+  const gaps: Array<{ start: number; end: number }> = [];
+  for (const match of value.matchAll(LATEX_COMMAND)) {
+    let position = match.index + match[0].length;
+    for (let left = argumentCount(match[1] ?? ""); left > 0; left--) {
+      const space = /^\s*/.exec(value.slice(position))?.[0] ?? "";
+      const start = position + space.length;
+      if (value[start] !== "{") break;
+      if (space.includes(IDEOGRAPHIC_SPACE)) gaps.push({ start: position, end: start });
+      if (left > 1) position = endOfGroup(value, start);
+    }
+  }
+
+  // A command inside the first argument of another comes after the gap that follows that argument
+  gaps.sort((a, b) => a.start - b.start);
+  let result = "";
+  let copied = 0;
+  for (const { start, end } of gaps) {
+    result += value.slice(copied, start);
+    copied = end;
+  }
+  return result + value.slice(copied);
+}
+
 /** Whether the white space at `start`-`end` of a list surrounds a separator, or the list itself */
 function isAroundSeparator(value: string, start: number, end: number, commas: boolean): boolean {
   if (start === 0 || end === value.length) return true;
@@ -103,8 +165,11 @@ function isAroundSeparator(value: string, start: number, end: number, commas: bo
   );
 }
 
-/** Put the stand-in into a list, except around its separators, where a space is no part of it */
-function protectListSpaces(value: string, standIn: string, commas: boolean): string {
+/**
+ * Put the stand-in into a list, except around its separators, where a space is no part of it. In a
+ * name, U+3000 next to an ASCII space only widens that space, which separates its parts.
+ */
+function protectListSpaces(value: string, standIn: string, names: boolean): string {
   let depth = 0;
   return value.replace(LIST_TOKEN, (token, offset: number) => {
     if (token === "{") depth++;
@@ -112,7 +177,8 @@ function protectListSpaces(value: string, standIn: string, commas: boolean): str
     const isSeparator =
       depth === 0 &&
       token.trim() === "" &&
-      isAroundSeparator(value, offset, offset + token.length, commas);
+      ((names && /[^\u3000]/.test(token)) ||
+        isAroundSeparator(value, offset, offset + token.length, names));
     return token.replaceAll(IDEOGRAPHIC_SPACE, isSeparator ? " " : standIn);
   });
 }
@@ -132,9 +198,9 @@ export function protectFieldSpaces(field: string, value: unknown, standIn: strin
     return value;
   }
   if (NAME_FIELDS.has(name) || LIST_FIELDS.has(name)) {
-    return protectListSpaces(value, standIn, NAME_FIELDS.has(name));
+    return protectListSpaces(joinArguments(value), standIn, NAME_FIELDS.has(name));
   }
-  return value.replaceAll(IDEOGRAPHIC_SPACE, standIn);
+  return joinArguments(value).replaceAll(IDEOGRAPHIC_SPACE, standIn);
 }
 
 /** Turn the stand-in back into U+3000 in every string of a value */
@@ -151,4 +217,23 @@ export function restoreSpaces<T>(value: T, standIn: string): T {
     ) as T;
   }
   return value;
+}
+
+/** Remove the white space at the ends of the names of an item and of their parts */
+export function trimNames(item: CslItem): CslItem {
+  const isName = (value: unknown) =>
+    value !== null && typeof value === "object" && ("family" in value || "literal" in value);
+  const trimName = (name: object) =>
+    Object.fromEntries(
+      Object.entries(name).map(([part, text]) => [
+        part,
+        typeof text === "string" ? text.trim() : text,
+      ])
+    );
+  return Object.fromEntries(
+    Object.entries(item).map(([field, value]) => [
+      field,
+      Array.isArray(value) && value.length > 0 && value.every(isName) ? value.map(trimName) : value,
+    ])
+  ) as CslItem;
 }

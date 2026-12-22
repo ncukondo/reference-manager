@@ -277,8 +277,17 @@ ER  - `;
       expect(output.failed[0].reason).toBe("parse_error");
 
       await fs.writeFile(risPath, ris[2] ?? "", "utf-8");
-      const failed = await runCli(["add", "--library", libraryPath, risPath]);
+      const failed = await runCli(["add", "--library", libraryPath, "-o", "json", risPath]);
       expect(failed.exitCode).toBe(1);
+      expect(JSON.parse(failed.stdout)).toMatchObject({
+        summary: { total: 1, added: 0, failed: 1 },
+        failed: [
+          {
+            reason: "parse_error",
+            error: "RIS entry 1: Failed to convert DA,PY to issued (PY given 2 times)",
+          },
+        ],
+      });
     });
   });
 

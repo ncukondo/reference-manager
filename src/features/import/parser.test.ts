@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { CslItemSchema } from "../../core/csl-json/types.js";
-import { type ParseResult, convertNbibToRis, parseBibtex, parseNbib, parseRis } from "./parser.js";
+import {
+  type ParseResult,
+  convertNbibEntryToRis,
+  parseBibtex,
+  parseNbib,
+  parseRis,
+  splitNbibEntries,
+} from "./parser.js";
+
+/** The RIS records that the entries of an NBIB file are converted to */
+const convertNbibToRis = (nbib: string) =>
+  splitNbibEntries(nbib).map(convertNbibEntryToRis).join("\n\n");
 
 describe("parseBibtex", () => {
   describe("valid BibTeX parsing", () => {
@@ -280,7 +291,7 @@ describe("ParseResult type", () => {
   });
 });
 
-describe("convertNbibToRis", () => {
+describe("NBIB entries as RIS", () => {
   describe("tag conversion", () => {
     it("should not write the PMID to RIS, which citation-js would drop", () => {
       const nbib = "PMID- 12345678";

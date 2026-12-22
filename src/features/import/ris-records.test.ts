@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { importFromContent } from "./importer.js";
-import { convertNbibToRis, parseNbib, parseRis } from "./parser.js";
+import { parseNbib, parseRis } from "./parser.js";
 import { splitRisRecords } from "./ris-records.js";
 
 const titles = (ris: string) => parseRis(ris).items.map((item) => item.title);
@@ -32,6 +32,36 @@ describe("splitRisRecords", () => {
       { type: undefined, lines: ["TI  - B"] },
     ]);
   });
+
+  it.each([
+    ["TY  -JOUR", "JOUR"],
+    ["  TY  -JOUR", "JOUR"],
+    ["TY  -FOO bar", "FOO bar"],
+    ["TY - BOOK", "BOOK"],
+    ["TY   -  BOOK", "BOOK"],
+    ["TY\t-\tWEB", "WEB"],
+    ["TY -", ""],
+    ["TY - FOO", "FOO"],
+    ["TY-JOUR", "JOUR"],
+    ["TY- JOUR", "JOUR"],
+  ])("should start a record at the malformed line %j", (line, type) => {
+    const second = { type, lines: ["TI  - B"] };
+    for (const end of ["", "ER  -\n"]) {
+      expect(splitRisRecords(`TY  - JOUR\nTI  - A\n${end}${line}\nTI  - B`)).toEqual([
+        { type: "JOUR", lines: ["TI  - A"] },
+        second,
+      ]);
+    }
+  });
+
+  it.each(["TY-5", "TY-FOO", "TY-", "TY - a review", "TY - review", " TY - BOOK", "TYPE - BOOK"])(
+    "should leave the wrapped line %j in its value",
+    (line) => {
+      expect(splitRisRecords(`TY  - JOUR\nAB  - A\n${line}`)).toEqual([
+        { type: "JOUR", lines: ["AB  - A", line] },
+      ]);
+    }
+  );
 
   it("should ignore text and empty tags outside the records", () => {
     const ris = "Provider: Example\n\nTY  - JOUR\nTI  - A\nER  -\nEF  -\n\nEnd of file\n";
@@ -90,6 +120,23 @@ describe("RIS records (#190)", () => {
     expect(parseRis(ris).items[2]?.["container-title"]).toBe("Journal");
   });
 
+  it("should name the tags that are dropped with the type", async () => {
+    const tags = "TI  - A\nT2  - B\nIS  - 5\nJA  - J\nVL  - 1\nPY  - 2020\nDO  - 10.1000/x\nLA  -";
+
+    expect(await outcomes(`TY  -\n${tags}\nER  -\nTY  - GEN\n${tags}\nER  -`)).toEqual([
+      ["A", "document", "RIS entry 1 has an empty type (TY), imported as document without IS, JA"],
+      ["A", "document"],
+    ]);
+  });
+
+  it("should read an empty TY after a byte order mark", async () => {
+    for (const line of ["TY  -", "TY -"]) {
+      expect(await outcomes(`\uFEFF${line}\nTI  - A\nER  -`)).toEqual([
+        ["A", "document", "RIS entry 1 has an empty type (TY), imported as document"],
+      ]);
+    }
+  });
+
   it("should report a record that cannot be read and import the others", async () => {
     const ris =
       "TY  - JOUR\nTI  - A\nPY  - 2020\nPY  - 2021\nER  -\n" +
@@ -134,7 +181,6 @@ describe("NBIB entries and records (#190)", () => {
       "PMID- 3\nPMC - PMC33\nTI  - C",
     ].join("\n\n");
 
-    expect(splitRisRecords(convertNbibToRis(nbib))).toHaveLength(3);
     expect(await outcomes(nbib, "nbib")).toEqual([
       ["A", "article-journal"],
       "NBIB entry 2: Failed to convert DA,PY to issued (PY given 2 times)",
