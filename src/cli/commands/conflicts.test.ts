@@ -12,12 +12,31 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { withLibraryLock } from "../../core/library-lock";
 import { getLibraryBackupDirectory } from "../../utils/backup";
 import {
   handleConflictsIgnoreAction,
   handleConflictsListAction,
   handleConflictsSetAsideAction,
 } from "./conflicts";
+
+/** Hold the library's lock, as another command would, until the function returned is called */
+async function holdLock(libraryPath: string): Promise<() => Promise<void>> {
+  return new Promise((resolve, reject) => {
+    const held = withLibraryLock(
+      libraryPath,
+      { signal: new AbortController().signal },
+      () =>
+        new Promise<void>((done) => {
+          resolve(async () => {
+            done();
+            await held;
+          });
+        })
+    );
+    held.catch(reject);
+  });
+}
 
 const reference = (title: string) => ({
   id: "a",
@@ -109,6 +128,7 @@ describe("ref conflicts", () => {
             verdict: "has-changes",
             ignored: false,
             ignoredByName: false,
+            nameMarkLapsed: false,
             size: expect.any(Number),
             modified: new Date(2026, 11, 20, 10, 31).toISOString(),
           },
@@ -278,6 +298,46 @@ describe("ref conflicts", () => {
 
       expect(out()).toMatch(/library-thesis\.json +has changes, ignored by name/);
       expect(out()).not.toContain("set-aside --force");
+      expect(process.exitCode).toBe(0);
+    });
+
+    it("refuses --by-name for a name that a sync client gives", async () => {
+      writeCopy("library (1).json", JSON.stringify([reference("Changed")]), 20);
+
+      await handleConflictsIgnoreAction(["library (1).json"], { byName: true }, globalOpts());
+
+      expect(err()).toContain("--by-name is for files that you named yourself");
+      expect(process.exitCode).toBe(1);
+      stdout.mockClear();
+      await handleConflictsListAction({}, globalOpts());
+      expect(out()).toMatch(/library \(1\)\.json +has changes +2026/);
+    });
+
+    it("forgets a mark to ignore by name once the file is set aside", async () => {
+      // OneDrive reuses library-<computer>.json for the next conflict copy
+      writeCopy("library-PC.json", JSON.stringify([reference("Old")]), 20);
+      await handleConflictsIgnoreAction(["library-PC.json"], { byName: true }, globalOpts());
+      await handleConflictsSetAsideAction(["library-PC.json"], { force: true }, globalOpts());
+      expect(process.exitCode).toBe(0);
+
+      writeCopy("library-PC.json", JSON.stringify([reference("New")]), 21);
+      stdout.mockClear();
+      await handleConflictsListAction({}, globalOpts());
+
+      expect(out()).toMatch(/library-PC\.json +has changes +2026/);
+    });
+
+    it("tells while it waits long for the library's lock", async () => {
+      writeCopy("library-PC.json", JSON.stringify([reference("Old")]), 20);
+      await handleConflictsListAction({}, globalOpts());
+      const release = await holdLock(libraryPath);
+
+      const ignoring = handleConflictsIgnoreAction(["library-PC.json"], {}, globalOpts());
+      await new Promise((resolve) => setTimeout(resolve, 2300));
+      await release();
+      await ignoring;
+
+      expect(err()).toContain("Waiting for other writes to the library to finish");
       expect(process.exitCode).toBe(0);
     });
 

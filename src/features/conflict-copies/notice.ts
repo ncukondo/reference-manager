@@ -11,7 +11,10 @@ const WHAT: Partial<Record<ConflictCopy["verdict"], string>> = {
     "may be a sync conflict copy, but it cannot be read: it may be damaged or not yet synced completely",
 };
 
-/** The notice does not hold up a command for the cache: the verdicts are saved by the next one */
+/**
+ * The notice does not hold up a command for the cache: it stops waiting for the library's lock once
+ * that has not changed hands for this long, and a later command saves the verdicts
+ */
 const NOTICE_LOCK_TIMEOUT_MS = 2000;
 
 export function formatConflictCopyNotice(copy: Pick<ConflictCopy, "name" | "verdict">): string {
@@ -26,6 +29,7 @@ export async function noticeConflictCopies(options: FindConflictCopiesOptions): 
   try {
     const found = await findConflictCopies({
       lockTimeoutMs: NOTICE_LOCK_TIMEOUT_MS,
+      onLockWaiting: () => {},
       ...options,
     });
     for (const copy of found) {

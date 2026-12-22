@@ -17,13 +17,13 @@ import type { CslItem } from "../../core/csl-json/types";
 import { withLibraryLock } from "../../core/library-lock";
 import { getLibraryBackupDirectory, listBackups } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
-import { isConflictCopyName } from "./names";
+import { isClientMarkedName, isConflictCopyName } from "./names";
 
 /**
  * - `known-state`: the library has had this content on this computer, so nothing in it can be missing
  * - `unreadable`: not JSON, such as a damaged copy or one that the client has not finished writing
  * - `not-a-library`: JSON but not an array, or too few of its references are in the library (another
- *   library kept beside it)
+ *   library kept beside it), unless a sync client has marked its name
  * - `has-changes`: anything else; its changes may be missing from the library
  */
 export type ConflictCopyVerdict = "known-state" | "unreadable" | "not-a-library" | "has-changes";
@@ -38,8 +38,18 @@ export interface ConflictCopy {
   verdict: ConflictCopyVerdict;
   /** By `ref conflicts ignore`: until the content changes, or by name for good */
   ignored: boolean;
-  /** By `ref conflicts ignore --by-name`: whatever the content */
+  /** By `ref conflicts ignore --by-name`: whatever the content, as long as the mark holds */
   ignoredByName: boolean;
+  /**
+   * Ignored by name, but the mark no longer holds: the file now shares at least half of the larger of
+   * the two (it or the library), which it did not when it was ignored. A sync client may have reused
+   * the name for a copy
+   */
+  nameMarkLapsed: boolean;
+  /** It shares at least half of the larger of the two, it or the library: a copy of the whole library */
+  likeLibrary: boolean;
+  /** Its name has a mark that only a sync client gives, such as `conflicted copy` (`isClientMarkedName`) */
+  clientMarked: boolean;
 }
 
 /** What the search does in the library's folder, which can be on a cloud drive */
@@ -58,8 +68,13 @@ export interface FindConflictCopiesOptions {
   fs?: ConflictCopyFileSystem;
   /** Ends the wait for the library's lock, under which the verdicts are saved */
   signal?: AbortSignal;
-  /** Longest wait for that lock. The notice waits briefly: the verdicts are saved next time */
+  /**
+   * How long the wait for that lock goes on while it does not change hands. The notice gives up soon:
+   * the verdicts are saved by a later command
+   */
   lockTimeoutMs?: number;
+  /** Told during a long wait for that lock. Default: write to stderr */
+  onLockWaiting?: (message: string) => void;
 }
 
 const defaultFileSystem: ConflictCopyFileSystem = {
@@ -82,8 +97,12 @@ interface CacheEntry {
   hash: string;
   /** Absent if it must be found again next time */
   verdict?: ConflictCopyVerdict;
+  /** With the verdict: it shares at least half of the larger of the two, it or the library */
+  likeLibrary?: boolean;
   ignoredHash?: string;
   ignoredByName?: boolean;
+  /** `likeLibrary` when it was ignored by name */
+  ignoredLikeLibrary?: boolean;
 }
 
 type Cache = Record<string, CacheEntry>;
@@ -120,7 +139,9 @@ function isCacheEntry(value: unknown): value is CacheEntry {
     typeof entry.hash === "string" &&
     (entry.verdict === undefined || VERDICTS.has(String(entry.verdict))) &&
     (entry.ignoredHash === undefined || typeof entry.ignoredHash === "string") &&
-    (entry.ignoredByName === undefined || typeof entry.ignoredByName === "boolean")
+    (entry.likeLibrary === undefined || typeof entry.likeLibrary === "boolean") &&
+    (entry.ignoredByName === undefined || typeof entry.ignoredByName === "boolean") &&
+    (entry.ignoredLikeLibrary === undefined || typeof entry.ignoredLikeLibrary === "boolean")
   );
 }
 
@@ -200,23 +221,36 @@ function isShared(item: unknown, keys: LibraryKeys): boolean {
   return typeof id === "string" && keys.ids.has(id);
 }
 
+/** Below this many references in the smaller of the two, one shared reference makes a copy */
+const SMALL_LIBRARY = 5;
+
 /**
- * Whether a list of references is a version of the library rather than another library kept beside it:
- * at least half of the smaller of the two is shared, and at least 2 references (1 if the smaller has 1).
+ * How a list of references compares with the library (ADR-019, section 1):
  *
- * The smaller of the two, because a copy can have far more references than the library (the other
- * computer imported many) or far fewer (it deleted many). A library made from some of this one's
- * references passes too; such a file is ignored by name.
+ * - `isVersion`: it is a version of the library rather than another library kept beside it. At least
+ *   half of the smaller of the two is shared; if the smaller has fewer than 5 references, one shared
+ *   is enough. The smaller of the two, because a copy can have far more references than the library
+ *   (the other computer imported many) or far fewer (it deleted many). A library made from some of this
+ *   one's references passes too; such a file is ignored by name.
+ * - `likeLibrary`: at least half of the larger of the two is shared, as with a copy of the whole
+ *   library rather than a library made from part of it.
  */
-function isVersionOfLibrary(items: unknown[], keys: LibraryKeys): boolean {
+function compareWithLibrary(items: unknown[], keys: LibraryKeys) {
   const smaller = Math.min(items.length, keys.count);
-  if (smaller === 0) return false;
-  const required = Math.max(Math.min(2, smaller), Math.ceil(smaller / 2));
-  let shared = 0;
-  for (const item of items) {
-    if (isShared(item, keys) && ++shared >= required) return true;
-  }
-  return false;
+  const larger = Math.max(items.length, keys.count);
+  const shared = items.filter((item) => isShared(item, keys)).length;
+  const required = smaller < SMALL_LIBRARY ? 1 : Math.ceil(smaller / 2);
+  return {
+    isVersion: smaller > 0 && shared >= required,
+    likeLibrary: larger > 0 && shared >= Math.ceil(larger / 2),
+  };
+}
+
+interface Judgement {
+  verdict: ConflictCopyVerdict;
+  /** false if the verdict can change with the library */
+  cacheable: boolean;
+  likeLibrary: boolean;
 }
 
 /** Judges copies against the library, reading what it needs once. */
@@ -232,23 +266,27 @@ class Judge {
     return this.getBackupHashes().has(hash.slice(0, BACKUP_HASH_LENGTH));
   }
 
-  /** @returns `cacheable: false` if the verdict can change with the library */
-  async judge(
-    content: Buffer,
-    hash: string
-  ): Promise<{ verdict: ConflictCopyVerdict; cacheable: boolean }> {
-    if (this.isKnownState(hash)) return { verdict: "known-state", cacheable: true };
+  /** @param clientMarked - its name has a mark that only a sync client gives */
+  async judge(content: Buffer, hash: string, clientMarked: boolean): Promise<Judgement> {
+    const judgement = (verdict: ConflictCopyVerdict, cacheable = true, likeLibrary = false) => ({
+      verdict,
+      cacheable,
+      likeLibrary,
+    });
+    if (this.isKnownState(hash)) return judgement("known-state");
     const parsed = parseJson(content);
-    if (!parsed) return { verdict: "unreadable", cacheable: true };
-    if (!Array.isArray(parsed.value)) return { verdict: "not-a-library", cacheable: true };
+    if (!parsed) return judgement("unreadable");
+    if (!Array.isArray(parsed.value)) return judgement("not-a-library");
 
     const keys = await this.getLibraryKeys();
     // Without a library to compare with, a copy may hold anything
-    if (!keys) return { verdict: "has-changes", cacheable: false };
+    if (!keys) return judgement("has-changes", false);
+    const { isVersion, likeLibrary } = compareWithLibrary(parsed.value, keys);
+    // A client marks only copies, also of a library whose references were all replaced meanwhile
+    if (clientMarked) return judgement("has-changes", true, likeLibrary);
     // A library that is empty here, such as one not yet synced to this computer, can still get them
-    if (keys.count === 0) return { verdict: "not-a-library", cacheable: false };
-    const isVersion = isVersionOfLibrary(parsed.value, keys);
-    return { verdict: isVersion ? "has-changes" : "not-a-library", cacheable: true };
+    if (keys.count === 0) return judgement("not-a-library", false);
+    return judgement(isVersion ? "has-changes" : "not-a-library", true, likeLibrary);
   }
 
   private getBackupHashes(): Set<string> {
@@ -285,6 +323,7 @@ interface Candidate {
   path: string;
   size: number;
   mtimeMs: number;
+  clientMarked: boolean;
 }
 
 async function listCandidates(
@@ -309,7 +348,10 @@ async function listCandidates(
     try {
       // Not followed: a link or a folder is not a copy made by a sync client
       const stats = await fs.lstat(path);
-      if (stats.isFile()) candidates.push({ name, path, size: stats.size, mtimeMs: stats.mtimeMs });
+      if (stats.isFile()) {
+        const clientMarked = isClientMarkedName(libraryName, name);
+        candidates.push({ name, path, size: stats.size, mtimeMs: stats.mtimeMs, clientMarked });
+      }
     } catch {
       // Gone meanwhile, or not readable now; looked at again by the next command
     }
@@ -326,11 +368,16 @@ async function judgeCandidate(
   known: CacheEntry | undefined,
   fs: ConflictCopyFileSystem,
   judge: Judge
-): Promise<{ hash: string; verdict: ConflictCopyVerdict; cacheable: boolean } | undefined> {
+): Promise<(Judgement & { hash: string }) | undefined> {
+  // The library can have taken this content meanwhile, for example from the copy itself
+  const fromCache = (verdict: ConflictCopyVerdict, hash: string) => ({
+    hash,
+    verdict: judge.isKnownState(hash) ? "known-state" : verdict,
+    cacheable: true,
+    likeLibrary: known?.likeLibrary === true,
+  });
   if (known?.verdict && known.size === candidate.size && known.mtimeMs === candidate.mtimeMs) {
-    // The library can have taken this content meanwhile, for example from the copy itself
-    const verdict = judge.isKnownState(known.hash) ? "known-state" : known.verdict;
-    return { hash: known.hash, verdict, cacheable: true };
+    return fromCache(known.verdict, known.hash);
   }
   let content: Buffer;
   try {
@@ -339,11 +386,8 @@ async function judgeCandidate(
     return undefined;
   }
   const hash = computeHash(content);
-  if (known?.verdict && known.hash === hash) {
-    const verdict = judge.isKnownState(hash) ? "known-state" : known.verdict;
-    return { hash, verdict, cacheable: true };
-  }
-  return { hash, ...(await judge.judge(content, hash)) };
+  if (known?.verdict && known.hash === hash) return fromCache(known.verdict, hash);
+  return { hash, ...(await judge.judge(content, hash, candidate.clientMarked)) };
 }
 
 /**
@@ -372,21 +416,27 @@ export async function findConflictCopies(
     const known = cache[candidate.name];
     const judged = await judgeCandidate(candidate, known, fs, judge);
     if (!judged) continue;
-    const { hash, verdict, cacheable } = judged;
+    const { hash, verdict, cacheable, likeLibrary } = judged;
 
-    const ignoredByName = known?.ignoredByName === true;
+    // A name mark is for another library; a file that has come to hold most of this one may be a copy
+    // under a reused name, such as OneDrive's library-<computer>.json
+    const nameMarkLapsed =
+      known?.ignoredByName === true && likeLibrary && known.ignoredLikeLibrary !== true;
+    const ignoredByName = known?.ignoredByName === true && !nameMarkLapsed;
     copies.push({
       ...candidate,
       hash,
       verdict,
       ignored: ignoredByName || known?.ignoredHash === hash,
       ignoredByName,
+      nameMarkLapsed,
+      likeLibrary,
     });
     next[candidate.name] = {
       size: candidate.size,
       mtimeMs: candidate.mtimeMs,
       hash,
-      ...(cacheable && { verdict }),
+      ...(cacheable && { verdict, ...(likeLibrary && { likeLibrary }) }),
       ...takeMarks(known),
     };
   }
@@ -403,11 +453,17 @@ export async function findConflictCopies(
 /** The marks of `ref conflicts ignore` in an entry */
 function takeMarks(
   entry: CacheEntry | undefined
-): Pick<CacheEntry, "ignoredHash" | "ignoredByName"> {
+): Pick<CacheEntry, "ignoredHash" | "ignoredByName" | "ignoredLikeLibrary"> {
   return {
     ...(entry?.ignoredHash && { ignoredHash: entry.ignoredHash }),
     ...(entry?.ignoredByName && { ignoredByName: true }),
+    ...(entry?.ignoredLikeLibrary && { ignoredLikeLibrary: true }),
   };
+}
+
+function withoutMarks(entry: CacheEntry): CacheEntry {
+  const { ignoredHash: _hash, ignoredByName: _name, ignoredLikeLibrary: _like, ...rest } = entry;
+  return rest;
 }
 
 /** A mark to ignore a file stays while the file is away, as a sync client may bring it back */
@@ -431,7 +487,7 @@ async function updateCache(
     {
       signal: options.signal ?? new AbortController().signal,
       ...(options.lockTimeoutMs !== undefined && { timeoutMs: options.lockTimeoutMs }),
-      onWaiting: () => {},
+      ...(options.onLockWaiting && { onWaiting: options.onLockWaiting }),
     },
     async () => {
       const current = await readCache(cachePath, defaultFileSystem);
@@ -451,10 +507,8 @@ async function saveVerdicts(
 ): Promise<void> {
   await updateCache(cachePath, options, (current) => {
     const merged: Cache = {};
-    for (const [name, { ignoredHash: _hash, ignoredByName: _name, ...entry }] of Object.entries(
-      next
-    )) {
-      merged[name] = { ...entry, ...takeMarks(current[name]) };
+    for (const [name, entry] of Object.entries(next)) {
+      merged[name] = { ...withoutMarks(entry), ...takeMarks(current[name]) };
     }
     keepMarksOfAbsentFiles(merged, current);
     return merged;
@@ -477,19 +531,36 @@ export async function ignoreConflictCopy(
 ): Promise<void> {
   await updateCache(getCachePath(options), options, (cache) => {
     const saved = cache[copy.name];
-    const {
-      ignoredHash: _hash,
-      ignoredByName: _name,
-      ...entry
-    }: CacheEntry = saved?.hash === copy.hash
-      ? saved
-      : { size: copy.size, mtimeMs: copy.mtimeMs, hash: copy.hash };
-    const marks: Pick<CacheEntry, "ignoredHash" | "ignoredByName"> = flags.undo
-      ? {}
-      : flags.byName
-        ? { ...takeMarks(saved), ignoredByName: true }
-        : { ...takeMarks(saved), ignoredHash: copy.hash };
-    cache[copy.name] = { ...entry, ...marks };
+    const entry: CacheEntry =
+      saved?.hash === copy.hash
+        ? withoutMarks(saved)
+        : { size: copy.size, mtimeMs: copy.mtimeMs, hash: copy.hash };
+    let marks: CacheEntry | undefined;
+    if (flags.byName) {
+      // Renewed if it lapsed: the user has seen that it holds most of the library
+      const { ignoredLikeLibrary: _like, ...kept } = takeMarks(saved);
+      marks = { ...entry, ...kept, ignoredByName: true };
+      if (copy.likeLibrary) marks.ignoredLikeLibrary = true;
+    } else if (!flags.undo) {
+      marks = { ...entry, ...takeMarks(saved), ignoredHash: copy.hash };
+    }
+    cache[copy.name] = marks ?? entry;
+    return cache;
+  });
+}
+
+/**
+ * Forget a file that has been set aside, marks included: a sync client reuses names, such as
+ * OneDrive's `library-<computer>.json`, and a new copy under the name must be told about.
+ *
+ * @throws if the cache cannot be changed
+ */
+export async function forgetConflictCopy(
+  name: string,
+  options: FindConflictCopiesOptions
+): Promise<void> {
+  await updateCache(getCachePath(options), options, (cache) => {
+    delete cache[name];
     return cache;
   });
 }

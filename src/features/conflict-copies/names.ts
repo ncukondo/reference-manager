@@ -30,3 +30,29 @@ export function isConflictCopyName(libraryName: string, name: string): boolean {
   if (candidate.length <= stem.length + extension.length) return false;
   return SEPARATORS.has(candidate.charAt(stem.length));
 }
+
+/** What only a sync client puts between the stem and the extension (ADR-019, section 1) */
+const CLIENT_MARKS = [
+  // Dropbox, Nextcloud, Syncthing, Google Drive's [Conflict]; Dropbox in Japanese
+  /conflict/,
+  /競合/,
+  // iCloud Drive on a Mac: "library 2.json"; a year such as "library 2024.json" is not one
+  /^ \d{1,3}$/,
+  // iCloud for Windows and Google Drive: "library (1).json"
+  /^ ?\(\d{1,3}\)$/,
+];
+
+/**
+ * Whether a candidate's name has a mark that only a sync client gives: then it is a copy, whatever its
+ * content shares with the library. OneDrive (`-<computer name>`) and Box (`(<address>)`) give names
+ * that a user could also choose, so their copies are told by content alone.
+ */
+export function isClientMarkedName(libraryName: string, name: string): boolean {
+  if (!isConflictCopyName(libraryName, name)) return false;
+  const library = fold(libraryName);
+  const extension = extname(library);
+  const stem = library.slice(0, library.length - extension.length);
+  const candidate = fold(name);
+  const mark = candidate.slice(stem.length, candidate.length - extension.length);
+  return CLIENT_MARKS.some((pattern) => pattern.test(mark));
+}

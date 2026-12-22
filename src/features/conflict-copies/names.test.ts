@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isConflictCopyName } from "./names";
+import { isClientMarkedName, isConflictCopyName } from "./names";
 
 describe("isConflictCopyName", () => {
   // Names that sync clients give a conflict copy of library.json (ADR-019)
@@ -51,5 +51,32 @@ describe("isConflictCopyName", () => {
     expect(isConflictCopyName("library", "library-PC")).toBe(true);
     expect(isConflictCopyName("library", "library")).toBe(false);
     expect(isConflictCopyName("library", "library.0a1b.tmp")).toBe(false);
+  });
+});
+
+describe("isClientMarkedName", () => {
+  // A mark that only a sync client puts there: such a file is a copy whatever it shares with the library
+  it.each([
+    ["Dropbox", "library (Taro's conflicted copy 2026-12-22).json"],
+    ["Dropbox, Japanese label", "library (Taro の競合したコピー 2026-12-22).json"],
+    ["Google Drive, mark", "library [Conflict].json"],
+    ["Google Drive, numbered", "library (1).json"],
+    ["iCloud Drive (Mac)", "library 2.json"],
+    ["iCloud for Windows", "library(1).json"],
+    ["Nextcloud", "library (conflicted copy 2026-12-22 093612).json"],
+    ["Syncthing", "library.sync-conflict-20261222-093612-ABCDEFG.json"],
+  ])("marks %s: %s", (_client, name) => {
+    expect(isClientMarkedName("library.json", name)).toBe(true);
+  });
+
+  // Also names that a user could give: the content decides
+  it.each([
+    ["OneDrive (a computer name)", "library-DESKTOP-1AB2C3D.json"],
+    ["Box (an address)", "library (user@example.com).json"],
+    ["a year", "library 2024.json"],
+    ["a word", "library-thesis.json"],
+    ["not a candidate", "references (1).json"],
+  ])("does not mark %s: %s", (_case, name) => {
+    expect(isClientMarkedName("library.json", name)).toBe(false);
   });
 });

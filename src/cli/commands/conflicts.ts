@@ -10,6 +10,7 @@ import {
   type ConflictCopy,
   type FindConflictCopiesOptions,
   findConflictCopies,
+  forgetConflictCopy,
   ignoreConflictCopy,
 } from "../../features/conflict-copies/find.js";
 import { setAsideConflictCopy } from "../../features/conflict-copies/set-aside.js";
@@ -88,6 +89,7 @@ function formatSize(size: number): string {
 function describeVerdict(copy: ConflictCopy): string {
   const label = VERDICT_LABELS[copy.verdict];
   if (copy.ignoredByName) return `${label}, ignored by name`;
+  if (copy.nameMarkLapsed) return `${label}, no longer ignored by name`;
   return copy.ignored ? `${label}, ignored` : label;
 }
 
@@ -113,6 +115,14 @@ function formatAdvice(copies: ConflictCopy[]): string[] {
       "Do not set aside a file that is another library kept there on purpose: ignore it by name."
     );
   }
+  if (copies.some((copy) => copy.nameMarkLapsed && !copy.ignored)) {
+    lines.push(
+      "",
+      "A file ignored by name is named again once it holds most of the library: a sync client may",
+      "have reused the name for a copy. If it is still the file that you keep there, ignore it by",
+      "name again."
+    );
+  }
   if (copies.some((copy) => copy.verdict === "unreadable" && !copy.ignored)) {
     lines.push(
       "",
@@ -128,11 +138,14 @@ function formatAdvice(copies: ConflictCopy[]): string[] {
       "nothing in it is missing. Move such copies out of the folder with: ref conflicts set-aside"
     );
   }
-  if (copies.some((copy) => copy.verdict !== "known-state" && !copy.ignoredByName)) {
+  const isOwnFile = (copy: ConflictCopy) =>
+    copy.verdict !== "known-state" && !copy.ignoredByName && !copy.clientMarked;
+  if (copies.some(isOwnFile)) {
     lines.push(
       "",
-      "For a file that you keep there on purpose, such as another library:",
-      "  ref conflicts ignore --by-name <file>"
+      "For a file that you named yourself and keep there on purpose, such as another library:",
+      "  ref conflicts ignore --by-name <file>",
+      "Not for a name that a sync client gave: it reuses such names for new copies."
     );
   }
   return lines;
@@ -175,6 +188,7 @@ function toJson(libraryPath: string, copies: ConflictCopy[]) {
       verdict: copy.verdict,
       ignored: copy.ignored,
       ignoredByName: copy.ignoredByName,
+      nameMarkLapsed: copy.nameMarkLapsed,
       size: copy.size,
       modified: new Date(copy.mtimeMs).toISOString(),
     })),
@@ -286,7 +300,8 @@ function refuseWithoutLibrary(context: Context): boolean {
 }
 
 /** @returns whether all were set aside */
-async function setAsideAll(copies: ConflictCopy[], config: Config): Promise<boolean> {
+async function setAsideAll(copies: ConflictCopy[], context: Context): Promise<boolean> {
+  const { config } = context;
   let isComplete = true;
   for (const copy of copies) {
     try {
@@ -296,6 +311,13 @@ async function setAsideAll(copies: ConflictCopy[], config: Config): Promise<bool
         maxAgeDays: config.backup.maxAgeDays,
       });
       process.stdout.write(`Set aside ${copy.name}: ${path}\n`);
+      await forgetConflictCopy(copy.name, context.findOptions).catch((error: unknown) => {
+        // A new copy under the name would not be told about if it was ignored
+        const reason = error instanceof Error ? error.message : String(error);
+        process.stderr.write(
+          `Warning: what ref knew of ${copy.name}, such as a mark to ignore it, could not be removed: ${reason}. Run 'ref conflicts ignore --undo ${copy.name}' once a new copy has that name.\n`
+        );
+      });
     } catch (error) {
       isComplete = false;
       const reason = error instanceof Error ? error.message : String(error);
@@ -315,11 +337,27 @@ export async function handleConflictsSetAsideAction(
     if (refuseWithoutLibrary(context)) return;
     const copies = await chooseCopiesToSetAside(files, options.force === true, context);
     if (!copies) return;
-    const isComplete = await setAsideAll(copies, context.config);
+    const isComplete = await setAsideAll(copies, context);
     setExitCode(isComplete ? ExitCode.SUCCESS : ExitCode.ERROR);
   } catch (error) {
     exitWithError(error instanceof Error ? error.message : String(error));
   }
+}
+
+/**
+ * A name that only a sync client gives is reused for new copies: ignored by name, they would never be
+ * told about.
+ * @returns whether the command must stop
+ */
+function refuseClientNames(copies: ConflictCopy[]): boolean {
+  const refused = copies.filter((copy) => copy.clientMarked);
+  for (const copy of refused) {
+    process.stderr.write(
+      `Error: ${copy.name} has a name that a sync client gives to conflict copies, and reuses for new ones. --by-name is for files that you named yourself; 'ref conflicts ignore ${copy.name}' ignores it until it changes.\n`
+    );
+  }
+  if (refused.length > 0) setExitCode(ExitCode.ERROR);
+  return refused.length > 0;
 }
 
 function describeIgnoring(name: string, options: { undo?: boolean; byName?: boolean }): string {
@@ -339,6 +377,7 @@ export async function handleConflictsIgnoreAction(
     if (refuseWithoutLibrary(context)) return;
     const copies = await selectCopies(files, context);
     if (!copies) return;
+    if (options.byName && !options.undo && refuseClientNames(copies)) return;
     for (const copy of copies) {
       await ignoreConflictCopy(copy, context.findOptions, {
         undo: options.undo === true,

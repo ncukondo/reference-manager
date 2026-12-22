@@ -181,21 +181,19 @@ function getHeldPath(copy: ConflictCopy, now: number): string {
 }
 
 /**
- * Give the held copy its name back, without replacing a file that a sync client put there meanwhile.
+ * Give the held copy its name back, without replacing a file that a sync client put there meanwhile:
+ * through a hard link, which fails if the name is taken. Where there are none, the copy keeps the name
+ * it was held by, as a rename could replace such a file.
  * @returns where the copy is
  */
 async function putBack(heldPath: string, copy: ConflictCopy, fs: SetAsideFileSystem) {
   try {
     await fs.link(heldPath, copy.path);
-    await rm(heldPath, { force: true }).catch(() => {});
-    return copy.path;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST" || (await exists(copy.path))) {
-      return heldPath;
-    }
+  } catch {
+    return heldPath;
   }
-  await fs.rename(heldPath, copy.path).catch(() => {});
-  return (await exists(copy.path)) ? copy.path : heldPath;
+  await rm(heldPath, { force: true }).catch(() => {});
+  return copy.path;
 }
 
 /** The held copy is gone, also if deleting it reported an error */
@@ -214,7 +212,7 @@ async function deleteHeld(heldPath: string, fs: SetAsideFileSystem): Promise<voi
  * The copy is first renamed in its folder, so that a file that a sync client puts at its name
  * meanwhile is neither checked, nor stored, nor deleted in its place. Under that name it is checked
  * against the copy that was listed, stored, synced to the disk and read back, and only then deleted.
- * If anything fails, it gets its name back, unless a new file has taken it.
+ * If anything fails, it gets its name back, unless a new file has taken it or there are no hard links.
  *
  * @returns where the copy is now
  * @throws ConflictCopyChangedError if the file is no longer the copy that was listed; it is kept
@@ -235,7 +233,14 @@ export async function setAsideConflictCopy(
 
   const heldPath = getHeldPath(copy, now);
   if (await exists(heldPath)) throw new Error(`${basename(heldPath)} exists already`);
-  await fs.rename(copy.path, heldPath);
+  try {
+    await fs.rename(copy.path, heldPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    throw new ConflictCopyChangedError(
+      `${copy.name} is no longer there: a sync client or another command may have moved or deleted it. Run 'ref conflicts' to see the copies now.`
+    );
+  }
   let path: string | undefined;
   try {
     const content = await fs.readFile(heldPath);
@@ -250,7 +255,7 @@ export async function setAsideConflictCopy(
     if (path) await rm(path, { force: true }).catch(() => {});
     const keptAt = await putBack(heldPath, copy, fs);
     if (keptAt !== copy.path && error instanceof Error) {
-      error.message += ` The copy is kept as ${basename(keptAt)} beside the library.`;
+      error.message += ` The copy is kept as ${basename(keptAt)} beside the library; 'ref conflicts' lists it.`;
     }
     throw error;
   }

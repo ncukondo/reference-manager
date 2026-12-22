@@ -239,7 +239,7 @@ describe("setAsideConflictCopy", () => {
     expect(filesBeside()).toEqual([]);
   });
 
-  it("gives the copy its name back by a rename where there are no hard links", async () => {
+  it("leaves the copy under the name it was held by where there are no hard links", async () => {
     const options_ = options(NOW, {
       link: async () => {
         throw errorWithCode("EPERM");
@@ -248,9 +248,21 @@ describe("setAsideConflictCopy", () => {
         path.endsWith(".gz") ? gzipSync("something else") : readFileSync(path),
     });
 
-    await expect(setAsideConflictCopy(copy, options_)).rejects.toThrow();
-    expect(readFileSync(copyPath, "utf-8")).toBe(content);
-    expect(filesBeside()).toEqual(["library-PC.json"]);
+    // A rename back could replace a file that a sync client put at the copy's name meanwhile
+    await expect(setAsideConflictCopy(copy, options_)).rejects.toThrow(
+      /The copy is kept as library-PC\.set-aside-\d+-\d+\.json beside the library/
+    );
+    const held = filesBeside();
+    expect(held).toEqual([expect.stringMatching(/^library-PC\.set-aside-/)]);
+    expect(readFileSync(join(testDir, held[0] ?? ""), "utf-8")).toBe(content);
+  });
+
+  it("says so in words when the copy is no longer there", async () => {
+    rmSync(copyPath);
+
+    await expect(setAsideConflictCopy(copy, options())).rejects.toThrow(
+      "library-PC.json is no longer there"
+    );
   });
 
   it("keeps the stored copy if deleting reports an error but the copy is gone", async () => {
