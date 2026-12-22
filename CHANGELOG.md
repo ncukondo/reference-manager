@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`ref attach sync` recognizes a file whose name changed only in case** (#188): after `fulltext.pdf` was
+  renamed to `Fulltext.pdf` in a file manager, `--yes` recorded it as a supplement, renamed it to
+  `supplement-Fulltext.pdf` and left the fulltext entry without a file. Now it stays the same attachment, with its role
+  and label, and `--yes` records the new name; the file is not renamed. The same applies to names that differ
+  only in Unicode form (NFC/NFD). In a terminal, `attach sync` and `attach open` ask first. `--fix` alone
+  keeps such an entry and points to `--yes`
+- `ref attach sync --fix` no longer fails with "changed meanwhile" each time on macOS and Windows when an
+  entry differs only in case from another file in the folder (#188)
+
 ## [0.39.0] - 2026-12-23
 
 Breaking changes, each described below:

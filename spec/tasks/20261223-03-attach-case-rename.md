@@ -25,13 +25,13 @@ a file system that ignores case, `--fix` fails every time with "changed meanwhil
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] Matching, with the ambiguous cases
-- [ ] Applying under the lock; concurrent change of the list or the folder
-- [ ] Case-insensitive file systems: a test that runs in CI on macOS and Windows
-- [ ] CLI: dry run, `--yes`, `--fix`, both, `--no-rename`, TTY, JSON output; `attach open` which syncs too
+- [x] Matching, with the ambiguous cases
+- [x] Applying under the lock; concurrent change of the list or the folder
+- [x] Case-insensitive file systems: a test that runs in CI on macOS and Windows
+- [x] CLI: dry run, `--yes`, `--fix`, both, `--no-rename`, TTY, JSON output; `attach open` which syncs too
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
 - [ ] PR created
