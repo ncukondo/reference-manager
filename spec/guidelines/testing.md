@@ -179,6 +179,29 @@ echo ""; echo "Results: $PASS passed, $FAIL failed"
 - Scripts live in `test-fixtures/` and are not gitignored
 - Dummy data generator: `node test-fixtures/generate-dummy-library.mjs [path] [count]`
 
+## Documentation Examples
+
+Users and AI agents copy the commands of the Agent Skills (`src/cli/commands/install/skill-templates/`),
+`README.md`, `README_ja.md` and `llms-install.md` as they are (#170, #171), so they are tested. The rules
+are in `test-fixtures/doc-examples.ts`:
+
+- **Examples**: each `ref` (also `xargs … ref`) of the lines of fenced blocks marked `bash`, `sh` or
+  `shell`, and inline code outside blocks that starts with `ref `. A fenced block without that mark
+  (output, a session with `$`) is not checked
+- **Placeholders** (`<id>`, `<key>`, …) get the values of `PLACEHOLDERS`; add a new one there. A line
+  with `<TAB>` and `ref <command> …` are skipped
+- **Parse** (`src/doc-examples.test.ts`): every example goes through the real Commander program with its
+  actions replaced; unknown commands and options, bad values and excess arguments fail. Inline code
+  may leave out required arguments (it names a command)
+- **Run** (`src/doc-examples.e2e.test.ts`): block examples run on a copy of a fixture library and must
+  exit with 0 (`update` may report "No changes"), except those that need a terminal, query a remote
+  service or need a PDF converter (`classify()`). `fetch` throws in these processes. Output redirected
+  to `.json` must be a CSL-JSON array, to `.bib` BibTeX; output piped to `jq` must be JSON. A file that
+  an example names must be in `FILES` of the test
+
+When an example cannot run here, write it so that `classify()` leaves it out (or use inline code),
+rather than adding an exception to the test.
+
 ## Required Test Coverage
 
 Required test areas:

@@ -28,8 +28,7 @@ ref check Smith-2024 Jones-2023 preprint-2023a
 | `--no-save` | | Report only, do not save results to library |
 | `--fix` | | Interactive repair (TTY only) |
 | `--days <n>` | | Skip references checked within n days (default: 7) |
-| `--metadata` | | Compare local metadata against remote (default: enabled) |
-| `--no-metadata` | | Skip metadata comparison |
+| `--no-metadata` | | Skip metadata comparison (compared by default; there is no `--metadata`) |
 
 **Selection modes** (mutually exclusive): `[ids...]`, `--all`, `--search`
 
@@ -79,7 +78,7 @@ Relevant `type` values: `retraction`, `expression-of-concern`, `new_version`.
 
 ### Metadata Comparison (enabled by default)
 
-When `--metadata` is enabled (default), the checker compares local metadata against remote records from the same Crossref/PubMed response used for status checks (no additional API call).
+Unless `--no-metadata` is given, the checker compares local metadata against remote records from the same Crossref/PubMed response used for status checks (no additional API call).
 
 #### Compared Fields
 

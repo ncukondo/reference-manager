@@ -43,6 +43,8 @@ Checks:
    - queries a remote service (`check`, `upgrade`, `fulltext fetch|discover`, `add` of an identifier,
      `--fetch-fulltext`), or
    - needs an external program (`fulltext convert`).
+   Commands that attach files, and `remove` without `--force`, run on the library without attachments;
+   `update` may report "No changes". An example found in several documents runs once.
    Input from `echo …` or `cat <file>` and from another `ref` in the pipeline is given on stdin. Output
    redirected to a `.json` file must be a CSL-JSON array, to a `.bib` file BibTeX; output piped to `jq`
    must be JSON
@@ -51,42 +53,43 @@ Checks:
 
 ### Step 1: Extract the examples
 
-- [ ] Write test: `src/doc-examples.test.ts` (extraction, tokenizing, placeholders, classification)
-- [ ] Create stub: `test-fixtures/doc-examples.ts`
-- [ ] Verify Red
-- [ ] Implement
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Write test: `src/doc-examples.test.ts` (extraction, tokenizing, placeholders, classification)
+- [x] Create stub: `test-fixtures/doc-examples.ts`
+- [x] Verify Red
+- [x] Implement
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 2: Parse every example
 
-- [ ] Write test: parse check of every document in `src/doc-examples.test.ts`
-- [ ] Verify Red (the current documents fail)
-- [ ] Fix the Skills, READMEs and `llms-install.md`
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Write test: parse check of every document in `src/doc-examples.test.ts`
+- [x] Verify Red (the current documents fail)
+- [x] Fix the Skills, READMEs and `llms-install.md`
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 3: Run the block examples
 
-- [ ] Write test: `src/doc-examples.e2e.test.ts`
-- [ ] Verify Red (e.g. `--set "tags=…"`, `--sort date-desc`, the Pandoc example)
-- [ ] Fix the documents
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Write test: `src/doc-examples.e2e.test.ts`
+- [x] Verify Red (e.g. `--set "tags=…"`, `--sort date-desc`, the Pandoc example)
+- [x] Fix the documents
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 4: Check the documents against the changes after 0.38.0
 
-- [ ] `keyword` as a `;`-separated string, JSON output with `keyword` as a string
-- [ ] Contact address: `email` / `REFERENCE_MANAGER_EMAIL`
-- [ ] Spec (`spec/guidelines/testing.md`): the rules of the documentation examples
+- [x] `keyword` as a `;`-separated string, JSON output with `keyword` as a string
+- [x] Contact address: `email` / `REFERENCE_MANAGER_EMAIL`
+- [x] Spec (`spec/guidelines/testing.md`): the rules of the documentation examples
+- [x] Spec (`spec/features/check.md`): there is no `--metadata`, only `--no-metadata`
 
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] E2E tests pass (`npm run test:e2e -- doc-examples`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] CHANGELOG.md updated
-- [ ] Close linked issues (`Closes #170`, `Closes #171` in the PR description)
+- [x] All tests pass (`npm run test`)
+- [x] E2E tests pass (`npm run test:e2e -- doc-examples`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] CHANGELOG.md updated
+- [x] Close linked issues (`Closes #170`, `Closes #171` in the PR description)
 - [ ] Move this file to `spec/tasks/completed/`
