@@ -70,6 +70,17 @@ Fix #157 and #176.
 - [x] e2e test of several `--set` and rejected values through the CLI
 - [x] Specs, README.md, README_ja.md, CHANGELOG.md
 
+### Step 6: Review of PR #182
+
+- [x] Season months 13–16 and 21–24 without a day are accepted; leap days of the years 0–99
+- [x] `BREAKING:` labels in the CHANGELOG
+- [x] No tag left removes `custom.tags`
+- [x] `custom.tags+=`/`-=` split on commas (#153); values of `+=`/`-=` are trimmed
+- [x] Change summary: removed `null`, dates with hidden parts, `{"date-parts":[[]]}`
+- [x] `edit` aborted after a validation error exits with 2
+- [x] An item without id is named by its title in `add` errors
+- [x] Tests: conflict on a deleted line, e2e of a removal in `edit`
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-validate-and-set.sh` (isolated with `test-fixtures/lib/isolation.sh`)

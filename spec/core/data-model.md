@@ -156,6 +156,7 @@ it (`spec/features/edit.md`); `""` is stored as an empty string.
   the last attachment. It is refused only for `id`, `type` and `PROTECTED_CUSTOM_FIELDS` (`uuid`,
   `created_at`, `timestamp`)
 - `keyword` accepts the semicolon-separated string form and an array, as the library file does; no keyword left (`""`, `[]`) removes it
+- `custom.tags` with no tag left (`[]`) is removed as well (#157), whichever command empties it
 - `null` deeper inside a value is not a removal and is validated like any other value
 - A `null` already stored in an unknown field is kept when an update sends it back unchanged
 
@@ -168,7 +169,7 @@ refuse them (#157), with the item, the field and the reason, and change nothing:
 |---|---|
 | `type` | Anything but a CSL 1.0.2 type (`article-journal`, `book`, `chapter`, ...) |
 | `id` | Empty or only spaces (`add` makes up an id for an empty one instead) |
-| `issued`, `accessed` | A date that does not exist: a number that is not whole, a month outside 1–12, a day outside the month (leap years count), more than year, month and day. A `raw` date of the form `YYYY-MM[-DD]` likewise; other `raw` forms are left to the citation processor |
+| `issued`, `accessed` | A date that does not exist: a number that is not whole, a month outside 1–12, a day outside the month (leap years count, also for the years 0–99), more than year, month and day. A season month without a day is accepted, as citeproc-js reads it: 13–16 (CSL) and 21–24 (EDTF) for spring, summer, autumn, winter; with a day it is refused (`2021-13-45`). A `raw` date of the form `YYYY-MM[-DD]` likewise; other `raw` forms are left to the citation processor |
 
 They are checked for what `add` adds and for the fields that an update gives another value, not when the
 library file is read: a library with such values, written by another tool or an older version, stays readable,

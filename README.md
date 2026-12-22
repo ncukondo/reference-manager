@@ -325,7 +325,7 @@ ref update smith2024 --set "title=New Title"   # Inline update
 ref update smith2024 --set "title=New Title" --set "DOI=10.1234/example"
 
 # Array operations (tags, keywords)
-ref update smith2024 --set "custom.tags+=urgent"       # Add to array
+ref update smith2024 --set "custom.tags+=urgent"       # Add to array ("a,b" adds two tags)
 ref update smith2024 --set "custom.tags-=done"         # Remove from array
 ref update smith2024 --set "custom.tags=a,b,c"         # Replace array
 ref update smith2024 --set "keyword=AI; Diabetes Mellitus, Type 2"  # Keywords are separated by ";"

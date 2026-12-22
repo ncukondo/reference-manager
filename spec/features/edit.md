@@ -67,7 +67,7 @@ Editor resolution order (same as Git):
 7. **On error**: Insert error details into file, prompt user (see Validation Error Handling)
    - Re-edit → go to step 4
    - Restore original → go to step 2
-   - Abort → go to step 9 without saving; the command prints `Edit aborted.` and exits with 1
+   - Abort → go to step 9 without saving; the command prints `Edit aborted.` and exits with 2, as a cancelled `remove` does
 8. **Update**: If all valid, write the fields that the user changed (see Changed Fields)
 9. **Cleanup**: Delete temporary file
 

@@ -249,7 +249,7 @@ ref update [identifier] [file] [options]
 | `field=` | Remove the field (any settable field, lists included) | `--set "abstract="`, `--set "custom.tags="` |
 | `field=a,b,c` | Replace array; empty elements are dropped | `--set "custom.tags=a,b,c"` |
 | `keyword=a; b` | Replace keywords (`;`-separated, a comma is part of a keyword) | `--set "keyword=AI; Diabetes Mellitus, Type 2"` |
-| `field+=value` | Add to array | `--set "custom.tags+=urgent"` |
+| `field+=value` | Add to array (tags: one or more, comma-separated) | `--set "custom.tags+=urgent,review"` |
 | `field-=value` | Remove from array | `--set "custom.tags-=done"` |
 | `author=Family, Given` | Set author | `--set "author=Smith, John"` |
 | `author=A; B` | Multiple authors | `--set "author=Smith, John; Doe, Jane"` |
@@ -258,14 +258,15 @@ ref update [identifier] [file] [options]
 
 **Settable Fields:**
 - String: `title`, `abstract`, `type`, `DOI`, `PMID`, `PMCID`, `ISBN`, `ISSN`, `URL`, `publisher`, `publisher-place`, `page`, `volume`, `issue`, `container-title`, `note`, `id`
-- Array (+=/−=): `custom.tags`, `custom.additional_urls` (comma-separated); `keyword` (`;`-separated,
+- Array (+=/−=): `custom.tags` (comma-separated), `custom.additional_urls` (comma-separated with `=`, one URL
+  with `+=`/`-=`); `keyword` (`;`-separated,
   `+=`/`-=` take one or more keywords; see `spec/features/metadata.md`)
 - Name: `author`, `editor` (simple format only)
 - Date: `issued.raw`, `accessed.raw`
 
 **Empty values (#157):** an empty value after `=` removes the field, as `null` does in a JSON file: `title=`,
 `keyword=`, `custom.tags=`, `author=`, `issued.raw=`. A list whose elements are all empty (`custom.tags= , `)
-is removed too. `id=` and `type=` are refused, as these fields are required. `+=`/`-=` with nothing to add or
+is removed too, and so is a list that `-=` leaves empty. Values are trimmed, for `+=`/`-=` too. `id=` and `type=` are refused, as these fields are required. `+=`/`-=` with nothing to add or
 remove (`custom.tags+=`, `keyword-=;`) and `+=`/`-=` on a field that is not a list (`title+=x`) are errors.
 Errors in `--set` exit with 1 and change nothing.
 
@@ -276,6 +277,10 @@ Errors in `--set` exit with 1 and change nothing.
 - `+=`/`-=` without an `=` are applied in order to the list as it is under the lock (ADR-018, section 3), so a
   simultaneous command's change stays: on `[a, b]`, `--set "custom.tags-=a" --set "custom.tags+=z"` gives
   `[b, z]`
+
+**Separators:** one per field, whatever the operator (#153): `;` for `keyword`, commas for `custom.tags`
+(`custom.tags+=a,b` adds two tags). `custom.additional_urls` is split on commas by `=` only; `+=`/`-=` take
+one URL.
 
 **Checked values:** `type`, `id` and dates are checked before saving (`spec/core/data-model.md`, Values Checked
 Before Saving): `--set type=nonsense` and `--set issued.raw=2021-13-45` are refused.
@@ -449,7 +454,7 @@ See `spec/features/pagination.md` for complete specification.
 |------|---------|
 | `0` | Success |
 | `1` | General error (validation, not found, duplicate) |
-| `2` | Conflict (merge conflict, user cancelled) |
+| `2` | Conflict (merge conflict, user cancelled: `remove`, `completion install`, `attach sync`, `edit` aborted after a validation error) |
 | `3` | Parse error (invalid JSON) |
 | `4` | I/O error |
 | `130` | Ended by SIGINT (Ctrl+C) |

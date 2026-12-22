@@ -73,6 +73,10 @@ check "nothing to add: exits 1" [ "$STATUS" -eq 1 ]
 check "nothing to add: says so" has "Nothing to add"
 run ref update a --set "title+=x"
 check "+= on a title: exits 1" [ "$STATUS" -eq 1 ]
+run ref update a --set "custom.tags+= x, y "
+check "tags+= splits on commas and trims" field_is "item.custom.tags" '["x","y"]'
+run ref update a --set "custom.tags-=x,y"
+check "no tag left removes the field" field_is '"tags" in item.custom' 'false'
 
 echo "=== 3: invalid values are refused and change nothing (#157) ==="
 reset_library
@@ -82,6 +86,9 @@ for set in "type=nonsense" "issued.raw=2021-13-45" "id="; do
   check "--set $set: exits 1" [ "$STATUS" -eq 1 ]
   check "--set $set: file unchanged" cmp -s "$LIB" "$TEST_DIR/before.json"
 done
+run ref update a --set "issued.raw=2021-21"
+check "a season month without a day is accepted" [ "$STATUS" -eq 0 ]
+cp "$LIB" "$TEST_DIR/before.json"
 echo '{"issued": {"date-parts": [[2021, 2, 29]]}}' > "$PATCH"
 run ref update a "$PATCH"
 check "JSON 2021-02-29: names the reason" has "day 29 is not in 2021-02"
