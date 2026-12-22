@@ -77,6 +77,8 @@ export interface SkippedItem {
   source: string;
   existingId: string;
   duplicateType: import("../duplicate/types.js").DuplicateType;
+  /** The match is an item added earlier from the same input, not one that was in the library */
+  inSameInput?: true;
 }
 
 /**
@@ -212,10 +214,11 @@ function addImported(
   force: boolean
 ): ProcessResult[] {
   const existingItems = draft.getAll();
-  // Items of the same batch are not compared with each other
+  // Each added item joins the index, so that a later item of the same batch can duplicate it
   const duplicates = force ? undefined : new DuplicateIndex(existingItems);
   const usedIds = new Set(existingItems.map((item) => item.id));
-  return results.map((result) => addSingleResult(result, draft, duplicates, usedIds));
+  const inLibrary = new Set(existingItems);
+  return results.map((result) => addSingleResult(result, draft, duplicates, usedIds, inLibrary));
 }
 
 function withoutUuid(item: CslItem): CslItem {
@@ -230,7 +233,8 @@ function addSingleResult(
   result: ImportItemResult,
   draft: LibraryDraft,
   duplicates: DuplicateIndex | undefined,
-  usedIds: Set<string>
+  usedIds: Set<string>,
+  inLibrary: ReadonlySet<CslItem>
 ): ProcessResult {
   if (!result.success) return toFailure(result);
 
@@ -246,6 +250,7 @@ function addSingleResult(
         source: result.source,
         existingId: duplicate.existing.id ?? "",
         duplicateType: duplicate.type,
+        ...(!inLibrary.has(duplicate.existing) && { inSameInput: true as const }),
       },
     };
   }
@@ -273,6 +278,7 @@ function addSingleResult(
     };
   }
   usedIds.add(id);
+  duplicates?.add(addedToLibrary);
 
   // Build result (uuid comes from the library-added item which has ensured UUID)
   const uuid = addedToLibrary.custom?.uuid ?? "";

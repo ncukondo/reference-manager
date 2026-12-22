@@ -1,4 +1,5 @@
 import { isBuiltinStyle, resolveStyle } from "../../config/csl-styles.js";
+import { AmbiguousReferenceError } from "../../core/ambiguous-reference-error.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
 import {
@@ -97,7 +98,14 @@ async function generateCitationForIdentifier(
   inText: boolean,
   options: FormatOptions
 ): Promise<CiteItemResult> {
-  const item = await library.find(identifier, { idType });
+  let item: CslItem | undefined;
+  try {
+    item = await library.find(identifier, { idType });
+  } catch (error) {
+    // Only this one cannot be cited
+    if (!(error instanceof AmbiguousReferenceError)) throw error;
+    return { success: false, identifier, error: error.message };
+  }
 
   if (!item) {
     const lookupType = idType === "uuid" ? "UUID" : idType.toUpperCase();

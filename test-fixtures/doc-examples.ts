@@ -62,6 +62,9 @@ export const PLACEHOLDERS: Record<string, string> = {
   PMID: "12345678",
   ISBN: "978-4-00-000000-0",
   "DOI|PMID|ISBN|arXiv|file": "10.1234/example",
+  uuid: "11111111-1111-4111-8111-111111111111",
+  "new-id": "smith2024-b",
+  新しいid: "smith2024-b",
 };
 
 export type Token = { type: "word" | "op"; value: string };

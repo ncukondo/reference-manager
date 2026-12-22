@@ -23,7 +23,15 @@ function createItems(count: number, seed: number): CslItem[] {
       id: `ref-${seed}-${i}`,
       type: pick("article-journal", "book", "chapter", "webpage"),
       ...optional({
-        DOI: pick(`10.1/${n}`, `https://doi.org/10.1/${n}`, `doi:10.1/${n}`, "doi:", ""),
+        DOI: pick(
+          `10.1/${n}`,
+          `https://doi.org/10.1/${n}`,
+          `doi:10.1/${n}`,
+          `10.1/a${n}`,
+          `10.1/A${n}`,
+          "doi:",
+          ""
+        ),
       }),
       ...optional({ PMID: String(n) }),
       ...optional({ ISBN: pick(`978-0-00-00000${n}-x`, `9780000000${n}X`, "-") }),
@@ -68,6 +76,21 @@ describe("DuplicateIndex", () => {
         "scopus",
         "title-author-year",
       ].sort()
+    );
+  });
+
+  it("should find an item that was added to it, after those it was made with", () => {
+    const existing = { id: "old", type: "book", title: "Old", DOI: "10.1/a" } as CslItem;
+    const added = { id: "new", type: "book", title: "New", DOI: "10.1/b", PMID: "1" } as CslItem;
+    const index = new DuplicateIndex([existing]);
+    expect(index.findFirst({ id: "x", type: "book", DOI: "10.1/b" })).toBeUndefined();
+
+    index.add(added);
+
+    expect(index.findFirst({ id: "x", type: "book", DOI: "10.1/b" })?.existing.id).toBe("new");
+    // As if it were the last item of the list
+    expect(index.findFirst({ id: "x", type: "book", DOI: "10.1/a", PMID: "1" })?.existing.id).toBe(
+      "old"
     );
   });
 });

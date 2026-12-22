@@ -1,8 +1,10 @@
 import type { CitationKeyFormat, Config } from "../../config/schema.js";
+import { AmbiguousReferenceError } from "../../core/ambiguous-reference-error.js";
 import { toSerializableCslLibrary } from "../../core/csl-json/serializer.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { type ItemFormat, formatItems } from "../../features/format/index.js";
 import type { ActionType } from "../../features/interactive/action-menu.js";
+import { identifiersOfSelected } from "../../features/interactive/selection-target.js";
 import type { SearchResult } from "../../features/operations/search.js";
 import {
   type SearchSortField,
@@ -13,7 +15,7 @@ import {
 } from "../../features/pagination/index.js";
 import { pickDefined } from "../../utils/object.js";
 import type { ExecutionContext } from "../execution-context.js";
-import { ExitCode } from "../helpers.js";
+import { ExitCode, setExitCode } from "../helpers.js";
 import { formatPaginationHeader, paginationHeaderStream } from "../pagination-header.js";
 
 // Valid sort fields for search command (includes "relevance" and aliases)
@@ -330,6 +332,28 @@ export async function executeShowAction(items: CslItem[], config: Config): Promi
 }
 
 /**
+ * Names exactly the references that were selected: by their ids, or by their uuids if another
+ * reference has one of the ids (#156). Every reference in memory has a uuid, also if the library
+ * file has none for it.
+ */
+async function targetsOf(
+  items: CslItem[],
+  context: ExecutionContext
+): Promise<{ identifiers: string[]; idType: "id" | "uuid" }> {
+  const { identifiers, byUuid } = identifiersOfSelected(items, await context.library.getAll());
+  return { identifiers, idType: byUuid ? "uuid" : "id" };
+}
+
+/** The one reference selected for an action, named as by `targetsOf()`. */
+async function targetOf(
+  item: CslItem,
+  context: ExecutionContext
+): Promise<{ identifier: string; idType: "id" | "uuid" }> {
+  const { identifiers, idType } = await targetsOf([item], context);
+  return { identifier: identifiers[0] ?? "", idType };
+}
+
+/**
  * Execute a side-effect action from the TUI action menu.
  * These actions perform operations rather than producing stdout output.
  * @internal Exported for testing only.
@@ -360,7 +384,7 @@ export async function executeSideEffectAction(
       if (!item) return;
       const result = await executeFulltextOpen(
         {
-          identifier: item.id,
+          ...(await targetOf(item, context)),
           fulltextDirectory: config.attachments.directory,
         },
         context
@@ -374,9 +398,10 @@ export async function executeSideEffectAction(
       const { executeAttachOpen, runInteractiveMode } = await import("./attach.js");
       const item = items[0];
       if (!item) return;
+      const target = await targetOf(item, context);
       const result = await executeAttachOpen(
         {
-          identifier: item.id,
+          ...target,
           attachmentsDirectory: config.attachments.directory,
         },
         context
@@ -386,19 +411,21 @@ export async function executeSideEffectAction(
         return;
       }
       await runInteractiveMode(
-        item.id,
+        target.identifier,
         result.path ?? "",
         config.attachments.directory,
-        undefined,
+        target.idType === "uuid" ? "uuid" : undefined,
         context
       );
       break;
     }
     case "edit": {
       const { executeEditCommand, formatEditOutput, getEditExitCode } = await import("./edit.js");
+      const { identifiers, idType } = await targetsOf(items, context);
       const result = await executeEditCommand(
         {
-          identifiers: items.map((i) => i.id),
+          identifiers,
+          useUuid: idType === "uuid",
           format: config.cli.edit.defaultFormat,
         },
         context
@@ -409,32 +436,48 @@ export async function executeSideEffectAction(
       }
       break;
     }
-    case "remove": {
-      const {
-        assertUnambiguous,
-        executeRemove,
-        confirmRemoveIfNeeded,
-        formatRemoveOutput,
-        getAttachmentLocations,
-        removalTargetOf,
-      } = await import("./remove.js");
-      for (const item of items) {
-        const target = removalTargetOf(item);
-        await assertUnambiguous(context.library, target);
-        const confirmed = await confirmRemoveIfNeeded(item, false);
-        if (!confirmed) {
-          process.stderr.write("Cancelled.\n");
-          continue;
-        }
-        const result = await executeRemove(
-          { ...target, locations: getAttachmentLocations(config) },
-          context
-        );
-        process.stderr.write(`${formatRemoveOutput(result, item.id)}\n`);
-      }
+    case "remove":
+      await removeSelected(items, context, config);
       break;
-    }
     default:
       break;
+  }
+}
+
+/** Remove the references selected in the TUI, one after another, each after asking. */
+async function removeSelected(
+  items: CslItem[],
+  context: ExecutionContext,
+  config: Config
+): Promise<void> {
+  const {
+    assertUnambiguous,
+    executeRemove,
+    confirmRemoveIfNeeded,
+    formatRemoveOutput,
+    getAttachmentLocations,
+    removalTargetOf,
+  } = await import("./remove.js");
+  for (const item of items) {
+    const target = removalTargetOf(item);
+    try {
+      await assertUnambiguous(context.library, target);
+    } catch (error) {
+      // As when it is named: it cannot be told apart from another, which the message names
+      if (!(error instanceof AmbiguousReferenceError)) throw error;
+      process.stderr.write(`Error: ${error.message}\n`);
+      setExitCode(ExitCode.ERROR);
+      continue;
+    }
+    const confirmed = await confirmRemoveIfNeeded(item, false);
+    if (!confirmed) {
+      process.stderr.write("Cancelled.\n");
+      continue;
+    }
+    const result = await executeRemove(
+      { ...target, locations: getAttachmentLocations(config) },
+      context
+    );
+    process.stderr.write(`${formatRemoveOutput(result, item.id)}\n`);
   }
 }

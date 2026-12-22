@@ -81,7 +81,9 @@ export async function fulltextConvert(
   }
 
   // Determine input format
-  const format = resolveFormat(item, from);
+  // In the suggested commands: a reference given by its uuid may share its id with another (#156)
+  const argument = idType === "uuid" ? `${identifier} --uuid` : item.id;
+  const format = resolveFormat(item, from, argument);
   if (!format.success) {
     return format.result;
   }
@@ -95,7 +97,8 @@ export async function fulltextConvert(
 
 function resolveFormat(
   item: CslItem,
-  from?: "xml" | "pdf"
+  from: "xml" | "pdf" | undefined,
+  argument: string
 ): { success: true; type: "xml" | "pdf" } | { success: false; result: FulltextConvertResult } {
   const hasXml = findXmlFile(item) !== undefined;
   const hasPdf = findPdfFile(item) !== undefined;
@@ -123,8 +126,8 @@ function resolveFormat(
           code: "no-pdf",
           hints: [
             "This reference has no fulltext PDF. You can:",
-            `  1. Download OA fulltext:  ref fulltext fetch ${item.id}`,
-            `  2. Attach a local PDF:    ref fulltext attach ${item.id} /path/to/paper.pdf`,
+            `  1. Download OA fulltext:  ref fulltext fetch ${argument}`,
+            `  2. Attach a local PDF:    ref fulltext attach ${argument} /path/to/paper.pdf`,
           ].join("\n"),
         },
       };

@@ -15,6 +15,7 @@ import {
   getExtension,
   isFulltextName,
 } from "../../features/attachments/types.js";
+import type { Selection } from "../../features/interactive/selection-target.js";
 import {
   type AddAttachmentResult,
   type DetachAttachmentResult,
@@ -48,6 +49,7 @@ import {
   askChoice,
   askConfirmation,
   describeUnrecordedFile,
+  exitCodeOf,
   isTTY,
   loadConfigWithOverrides,
   readIdentifierFromStdin,
@@ -602,12 +604,15 @@ function formatSuggestedFileEntry(
 
 /**
  * Format sync preview with role suggestions and rename previews for non-TTY output.
+ *
+ * @param isUuid - The identifier is a uuid: the commands it suggests take `--uuid`
  */
 export function formatSyncPreviewWithSuggestions(
   result: SyncAttachmentResult,
   suggestions: Record<string, { role: string; label?: string }>,
   renames: Record<string, string>,
-  identifier: string
+  identifier: string,
+  isUuid?: boolean
 ): string {
   if (!result.success) {
     return `Error: ${result.error}`;
@@ -634,14 +639,15 @@ export function formatSyncPreviewWithSuggestions(
 
   formatMissingFilesSection(result, lines);
 
+  const argument = asArgument(identifier, isUuid);
   if (hasNewFiles) {
-    lines.push(`To apply: ref attach sync ${identifier} --yes`);
+    lines.push(`To apply: ref attach sync ${argument} --yes`);
   }
   if (hasRenames) {
-    lines.push(`To apply without renaming: ref attach sync ${identifier} --yes --no-rename`);
+    lines.push(`To apply without renaming: ref attach sync ${argument} --yes --no-rename`);
   }
   if (hasMissingFiles) {
-    lines.push(`To remove missing files: ref attach sync ${identifier} --fix`);
+    lines.push(`To remove missing files: ref attach sync ${argument} --fix`);
   }
 
   return lines.join("\n").trimEnd();
@@ -735,26 +741,25 @@ export function getAttachExitCode(
 async function executeInteractiveSelect(
   context: ExecutionContext,
   config: Config
-): Promise<string> {
+): Promise<Selection> {
   const { withAlternateScreen } = await import("../../features/interactive/alternate-screen.js");
   const { selectReferencesOrExit } = await import("../../features/interactive/reference-select.js");
 
   const allReferences = await context.library.getAll();
 
   // Run TUI session in alternate screen to preserve terminal scrollback
-  const identifiers = await withAlternateScreen(() =>
+  return withAlternateScreen(() =>
     selectReferencesOrExit(allReferences, { multiSelect: false }, config.cli.tui)
   );
-
-  // Type assertion is safe: selectReferencesOrExit guarantees non-empty array
-  return identifiers[0] as string;
 }
 
 /**
- * Resolve identifier from argument, stdin, or interactive selection
+ * Resolve identifier from argument, stdin, or interactive selection. The selection screen gives the
+ * uuid if another reference has the id (#156), and then sets `options.uuid`.
  */
 async function resolveIdentifier(
   identifierArg: string | undefined,
+  options: { uuid?: boolean },
   context: ExecutionContext,
   config: Config
 ): Promise<string> {
@@ -763,7 +768,9 @@ async function resolveIdentifier(
   }
 
   if (isTTY()) {
-    return executeInteractiveSelect(context, config);
+    const { identifiers, byUuid } = await executeInteractiveSelect(context, config);
+    options.uuid = byUuid;
+    return identifiers[0] ?? "";
   }
 
   const stdinId = await readIdentifierFromStdin();
@@ -1021,7 +1028,7 @@ export async function handleAttachOpenAction(
   try {
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
-    const identifier = await resolveIdentifier(identifierArg, context, config);
+    const identifier = await resolveIdentifier(identifierArg, options, context, config);
 
     const isDirectoryMode = !filenameArg && !options.role;
     const shouldUseInteractive =
@@ -1062,7 +1069,7 @@ export async function handleAttachOpenAction(
   } catch (error) {
     if (isCancelled(error)) return;
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -1090,7 +1097,7 @@ export async function handleAttachAddAction(
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
 
-    const identifier = await resolveIdentifier(identifierArg, context, config);
+    const identifier = await resolveIdentifier(identifierArg, options, context, config);
 
     const addOptions: AttachAddOptions = {
       identifier,
@@ -1109,7 +1116,7 @@ export async function handleAttachAddAction(
     setExitCode(getAttachExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -1133,7 +1140,7 @@ export async function handleAttachListAction(
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
 
-    const identifier = await resolveIdentifier(identifierArg, context, config);
+    const identifier = await resolveIdentifier(identifierArg, options, context, config);
 
     const listOptions: AttachListOptions = {
       identifier,
@@ -1148,7 +1155,7 @@ export async function handleAttachListAction(
     setExitCode(getAttachExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -1174,7 +1181,7 @@ export async function handleAttachGetAction(
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
 
-    const identifier = await resolveIdentifier(identifierArg, context, config);
+    const identifier = await resolveIdentifier(identifierArg, options, context, config);
 
     const getOptions: AttachGetOptions = {
       identifier,
@@ -1198,7 +1205,7 @@ export async function handleAttachGetAction(
     setExitCode(getAttachExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -1225,7 +1232,7 @@ export async function handleAttachDetachAction(
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
 
-    const identifier = await resolveIdentifier(identifierArg, context, config);
+    const identifier = await resolveIdentifier(identifierArg, options, context, config);
 
     const detachOptions: AttachDetachOptions = {
       identifier,
@@ -1246,7 +1253,7 @@ export async function handleAttachDetachAction(
     setExitCodeAfterSave(getAttachExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -1495,7 +1502,7 @@ async function handleSyncDryRunPreview(
   const renames = generateRenameMap(dryRunResult.newFiles, suggestions);
 
   process.stderr.write(
-    `${formatSyncPreviewWithSuggestions(dryRunResult, suggestions, renames, identifier)}\n`
+    `${formatSyncPreviewWithSuggestions(dryRunResult, suggestions, renames, identifier, idType === "uuid")}\n`
   );
   setExitCode(getAttachExitCode(dryRunResult));
 }
@@ -1511,7 +1518,7 @@ export async function handleAttachSyncAction(
   try {
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
-    const identifier = await resolveIdentifier(identifierArg, context, config);
+    const identifier = await resolveIdentifier(identifierArg, options, context, config);
     const attachmentsDirectory = config.attachments.directory;
     const idType = options.uuid ? ("uuid" as const) : undefined;
 
@@ -1556,6 +1563,6 @@ export async function handleAttachSyncAction(
   } catch (error) {
     if (isCancelled(error)) return;
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }

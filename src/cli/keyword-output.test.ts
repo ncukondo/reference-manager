@@ -98,7 +98,7 @@ describe("keyword in JSON output (#153)", () => {
       ],
       summary: { total: 1, ok: 1, warnings: 0, skipped: 0 },
     };
-    const output = formatCheckJsonOutput(result, { full: true, items: new Map([[ITEM.id, ITEM]]) });
+    const output = formatCheckJsonOutput(result, { full: true, items: new Map([["u-1", ITEM]]) });
     expect(output.results[0]?.item?.keyword).toBe(KEYWORD);
   });
 

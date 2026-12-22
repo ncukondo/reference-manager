@@ -285,33 +285,43 @@ describe("removeReference with attachments on disk", () => {
 
   const UUID = "11111111-1111-4111-8111-111111111111";
   const PICK =
-    "To choose one, run `ref remove` without an identifier in a terminal and select it from the list. If the library file has a uuid for it, `ref remove --uuid <uuid>` works too.";
+    "Not all of them have a uuid in the library file to choose them by, so open the library file in a text editor and give one of them another id. Or run `ref remove` without an identifier in a terminal and select it from the list.";
   it.each([
-    { same: "id", idType: "id", ids: ["a", "a"], uuids: [], hint: PICK },
+    {
+      same: "id",
+      idType: "id",
+      ids: ["a", "a"],
+      uuids: [],
+      listed: '"Title 0", "Title 1"',
+      hint: PICK,
+    },
     {
       same: "id and uuid",
       idType: "id",
       ids: ["a", "a"],
       uuids: [UUID, UUID],
-      hint: "They also have the same uuid, so correct the library file in a text editor: delete the entry you do not need, or give it another id.",
+      listed: `"Title 0" (uuid ${UUID}), "Title 1" (uuid ${UUID})`,
+      hint: 'They also have the same uuid, so open the library file in a text editor: delete the entry that you do not need, or give one of them another id and delete its "uuid" line, so that it gets a new uuid.',
     },
     {
       same: "uuid",
       idType: "uuid",
       ids: ["a0", "a1"],
       uuids: [UUID, UUID],
-      hint: "Remove one by its id instead: a0, a1.",
+      listed: 'a0 ("Title 0"), a1 ("Title 1")',
+      hint: 'Choose one by its id instead: a0, a1. To give one of them a new uuid, open the library file in a text editor and delete its "uuid" line.',
     },
     {
       same: "uuid and id",
       idType: "uuid",
       ids: ["a", "a"],
       uuids: [UUID, UUID],
-      hint: "Correct the library file in a text editor: delete the entry you do not need, or its uuid.",
+      listed: 'a ("Title 0"), a ("Title 1")',
+      hint: 'They also have the same id, so open the library file in a text editor: delete the entry that you do not need, or give one of them another id and delete its "uuid" line, so that it gets a new uuid.',
     },
   ] as const)(
     "removes nothing when two references have the same $same, and says what works",
-    async ({ idType, ids, uuids, hint }) => {
+    async ({ idType, ids, uuids, listed, hint }) => {
       const attachments = { directory: "a-aaaaaaaa", files: [] };
       const items = [0, 1].map((i) => ({
         id: ids[i],
@@ -332,7 +342,7 @@ describe("removeReference with attachments on disk", () => {
 
       await expect(removal).rejects.toThrow(AmbiguousReferenceError);
       await expect(removal).rejects.toThrow(
-        `2 references have the ${idType} "${identifier}": "Title 0", "Title 1". Nothing was removed. ${hint}`
+        `2 references have the ${idType} "${identifier}": ${listed}. It is not certain which one is meant, so nothing was done. ${hint}`
       );
       expect(await fs.readFile(libraryPath, "utf-8")).toBe(before);
       expect(await filesOnDisk()).toEqual(["fulltext.pdf", "supplement-data.csv"]);

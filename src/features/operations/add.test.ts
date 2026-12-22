@@ -495,6 +495,68 @@ describe("addReferences", () => {
     });
   });
 
+  describe("duplicates within one batch", () => {
+    const importItems = (items: CslItem[]) =>
+      mockedImportFromInputs.mockResolvedValue({
+        results: items.map((item) => ({ success: true as const, item, source: item.id })),
+      });
+
+    it("should skip a later item that duplicates an earlier one, as a duplicate in the library", async () => {
+      const doi = "10.1234/twice";
+      importItems([
+        createItem("First-2020", { doi }),
+        createItem("Other-2021", { doi: "10.1234/other" }),
+        createItem("Second-2020", { doi: `https://doi.org/${doi}`, uuid: "second" }),
+      ]);
+
+      const result = await addReferences(["refs.json"], library, {});
+
+      expect(result.added.map((item) => item.id)).toEqual(["First-2020", "Other-2021"]);
+      expect(result.skipped).toEqual([
+        {
+          source: "Second-2020",
+          existingId: "First-2020",
+          duplicateType: "doi",
+          inSameInput: true,
+        },
+      ]);
+      expect(library.items.map((item) => item.id)).toEqual(["First-2020", "Other-2021"]);
+    });
+
+    it("should compare with the library first", async () => {
+      const doi = "10.1234/known";
+      await library.write((draft) => draft.add(createItem("Known-2019", { doi })));
+      importItems([createItem("First-2020", { doi }), createItem("Second-2020", { doi })]);
+
+      const result = await addReferences(["refs.json"], library, {});
+
+      expect(result.added).toEqual([]);
+      expect(result.skipped.map((item) => item.existingId)).toEqual(["Known-2019", "Known-2019"]);
+      expect(result.skipped.some((item) => item.inSameInput)).toBe(false);
+    });
+
+    it("should compare DOIs without regard to case", async () => {
+      importItems([
+        createItem("First-2020", { doi: "10.1234/ABC" }),
+        createItem("Second-2020", { doi: "doi:10.1234/abc" }),
+      ]);
+
+      const result = await addReferences(["refs.json"], library, {});
+
+      expect(result.added.map((item) => item.id)).toEqual(["First-2020"]);
+      expect(result.skipped.map((item) => item.existingId)).toEqual(["First-2020"]);
+    });
+
+    it("should add them all with force", async () => {
+      const doi = "10.1234/twice";
+      importItems([createItem("First-2020", { doi }), createItem("Second-2020", { doi })]);
+
+      const result = await addReferences(["refs.json"], library, { force: true });
+
+      expect(result.added.map((item) => item.id)).toEqual(["First-2020", "Second-2020"]);
+    });
+  });
+
   describe("library save behavior", () => {
     it("should save library after adding references", async () => {
       const newItem = createItem("Smith-2020");

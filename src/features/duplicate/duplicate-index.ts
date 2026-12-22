@@ -2,9 +2,9 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import { normalize } from "../search/normalizer.js";
 import {
   checkSingleDuplicate,
+  doiKey,
   extractYear,
   normalizeAuthors,
-  normalizeDoi,
   normalizeIsbnForComparison,
   stripArxivVersion,
 } from "./detector.js";
@@ -17,7 +17,7 @@ import type { DuplicateMatch } from "./types.js";
 function getKeys(item: CslItem): string[] {
   const keys: string[] = [];
   const { DOI, PMID, ISBN, custom } = item;
-  if (DOI) keys.push(`doi:${normalizeDoi(DOI)}`);
+  if (DOI) keys.push(`doi:${doiKey(DOI)}`);
   if (PMID) keys.push(`pmid:${PMID}`);
   if (ISBN) keys.push(`isbn:${normalizeIsbnForComparison(ISBN)}`);
   if (custom?.arxiv_id) keys.push(`arxiv:${stripArxivVersion(custom.arxiv_id)}`);
@@ -38,14 +38,19 @@ function getKeys(item: CslItem): string[] {
 export class DuplicateIndex {
   /** Positions in `items`, in ascending order */
   private readonly positions = new Map<string, number[]>();
+  private readonly items: CslItem[] = [];
 
-  constructor(private readonly items: CslItem[]) {
-    for (const [position, item] of items.entries()) {
-      for (const key of getKeys(item)) {
-        const found = this.positions.get(key);
-        if (found) found.push(position);
-        else this.positions.set(key, [position]);
-      }
+  constructor(items: CslItem[]) {
+    for (const item of items) this.add(item);
+  }
+
+  /** Add an item, as if it were the last one of those the index was made with. */
+  add(item: CslItem): void {
+    const position = this.items.push(item) - 1;
+    for (const key of getKeys(item)) {
+      const found = this.positions.get(key);
+      if (found) found.push(position);
+      else this.positions.set(key, [position]);
     }
   }
 

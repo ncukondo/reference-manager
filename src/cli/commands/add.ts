@@ -158,7 +158,9 @@ function contactHints(failed: FailedItem[]): string[] {
  * Format a single skipped item for output.
  */
 function formatSkippedItem(item: SkippedItem): string {
-  return `  - ${item.source}: matches existing '${item.existingId}'`;
+  return item.inSameInput
+    ? `  - ${item.source}: matches '${item.existingId}', added from the same input`
+    : `  - ${item.source}: matches existing '${item.existingId}'`;
 }
 
 /**

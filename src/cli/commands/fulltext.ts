@@ -35,6 +35,7 @@ import {
   ExitCode,
   asArgument,
   describeUnrecordedFile,
+  exitCodeOf,
   isTTY,
   loadConfigWithOverrides,
   readIdentifierFromStdin,
@@ -479,6 +480,7 @@ export function getFulltextExitCode(
 async function executeInteractiveSelect(
   context: ExecutionContext,
   config: Config,
+  options: { uuid?: boolean },
   multiSelect = false
 ): Promise<string[]> {
   const { withAlternateScreen } = await import("../../features/interactive/alternate-screen.js");
@@ -487,10 +489,11 @@ async function executeInteractiveSelect(
   const allReferences = await context.library.getAll();
 
   // Run TUI session in alternate screen to preserve terminal scrollback
-  const identifiers = await withAlternateScreen(() =>
+  const { identifiers, byUuid } = await withAlternateScreen(() =>
     selectReferencesOrExit(allReferences, { multiSelect }, config.cli.tui)
   );
-
+  // Uuids if another reference has one of the ids (#156)
+  options.uuid = byUuid;
   return identifiers;
 }
 
@@ -556,7 +559,7 @@ export async function handleFulltextAttachAction(
         return;
       }
       // Safe: selectReferencesOrExit guarantees a non-empty array
-      identifier = (await executeInteractiveSelect(context, config))[0] as string;
+      identifier = (await executeInteractiveSelect(context, config, options))[0] as string;
     }
 
     const { type, filePath } = parseFulltextAttachTypeAndPath(filePathArg, options);
@@ -581,7 +584,7 @@ export async function handleFulltextAttachAction(
     setExitCode(getFulltextExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -676,6 +679,7 @@ function outputFulltextGetResult(result: FulltextGetResult, useStdout: boolean):
  */
 async function resolveGetIdentifiers(
   identifierArgs: string[],
+  options: FulltextGetActionOptions,
   context: ExecutionContext,
   config: Config
 ): Promise<string[] | null> {
@@ -683,7 +687,7 @@ async function resolveGetIdentifiers(
     return identifierArgs;
   }
   if (isTTY()) {
-    return executeInteractiveSelect(context, config, true);
+    return executeInteractiveSelect(context, config, options, true);
   }
   // Non-TTY mode: read from stdin (pipeline support)
   const stdinIds = await readIdentifiersFromStdin();
@@ -755,7 +759,7 @@ export async function handleFulltextGetAction(
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
 
-    const identifiers = await resolveGetIdentifiers(identifierArgs, context, config);
+    const identifiers = await resolveGetIdentifiers(identifierArgs, options, context, config);
     if (!identifiers) {
       setExitCode(ExitCode.ERROR);
       return;
@@ -775,7 +779,7 @@ export async function handleFulltextGetAction(
     setExitCode(hasFailure ? ExitCode.ERROR : ExitCode.SUCCESS);
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -808,7 +812,7 @@ export async function handleFulltextDetachAction(
     } else if (isTTY()) {
       // TTY mode: interactive selection
       // Safe: selectReferencesOrExit guarantees a non-empty array
-      identifier = (await executeInteractiveSelect(context, config))[0] as string;
+      identifier = (await executeInteractiveSelect(context, config, options))[0] as string;
     } else {
       // Non-TTY mode: read from stdin (pipeline support)
       const stdinId = await readIdentifierFromStdin();
@@ -839,7 +843,7 @@ export async function handleFulltextDetachAction(
     setExitCode(getFulltextExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -871,7 +875,7 @@ export async function handleFulltextOpenAction(
     } else if (isTTY()) {
       // TTY mode: interactive selection
       // Safe: selectReferencesOrExit guarantees a non-empty array
-      identifier = (await executeInteractiveSelect(context, config))[0] as string;
+      identifier = (await executeInteractiveSelect(context, config, options))[0] as string;
     } else {
       // Non-TTY mode: read from stdin (pipeline support)
       const stdinId = await readIdentifierFromStdin();
@@ -903,7 +907,7 @@ export async function handleFulltextOpenAction(
     setExitCode(getFulltextExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -931,7 +935,7 @@ export async function handleFulltextDiscoverAction(
       identifier = identifierArg;
     } else if (isTTY()) {
       // Safe: selectReferencesOrExit guarantees a non-empty array
-      identifier = (await executeInteractiveSelect(context, config))[0] as string;
+      identifier = (await executeInteractiveSelect(context, config, options))[0] as string;
     } else {
       const stdinId = await readIdentifierFromStdin();
       if (!stdinId) {
@@ -959,7 +963,7 @@ export async function handleFulltextDiscoverAction(
     setExitCode(getFulltextExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -989,7 +993,7 @@ export async function handleFulltextFetchAction(
       identifier = identifierArg;
     } else if (isTTY()) {
       // Safe: selectReferencesOrExit guarantees a non-empty array
-      identifier = (await executeInteractiveSelect(context, config))[0] as string;
+      identifier = (await executeInteractiveSelect(context, config, options))[0] as string;
     } else {
       const stdinId = await readIdentifierFromStdin();
       if (!stdinId) {
@@ -1018,7 +1022,7 @@ export async function handleFulltextFetchAction(
     setExitCode(getFulltextExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }
 
@@ -1049,7 +1053,7 @@ export async function handleFulltextConvertAction(
       identifier = identifierArg;
     } else if (isTTY()) {
       // Safe: selectReferencesOrExit guarantees a non-empty array
-      identifier = (await executeInteractiveSelect(context, config))[0] as string;
+      identifier = (await executeInteractiveSelect(context, config, options))[0] as string;
     } else {
       const stdinId = await readIdentifierFromStdin();
       if (!stdinId) {
@@ -1078,6 +1082,6 @@ export async function handleFulltextConvertAction(
     setExitCode(getFulltextExitCode(result));
   } catch (error) {
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
-    setExitCode(ExitCode.INTERNAL_ERROR);
+    setExitCode(exitCodeOf(error));
   }
 }

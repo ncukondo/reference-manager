@@ -297,7 +297,22 @@ describe("fulltextConvert", () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain("No PDF file");
       expect(result.code).toBe("no-pdf");
-      expect(result.hints).toContain("ref fulltext fetch");
+      expect(result.hints).toContain("ref fulltext fetch test-id\n");
+    });
+
+    it("should suggest commands with --uuid for a reference given by its uuid", async () => {
+      vi.mocked(mockLibrary.find).mockResolvedValue(createItemWithXml("test-id"));
+      const uuid = "11111111-1111-4111-8111-111111111111";
+
+      const result = await fulltextConvert(mockLibrary, {
+        identifier: uuid,
+        idType: "uuid",
+        fulltextDirectory: "/fulltext",
+        from: "pdf",
+      });
+
+      expect(result.hints).toContain(`ref fulltext fetch ${uuid} --uuid`);
+      expect(result.hints).toContain(`ref fulltext attach ${uuid} --uuid /path/to/paper.pdf`);
     });
   });
 
