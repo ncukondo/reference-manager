@@ -416,6 +416,34 @@ describe("ReferenceCollection", () => {
       expect(collection.find(UUIDS[0], { idType: "uuid" })?.id).toBe("x");
     });
 
+    it.each([
+      ["DOI", { DOI: "10.1/x" }, "doi", "10.1/x"],
+      ["PMID", { PMID: "123" }, "pmid", "123"],
+      ["ISBN", { ISBN: "9780000000001" }, "isbn", "9780000000001"],
+    ] as const)(
+      "should still find the other reference by its %s after one of two is removed or changed",
+      (_, fields, idType, value) => {
+        const collection = new ReferenceCollection([
+          item("x", UUIDS[0], fields),
+          item("y", UUIDS[1], fields),
+          item("z", UUIDS[2], fields),
+        ]).copy();
+        collection.remove("z");
+        collection.update("y", { title: "Changed" });
+        expect(collection.find(value, { idType })?.id).toBe("y");
+
+        collection.update("y", { DOI: undefined, PMID: undefined, ISBN: undefined });
+        expect(collection.find(value, { idType })?.id).toBe("x");
+      }
+    );
+
+    it("should find a DOI written in another case", () => {
+      const collection = new ReferenceCollection([item("x", UUIDS[0], { DOI: "10.1038/ABC" })]);
+
+      expect(collection.find("10.1038/abc", { idType: "doi" })?.id).toBe("x");
+      expect(collection.find("10.1038/Abc", { idType: "doi" })?.DOI).toBe("10.1038/ABC");
+    });
+
     it("should find a uuid again that only one reference has now", () => {
       const collection = new ReferenceCollection([item("a", UUIDS[0]), item("b", UUIDS[0])]).copy();
       collection.remove("b");

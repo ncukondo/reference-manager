@@ -129,6 +129,13 @@ function resolveRemovals(existingItem: CslItem, updates: Partial<CslItem>): Part
  * Changing a reference replaces its item, so copies can share the items. Callers must not modify an
  * item they got from here.
  */
+type ValueKind = "doi" | "pmid" | "isbn";
+
+/** The key of a value in its index: DOIs are case-insensitive (`10.1038/ABC` = `10.1038/abc`) */
+function indexKey(kind: ValueKind, value: string): string {
+  return kind === "doi" ? value.toLowerCase() : value;
+}
+
 export class ReferenceCollection implements LibraryDraft {
   private references: Reference[] = [];
   private uuidIndex = new Map<string, Reference>();
@@ -136,6 +143,8 @@ export class ReferenceCollection implements LibraryDraft {
   private doiIndex = new Map<string, Reference>();
   private pmidIndex = new Map<string, Reference>();
   private isbnIndex = new Map<string, Reference>();
+  /** DOIs, PMIDs and ISBNs (as `valueKey()`) that several references have had */
+  private repeatedValues = new Set<string>();
   /**
    * Uuids that several references have had, as in a hand-edited or merged library. A reference read
    * earlier with one of them is not found again: which one it is would be a guess
@@ -178,6 +187,7 @@ export class ReferenceCollection implements LibraryDraft {
     copy.doiIndex = new Map(this.doiIndex);
     copy.pmidIndex = new Map(this.pmidIndex);
     copy.isbnIndex = new Map(this.isbnIndex);
+    copy.repeatedValues = new Set(this.repeatedValues);
     copy.repeatedUuids = new Set(this.repeatedUuids);
     copy.repeatedIds = new Set(this.repeatedIds);
     return copy;
@@ -288,11 +298,9 @@ export class ReferenceCollection implements LibraryDraft {
         }
         return this.uuidIndex.get(target) ?? this.resolveGeneratedUuid(target);
       case "doi":
-        return this.doiIndex.get(target);
       case "pmid":
-        return this.pmidIndex.get(target);
       case "isbn":
-        return this.isbnIndex.get(target);
+        return this.valueIndexes()[idType].index.get(indexKey(idType, target));
       default: // "id" or unknown
         return this.resolveId(target);
     }
@@ -383,23 +391,26 @@ export class ReferenceCollection implements LibraryDraft {
     if (this.idIndex.has(ref.getId())) this.repeatedIds.add(ref.getId());
     this.idIndex.set(ref.getId(), ref);
 
-    // DOI index
-    const doi = ref.getDoi();
-    if (doi) {
-      this.doiIndex.set(doi, ref);
+    // DOI, PMID and ISBN indices
+    for (const [kind, { index, valueOfRef }] of Object.entries(this.valueIndexes())) {
+      const value = valueOfRef(ref);
+      if (!value) continue;
+      const key = indexKey(kind as ValueKind, value);
+      if (index.has(key)) this.repeatedValues.add(`${kind}:${key}`);
+      index.set(key, ref);
     }
+  }
 
-    // PMID index
-    const pmid = ref.getPmid();
-    if (pmid) {
-      this.pmidIndex.set(pmid, ref);
-    }
-
-    // ISBN index
-    const isbn = ref.getIsbn();
-    if (isbn) {
-      this.isbnIndex.set(isbn, ref);
-    }
+  /** The indices by DOI, PMID and ISBN, with the value of a reference for each. */
+  private valueIndexes(): Record<
+    ValueKind,
+    { index: Map<string, Reference>; valueOfRef: (ref: Reference) => string | undefined }
+  > {
+    return {
+      doi: { index: this.doiIndex, valueOfRef: (ref) => ref.getDoi() },
+      pmid: { index: this.pmidIndex, valueOfRef: (ref) => ref.getPmid() },
+      isbn: { index: this.isbnIndex, valueOfRef: (ref) => ref.getIsbn() },
+    };
   }
 
   /**
@@ -589,19 +600,18 @@ export class ReferenceCollection implements LibraryDraft {
         : undefined
     );
 
-    const doi = ref.getDoi();
-    if (doi) {
-      this.dropFromIndex(this.doiIndex, doi, ref);
-    }
-
-    const pmid = ref.getPmid();
-    if (pmid) {
-      this.dropFromIndex(this.pmidIndex, pmid, ref);
-    }
-
-    const isbn = ref.getIsbn();
-    if (isbn) {
-      this.dropFromIndex(this.isbnIndex, isbn, ref);
+    for (const [kind, { index, valueOfRef }] of Object.entries(this.valueIndexes())) {
+      const value = valueOfRef(ref);
+      if (!value) continue;
+      const key = indexKey(kind as ValueKind, value);
+      this.dropFromIndex(index, key, ref, () =>
+        this.repeatedValues.has(`${kind}:${key}`)
+          ? this.references.find((r) => {
+              const other = r === ref ? undefined : valueOfRef(r);
+              return other !== undefined && indexKey(kind as ValueKind, other) === key;
+            })
+          : undefined
+      );
     }
   }
 
