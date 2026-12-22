@@ -465,7 +465,7 @@ export const ExitCode = {
   SUCCESS: 0,
   /** General error (e.g., not found, validation failed) */
   ERROR: 1,
-  /** The user cancelled at a prompt (Ctrl+D, Ctrl+C, or no); shared with conflicts */
+  /** The user cancelled at a prompt (Ctrl+D, Ctrl+C, or no), or a merge conflict needs a decision */
   CANCELLED: 2,
   /** Internal/unexpected error */
   INTERNAL_ERROR: 4,

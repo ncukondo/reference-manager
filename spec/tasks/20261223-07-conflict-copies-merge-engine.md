@@ -26,15 +26,15 @@ without a decision. Questions in a terminal come in step 3. It is merged after 0
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] Merge engine: table test of every rule in section 3, two-way merge
-- [ ] Property test with random histories of two sides: no change is lost without being reported
-- [ ] Choice of the base: the split, not a later state; an older one if it is gone; none
-- [ ] Merge inside `Library.write()`: a concurrent write is kept or stops the merge
-- [ ] CLI: plan as text and JSON, `--dry-run`, `--prefer`, `--base`, `--no-base`, exit codes, completion
-- [ ] Two simulated PCs as e2e test and in `test-fixtures/test-conflict-copies.sh`
+- [x] Merge engine: table test of every rule in section 3, two-way merge
+- [x] Property test with random histories of two sides: no change is lost without being reported
+- [x] Choice of the base: the split, not a later state; an older one if it is gone; none
+- [x] Merge inside `Library.write()`: a concurrent write is kept or stops the merge
+- [x] CLI: plan as text and JSON, `--dry-run`, `--prefer`, `--base`, `--no-base`, exit codes, completion
+- [x] Two simulated PCs as e2e test and in `test-fixtures/test-conflict-copies.sh`
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
-- [ ] PR created
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
+- [x] PR created

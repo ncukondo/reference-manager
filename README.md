@@ -890,11 +890,17 @@ Warning: library-DESKTOP-1AB2C3D.json beside the library may be a sync conflict 
 ```bash
 ref conflicts             # list the copies and what to do
 ref conflicts -o json
+ref conflicts merge --dry-run   # show what merging the copies would change
+ref conflicts merge       # merge them into the library
 ref conflicts set-aside   # move copies that hold nothing new out of the folder
 ```
 
 - A copy whose content the library has already had on this computer (a backup) is a *known state*: nothing in it is missing, and it is not named on every command.
-- Merging copies is not available yet. Until it is, compare the copy with your library, add what is missing with `ref update` or `ref edit`, and then set the copy aside with `--force`, for example `ref conflicts set-aside --force library-DESKTOP-1AB2C3D.json`.
+- `merge` starts from the last state that both computers had, which it finds among the backups of this computer, and keeps the changes of both: different fields of one reference, tags, attachment entries, added references, and removals. A reference that one side removed and the other changed stays. The library before the merge is in the backups, as with every change.
+- If both computers changed the same field to different values, `merge` shows both values, writes nothing and exits with code 2. Run it again with `--prefer library` or `--prefer copy` to take the value of that side for all such fields; the other changes of both sides are merged all the same. `-o json` gives the plan and the conflicts to scripts and agents.
+- Without a suitable backup (backups turned off, or too old a conflict), every field that differs is such a conflict, and nothing is removed. `--no-base` asks for that; `--base <backup file>` names the backup to start from.
+- A merged copy stays in the folder but is not named again until it changes. Move it away with `set-aside` and its name. To discard a copy with changes without merging it, add `--force`.
+- `merge` without a file name takes every copy with changes. **First ignore other libraries that you keep in the folder (below)**: references that such a file does not have could be removed from your library. `--dry-run` lists them under "Removed".
 - `set-aside` compresses the copy into the backup directory (`conflict-copies/` beside the backups) and deletes it from the folder, so the other computers stop seeing it too. Copies set aside are deleted after `max_age_days` (see Backups), except the newest 10.
 - While it works, `set-aside` renames the copy beside the library to a name such as `library-PC.set-aside-4242-1766395000000.json`. If it is interrupted, or a new file has taken the copy's name meanwhile, the copy stays under that name; `ref conflicts` lists it like any other copy, and you can rename it back or set it aside.
 - A file whose name only a sync client gives (such as `library (Taro's conflicted copy 2026-12-22).json`, `library [Conflict].json`, `library.sync-conflict-….json`, `library 2.json`, `library (1).json`) is always taken for a copy. Any other file is taken for one if at least half of its references are in the library (half of the library's, if the library has fewer); if the smaller of the two has fewer than 5 references, one in common is enough.

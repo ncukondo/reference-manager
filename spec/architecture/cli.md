@@ -109,7 +109,7 @@ This follows the same pattern as `ref attach` → `ref attach open`.
 | `url [ids...]` | Show/open reference URLs (DOI, PubMed, etc.) |
 | `check [ids...]` | Check reference status (retraction, version changes) |
 | `duplicates` | Find references that point at the same work |
-| `conflicts [subcommand]` | List, set aside and ignore conflict copies of sync clients (`features/conflict-copies.md`) |
+| `conflicts [subcommand]` | List, merge, set aside and ignore conflict copies of sync clients (`features/conflict-copies.md`) |
 | `fulltext <subcommand>` | Manage full-text files (attach/get/detach/open) |
 | `config <subcommand>` | Manage configuration (show/get/set/edit) |
 | `completion [action]` | Manage shell completion (install/uninstall) |
@@ -457,7 +457,7 @@ See `spec/features/pagination.md` for complete specification.
 |------|---------|
 | `0` | Success |
 | `1` | General error (validation, not found, duplicate) |
-| `2` | Stopped without a change because a decision is missing: user cancelled (`remove`, `completion install`, `attach sync`, `edit` aborted after a validation error); later also a merge conflict without `--prefer` (ADR-019) |
+| `2` | Stopped without a change because a decision is missing: user cancelled (`remove`, `completion install`, `attach sync`, `edit` aborted after a validation error); a conflict of `conflicts merge` without `--prefer` (`features/conflict-copies.md`) |
 | `3` | Parse error (invalid JSON) |
 | `4` | I/O error |
 | `130` | Ended by SIGINT (Ctrl+C) |

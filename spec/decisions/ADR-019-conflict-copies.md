@@ -102,8 +102,8 @@ give its references different ones (review of #191). A JSON array is a version o
   `.sync-conflict-<date>-<time>[-<device>]` (Syncthing), ` <n>` (iCloud on a Mac) or `(<n>)` (iCloud for
   Windows, Google), with n of 1 to 3 digits; not the word alone elsewhere, also not in a user's parentheses
   (`library_conflicts_notes.json`, `library (conflict notes).json`). A copy held by an interrupted `set-aside`
-  keeps the mark. Users rarely name files so, and such a copy is found
-  whatever it shares, also when all its references were replaced; or
+  keeps the mark. Users rarely name files so, and such a copy is found whatever it shares, also when all its
+  references were replaced; or
 - at least half of the smaller of the two is shared; if the smaller has fewer than 5 references, one shared
   reference is enough (third review of #191: in a small library a few replaced references are already half).
 

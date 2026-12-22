@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`ref conflicts merge`** (#136, ADR-019, second step) merges conflict copies of sync clients into the library.
+  It finds the last state that both computers had among the backups and keeps the changes of both: different
+  fields of one reference, tags, attachment entries, additions and removals
+  - A field that both computers changed to different values is a conflict: both values are shown, nothing is
+    written, and the exit code is 2. `--prefer library` or `--prefer copy` decides all conflicts
+  - `--dry-run` shows the plan, `-o json` gives plan, conflicts and result as JSON, `--base <file>` names the
+    backup to start from, and `--no-base` merges without one
+  - A reference that one side removed and the other changed stays. Works added on both computers stay as two
+    references and are listed as likely duplicates
+  - A merged copy is not named or merged again until it changes, and `ref conflicts set-aside <file>` takes it
+    without `--force`. `ref conflicts` and its JSON (`merged`) show it
+- Shell completion offers the options of subcommands, such as `ref conflicts merge --<TAB>`, and the values of
+  `--prefer`
+
+### Changed
+
+- **BREAKING (library API): `Merge.threeWayMerge()` is replaced by `Merge.mergeLibraries()`** (#136). It follows the
+  rules above and reports conflicts instead of taking the value with the later timestamp. The types of the old
+  function (`ItemConflict`, `MergeStatus`, `PreferOption`) are gone, and `FieldConflict`, `MergeOptions` and
+  `MergeResult` have other fields
+
 ## [0.39.0] - 2026-12-23
 
 Breaking changes, each described below:
