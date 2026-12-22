@@ -165,6 +165,64 @@ ER  - `;
       expect(result.stderr).toContain("A PubMed Export with CRLF");
     });
 
+    it("should keep the PMID and add each author once from a PubMed export (#167, #168)", async () => {
+      const nbibPath = path.join(testDir, "pubmed.nbib");
+      // Shaped like a PubMed export, without DOI so that only the PMID finds the duplicate
+      const nbib = [
+        "PMID- 11111111",
+        "OWN - NLM",
+        "IS  - 1234-5678 (Electronic)",
+        "DP  - 2024 Jan",
+        "TI  - First PubMed record",
+        "FAU - Smith, John A",
+        "AU  - Smith JA",
+        "AD  - Example University, Example City. smith@example.com.",
+        "FAU - Doe, Jane",
+        "AU  - Doe J",
+        "PT  - Journal Article",
+        "PT  - Research Support, Non-U.S. Gov't",
+        "PMC - PMC1111111",
+        "",
+        "PMID- 22222222",
+        "DP  - 2023",
+        "TI  - Second PubMed record",
+        "FAU - Roe, Richard",
+        "AU  - Roe R",
+        "PT  - Journal Article",
+        "",
+      ].join("\r\n");
+      await fs.writeFile(nbibPath, nbib, "utf-8");
+
+      const first = await runCli(["add", "--library", libraryPath, nbibPath]);
+
+      expect(first.exitCode).toBe(0);
+      expect(first.stderr).toContain("Added 2 reference");
+      const saved = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
+      expect(saved).toHaveLength(2);
+      expect(saved[0]).toMatchObject({
+        PMID: "11111111",
+        PMCID: "PMC1111111",
+        ISSN: "1234-5678",
+        author: [
+          { family: "Smith", given: "John A" },
+          { family: "Doe", given: "Jane" },
+        ],
+      });
+      expect(saved[1]).toMatchObject({
+        PMID: "22222222",
+        author: [{ family: "Roe", given: "Richard" }],
+      });
+
+      const second = await runCli(["add", "--library", libraryPath, "-o", "json", nbibPath]);
+
+      const output = JSON.parse(second.stdout);
+      expect(output.summary).toMatchObject({ added: 0, skipped: 2, failed: 0 });
+      expect(output.skipped.map((s: { duplicateType: string }) => s.duplicateType)).toEqual([
+        "pmid",
+        "pmid",
+      ]);
+    });
+
     it("should fail on a file with nothing to import", async () => {
       const risPath = path.join(testDir, "empty.ris");
       await fs.writeFile(risPath, "TY  - JOUR\r\nER  - \r\n", "utf-8");
