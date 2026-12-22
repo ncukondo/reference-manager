@@ -52,7 +52,8 @@ NBIB is the tagged MEDLINE format exported from PubMed's "Send to: Citation mana
 
 **Note**: NBIB and RIS share similar tagged structure. Some MEDLINE-specific fields may not be fully preserved during conversion to CSL-JSON.
 
-Each entry becomes one reference. A blank line ends an entry, and so does a second `PMID` (#187):
+Each entry becomes one reference. A blank line ends an entry, and so does a second `PMID`, unless
+it is empty or repeats the line above it (#187):
 
 | NBIB | CSL-JSON | Rule |
 |------|----------|------|
@@ -86,7 +87,7 @@ An input from which no reference can be read is a failure (`parse_error`), never
 |-------|--------|
 | File without entries: empty, whitespace only, or BibTeX with only `%` comments | One failure: `No <format> entries found` |
 | Stdin of that kind with `-i <format>`, when it is not only whitespace | One failure: `No <format> entries found` |
-| BibTeX without an entry: only `@comment{...}` or `@string{...}`, or text of another format | One failure: `No valid BIBTEX entries found` |
+| BibTeX without an entry: only `@comment{...}` or `@string{...}`, or text of another format | One failure: `No valid BIBTEX entries found`, or `Failed to parse BIBTEX: ...` if the text holds an `@` that starts no entry |
 | RIS or NBIB entry that cannot be converted, such as one with two `PY` | A failure for that entry: `<format> entry <n>: <reason>`; the other entries are added (#190) |
 | BibTeX, RIS or NBIB entry with no field besides `id`, `type`, `citation-key` and `custom` | A failure for that entry: `<format> entry <n> has no fields that could be read`; the other entries are added |
 
@@ -163,10 +164,11 @@ usual `ER  -`, and merged such records; so the records are split before it, and 
   its number and the reason (`RIS entry 3: Failed to convert DA,PY to issued (PY given 2 times)`); the others are added
 - A record with an empty or unknown type, or without a `TY` line, is read as `GEN` and added as `document`, with a
   warning that names it (`RIS entry 2 has an empty type (TY), imported as document`): below the added reference in
-  text output, in its `warnings` in JSON. Tags with a value that citation-js never reads
-  of a `GEN` record are dropped, and named at the end of the warning (`... imported as document without IS, JA`).
-  Not named is a tag that loses to another one for the same field (`T1` and `TI`, `JO` and `T2`, `N2` and `AB`): as
-  in a record of any type, citation-js keeps one of them
+  text output, in its `warnings` in JSON. Tags with a value that citation-js does not read of this record are
+  dropped, and named at the end of the warning (`... imported as document without IS, JA`). Which they are depends
+  on its other tags: `IS` and `JA` are dropped if it has a `PY`, and read if it has none.
+  Not named is a tag that loses to another one for the same field (`T1` and `TI`, `JO` and `T2`; `N2` and `AB` if
+  there is a `PY`, else both are kept): as in a record of any type, citation-js keeps one of them
 - `WEB` is read as `ELEC` (`webpage`): citation-js knows the type but reads no field of it
 
 Entries are numbered from 1, in the order of the file, counting those that fail. An NBIB entry is one RIS record,
@@ -229,9 +231,14 @@ and one of several words in RIS as a literal; that is kept except as follows:
 - **Japanese names** are wholly in kanji and kana, the parts separated by white space (ASCII or U+3000). Japanese
   databases and authors write the family name first, against the rule of BibTeX; a list that follows that rule
   (`太郎 山田`) needs commas. An organization written so (`架空 学会`) is read as a person: in BibTeX, braces keep it
-  a `literal`. A name of one part or more than two, or with other characters (`山田　Taro`), is left to citation-js
-- BibTeX output (`ref export -o bibtex`) writes a `literal` in braces, in `author` and `editor`, so that reading it
-  gives the same name
+  a `literal`. Chinese names, and Korean ones in hanja (`毛 泽东`, `金 大中`), are read the same way. Parts in braces
+  (`{山田} {太郎}`) are read as "given family", as by BibTeX. A name of one part or more than two, or
+  with other characters (`山田　Taro`), is left to citation-js
+- BibTeX output (`ref export -o bibtex`) writes a `literal` in braces, in `author` and `editor`, so that it is
+  read back as one. Values are not escaped, as in the other fields: inner braces are lost, `--` becomes a dash and `~`
+  a space, and an unbalanced brace, a single `$` or a backslash at the end makes the file unreadable. A `family` name
+  with a space and without a given name is written without braces, and read back as "given family"
+- White space at the ends of a name is no part of it
 
 References in the library are not changed. An organization stored as a `family` name by an earlier version gets the
 same id and is found as a duplicate by title, author and year. A name stored in another order (`family` 太郎, or
