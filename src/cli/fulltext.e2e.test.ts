@@ -177,6 +177,9 @@ describe("Fulltext Command E2E", () => {
 
       expect(result.exitCode).toBe(0);
       expect(result.stderr).toContain("Attached pdf:");
+      // Named as the type given (#180)
+      const [dir] = await fs.readdir(fulltextDir);
+      expect(await fs.readdir(path.join(fulltextDir, dir))).toEqual(["fulltext.pdf"]);
     });
 
     it("should return error for non-existent reference", async () => {

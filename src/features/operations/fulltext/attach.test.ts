@@ -179,6 +179,11 @@ describe("fulltextAttach", () => {
 
       expect(result.success).toBe(true);
       expect(result.type).toBe("pdf");
+      // Recorded as fulltext.pdf, not fulltext.txt (#180)
+      expect(mockedAddAttachment).toHaveBeenCalledWith(
+        mockLibrary,
+        expect.objectContaining({ extension: "pdf" })
+      );
     });
 
     it("should return error when file type cannot be detected", async () => {

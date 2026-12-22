@@ -17,6 +17,7 @@ import {
   type AttachListOptions,
   type AttachOpenOptions,
   type AttachSyncOptions,
+  NAMING_CONVENTION,
   buildRoleOverridesFromSuggestions,
   executeAttachAdd,
   executeAttachDetach,
@@ -756,6 +757,14 @@ describe("attach command", () => {
     });
   });
 
+  describe("NAMING_CONVENTION (#180)", () => {
+    it("should not promise a custom role for {custom}-{label}.ext: sync infers other", () => {
+      expect(NAMING_CONVENTION).not.toContain("{custom}");
+      expect(NAMING_CONVENTION).toContain("other names");
+      expect(NAMING_CONVENTION).toContain("fulltext.pdf / fulltext.md");
+    });
+  });
+
   describe("formatAttachSyncOutput", () => {
     it("should format new files found", () => {
       const result: SyncAttachmentResult = {
@@ -1392,6 +1401,45 @@ describe("attach command", () => {
       expect(output).not.toContain("dry-run");
       expect(output).toContain("No changes made.\nRun with --yes to add new files");
       expect(output).toContain("No changes made.\nRun with --fix to remove missing files");
+    });
+
+    it("should not offer fulltext for a file that is not PDF or Markdown (TTY) (#180)", async () => {
+      mockSyncAttachments
+        .mockResolvedValueOnce(dryRun([{ filename: "memo.txt", role: "other", label: "memo" }], []))
+        .mockResolvedValueOnce(applied);
+      mockReadChoice.mockImplementation(async (_q, choices, index) => choices[index].value);
+      mockReadConfirmation.mockResolvedValue(true);
+
+      await syncNewFilesWithRolePrompt("Smith-2024", attachmentsDirectory, undefined, localContext);
+
+      const values = (mockReadChoice.mock.calls[0][1] as { value: string }[]).map((c) => c.value);
+      expect(values).not.toContain("fulltext");
+      expect(mockSyncAttachments.mock.calls[1][1]).toEqual(
+        expect.objectContaining({ roleOverrides: { "memo.txt": { role: "notes" } } })
+      );
+    });
+
+    it("should rename with the extension in lower case, as attach add does (#180)", () => {
+      const newFiles: InferredFile[] = [
+        { filename: "README.MD", role: "other", label: "README" },
+        { filename: "Paper.PDF", role: "other", label: "Paper" },
+      ];
+      const overrides = buildRoleOverridesFromSuggestions(newFiles, []);
+      expect(generateRenameMap(newFiles, overrides)).toEqual({
+        "README.MD": "notes-README.md",
+        "Paper.PDF": "fulltext-Paper.pdf",
+      });
+    });
+
+    it("should take FULLTEXT.pdf as the name of the convention (#180)", () => {
+      const overrides = buildRoleOverridesFromSuggestions(
+        [
+          { filename: "fulltext-v2.pdf", role: "fulltext", label: "v2" },
+          { filename: "FULLTEXT.pdf", role: "fulltext" },
+        ],
+        []
+      );
+      expect(overrides).toEqual({ "fulltext-v2.pdf": { role: "supplement", label: "v2" } });
     });
 
     it("should suggest notes for .md and .txt files with unknown names (#179)", () => {

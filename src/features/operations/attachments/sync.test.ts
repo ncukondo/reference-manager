@@ -701,6 +701,90 @@ describe("syncAttachments", () => {
     });
   });
 
+  describe("a fulltext is a PDF or Markdown file, named in any case (#180)", () => {
+    it("should infer fulltext only for fulltext.pdf and fulltext.md, in any case", async () => {
+      library = new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            ...mockReference.custom,
+            attachments: { directory: "Smith-2024-123e4567", files: [] },
+          },
+        },
+      ]);
+      for (const name of [
+        "FULLTEXT.PDF",
+        "Fulltext.md",
+        "fulltext.txt",
+        "fulltext-v2.docx",
+        "Notes-x.md",
+      ]) {
+        await writeFile(join(attachDir, name), "Content");
+      }
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result.newFiles).toEqual(
+        expect.arrayContaining([
+          { filename: "FULLTEXT.PDF", role: "fulltext" },
+          { filename: "Fulltext.md", role: "fulltext" },
+          { filename: "fulltext.txt", role: "other", label: "fulltext" },
+          { filename: "fulltext-v2.docx", role: "other", label: "fulltext-v2" },
+          { filename: "Notes-x.md", role: "notes", label: "x" },
+        ])
+      );
+    });
+
+    it("should refuse to record a file of another format as fulltext", async () => {
+      await writeFile(join(attachDir, "paper.docx"), "Content");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        yes: true,
+        attachmentsDirectory: attachmentsBaseDir,
+        roleOverrides: { "paper.docx": { role: "fulltext" } },
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe(
+        "Cannot record paper.docx as fulltext: a fulltext is a PDF or Markdown file. Nothing was changed"
+      );
+      expect(library.saves).toBe(0);
+    });
+
+    it("should record a fulltext Markdown beside a fulltext.txt of an earlier version", async () => {
+      library = new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            ...mockReference.custom,
+            attachments: {
+              directory: "Smith-2024-123e4567",
+              files: [
+                { filename: "fulltext.pdf", role: "fulltext" },
+                { filename: "fulltext.txt", role: "fulltext" },
+              ],
+            },
+          },
+        },
+      ]);
+      await writeFile(join(attachDir, "fulltext.txt"), "Text");
+      await writeFile(join(attachDir, "fulltext.md"), "Markdown");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        yes: true,
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.addedFiles).toEqual([{ filename: "fulltext.md", role: "fulltext" }]);
+    });
+  });
+
   describe("a second fulltext of a format (#154)", () => {
     it("should refuse to record a new file as fulltext of a recorded format", async () => {
       await writeFile(join(attachDir, "mmc1.pdf"), "Content");

@@ -342,20 +342,38 @@ describe("addAttachment", () => {
       expect(saved()?.custom?.attachments?.files).toEqual(twoPdfs);
     });
 
-    it("should still refuse a fulltext of a third format", async () => {
-      library = withFiles([{ filename: "fulltext.pdf", role: "fulltext" }]);
-      const docFile = join(tempDir, "source", "paper.docx");
-      await writeFile(docFile, "DOCX");
+    it("should refuse a fulltext of another format, as attach sync does", async () => {
+      for (const files of [[], [{ filename: "fulltext.pdf", role: "fulltext" }]]) {
+        library = withFiles(files);
+        const docFile = join(tempDir, "source", "paper.docx");
+        await writeFile(docFile, "DOCX");
+
+        const result = await addAttachment(library, {
+          identifier: "Smith-2024",
+          filePath: docFile,
+          role: "fulltext",
+          attachmentsDirectory: attachmentsBaseDir,
+        });
+
+        expect(result.success).toBe(false);
+        expect(result.error).toBe("A fulltext is a PDF or Markdown file (.pdf, .md)");
+      }
+    });
+
+    it("should record a fulltext PDF beside a fulltext.txt that sync recorded, as sync does", async () => {
+      library = withFiles([
+        { filename: "fulltext.txt", role: "fulltext" },
+        { filename: "fulltext.md", role: "fulltext" },
+      ]);
 
       const result = await addAttachment(library, {
         identifier: "Smith-2024",
-        filePath: docFile,
+        filePath: sourceFile,
         role: "fulltext",
         attachmentsDirectory: attachmentsBaseDir,
       });
 
-      expect(result.success).toBe(false);
-      expect(result.error).toBe("fulltext role allows max 2 files (1 PDF + 1 Markdown)");
+      expect(result).toEqual(expect.objectContaining({ success: true, filename: "fulltext.pdf" }));
     });
   });
 

@@ -225,6 +225,8 @@ export async function fulltextAttach(
       identifier,
       filePath: sourcePath,
       role: FULLTEXT_ROLE,
+      // Named as the type given: `--pdf document.txt` is recorded as fulltext.pdf
+      extension: formatToExtension(fileType),
       move: move ?? false,
       force: force ?? false,
       idType,

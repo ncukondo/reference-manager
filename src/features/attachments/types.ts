@@ -52,33 +52,43 @@ export function findFulltextOfFormat<T extends Pick<AttachmentFile, "filename" |
 }
 
 /**
- * Whether the name is that of the convention for a fulltext file: `fulltext.<ext>`, without a label.
- * Of two new fulltext files of a format, this one is the fulltext.
+ * Whether the name is that of the convention for a fulltext file: `fulltext.<ext>`, without a label,
+ * in any case. Of two new fulltext files of a format, this one is the fulltext.
  */
 export function isFulltextName(filename: string): boolean {
-  return path.parse(filename).name === "fulltext";
+  return path.parse(filename).name.toLowerCase() === "fulltext";
 }
 
+/** The formats of fulltext files, by extension: PDF and Markdown */
+export const FULLTEXT_EXTENSIONS = ["pdf", "md"] as const;
+
+/** Whether a file of this name may be a fulltext: a PDF or Markdown file, in any case */
+export function isFulltextFormat(filename: string): boolean {
+  return (FULLTEXT_EXTENSIONS as readonly string[]).includes(getExtension(filename));
+}
+
+/** Why a file cannot be recorded as fulltext */
+export type FulltextProblem<T> =
+  /** It is not a PDF or Markdown file */
+  | { kind: "format" }
+  /** Its format has a fulltext: the first one of the list */
+  | { kind: "taken"; fulltext: T };
+
 /**
- * Check if fulltext files satisfy the constraint: max 2 files (1 PDF + 1 Markdown)
+ * The limit of fulltext files, for every command that records one (`attach add`, `fulltext attach`,
+ * `attach sync`): a fulltext is a PDF or Markdown file, and a list records one of each format. Lists
+ * of earlier versions may record more, or of other formats; only those of the file's format count.
+ *
+ * @param files - The entries of the list; an entry of the file's own name does not count
+ * @returns Why the file cannot be recorded as fulltext, or undefined if it can
  */
-export function isValidFulltextFiles(files: AttachmentFile[]): boolean {
-  const fulltextFiles = files.filter((f) => f.role === "fulltext");
-
-  if (fulltextFiles.length > 2) {
-    return false;
-  }
-
-  if (fulltextFiles.length <= 1) {
-    return true;
-  }
-
-  // Exactly 2 files: must be 1 PDF and 1 Markdown
-  const extensions = fulltextFiles.map((f) => getExtension(f.filename));
-  const pdfCount = extensions.filter((ext) => ext === "pdf").length;
-  const mdCount = extensions.filter((ext) => ext === "md").length;
-
-  return pdfCount === 1 && mdCount === 1;
+export function checkFulltext<T extends Pick<AttachmentFile, "filename" | "role">>(
+  files: readonly T[],
+  filename: string
+): FulltextProblem<T> | undefined {
+  if (!isFulltextFormat(filename)) return { kind: "format" };
+  const fulltext = findFulltextOfFormat(files, filename);
+  return fulltext ? { kind: "taken", fulltext } : undefined;
 }
 
 /**

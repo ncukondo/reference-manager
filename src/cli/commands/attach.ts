@@ -10,6 +10,7 @@ import { generateFilename } from "../../features/attachments/filename.js";
 import {
   type AttachmentFile,
   RESERVED_ROLES,
+  checkFulltext,
   findFulltextOfFormat,
   getExtension,
   isFulltextName,
@@ -559,7 +560,9 @@ export function generateRenameMap(
     const override = overrides[file.filename];
     if (!override) continue;
     const ext = path.extname(file.filename);
-    const extWithoutDot = ext.startsWith(".") ? ext.slice(1) : ext;
+    // The new name has the extension in lower case, as `attach add` gives it
+    const lowerExt = ext.toLowerCase();
+    const extWithoutDot = lowerExt.startsWith(".") ? lowerExt.slice(1) : lowerExt;
     const baseName = ext ? file.filename.slice(0, -ext.length) : file.filename;
     // Check if filename already matches the canonical form (role.ext or role-label.ext).
     // If it does, no rename is needed.
@@ -567,7 +570,7 @@ export function generateRenameMap(
     if (canonical !== file.filename) {
       // For files with a label, the canonical name is the target.
       // For files without a label, preserve the original basename with a role prefix.
-      const newName = override.label ? canonical : `${override.role}-${baseName}${ext}`;
+      const newName = override.label ? canonical : `${override.role}-${baseName}${lowerExt}`;
       renames[file.filename] = newName;
     }
   }
@@ -777,14 +780,25 @@ export interface AttachOpenActionOptions {
  */
 function displayNamingConvention(identifier: string, dirPath: string): void {
   process.stderr.write(`\nOpening attachments directory for ${identifier}...\n\n`);
-  process.stderr.write("File naming convention:\n");
-  process.stderr.write("  fulltext.pdf / fulltext.md    - Paper body\n");
-  process.stderr.write("  supplement-{label}.ext        - Supplementary materials\n");
-  process.stderr.write("  notes-{label}.ext             - Your notes\n");
-  process.stderr.write("  draft-{label}.ext             - Draft versions\n");
-  process.stderr.write("  {custom}-{label}.ext          - Custom role\n\n");
+  process.stderr.write(NAMING_CONVENTION);
   process.stderr.write(`Directory: ${dirPath}/\n\n`);
 }
+
+/**
+ * The names that sync gives a role, as `attach open` shows them. Other names, custom roles
+ * (`slides-talk.pdf`) included, are asked for (`other` by default); `attach add --role` records a
+ * custom role.
+ */
+export const NAMING_CONVENTION = [
+  "File naming convention:",
+  "  fulltext.pdf / fulltext.md    - Paper body",
+  "  supplement-{label}.ext        - Supplementary materials",
+  "  notes-{label}.ext             - Your notes",
+  "  draft-{label}.ext             - Draft versions",
+  "  other names                   - You are asked for the role",
+  "",
+  "",
+].join("\n");
 
 /**
  * Wait for user to press Enter
@@ -1239,10 +1253,11 @@ export interface AttachSyncActionOptions {
 
 /**
  * Ask for the role of a new file, with the suggested role as the default.
- * `fulltext` is not offered if its format has one in `context`.
+ * `fulltext` is not offered if its format has one in `context`, or if it is not a PDF or Markdown file.
  */
 async function askRole(file: InferredFile, isTaken: boolean, context: InferredFile[]) {
   const fulltext = findFulltextOfFormat(context, file.filename);
+  const canBeFulltext = !checkFulltext(context, file.filename);
   if (isTaken && fulltext) {
     const format = getExtension(file.filename).toUpperCase();
     process.stderr.write(
@@ -1250,7 +1265,7 @@ async function askRole(file: InferredFile, isTaken: boolean, context: InferredFi
     );
   }
   const roleChoices = [
-    ...RESERVED_ROLES.filter((r) => !(r === "fulltext" && fulltext)).map((r) => ({
+    ...RESERVED_ROLES.filter((r) => r !== "fulltext" || canBeFulltext).map((r) => ({
       label: r,
       value: r,
     })),
