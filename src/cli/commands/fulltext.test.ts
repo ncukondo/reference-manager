@@ -516,8 +516,10 @@ describe("fulltext command", () => {
 
         const result = await executeFulltextDetach(options, localContext);
 
+        // The file is not on disk here: deleting is tested with real files in
+        // src/features/operations/fulltext/detach.test.ts
         expect(result.success).toBe(true);
-        expect(result.deleted).toContain("pdf");
+        expect(result.detached).toContain("pdf");
       });
 
       it("should return error when reference not found", async () => {

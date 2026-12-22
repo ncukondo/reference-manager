@@ -6,12 +6,13 @@
  * Everything else is kept and reported. See spec/features/attachments.md.
  */
 
-import { lstat, readdir, realpath, rmdir, unlink } from "node:fs/promises";
+import { lstat, readdir, realpath, rename, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { normalizePathForOutput } from "../../utils/path.js";
 import { generateDirectoryName } from "./directory.js";
+import { FilesNotAnsweringError, TimeLimit, asideName } from "./file-steps.js";
 
 const NOT_RECORDED = "not recorded as an attachment";
 const NOT_PLAIN = "not a plain file name";
@@ -20,6 +21,9 @@ const NOT_INSIDE = "the recorded folder is not a folder inside the attachments d
 const SYMLINK = "the folder is reached through a symbolic link";
 const REPLACED = "the folder was replaced during the deletion";
 const UNREACHABLE = "the attachments directory cannot be reached";
+const CHANGING = "the library was changed again and again during the deletion";
+/** How often the files are checked again because the library changed after the checks */
+const MAX_RECHECKS = 3;
 
 /** A file (or, with a trailing slash, a folder) that is still on disk. */
 export interface KeptAttachment {
@@ -59,8 +63,14 @@ export interface AttachmentCleanupOptions {
   locations: AttachmentLocations;
   /** Delete the files; otherwise only report them */
   deleteFiles: boolean;
-  /** The references that remain in the library */
+  /** The references that remain in the library, as they are now */
   getOtherItems: () => Promise<CslItem[]>;
+  /**
+   * Runs `setAside` under the lock of the library if the library has not changed since the last
+   * call of `getOtherItems()`, and resolves to false otherwise: then the files are checked again
+   * (ADR-018, section 4). Without it, the files are set aside at once.
+   */
+  underLockIfUnchanged?: (setAside: () => Promise<void>) => Promise<boolean>;
 }
 
 export function getAttachmentLocations(config: Config): AttachmentLocations {
@@ -278,51 +288,100 @@ async function findLibraryFiles(
   folder: string,
   { libraryPath, backupDirectory }: AttachmentLocations
 ): Promise<string | undefined> {
-  for (const file of [libraryPath, await realpathIfPossible(libraryPath)]) {
+  // Empty when the caller does not know them
+  const libraryPaths = libraryPath ? [libraryPath, await realpathIfPossible(libraryPath)] : [];
+  for (const file of libraryPaths) {
     if (isSame(folder, await realpathIfPossible(path.dirname(file)))) {
       return "the folder holds the library file";
     }
   }
+  if (!backupDirectory) return undefined;
   const backups = await realpathIfPossible(backupDirectory);
   return isSame(folder, backups) || isInside(folder, backups)
     ? "the folder holds the library backups"
     : undefined;
 }
 
-/** Delete recorded files, checking the folder again before each one. */
-async function deleteFiles(
+/** What may be deleted, after the checks without the lock. */
+interface DeletionPlan {
+  deletable: string[];
+  failures: Map<string, string>;
+  unverified: UnverifiedAttachment[];
+}
+
+/** Find the recorded files that may be deleted. */
+async function planDeletion(
   folder: string,
   filenames: string[],
-  used: UsedFolder[],
-  isUnchanged: () => Promise<boolean>,
-  result: AttachmentCleanupResult
-): Promise<Map<string, string>> {
-  const failures = new Map<string, string>();
+  used: UsedFolder[]
+): Promise<DeletionPlan> {
+  const plan: DeletionPlan = { deletable: [], failures: new Map(), unverified: [] };
   for (const filename of filenames) {
     // A symbolic link to the folder of another reference; listKept() tells whose it is
     if (findUserOf(path.join(folder, filename), used)) continue;
     const checked = await checkFile(folder, filename);
     if (checked === "folder") {
-      failures.set(filename, "a folder, not a file");
+      plan.failures.set(filename, "a folder, not a file");
+    } else if (checked !== "file") {
+      plan.unverified.push(checked);
+    } else {
+      plan.deletable.push(filename);
+    }
+  }
+  return plan;
+}
+
+/**
+ * Under the lock: rename the files aside, checking the folder again before each one. Another `ref`
+ * cannot record them meanwhile.
+ * @returns The new path of each file that was set aside
+ */
+async function setAside(
+  folder: string,
+  plan: DeletionPlan,
+  isUnchanged: () => Promise<boolean>,
+  limit: TimeLimit
+): Promise<Map<string, string>> {
+  const aside = new Map<string, string>();
+  for (const filename of plan.deletable) {
+    if (!(await limit.run(isUnchanged))) {
+      plan.failures.set(filename, REPLACED);
       continue;
     }
-    if (checked !== "file") {
-      result.unverified.push(checked);
-      continue;
+    const asidePath = path.join(folder, asideName());
+    try {
+      await limit.run(() => rename(path.join(folder, filename), asidePath));
+      aside.set(filename, asidePath);
+    } catch (error) {
+      if (error instanceof FilesNotAnsweringError) throw error;
+      plan.failures.set(filename, `could not be deleted: ${describeProblem(error)}`);
     }
+  }
+  return aside;
+}
+
+/** After the lock: delete the files that were set aside. */
+async function deleteSetAside(
+  folder: string,
+  aside: Map<string, string>,
+  isUnchanged: () => Promise<boolean>,
+  plan: DeletionPlan,
+  result: AttachmentCleanupResult
+): Promise<void> {
+  for (const [filename, asidePath] of aside) {
     if (!(await isUnchanged())) {
-      failures.set(filename, REPLACED);
+      plan.failures.set(filename, REPLACED);
       continue;
     }
     try {
       // For a symbolic link this removes the link, never the file it points to
-      await unlink(path.join(folder, filename));
+      await unlink(asidePath);
       result.deleted.push(filename);
     } catch (error) {
-      failures.set(filename, `could not be deleted: ${describeProblem(error)}`);
+      plan.failures.set(filename, `could not be deleted: ${describeProblem(error)}`);
+      await rename(asidePath, path.join(folder, filename)).catch(() => {});
     }
   }
-  return failures;
 }
 
 /** List what is in the folder, with the reason why it is still there. */
@@ -419,26 +478,76 @@ async function cleanUpFolder(
     result.unverified.push(...recorded.map((filename) => ({ filename, reason: problem })));
     return;
   }
-  const own = await findOwnFolder(folderName, options);
-  if ("obstacle" in own) {
-    // The folder may hold files of others, so only the recorded ones are listed
-    return reportRecorded(result, recorded, own.obstacle);
+
+  const plain = recorded.filter(isPlainFileName);
+  let failures = new Map<string, string>();
+  let own: Awaited<ReturnType<typeof findOwnFolder>>;
+  for (let checks = 0; ; checks++) {
+    own = await findOwnFolder(folderName, options);
+    if ("obstacle" in own) {
+      // The folder may hold files of others, so only the recorded ones are listed
+      return reportRecorded(result, recorded, own.obstacle);
+    }
+    if (!options.deleteFiles) break;
+    const deletion = await deleteInFolder(base, folderName, plain, own, options, result);
+    if (deletion === "changed" && checks < MAX_RECHECKS) continue;
+    failures = deletion === "changed" ? keepAll(plain, CHANGING) : deletion;
+    break;
   }
 
   const { folder, used } = own;
+  await reportRest(folder, recorded, plain, failures, used, options, result);
+}
+
+const keepAll = (filenames: string[], reason: string) =>
+  new Map(filenames.map((filename) => [filename, reason]));
+
+/**
+ * Check the files, set them aside under the lock if the library has not changed since the checks,
+ * and delete them (ADR-018, section 4).
+ * @returns Why files could not be deleted, or "changed" if the library changed after the checks
+ */
+async function deleteInFolder(
+  base: string,
+  folderName: string,
+  plain: string[],
+  { folder, used }: { folder: string; used: UsedFolder[] },
+  options: AttachmentCleanupOptions,
+  result: AttachmentCleanupResult
+): Promise<Map<string, string> | "changed"> {
   const isUnchanged = () =>
     resolveWithoutLinks(base, folderName).then(
       (now) => now === folder,
       () => false
     );
-  const plain = recorded.filter(isPlainFileName);
-  let failures = new Map<string, string>();
-  if (options.deleteFiles) {
-    failures = await deleteFiles(folder, plain, used, isUnchanged, result);
-    // Succeeds only for an empty folder; what is left in it is reported below
-    if (await isUnchanged()) await rmdir(folder).catch(() => {});
-  }
+  const plan = await planDeletion(folder, plain, used);
+  const limit = new TimeLimit(folder);
+  let aside = new Map<string, string>();
+  const setAsideFiles = async () => {
+    aside = await setAside(folder, plan, isUnchanged, limit);
+  };
+  const isDone = options.underLockIfUnchanged
+    ? await options.underLockIfUnchanged(setAsideFiles)
+    : await setAsideFiles().then(() => true);
+  if (!isDone) return "changed";
 
+  result.unverified.push(...plan.unverified);
+  await deleteSetAside(folder, aside, isUnchanged, plan, result);
+  // Succeeds only for an empty folder; what is left in it is reported below
+  if (await isUnchanged()) await rmdir(folder).catch(() => {});
+  return plan.failures;
+}
+
+/** Report what is left. */
+async function reportRest(
+  folder: string,
+  recorded: string[],
+  plain: string[],
+  failures: Map<string, string>,
+  used: UsedFolder[],
+  options: AttachmentCleanupOptions,
+  result: AttachmentCleanupResult
+): Promise<void> {
   const rest = plain.filter((filename) => !result.deleted.includes(filename));
   if ([...failures.values()].includes(REPLACED)) {
     result.kept.push(...rest.map((filename) => ({ filename, reason: REPLACED })));

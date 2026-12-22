@@ -107,6 +107,9 @@ export interface AttachDetachOptions {
   removeFiles?: boolean;
   idType?: IdentifierType;
   attachmentsDirectory: string;
+  /** Files beside the library file and backups are never deleted */
+  libraryPath?: string;
+  backupDirectory?: string;
 }
 
 /**
@@ -230,6 +233,8 @@ export async function executeAttachDetach(
     ...(options.all !== undefined && { all: options.all }),
     ...(options.removeFiles !== undefined && { removeFiles: options.removeFiles }),
     ...(options.idType !== undefined && { idType: options.idType }),
+    ...(options.libraryPath !== undefined && { libraryPath: options.libraryPath }),
+    ...(options.backupDirectory !== undefined && { backupDirectory: options.backupDirectory }),
   };
 
   return detachAttachment(context.library, operationOptions);
@@ -356,9 +361,13 @@ export function formatAttachDetachOutput(result: DetachAttachmentResult): string
   }
 
   const lines: string[] = [];
+  const notDeleted = [...(result.kept ?? []), ...(result.unverified ?? [])];
   for (const filename of result.detached) {
+    const reason = notDeleted.find((file) => file.filename === filename)?.reason;
     if (result.deleted.includes(filename)) {
       lines.push(`Detached and deleted: ${filename}`);
+    } else if (reason) {
+      lines.push(`Detached: ${filename} (not deleted: ${reason})`);
     } else {
       lines.push(`Detached: ${filename}`);
     }
@@ -1083,6 +1092,8 @@ export async function handleAttachDetachAction(
     const detachOptions: AttachDetachOptions = {
       identifier,
       attachmentsDirectory: config.attachments.directory,
+      libraryPath: config.library,
+      backupDirectory: config.backup.directory,
       ...(filenameArg && { filename: filenameArg }),
       ...(options.role && { role: options.role }),
       ...(options.all && { all: options.all }),

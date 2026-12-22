@@ -60,9 +60,9 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 4: Deleting files (`detach --remove-files`, `remove --force`)
 
-- [ ] Checks of #137 on the current file; then the lock again: set the files aside if the library is
+- [x] Checks of #137 on the current file; then the lock again: set the files aside if the library is
       unchanged, otherwise check again (up to 3 times), then keep and report them
-- [ ] A file that `attach add` saved again under the same name after the detach is kept
+- [x] A file that `attach add` saved again under the same name after the detach is kept
 
 ### Step 5: `attach sync`
 

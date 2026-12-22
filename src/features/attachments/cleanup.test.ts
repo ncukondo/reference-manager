@@ -11,15 +11,28 @@ import { type AttachmentLocations, cleanUpAttachments } from "./cleanup.js";
 
 const FOLDER = "a-aaaaaaaa";
 
-/** Runs after each deleted file, to change something in between */
-const afterUnlink = vi.hoisted(() => ({ current: undefined as (() => Promise<void>) | undefined }));
+/** Runs after each file that is set aside, to change something in between */
+const afterRename = vi.hoisted(() => ({
+  current: undefined as ((from: string, to: string) => Promise<void>) | undefined,
+}));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs/promises")>();
-  const unlink = async (file: string) => {
-    await original.unlink(file);
-    await afterUnlink.current?.();
+  const rename = async (from: string, to: string) => {
+    await original.rename(from, to);
+    await afterRename.current?.(from, to);
   };
-  return { ...original, unlink };
+  return { ...original, rename };
+});
+
+// A folder that does not answer gets 0.3 s here instead of 5 s
+vi.mock("./file-steps.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./file-steps.js")>();
+  class TimeLimit extends original.TimeLimit {
+    constructor(folder: string) {
+      super(folder, 300);
+    }
+  }
+  return { ...original, TimeLimit };
 });
 
 describe("cleanUpAttachments", () => {
@@ -42,6 +55,7 @@ describe("cleanUpAttachments", () => {
   });
 
   afterEach(async () => {
+    afterRename.current = undefined;
     await fs.chmod(path.join(base, FOLDER), 0o755).catch(() => {});
     await fs.rm(tempDir, { recursive: true, force: true });
   });
@@ -569,16 +583,17 @@ describe("cleanUpAttachments", () => {
     });
 
     it("stops if the folder is replaced between two files", async () => {
-      afterUnlink.current = async () => {
-        afterUnlink.current = undefined;
+      afterRename.current = async () => {
+        afterRename.current = undefined;
         await swapFolder();
       };
 
       const result = await cleanUp(item());
 
       expect((await fs.readdir(outside)).sort()).toEqual(["1.pdf", "2.pdf"]);
-      expect(result?.deleted).toEqual(["1.pdf"]);
+      expect(result?.deleted).toEqual([]);
       expect(result?.kept).toEqual([
+        { filename: "1.pdf", reason: "the folder was replaced during the deletion" },
         { filename: "2.pdf", reason: "the folder was replaced during the deletion" },
       ]);
     });
@@ -736,5 +751,91 @@ describe("cleanUpAttachments", () => {
     expect(result?.kept[0]?.reason).toBe(
       `could not check whether other references use the folder: ${reason}`
     );
+  });
+  // ADR-018, section 4: the files are set aside under the lock, if the library is unchanged
+  describe("under the lock of the library", () => {
+    const item = () => createItem("a", { directory: FOLDER, files: ["1.pdf", "2.pdf"] });
+    const user = () => createItem("b", { directory: FOLDER, files: ["1.pdf"] });
+
+    beforeEach(async () => {
+      for (const name of ["1.pdf", "2.pdf"]) await write(base, FOLDER, name);
+    });
+
+    it("sets the files aside under the lock, and deletes them after it", async () => {
+      const underLock: string[][] = [];
+      const result = await cleanUpAttachments(item(), {
+        locations,
+        deleteFiles: true,
+        getOtherItems: async () => [],
+        underLockIfUnchanged: async (setAside) => {
+          await setAside();
+          underLock.push(await fs.readdir(path.join(base, FOLDER)));
+          return true;
+        },
+      });
+
+      expect(underLock).toHaveLength(1);
+      expect(underLock[0]).toHaveLength(2);
+      expect(underLock[0]?.every((name) => /^\.refmgr-.*\.deleted$/.test(name))).toBe(true);
+      expect(result?.deleted).toEqual(["1.pdf", "2.pdf"]);
+      expect(await exists(path.join(base, FOLDER))).toBe(false);
+    });
+
+    it("checks again if the library changed, and keeps a file another reference started to use", async () => {
+      let reads = 0;
+      const result = await cleanUpAttachments(item(), {
+        locations,
+        deleteFiles: true,
+        getOtherItems: async () => (++reads === 1 ? [] : [user()]),
+        underLockIfUnchanged: async (setAside) => {
+          if (reads === 1) return false;
+          await setAside();
+          return true;
+        },
+      });
+
+      expect(reads).toBe(2);
+      expect(await fs.readdir(path.join(base, FOLDER))).toEqual(["1.pdf", "2.pdf"]);
+      expect(result?.deleted).toEqual([]);
+      expect(result?.kept.map(({ reason }) => reason)).toEqual([
+        "the folder is also used by [b]",
+        "the folder is also used by [b]",
+      ]);
+    });
+
+    it("keeps and reports the files if the library changes after 3 more checks too", async () => {
+      const getOtherItems = vi.fn(async () => []);
+      const result = await cleanUpAttachments(item(), {
+        locations,
+        deleteFiles: true,
+        getOtherItems,
+        underLockIfUnchanged: async () => false,
+      });
+
+      expect(getOtherItems).toHaveBeenCalledTimes(4);
+      expect(await fs.readdir(path.join(base, FOLDER))).toEqual(["1.pdf", "2.pdf"]);
+      const reason = "the library was changed again and again during the deletion";
+      expect(result?.kept).toEqual([
+        { filename: "1.pdf", reason },
+        { filename: "2.pdf", reason },
+      ]);
+    });
+
+    it("touches no more files if the folder does not answer", async () => {
+      let answer: () => void = () => {};
+      afterRename.current = () =>
+        new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+      const result = await cleanUp(item());
+
+      expect(result?.deleted).toEqual([]);
+      expect(result?.unverified.map(({ filename }) => filename)).toEqual(["1.pdf", "2.pdf"]);
+      expect(result?.unverified[0]?.reason).toContain("did not answer within 0.3 s");
+      answer();
+      // The first was set aside before the folder stopped answering, the second not
+      expect(await fs.readdir(path.join(base, FOLDER))).toHaveLength(2);
+      expect(await exists(path.join(base, FOLDER, "2.pdf"))).toBe(true);
+    });
   });
 });

@@ -6,6 +6,7 @@ import {
   cleanUpAttachments,
 } from "../attachments/cleanup.js";
 import type { FulltextType } from "../fulltext/index.js";
+import { checkingTheCurrentLibrary } from "./attachments/current-library.js";
 import { extensionToFormat, findFulltextFiles } from "./fulltext-adapter/index.js";
 
 /**
@@ -139,7 +140,8 @@ export async function removeReference(
     return { removed: false };
   }
 
-  // Files cannot be brought back, so they are touched only now that the removal is on disk
+  // Files cannot be brought back, so they are touched only now that the removal is on disk. Another
+  // reference may start to use them meanwhile, so they are checked against the current file
   if (!removedItem) {
     return { removed: true };
   }
@@ -148,7 +150,7 @@ export async function removeReference(
       ? await cleanUpAttachments(removedItem, {
           locations,
           deleteFiles: deleteAttachments,
-          getOtherItems: () => library.getAll(),
+          ...checkingTheCurrentLibrary(library),
         })
       : undefined;
   return { removed: true, removedItem, ...(attachments && { attachments }) };
