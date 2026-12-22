@@ -32,6 +32,14 @@ async function ref(pc: { library: string; backups: string }, ...args: string[]) 
 
 const NOTICE = "beside the library may be a sync conflict copy";
 
+/** The warnings of `ref`, without those of Node (Node 22.13 warns about `punycode`, for example) */
+const warnings = (stderr: string) =>
+  stderr
+    .split("\n")
+    .filter((line) => line.startsWith("Warning: "))
+    .map((line) => `${line}\n`)
+    .join("");
+
 beforeAll(async () => {
   directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "conflicts-e2e-")));
   config = path.join(directory, "config.toml");
@@ -75,7 +83,7 @@ describe("conflict copies", () => {
 
     expect(after.code).toBe(0);
     expect(after.stdout).toBe(before.stdout);
-    expect(after.stderr).toBe(
+    expect(warnings(after.stderr)).toBe(
       "Warning: library-PCB.json beside the library may be a sync conflict copy with changes that are not in the library. Run 'ref conflicts' to see what to do.\n"
     );
   });
@@ -93,7 +101,7 @@ describe("conflict copies", () => {
         ["library (1).json", "known-state"],
       ])
     );
-    expect(result.stderr).toBe("");
+    expect(warnings(result.stderr)).toBe("");
   });
 
   it("in a known state are set aside without arguments", async () => {
