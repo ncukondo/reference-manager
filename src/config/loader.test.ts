@@ -18,6 +18,7 @@ describe("Config Loader", () => {
   const LOADER_ENV_VARS = [
     "REFERENCE_MANAGER_CONFIG",
     "REFERENCE_MANAGER_LIBRARY",
+    "REFERENCE_MANAGER_EMAIL",
     "EMAIL",
     "PUBMED_EMAIL",
     "PUBMED_API_KEY",
@@ -791,11 +792,44 @@ apiKey = "my-api-key"
       expect(config.email).toBe("shared@example.com");
     });
 
-    it("should load top-level email from EMAIL environment variable", () => {
-      process.env.EMAIL = "env-shared@example.com";
+    it("should load top-level email from REFERENCE_MANAGER_EMAIL environment variable", () => {
+      process.env.REFERENCE_MANAGER_EMAIL = "env-shared@example.com";
 
       const config = loadTestConfig({ cwd: testDir });
       expect(config.email).toBe("env-shared@example.com");
+      expect(config.pubmed.email).toBe("env-shared@example.com");
+      expect(config.fulltext.sources.unpaywallEmail).toBe("env-shared@example.com");
+      expect(config.fulltext.sources.ncbiEmail).toBe("env-shared@example.com");
+    });
+
+    it("should prioritize REFERENCE_MANAGER_EMAIL over the config file", () => {
+      const configPath = join(testDir, ".reference-manager.config.toml");
+      writeFileSync(configPath, `email = "shared@example.com"\n`);
+      process.env.REFERENCE_MANAGER_EMAIL = "env-shared@example.com";
+
+      const config = loadTestConfig({ cwd: testDir });
+      expect(config.email).toBe("env-shared@example.com");
+    });
+
+    // EMAIL is a general variable that other programs (git, mail tools) read: an address set for
+    // them is not one the user chose to send to the services (#162).
+    it("should ignore the general EMAIL environment variable", () => {
+      process.env.EMAIL = "general@example.com";
+
+      const config = loadTestConfig({ cwd: testDir });
+      expect(config.email).toBeUndefined();
+      expect(config.pubmed.email).toBeUndefined();
+      expect(config.fulltext.sources.unpaywallEmail).toBeUndefined();
+      expect(config.fulltext.sources.ncbiEmail).toBeUndefined();
+    });
+
+    it("should keep the config email when EMAIL is set", () => {
+      const configPath = join(testDir, ".reference-manager.config.toml");
+      writeFileSync(configPath, `email = "shared@example.com"\n`);
+      process.env.EMAIL = "general@example.com";
+
+      const config = loadTestConfig({ cwd: testDir });
+      expect(config.email).toBe("shared@example.com");
     });
 
     it("should use top-level email as fallback for pubmed.email", () => {

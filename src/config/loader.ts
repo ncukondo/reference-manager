@@ -152,7 +152,9 @@ function mergeConfigs(
 function fillDefaults(partial: DeepPartialConfig): Config {
   const envLibrary = process.env.REFERENCE_MANAGER_LIBRARY;
   const library = envLibrary ?? partial.library ?? defaultConfig.library;
-  const email = process.env.EMAIL ?? partial.email ?? defaultConfig.email;
+  // Not the general EMAIL variable: other programs read it, and an address set for them is not one
+  // the user chose to send to the services (#162)
+  const email = process.env.REFERENCE_MANAGER_EMAIL ?? partial.email ?? defaultConfig.email;
   return {
     library: expandTilde(library),
     logLevel: partial.logLevel ?? defaultConfig.logLevel,
@@ -196,7 +198,7 @@ function fillPubmedDefaults(
   partial: DeepPartialConfig["pubmed"],
   fallbackEmail?: string
 ): Config["pubmed"] {
-  // Priority: PUBMED_EMAIL env > pubmed.email config > EMAIL env / top-level email > undefined
+  // Priority: PUBMED_EMAIL env > pubmed.email config > REFERENCE_MANAGER_EMAIL env / top-level email > undefined
   const email =
     process.env.PUBMED_EMAIL ?? partial?.email ?? fallbackEmail ?? defaultConfig.pubmed.email;
   const apiKey = process.env.PUBMED_API_KEY ?? partial?.apiKey ?? defaultConfig.pubmed.apiKey;
@@ -215,7 +217,7 @@ function fillFulltextDefaults(
   partial: DeepPartialConfig["fulltext"],
   fallbackEmail?: string
 ): Config["fulltext"] {
-  // Priority: service-specific env > service-specific config > EMAIL env / top-level email > undefined
+  // Priority: service-specific env > service-specific config > REFERENCE_MANAGER_EMAIL env / top-level email > undefined
   const unpaywallEmail =
     process.env.UNPAYWALL_EMAIL ??
     partial?.sources?.unpaywallEmail ??

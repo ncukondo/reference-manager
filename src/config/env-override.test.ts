@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_OVERRIDE_MAP, getEnvOverride, getEnvOverrideInfo } from "./env-override.js";
 
 describe("env-override", () => {
@@ -28,6 +28,21 @@ describe("env-override", () => {
     it("returns value when REFERENCE_MANAGER_LIBRARY is set", () => {
       process.env.REFERENCE_MANAGER_LIBRARY = "/env/library.json";
       expect(getEnvOverride("library")).toBe("/env/library.json");
+    });
+
+    it("returns value when REFERENCE_MANAGER_EMAIL is set", () => {
+      process.env.REFERENCE_MANAGER_EMAIL = "user@example.com";
+      expect(getEnvOverride("email")).toBe("user@example.com");
+      expect(getEnvOverrideInfo("email")?.envVar).toBe("REFERENCE_MANAGER_EMAIL");
+    });
+
+    it("ignores the general EMAIL variable (#162)", () => {
+      vi.stubEnv("EMAIL", "general@example.com");
+      try {
+        expect(getEnvOverride("email")).toBeNull();
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
 
     it("returns value when PUBMED_EMAIL is set", () => {
