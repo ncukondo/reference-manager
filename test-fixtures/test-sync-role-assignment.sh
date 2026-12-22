@@ -331,6 +331,11 @@ if echo "$OUTPUT" | grep -qF "notes-memo.txt" && ! echo "$OUTPUT" | twoBlank; th
 else
   fail "the report should have no two blank lines in a row" "$OUTPUT"
 fi
+if echo "$OUTPUT" | grep -qF "No changes made." && ! echo "$OUTPUT" | grep -qF "dry-run"; then
+  pass "--yes that changed nothing says No changes made."
+else
+  fail "--yes that changed nothing should say No changes made., not dry-run" "$OUTPUT"
+fi
 ref attach sync Lee-2023 --fix > /dev/null 2>&1 || true
 echo ""
 

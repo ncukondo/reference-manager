@@ -50,16 +50,29 @@ Attachment information is stored in the `custom.attachments` field:
 
 | Role | Description | Constraints |
 |------|-------------|-------------|
-| `fulltext` | Paper body (PDF and/or Markdown) | Max 2 files (one PDF + one Markdown) |
+| `fulltext` | Paper body (PDF and/or Markdown) | One PDF and one Markdown file (`.pdf`, `.md`) |
 | `supplement` | Official supplementary materials | Multiple allowed, any format |
 | `notes` | User-created notes/summaries | Multiple allowed, any format |
 | `draft` | Draft versions, revisions | Multiple allowed, any format |
 
-**More than one fulltext of a format:** `attach add`, `fulltext attach` and `attach sync` never record a
-second fulltext file of a format. Lists written by `attach sync` of earlier versions may record two fulltext PDFs.
-Then the first one in the list (the one recorded first) is the fulltext, and the others do not count towards
-the limit: the three commands alike record a fulltext Markdown there (a third PDF is refused as a second one).
-`fulltext get`, `fulltext open`,
+**Extensions in any case:** an extension is compared in any case wherever this spec names one (`.PDF`
+is a PDF, `.MD` a Markdown file), and so is the role at the start of a name of the convention
+(`FULLTEXT.pdf`, `Notes-x.md`). A file that is renamed, by `attach add` or `attach sync`, gets its
+extension in lower case (`README.MD` → `notes-README.md`).
+
+**The fulltext limit:** `attach add`, `fulltext attach` and `attach sync` apply one rule (`checkFulltext`):
+a fulltext is a PDF or Markdown file, and a list records one of each format. Only the fulltext of the
+file's own format counts. `attach add --role fulltext` refuses another format
+(`A fulltext is a PDF or Markdown file (.pdf, .md)`); `fulltext attach --pdf`/`--markdown` names the file
+by the format given (`--pdf document.txt` → `fulltext.pdf`); `attach sync` infers `fulltext.<ext>` of
+another format as `other` and refuses it as fulltext given by `roleOverrides`.
+
+**More than one fulltext of a format:** the three commands never record a second fulltext file of a
+format. Lists written by `attach sync` of earlier versions may record two fulltext PDFs, or a fulltext of
+another format (`fulltext.txt`). Then the first one of a format in the list (the one recorded first) is
+the fulltext, and the others do not count: the three commands alike record a fulltext Markdown beside two
+PDFs, and a fulltext PDF beside `fulltext.txt` (a third PDF is refused as a second one).
+`fulltext get` (with or without a format), `fulltext open`,
 `fulltext detach --pdf`/`--markdown`, `attach open --role fulltext` and `attach get --role fulltext` use it.
 `fulltext detach` without a format detaches all of them, and names each file
 (`Detached pdf: fulltext.pdf`). Reach another one by its name
@@ -323,7 +336,7 @@ File naming convention:
   supplement-{label}.ext        - Supplementary materials
   notes-{label}.ext             - Your notes
   draft-{label}.ext             - Draft versions
-  {custom}-{label}.ext          - Custom role
+  other names                   - You are asked for the role
 
 Directory: ~/.local/share/reference-manager/attachments/Smith-2024-PMID12345678-123e4567/
 
@@ -475,11 +488,15 @@ Use `--no-rename` to opt out of file renames while still applying role suggestio
 | Pattern | Inferred Role | Inferred Label |
 |---------|---------------|----------------|
 | `fulltext.{pdf,md}` | fulltext | - |
+| `fulltext[-{label}].ext` of another format | other | name without extension |
 | `supplement-{label}.ext` | supplement | {label} |
 | `notes-{label}.ext` | notes | {label} |
 | `draft-{label}.ext` | draft | {label} |
-| `{role}-{label}.ext` | {role} | {label} |
-| Other | other | filename |
+| `{custom}-{label}.ext` (not a reserved role) | other | `{custom}-{label}` |
+| Other | other | name without extension |
+
+The reserved role at the start of a name is matched in any case (`FULLTEXT.pdf` → fulltext). A file
+inferred as `other` gets a suggested role (below); one kept as `other` is recorded with its label.
 
 **Context-based role suggestion (for "other" files):**
 
@@ -489,7 +506,7 @@ When filename inference yields `role: "other"`, the system suggests a more likel
 |-----------|---------------|
 | `.pdf` file, no fulltext PDF exists | fulltext |
 | `.pdf` file, a fulltext PDF already exists (recorded, or a new file of this sync) | supplement |
-| `.md`/`.txt` file (any extension case) | notes |
+| `.md`/`.txt` file | notes |
 | Data file (`.xlsx`, `.csv`, `.tsv`, `.zip`, `.tar.gz`) | supplement |
 | Otherwise | other (no suggestion) |
 
@@ -694,7 +711,8 @@ e2e tests start inherit it, and every `test-fixtures/*.sh` exports it (checked b
 | No attachments | `No attachments for reference: Smith-2024` |
 | No fulltext attached | `No fulltext attached to reference: Smith-2024` |
 | File not found | `Attachment file not found: fulltext.pdf` |
-| Role constraint violated | `fulltext role allows max 2 files (1 PDF + 1 Markdown)` |
+| Fulltext of another format (`attach add`) | `A fulltext is a PDF or Markdown file (.pdf, .md)` |
+| Second fulltext of a format (`attach add`) | `A fulltext PDF already exists. Use --force to overwrite.` |
 | Opener not available (WSL) | `wslview not found. Install with: sudo apt install wslu` |
 | Opener failed | `Failed to open: /path/to/file` |
 

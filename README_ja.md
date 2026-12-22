@@ -363,7 +363,7 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # ファイル�
 ```
 
 **利用可能なロール：**
-- `fulltext` — メイン文書（PDF と Markdown が 1 つずつまで）
+- `fulltext` — メイン文書（PDF か Markdown のファイル。それぞれ 1 つまで）
 - `supplement` — 補足資料、データセット
 - `notes` — 研究ノート
 - `draft` — 下書き版

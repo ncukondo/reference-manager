@@ -4,7 +4,9 @@ Date: 2025-01-24
 
 ## Status
 
-Accepted
+Accepted. The behavior described here is superseded by `spec/features/attachments.md`, which is
+current (for example, `{custom}-{label}.ext` is inferred as `other`, and sync suggests roles); this
+record keeps the decision as it was made.
 
 ## Context
 

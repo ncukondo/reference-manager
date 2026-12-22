@@ -430,7 +430,7 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # Also delete f
 ```
 
 **Available Roles:**
-- `fulltext` — Primary document (one PDF and one Markdown at most)
+- `fulltext` — Primary document: a PDF or Markdown file, one of each at most
 - `supplement` — Supplementary materials, datasets
 - `notes` — Research notes
 - `draft` — Draft versions
