@@ -28,61 +28,69 @@ ADR-018 stays as it is: changes are still computed under the lock, on the curren
 
 ### Step 1: Lookups by id or uuid refuse a value that several references have
 
-- [ ] Write test: `src/core/reference-collection.test.ts` (find/update/remove by id and by uuid throw
+- [x] Write test: `src/core/reference-collection.test.ts` (find/update/remove by id and by uuid throw
       `AmbiguousReferenceError`, which names the references and how to choose; a generated uuid
       is not offered)
-- [ ] Create stub: `src/core/ambiguous-reference-error.ts`
-- [ ] Verify Red
-- [ ] Implement
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Create stub: `src/core/ambiguous-reference-error.ts`
+- [x] Verify Red
+- [x] Implement
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 2: Commands report it with exit code 1
 
-- [ ] Write test: show, cite, update, edit, remove and the `search -t` actions (unit or e2e)
-- [ ] Verify Red
-- [ ] Implement: `remove` uses the same error; `search -t` removes and edits by uuid, reports an
+- [x] Write test: show, cite, update, edit, remove and the `search -t` actions (unit or e2e)
+- [x] Verify Red
+- [x] Implement: `remove` uses the same error; `search -t` removes and edits by uuid, reports an
       ambiguous reference and goes on; catch blocks give exit code 1
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 3: Duplicates within one `ref add`
 
-- [ ] Write test: `src/features/duplicate/duplicate-index.test.ts`, `src/features/operations/add.test.ts`
-- [ ] Verify Red
-- [ ] Implement: items added in the same write join the index
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Write test: `src/features/duplicate/duplicate-index.test.ts`, `src/features/operations/add.test.ts`
+- [x] Verify Red
+- [x] Implement: items added in the same write join the index
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 4: `ref check` reports references with the same id or uuid
 
-- [ ] Write test
-- [ ] Verify Red
-- [ ] Implement
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Write test
+- [x] Verify Red
+- [x] Implement
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 5: Specs, READMEs (English and Japanese), CHANGELOG
+
+Done: `spec/core/data-model.md`, `spec/features/{add,duplicate-detection,check}.md`, `README.md`,
+`README_ja.md`, `CHANGELOG.md`.
 
 ## Manual Verification
 
 **Script**: `test-fixtures/test-duplicate-ids.sh`
 
 Non-TTY tests (automated):
-- [ ] `show`, `cite`, `update` of a repeated id: exit code 1, the message names both references and
+- [x] `show`, `cite`, `update` of a repeated id: exit code 1, the message names both references and
       their uuids; nothing changed
-- [ ] `--uuid` chooses one of them
-- [ ] `add` of a file with the same DOI twice: one added, one skipped
-- [ ] `check` names the repeated id and uuid (with `--no-metadata` and no network: a reference
+- [x] `--uuid` chooses one of them
+- [x] `add` of a file with the same DOI twice: one added, one skipped
+- [x] `check` names the repeated id and uuid (with `--no-metadata` and no network: a reference
       without DOI or PMID is skipped)
+
+TTY-required tests (run manually in a terminal; the action itself is covered by
+`src/cli/commands/search.duplicate-ids.test.ts`):
+- [ ] `ref search -t`, select a reference whose id and uuid another has, action "Remove": the message
+      names both and says how to correct the file; the other selected references are removed; exit code 1
 
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] Manual verification: `./test-fixtures/test-duplicate-ids.sh`
-- [ ] CHANGELOG.md updated
+- [x] All tests pass (`npm run test`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] Manual verification: `./test-fixtures/test-duplicate-ids.sh`
+- [x] CHANGELOG.md updated
 - [ ] Close linked issue (include `Closes #156` in PR description)
 - [ ] Move this file to `spec/tasks/completed/`
