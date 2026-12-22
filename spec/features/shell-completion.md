@@ -206,15 +206,27 @@ Single line is added to source the completion script:
 
 ### Interactive Install
 
-When running `ref completion`, tabtab prompts:
+`ref completion` asks on stderr, with its own prompts (`readAnswer`), not tabtab's: at the end of input
+that one never ends, and loops in the Bun binary (#158).
 
 ```
-? Where should tabtab write the shell completion file?
-❯ ~/.bashrc
-  ~/.bash_profile
-  ~/.zshrc
-  ~/.config/fish/config.fish
+Which shell do you use?
+  1) bash (default)
+  2) zsh
+  3) fish
+Enter number: 
+Add completion to ~/.bashrc? (Y/n) 
 ```
+
+- The default shell is that of `$SHELL` (bash if it is none of the three); a name is accepted too
+- Answering `n` asks for another file, which must be an absolute path (`~/` allowed); empty cancels
+- An unknown answer is asked again
+- Ctrl+D or Ctrl+C at any question, or an empty other file, cancels: `Cancelled.`, exit code 2 (user
+  cancelled, as `remove`; not 130), nothing written
+- Then tabtab's installer writes the files. It chooses the script (`ref.bash`, `ref.zsh`, `ref.fish`) by
+  `$SHELL`, not by the answer
+- It needs a terminal: when stdin is not one (a file, a pipe, `/dev/null`), it asks nothing and exits
+  with 1: `Error: ref completion install needs a terminal, ...` (`ref completion` when typed so)
 
 ## Error Handling
 
@@ -223,6 +235,8 @@ When running `ref completion`, tabtab prompts:
 | Library not found | Return empty completions (no error) |
 | Library read error | Return empty completions (no error) |
 | tabtab install fails | Show error message, exit code 1 |
+| `install` without a terminal | Error message, exit code 1, asks nothing |
+| `install` cancelled (Ctrl+D, Ctrl+C) | `Cancelled.`, exit code 2 |
 | Unsupported shell | tabtab handles gracefully |
 
 Completion errors are silent to avoid disrupting the user's workflow.

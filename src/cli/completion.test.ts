@@ -25,6 +25,22 @@ vi.mock("tabtab", () => ({
   parseEnv: vi.fn(),
   log: vi.fn(),
 }));
+vi.mock("tabtab/lib/installer.js", () => ({
+  install: vi.fn().mockResolvedValue(undefined),
+}));
+
+/** The answers typed at the prompts of `completion install`; undefined is Ctrl+D */
+const answers = vi.hoisted(() => ({
+  queue: [] as (string | undefined)[],
+  prompts: [] as string[],
+}));
+vi.mock("./helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./helpers.js")>()),
+  readAnswer: async (prompt: string) => {
+    answers.prompts.push(prompt);
+    return answers.queue.shift();
+  },
+}));
 
 function createEnv(partial: Partial<TabtabEnv>): TabtabEnv {
   return {
@@ -464,20 +480,117 @@ describe("completion", () => {
     });
   });
 
+  /**
+   * tabtab's own prompt (inquirer) never ends at the end of input, and loops in the Bun binary
+   * (#158): `completion install` asks with readAnswer, then calls tabtab's installer.
+   */
   describe("installCompletion", () => {
+    const isTTY = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+    const originalShell = process.env.SHELL;
+    let stderr: string;
+
+    function useTerminal(value: boolean): void {
+      Object.defineProperty(process.stdin, "isTTY", { value, configurable: true });
+    }
+
+    async function install(typed: (string | undefined)[]) {
+      answers.queue = [...typed];
+      await installCompletion();
+      const installer = await import("tabtab/lib/installer.js");
+      return vi.mocked(installer.install);
+    }
+
     beforeEach(() => {
       vi.clearAllMocks();
+      answers.queue = [];
+      answers.prompts = [];
+      stderr = "";
+      process.exitCode = undefined;
+      process.env.SHELL = "/bin/bash";
+      useTerminal(true);
+      vi.spyOn(process.stderr, "write").mockImplementation((text) => {
+        stderr += String(text);
+        return true;
+      });
     });
 
-    it("calls tabtab.install with correct options", async () => {
+    afterEach(() => {
+      if (isTTY) Object.defineProperty(process.stdin, "isTTY", isTTY);
+      else Reflect.deleteProperty(process.stdin, "isTTY");
+      process.env.SHELL = originalShell;
+      process.exitCode = undefined;
+      vi.restoreAllMocks();
+    });
+
+    it("fails without asking when stdin is not a terminal", async () => {
+      useTerminal(false);
+      const installer = await install([]);
+      expect(answers.prompts).toEqual([]);
+      expect(installer).not.toHaveBeenCalled();
+      expect(stderr).toContain("needs a terminal");
+      expect(process.exitCode).toBe(1);
+    });
+
+    it("does not use tabtab's own prompt", async () => {
       const tabtab = await import("tabtab");
+      await install(["", ""]);
+      expect(tabtab.install).not.toHaveBeenCalled();
+    });
 
-      await installCompletion();
-
-      expect(tabtab.install).toHaveBeenCalledWith({
+    it("installs for the shell of $SHELL with the default answers", async () => {
+      process.env.SHELL = "/usr/bin/zsh";
+      const installer = await install(["", ""]);
+      expect(stderr).toContain("2) zsh (default)");
+      expect(installer).toHaveBeenCalledWith({
         name: "ref",
         completer: "ref",
+        location: "~/.zshrc",
       });
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("installs for the shell chosen by number or name", async () => {
+      expect(await install(["3", "y"])).toHaveBeenCalledWith(
+        expect.objectContaining({ location: "~/.config/fish/config.fish" })
+      );
+      vi.clearAllMocks();
+      expect(await install(["zsh", "yes"])).toHaveBeenCalledWith(
+        expect.objectContaining({ location: "~/.zshrc" })
+      );
+    });
+
+    it("asks again after an answer it does not know", async () => {
+      const installer = await install(["7", "1", "maybe", "y"]);
+      expect(answers.prompts).toHaveLength(4);
+      expect(installer).toHaveBeenCalledWith(expect.objectContaining({ location: "~/.bashrc" }));
+    });
+
+    it("installs to another file when the location is refused", async () => {
+      const file = path.resolve(os.tmpdir(), "my-rc");
+      const installer = await install(["1", "n", "relative/rc", file]);
+      expect(stderr).toContain("absolute");
+      expect(installer).toHaveBeenCalledWith(expect.objectContaining({ location: file }));
+    });
+
+    it.each([
+      ["Ctrl+D at the shell", [undefined]],
+      ["Ctrl+D at the location", ["1", undefined]],
+      ["Ctrl+D at the other file", ["1", "n", undefined]],
+      ["an empty other file", ["1", "n", ""]],
+    ])("is cancelled by %s, with the exit code of a cancel", async (_, typed) => {
+      const installer = await install(typed);
+      expect(installer).not.toHaveBeenCalled();
+      expect(stderr).toContain("Cancelled.");
+      expect(process.exitCode).toBe(2);
+    });
+
+    it("names the command as it was typed when there is no terminal", async () => {
+      useTerminal(false);
+      await installCompletion("completion");
+      expect(stderr).toContain("Error: ref completion needs a terminal");
+      stderr = "";
+      await installCompletion();
+      expect(stderr).toContain("Error: ref completion install needs a terminal");
     });
   });
 

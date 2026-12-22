@@ -10,6 +10,17 @@
 - Logs and diagnostics: `stderr`
 - Log levels: `silent`, `info` (default), `debug`
 
+## Standard Input
+
+- Commands that read stdin (`add`, `update`, `remove`, `fulltext attach`, ...) read it the same whether it
+  is a file (`< file`), a pipe or `/dev/null`, with Node and in the Bun binary (#158)
+- Read stdin with its `data`/`end` events (`readStream` in `src/cli/helpers.ts`), never with
+  `for await`: in the Bun binary that gives nothing when stdin is a file
+- Prompts read the terminal with `node:readline` (`readAnswer`). Ctrl+D (end of input) and Ctrl+C end a
+  prompt without an answer: a confirmation (`readConfirmation`) is no, a choice (`readChoice`) gives its
+  default, and `completion install` cancels. A prompt after stdin has ended asks nothing and answers the same
+- `src/cli/stdin.e2e.test.ts` tests a redirect, a pipe and `/dev/null` with Node and the Bun binary
+
 ## Option Conventions
 
 ### Short Options
@@ -428,6 +439,9 @@ See `spec/features/pagination.md` for complete specification.
 | `143` | Ended by SIGTERM |
 
 A command that finished in spite of the signal exits with `0`. See `spec/features/write-safety.md`.
+
+At a prompt, Ctrl+C is read as a key, like Ctrl+D: the prompt ends without an answer, and a command that
+then stops (`remove`, `completion install`) prints `Cancelled.` and exits with `2`, not `130`.
 
 ## Configuration
 
