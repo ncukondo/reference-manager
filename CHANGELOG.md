@@ -206,6 +206,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **References with the same id or uuid are no longer confused** (#156): a hand-edited or merged library
+  can have two references with one id. `show`, `cite`, `edit`, `update`, `export`, `deprecate`, `attach`,
+  `fulltext`, `url` and `check` used one of them, which may not have been the one meant, and could change it.
+  Every lookup by id or uuid that matches several references now fails with exit code 1 and changes nothing.
+  The message names the references with their uuids and says how to choose one (`--uuid <uuid>`), or, if they
+  share the uuid or the file has none, how to correct the library file. `cite` fails only for that id
+  - `ref search -t` removes, edits and opens the selected reference by its uuid. Removing one whose id and
+    uuid another reference has stopped the whole command with exit code 4; it is now reported, the other
+    selected references are removed, and the command ends with exit code 1. `check --fix` also finds the
+    reference of a result by its uuid
+  - `ref check` lists every id and uuid of the library that several references have, with how to correct
+    each (`repeated` in JSON)
+  - One `ref add` compares its items with each other too: an item that duplicates an earlier one of the same
+    input (the same DOI twice, for example) is skipped like a duplicate in the library, unless `--force`
+  - Library API: `AmbiguousReferenceError` (`find()`, `update()` and `remove()` by id or uuid throw it), and
+    `runFixInteraction()` passes the check result, not its id, to `findItem`
+
 - **The binary reads stdin given as a file** (#158): `ref update <id> < file` failed with "Empty input",
   and `ref add < file`, `ref remove < file` and `ref fulltext attach <id> --markdown < file` read nothing.
   A redirect, a pipe and `/dev/null` now behave the same in the binary and with Node

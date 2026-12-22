@@ -283,6 +283,22 @@ Summary: 5 checked, 1 retracted, 1 version changed, 1 mismatch, 1 outdated, 1 ok
 }
 ```
 
+### Ids and UUIDs That Several References Have
+
+Whatever references are checked, `check` also lists every id and uuid of the whole library that several
+references have (#156). Other commands refuse them, as it is not certain which reference is meant
+(`spec/core/data-model.md`). The text output ends with them, each with how to choose one or correct the
+library file:
+
+```
+Not unique, so commands refuse them: 1 id, 1 uuid
+  2 references have the id "smith-2024": "Title A" (uuid ...), "Title B" (uuid ...). ... Choose one by its uuid, as in `--uuid ...`. To tell them apart for good, give one of them another id: `ref update --uuid ... --set id=<new-id>`.
+  2 references have the uuid "...": orig ("Title"), copy ("Title"). ... Choose one by its id instead: orig, copy. ...
+```
+
+JSON has them in `repeated` (absent if there are none): `{ "key": "id" | "uuid", "value", "ids", "message" }`.
+They do not change the exit code. See: `src/features/operations/check.ts`
+
 ## `--fix` Interactive Repair
 
 When findings are detected, `--fix` presents actions interactively (TTY only):
@@ -346,6 +362,7 @@ Each fix is one write, computed from the reference as it is then (ADR-018, secti
   with 1
 - A reference that is not certain (its uuid occurs twice) is left alone; the message names the references and
   how to tell them apart
+- The reference of a result is found by its uuid, not by an id that another reference may have (#156)
 
 `check` itself saves all results in one write, setting only `custom.check` of the current references. The
 results of a reference removed since the check began, or of one that is not certain, are not saved. The text

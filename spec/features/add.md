@@ -168,6 +168,9 @@ arXiv ID is stored in `custom.arxiv_id`. The `DOI` field receives the journal DO
 
 - Default: Reject if duplicate found (DOI, PMID, ISBN, arXiv ID, ERIC ID, Scopus ID, or Title+Author+Year match; see `spec/features/duplicate-detection.md`)
 - `--force`: Skip duplicate check
+- Items of one `add` are also compared with each other: an item that duplicates an earlier one of the same
+  call is skipped and reported as its duplicate (`existingId` names the earlier one), as for a duplicate in
+  the library (#156)
 
 ### ID Collision Handling
 

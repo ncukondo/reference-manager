@@ -11,7 +11,8 @@
 ### CSL-JSON `id` (Citation Key)
 
 - Serves as Pandoc citation key and BibTeX key equivalent
-- Must be unique within library
+- Must be unique within library. A hand-edited or merged file can break this; see "Identifiers That
+  Several References Have" below
 - Human-readable, BibTeX-compatible (ASCII letters, digits, hyphens, underscores)
 
 **Generation Format:**
@@ -37,6 +38,28 @@ Stored in `custom.uuid` field:
 - Generated at load time if missing or invalid, and on add if missing or already in the library
 - Not relied on for Pandoc citation
 
+### Identifiers That Several References Have
+
+A library edited or merged by hand can have two references with one id, or with one uuid, or both. No
+command guesses which one is meant (#156):
+
+- Every lookup by id or uuid that matches several references fails with `AmbiguousReferenceError`
+  (`src/core/ambiguous-reference-error.ts`), and nothing is read or changed. Commands exit with 1 and print
+  its message: the references, their uuids if the library file has them, and what to do:
+  - Same id, each with its own uuid in the file: choose one with `--uuid <uuid>`; tell them apart for good
+    with `ref update --uuid <uuid> --set id=<new-id>`
+  - Same id, and a uuid that the file lacks (made up anew at every read) or that they share: correct the file
+    in a text editor (another id; delete the `"uuid"` line of the copy, so that it gets a new uuid)
+  - Same uuid, different ids: choose one by its id; delete the `"uuid"` line of the copy to give it a new one
+- `cite` fails only for that identifier, as for one that is not found. `remove` adds that its selection
+  screen can choose one if they do not share a uuid
+- The actions of `search -t` and `check --fix` name the chosen reference by its uuid. `search -t` reports a
+  reference that cannot be told apart and goes on with the others; it then ends with exit code 1
+- Changes to a reference read earlier are refused if its uuid (or its id, without a uuid in the file) occurs
+  twice (`spec/features/write-safety.md`)
+- `ref check` lists every id and uuid of the library that several references have (`spec/features/check.md`)
+- Interactive selection in the other commands still returns the id, so choosing one of two references with
+  the same id there fails with the same message
 ## Custom Metadata
 
 The `custom` field stores reference-manager-specific metadata:

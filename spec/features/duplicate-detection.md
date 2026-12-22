@@ -29,6 +29,9 @@ ISBN matching considers the reference type:
   adds it and the other reports the duplicate
 - `add` looks up existing references through an index that is built once (`DuplicateIndex`), with the same
   matches as comparing one by one
+- Each reference that `add` adds joins the index, so an item that duplicates an earlier one of the same call
+  (the same DOI twice in one file, for example) is skipped as a duplicate of it. The library comes first:
+  of several matches, the reference in the library is named (#156)
 - In `add`, a reference with the uuid of one in the library is compared like any other: adding one's own
   export again is a duplicate by its DOI and the other rules. Before, the same uuid meant "the same item" and
   was never a duplicate. Other commands that compare a reference with the library still skip its own uuid
