@@ -26,7 +26,7 @@ out_has() { [[ "$OUT" == *"$1"* ]]; }
 err_has() { [[ "$ERR" == *"$1"* ]]; }
 lacks() { [[ "$OUT$ERR" != *"$1"* ]]; }
 only_key() { [[ "$OUT" =~ ^@[a-z0-9]+$ ]]; }
-silent_failure() { [ "$STATUS" -eq 1 ] && [ -z "$OUT$ERR" ]; }
+silent_failure() { [ "$STATUS" -eq 1 ] && [ -z "$OUT" ] && [[ "$ERR" != *Error* ]]; } # Node may warn on stderr
 
 cat > "$LIB" <<'EOF'
 [{"id":"a1","type":"book","title":"Alpha","author":[{"family":"Smith","given":"A"}]},

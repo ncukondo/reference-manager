@@ -186,7 +186,9 @@ describe("Config Command E2E", () => {
 
       expect(result.exitCode).toBe(1);
       expect(result.stdout).toBe("");
-      expect(result.stderr).toBe("");
+      // Node 22.13 may add a deprecation warning of a dependency (punycode)
+      expect(result.stderr).not.toContain("pubmed.api_key");
+      expect(result.stderr).not.toContain("Error");
     });
 
     it("should return environment value when override is set", async () => {
