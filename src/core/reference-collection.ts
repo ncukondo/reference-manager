@@ -1,5 +1,5 @@
 import { isEqual, isPlainObject } from "../utils/object";
-import { parseKeyword } from "./csl-json/parser";
+import { splitKeywords } from "./csl-json/keyword";
 import type { CslItem } from "./csl-json/types";
 import { CslValidationError, assertValidCslItem } from "./csl-json/validator";
 import {
@@ -91,7 +91,7 @@ function resolveRemovals(existingItem: CslItem, updates: Partial<CslItem>): Part
   const resolved = nullToRemoval(existingItem, raw);
   if (typeof raw.keyword === "string") {
     // The form CSL-JSON files use; an empty string means no keywords
-    resolved.keyword = parseKeyword(raw.keyword);
+    resolved.keyword = splitKeywords(raw.keyword);
   }
   if (isPlainObject(raw.custom)) {
     resolved.custom = nullToRemoval(existingItem.custom ?? {}, raw.custom);

@@ -46,11 +46,11 @@ a value that is not accepted: report it.
 
 Library file, `add` JSON, fetched records, `edit` validation (`CslItemSchema`).
 
-- [ ] Write test: `parser.test.ts`, `validator.test.ts`, `importer.test.ts`, `edit-validator.test.ts`
-- [ ] Verify Red
-- [ ] Implement
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Write test: `parser.test.ts`, `validator.test.ts`, `importer.test.ts`, `edit-validator.test.ts`
+- [x] Verify Red
+- [x] Implement
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 3: Same rules in `update` (JSON, `--set`, `+=`/`-=`) and `edit`
 

@@ -206,6 +206,49 @@ describe("CSL-JSON Parser", () => {
         expect(entry?.keyword).toBeUndefined();
       });
 
+      describe("forms of keyword (#153)", () => {
+        async function parseContent(items: unknown[]) {
+          const dir = await mkdtemp(join(tmpdir(), "parser-keyword-"));
+          const filePath = join(dir, "library.json");
+          try {
+            await writeFile(filePath, JSON.stringify(items), "utf-8");
+            return await parseCslJson(filePath);
+          } finally {
+            await rm(dir, { recursive: true, force: true });
+          }
+        }
+
+        it("should keep an array keyword written by another tool", async () => {
+          const [entry] = await parseContent([
+            { id: "a", type: "book", keyword: ["alpha", "Diabetes Mellitus, Type 2"] },
+          ]);
+
+          expect(entry?.keyword).toEqual(["alpha", "Diabetes Mellitus, Type 2"]);
+        });
+
+        it("should read a comma in the string form as part of a keyword", async () => {
+          const [entry] = await parseContent([
+            { id: "a", type: "book", keyword: "alpha, beta; gamma" },
+          ]);
+
+          expect(entry?.keyword).toEqual(["alpha, beta", "gamma"]);
+        });
+
+        it.each([
+          ["a number", 5],
+          ["null", null],
+          ["an object", { a: "b" }],
+          ["an array with a non-string", ["alpha", 3]],
+        ])("should report %s instead of dropping it", async (_name, keyword) => {
+          const error = await parseContent([{ id: "a-2026", type: "book", keyword }]).catch(
+            (e: Error) => e
+          );
+
+          expect(error).toBeInstanceOf(Error);
+          expect((error as Error).message).toContain("[a-2026] keyword");
+        });
+      });
+
       it("should handle single keyword", async () => {
         const filePath = resolve(FIXTURES_DIR, "keyword-test.csl.json");
         const result = await parseCslJson(filePath);

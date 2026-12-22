@@ -113,6 +113,20 @@ describe("validateCslItems", () => {
     expect(result.errors.size).toBe(0);
   });
 
+  it("accepts keyword as the CSL-JSON string as well as a list (#153)", () => {
+    const items = [
+      { id: "s", type: "book", keyword: "alpha; beta" },
+      { id: "l", type: "book", keyword: ["alpha", "beta"] },
+    ];
+    expect(validateCslItems(items).valid).toBe(true);
+  });
+
+  it("rejects a keyword that is neither a string nor a list of strings", () => {
+    const result = validateCslItems([{ id: "n", type: "book", keyword: 5 }]);
+    expect(result.valid).toBe(false);
+    expect(result.errors.get(0)?.[0]?.field).toBe("keyword");
+  });
+
   it("returns valid for fully correct items", () => {
     const items = [{ id: "test-2024", type: "article-journal", title: "A Test" }];
     const result = validateCslItems(items);

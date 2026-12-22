@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { splitKeywords } from "./keyword";
 
 // Every object here passes unknown keys through. The library file is rewritten as a whole from
 // the parsed data, so a key dropped on read would be lost on the next save (#128).
@@ -61,6 +62,37 @@ const CheckDataSchema = z
   })
   .passthrough();
 
+/** Name the JSON type of a value, as zod does in its messages. */
+function describeType(value: unknown): string {
+  if (value === null) return "null";
+  return Array.isArray(value) ? "array" : typeof value;
+}
+
+// Keywords (#153): the CSL-JSON string ("a; b") or an array of strings, either one turned into the
+// in-memory array. Any other value is reported, never dropped: a value dropped on read would be lost
+// on the next save. See spec/features/metadata.md.
+const KeywordSchema = z
+  .unknown()
+  .transform((value, ctx) => {
+    if (typeof value === "string") return splitKeywords(value);
+    if (Array.isArray(value)) {
+      const invalid = value.findIndex((element) => typeof element !== "string");
+      if (invalid < 0) return splitKeywords(value as string[]);
+      ctx.addIssue({
+        code: "custom",
+        path: [invalid],
+        message: `expected string, received ${describeType(value[invalid])}`,
+      });
+      return z.NEVER;
+    }
+    ctx.addIssue({
+      code: "custom",
+      message: `expected a string of keywords separated by ";" or an array of strings, received ${describeType(value)}`,
+    });
+    return z.NEVER;
+  })
+  .optional();
+
 // CSL-JSON Custom Metadata
 // uuid, created_at, timestamp are optional in schema because:
 // 1. Other software (e.g., Zotero) may set custom fields without these
@@ -119,7 +151,7 @@ export const CslItemSchema = z
     publisher: z.string().optional(),
     "publisher-place": z.string().optional(),
     note: z.string().optional(),
-    keyword: z.array(z.string()).optional(),
+    keyword: KeywordSchema,
     custom: CslCustomSchema.optional(),
     // Allow additional fields
   })
