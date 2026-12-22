@@ -400,6 +400,13 @@ describe("Config Command E2E", () => {
       expect((await readToml(userConfigPath())).log_level).toBe("warn");
     });
 
+    it("config path should list the --config file", async () => {
+      const result = await runCli(["--config", chosenPath(), "config", "path"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain(`Config:  ${chosenPath()} (not found) (--config)`);
+    });
+
     it.each([
       ["set", "--user", "log_level", "debug"],
       ["set", "--local", "log_level", "debug"],

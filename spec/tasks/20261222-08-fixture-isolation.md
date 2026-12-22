@@ -57,6 +57,19 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 - [x] Verify Green
 - [x] Lint/Type check
 
+### Step 4: Review of PR #166
+
+- [x] Write test: `src/test-isolation.test.ts` (working directory, Windows paths with a fake
+      `cygpath`, fixed trap; `node "$CLI"` / `"$BINARY"` without `--config`, runs before the source
+      line, `set -euo pipefail` before it, changes of `TEST_DIR` / `CONFIG`),
+      `src/features/config/path.test.ts`, `src/cli/config.e2e.test.ts`
+- [x] Verify Red
+- [x] Implement: `lib/isolation.sh` changes to `TEST_DIR` (scripts use absolute paths after it),
+      writes paths through `native_path` (`cygpath -m` in Git Bash), and fixes the trap's directory;
+      `ref config path` lists the `--config` file
+- [x] Verify Green
+- [x] Lint/Type check
+
 ## Manual Verification
 
 Run the eight scripts of the issue that make no network request, and check that every file they
@@ -71,6 +84,19 @@ and is not run.
       `test-sync-role-assignment.sh` (also with `REF_SKIP_TTY_CHECK=1` inherited), `test-url-command.sh`
 - [x] The other six scripts, changed to the shared file, as well
 - [ ] `test-check-metadata.sh`: not run (network)
+- [x] After the review: the 13 scripts again, started in a directory whose
+      `.reference-manager.config.toml` makes every command that reads it fail: all passed
+
+## Left for Later Steps
+
+- With only `REFERENCE_MANAGER_CONFIG=<file>` (no `--config`), `config set` / `unset` write the user
+  config while reads use that file. The scripts unset the variable, so they are not affected
+- `test-install-skills.sh` tests the `ref` on PATH (the installed release) by default;
+  `node "$PROJECT_DIR/bin/cli.js"` would test the build
+- `attach sync --yes` prints the roles from before the suggestions (`role: other`) while it renames
+  and records the suggested ones (`fulltext`, `supplement`)
+- `promptForUnknownRoles` defaults to the first role (`fulltext`) when nothing is suggested;
+  `other (keep as-is)` would be safer if the default is ever applied without a later confirmation
 
 ## Completion Checklist
 

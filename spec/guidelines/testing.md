@@ -160,6 +160,9 @@ echo ""; echo "Results: $PASS passed, $FAIL failed"
   `TEST_DIR`), and:
   - points `HOME`, the XDG directories, `TMPDIR` and the Windows ones into `TEST_DIR`, so that `ref`
     finds no config, library or cache of the user
+  - changes to `TEST_DIR`: `ref` reads `.reference-manager.config.toml` in the working directory. Use
+    absolute paths (`$SCRIPT_DIR`, `$PROJECT_DIR`) after it, and `cd` only within `TEST_DIR`
+  - writes the paths in `$CONFIG` as Windows ones in Git Bash (`native_path`, with `cygpath -m`)
   - points **`REFERENCE_MANAGER_LOCK_DIR`** into `TEST_DIR`: the default lock directory is the real
     one whatever `HOME` is
   - exports **`REFERENCE_MANAGER_NO_OPEN=1`**, so that `fulltext open`, `attach open`, `url --open` and

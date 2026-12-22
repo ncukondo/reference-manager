@@ -184,7 +184,11 @@ export function registerConfigCommand(program: Command): void {
     .option("--local", "Show only local config path")
     .action(async (options) => {
       try {
-        const output = showConfigPaths({ user: options.user, local: options.local });
+        const output = showConfigPaths({
+          user: options.user,
+          local: options.local,
+          configPath: program.opts().config,
+        });
         process.stdout.write(`${output}\n`);
         setExitCode(ExitCode.SUCCESS);
       } catch (error) {

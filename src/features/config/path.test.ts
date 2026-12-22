@@ -72,6 +72,30 @@ describe("showConfigPaths", () => {
     });
   });
 
+  describe("with --config <file> (#155)", () => {
+    it("should show the --config file and its status", () => {
+      const configPath = join(tempDir, "chosen.toml");
+      let result = showConfigPaths({ configPath }, { cwd: tempDir });
+      expect(result).toContain(`Config:  ${configPath} (not found) (--config)`);
+
+      writeFileSync(configPath, "");
+      result = showConfigPaths({ configPath }, { cwd: tempDir });
+      expect(result).toContain(`Config:  ${configPath} (exists) (--config)`);
+    });
+
+    it("should not show a Config line without --config", () => {
+      expect(showConfigPaths({}, { cwd: tempDir })).not.toContain("Config:");
+    });
+
+    it("should still show only the user path with --user", () => {
+      const userConfigPath = join(tempDir, "user.toml");
+      const configPath = join(tempDir, "chosen.toml");
+      expect(showConfigPaths({ user: true, configPath }, { cwd: tempDir, userConfigPath })).toBe(
+        userConfigPath
+      );
+    });
+  });
+
   describe("--user flag", () => {
     it("should show only user config path when --user is provided", () => {
       const result = showConfigPaths({ user: true }, { cwd: tempDir });

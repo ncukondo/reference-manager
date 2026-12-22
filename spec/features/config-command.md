@@ -276,7 +276,11 @@ Show configuration file paths and their status.
 User:    ~/.config/reference-manager/config.toml (exists)
 Local:   ./.reference-manager.config.toml (not found)
 Env:     /custom/path/config.toml (REFERENCE_MANAGER_CONFIG)
+Config:  ./test-config.toml (exists) (--config)
 ```
+
+The `Config:` line appears only with the global `--config <file>`, the file that `set`, `unset` and
+`edit` then change. `--user` and `--local` still print that one path.
 
 ### `ref config edit`
 
