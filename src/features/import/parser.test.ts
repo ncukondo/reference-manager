@@ -1065,9 +1065,35 @@ describe("keywords", () => {
     });
 
     it("should not separate at the ';' of an entity it does not decode (#159)", () => {
+      expect(parse("keywords = {Health&nbsp;care, Caf&eacute;, R&amp;amp;D, Risk}")).toEqual([
+        "Health care",
+        "Café",
+        "R&D",
+        "Risk",
+      ]);
+    });
+
+    it.each([
+      ["keywords = {R\\&D; Innovation; Policy}", ["R&D", "Innovation", "Policy"]],
+      ["keywords = {AT&T;Verizon}", ["AT&T", "Verizon"]],
+      ["keywords = {S&P; Dow}", ["S&P", "Dow"]],
+      ["keywords = {Foo&bogus;bar, x}", ["Foo&bogus", "bar, x"]],
+    ])("should still separate at the ';' after an abbreviation with '&': %s", (field, expected) => {
+      expect(parse(field)).toEqual(expected);
+    });
+
+    it("should read a reference to a LaTeX special character as that character (#159)", () => {
       expect(
-        parse("keywords = {Health&nbsp;care, Caf&eacute;, R&amp;amp;D, Foo&bogus;bar, Risk}")
-      ).toEqual(["Health care", "Café", "R&D", "Foo&bogusbar", "Risk"]);
+        parse("keywords = {a&#123;b, c&#125;d, e&#36;f, g&#92;textbf{h}, i&amp;#123;j, k&#37;l}")
+      ).toEqual(["a{b", "c}d", "e$f", "g\\textbfh", "i{j", "k%l"]);
+    });
+
+    it("should read the other entries of a file with such a reference", () => {
+      const result = parseBibtex(
+        "@article{a, title = {A}, keywords = {x&#123;y}}\n@article{b, title = {B}, keywords = {z}}"
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.items.map((item) => item.keyword)).toEqual([["x{y"], ["z"]]);
     });
 
     it("should read a ',' or ';' written as a character reference as a written one", () => {
@@ -1149,9 +1175,29 @@ describe("keywords", () => {
     });
 
     it("should not separate at the ';' of an entity it does not decode (#159)", () => {
-      expect(
-        parse("KW  - Health&nbsp;care\nKW  - R&amp;amp;D\nKW  - Foo&bogus;bar\nKW  - Caf&eacute;")
-      ).toEqual(["Health care", "R&D", "Foo&bogusbar", "Café"]);
+      expect(parse("KW  - Health&nbsp;care\nKW  - R&amp;amp;D\nKW  - Caf&eacute;")).toEqual([
+        "Health care",
+        "R&D",
+        "Café",
+      ]);
+    });
+
+    it("should still separate at the ';' after an abbreviation with '&' (#159)", () => {
+      expect(parse("KW  - R&D;Innovation\nKW  - AT&T;Verizon")).toEqual([
+        "R&D",
+        "Innovation",
+        "AT&T",
+        "Verizon",
+      ]);
+    });
+
+    it("should not end the record at a line break written as a reference (#159)", () => {
+      const result = parseRis(
+        "TY  - JOUR\nTI  - T\nKW  - Foo&#13;&#10;ER  - \nKW  - b&#10;TI  - X\nER  - "
+      );
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0]?.title).toBe("T");
+      expect(result.items[0]?.keyword).toEqual(["Foo ER -", "b TI - X"]);
     });
 
     it("should separate at a ';' written as a character reference, but not at a ','", () => {
@@ -1212,6 +1258,11 @@ OT  - R&amp;D
 OT  - r&amp;d`;
     const item = parseNbib(nbib).items[0];
     expect(item?.keyword).toEqual(["Humans", "*Diabetes Mellitus, Type 2/drug therapy", "R&D"]);
+  });
+
+  it("should still separate at the ';' after an abbreviation with '&'", () => {
+    const nbib = "PMID- 1\nTI  - T\nOT  - R&D;x\nOT  - Line&#10;break";
+    expect(parseNbib(nbib).items[0]?.keyword).toEqual(["R&D", "x", "Line break"]);
   });
 });
 

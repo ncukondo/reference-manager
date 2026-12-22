@@ -31,18 +31,28 @@ function namedEntity(name: string): number | undefined {
       : undefined;
 }
 
+/** A character reference, which `&` and a name cannot be mistaken for (`AT&T;`, `R&D;`) */
+const NUMERIC_REFERENCE_PATTERN = /&#(?:\d+|[xX][0-9a-fA-F]+);/g;
+
+/** Rounds of decoding: enough for a value encoded several times, and bounded for any input */
+const MAX_DECODING_ROUNDS = 4;
+
 /**
- * Whether a character reference may be decoded: not NUL, a control character other than white
- * space, a surrogate (half of a pair, never a character of its own) or beyond Unicode
+ * Whether a character reference may be decoded: not NUL, a control character, a surrogate (half
+ * of a pair, never a character of its own) or beyond Unicode. Tab and line breaks are checked
+ * before: see `decodeOnce`.
  */
 function isDecodable(codePoint: number): boolean {
   if (codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return false;
-  if (codePoint === 0x09 || codePoint === 0x0a || codePoint === 0x0d) return true;
   return !(codePoint < 0x20 || (codePoint >= 0x7f && codePoint <= 0x9f));
 }
 
-/** Decode each entity once; an entity that cannot be decoded is left as written */
-function decodeOnce(value: string): string {
+/**
+ * Decode each entity once; an entity that cannot be decoded is left as written. A tab or line
+ * break becomes a space: keywords collapse white space anyway, and a line break would end a RIS
+ * line, and with it a field or the record.
+ */
+function decodeOnce(value: string, encode: (char: string) => string): string {
   return value.replace(ENTITY_PATTERN, (entity, name?: string, decimal?: string, hex?: string) => {
     const codePoint =
       name !== undefined
@@ -50,8 +60,9 @@ function decodeOnce(value: string): string {
         : decimal !== undefined
           ? Number(decimal)
           : Number.parseInt(hex ?? "", 16);
+    if (codePoint === 0x09 || codePoint === 0x0a || codePoint === 0x0d) return " ";
     return codePoint !== undefined && isDecodable(codePoint)
-      ? String.fromCodePoint(codePoint)
+      ? encode(String.fromCodePoint(codePoint))
       : entity;
   });
 }
@@ -60,26 +71,57 @@ function decodeOnce(value: string): string {
  * Decode the entities that exporters leave in keywords (`R&amp;D`, `Caf&eacute;`).
  *
  * The named entities of HTML 4 and `&apos;` are decoded, and decimal and hexadecimal character
- * references. What an entity decodes to is decoded again, so a double-encoded `&amp;amp;` gives
- * `&`. An entity that is left (an unknown name, a surrogate, a control character) keeps its
- * name but loses its `;`, which would otherwise separate keywords: the library could not store it
- * in one keyword.
+ * references; a tab or line break becomes a space. What an entity decodes to is decoded again, up
+ * to four rounds in all, so a double-encoded `&amp;amp;` gives `&`.
+ *
+ * Text that only looks like an entity is left as written (`AT&T;`, `R&D;`, an unknown name), so
+ * that its `;` still separates, as it does in `R\&D; Innovation`. A character reference that is
+ * left (a surrogate, a control character, beyond Unicode) loses its `;`: it is always an entity,
+ * and its `;` must not separate.
+ *
+ * @param encode - Writes a decoded character in the syntax of the input (BibTeX escapes `{`)
  */
-export function decodeKeywordEntities(value: string): string {
+export function decodeKeywordEntities(
+  value: string,
+  encode: (char: string) => string = (char) => char
+): string {
   let decoded = value;
-  for (let previous = ""; decoded !== previous; ) {
-    previous = decoded;
-    decoded = decodeOnce(decoded);
+  for (let round = 0; round < MAX_DECODING_ROUNDS; round++) {
+    const next = decodeOnce(decoded, encode);
+    if (next === decoded) break;
+    decoded = next;
   }
-  return decoded.replace(ENTITY_PATTERN, (entity) => entity.slice(0, -1));
+  return decoded.replace(NUMERIC_REFERENCE_PATTERN, (reference) => reference.slice(0, -1));
+}
+
+/** What a character that LaTeX reads as syntax is written as in a BibTeX value */
+const LATEX_ESCAPED_CHARACTERS: Record<string, string> = {
+  "{": "\\{",
+  "}": "\\}",
+  $: "\\$",
+  "%": "\\%",
+  "#": "\\#",
+  _: "\\_",
+  "\\": "\\textbackslash{}",
+  "~": "\\textasciitilde{}",
+  "^": "\\textasciicircum{}",
+};
+
+/**
+ * Write a decoded character so that citation-js reads it as that character: a `{` or `$` written
+ * as a reference must not open a group or math (one such keyword made the whole file unreadable).
+ * `&` stays bare, which citation-js reads as it is, so that `&amp;#123;` is decoded on.
+ */
+function escapeLatex(char: string): string {
+  return LATEX_ESCAPED_CHARACTERS[char] ?? char;
 }
 
 /**
  * Prepare a raw BibTeX `keywords` value for citation-js.
  *
- * Entities are decoded first. Then the commas that are part of a keyword are protected: commas
- * inside braces never separate keywords, and if the list is separated by semicolons (Web of
- * Science, Scopus), no comma does.
+ * Entities are decoded first, and what they decode to is written as LaTeX where needed. Then the
+ * commas that are part of a keyword are protected: commas inside braces never separate keywords,
+ * and if the list is separated by semicolons (Web of Science, Scopus), no comma does.
  *
  * @param raw - Field value as written in the BibTeX file, without its outer delimiters
  */
@@ -87,7 +129,7 @@ export function prepareBibtexKeywords(raw: string): string {
   let depth = 0;
   let hasTopLevelSemicolon = false;
 
-  const result = decodeKeywordEntities(raw).replace(BIBTEX_KEYWORD_TOKEN, (token) => {
+  const result = decodeKeywordEntities(raw, escapeLatex).replace(BIBTEX_KEYWORD_TOKEN, (token) => {
     if (token === "{") depth++;
     else if (token === "}") depth--;
     else if (token === ";" && depth === 0) hasTopLevelSemicolon = true;
@@ -122,10 +164,15 @@ export function prepareRisKeywords(content: string): string {
       continue;
     }
 
-    const value = decodeKeywordEntities(trimmed).replaceAll(",", COMMA_PLACEHOLDER);
+    // White space is collapsed, as keywords are anyway: citation-js ends a value at "  - "
+    const text = tag ? trimmed.replace(RIS_TAG_PATTERN, "") : trimmed;
+    const value = decodeKeywordEntities(text)
+      .replace(/\s+/g, " ")
+      .trim()
+      .replaceAll(",", COMMA_PLACEHOLDER);
     const previous = lines.at(-1);
     if (tag) {
-      lines.push(value);
+      lines.push(`KW  - ${value}`);
     } else if (/^\s/.test(line) && previous !== undefined && previous.trim() !== "") {
       lines[lines.length - 1] = `${previous.trimEnd()} ${value}`;
     } else {

@@ -67,21 +67,44 @@ describe("decodeKeywordEntities", () => {
     expect(decodeKeywordEntities(input)).toBe(expected);
   });
 
-  it.each(["AT&T", "a & b", "&#;", "&#xZZ;"])("should leave %j as written", (input) => {
-    expect(decodeKeywordEntities(input)).toBe(input);
-  });
+  it.each(["AT&T", "a & b", "&#;", "&#xZZ;", "AT&T;Verizon", "R&D;x", "Foo&bogus;bar", "&AMP;"])(
+    "should leave %j as written, so that its ';' still separates",
+    (input) => {
+      expect(decodeKeywordEntities(input)).toBe(input);
+    }
+  );
 
   it.each([
-    ["Foo&bogus;bar", "Foo&bogusbar"],
-    ["&AMP;", "&AMP"],
     ["&#1114112;", "&#1114112"],
     ["&#xD800;", "&#xD800"],
     ["&#xDFFF;", "&#xDFFF"],
     ["&#0;", "&#0"],
     ["&#x7;", "&#x7"],
     ["&#x85;", "&#x85"],
-  ])("should keep an entity it does not decode without its ';': %j", (input, expected) => {
+  ])(
+    "should keep a character reference it does not decode without its ';': %j",
+    (input, expected) => {
+      expect(decodeKeywordEntities(input)).toBe(expected);
+    }
+  );
+
+  it.each([
+    ["a&#10;b", "a b"],
+    ["a&#13;&#10;b", "a  b"],
+    ["a&#9;b", "a b"],
+    ["a&amp;#10;b", "a b"],
+  ])("should decode a tab or line break to a space: %j", (input, expected) => {
     expect(decodeKeywordEntities(input)).toBe(expected);
+  });
+
+  it("should pass what it decodes through the given encoder", () => {
+    const encode = (char: string) => (char === "{" ? "\\{" : char);
+    expect(decodeKeywordEntities("a&#123;b &amp;#123; &amp;", encode)).toBe("a\\{b \\{ &");
+  });
+
+  it("should stop after a few rounds of decoding", () => {
+    const nested = `&${"amp;".repeat(10_000)}`;
+    expect(decodeKeywordEntities(nested)).toBe(`&${"amp;".repeat(10_000 - 4)}`);
   });
 });
 
@@ -107,6 +130,12 @@ describe("prepareBibtexKeywords", () => {
     ]);
   });
 
+  it("should write what a reference decodes to as LaTeX when LaTeX would read it otherwise", () => {
+    expect(
+      prepareBibtexKeywords("a&#123;b&#125;c&#36;d&#92;e&#37;f&#35;g&#95;h&#126;i&#94;j")
+    ).toBe("a\\{b\\}c\\$d\\textbackslash{}e\\%f\\#g\\_h\\textasciitilde{}i\\textasciicircum{}j");
+  });
+
   it("should decode entities before looking for separators", () => {
     expect(split("Health &amp; safety, Risk, Diabetes")).toEqual([
       "Health & safety",
@@ -130,6 +159,12 @@ describe("prepareRisKeywords", () => {
   it("should decode entities in KW values only", () => {
     expect(prepareRisKeywords("TI  - R&amp;D\nKW  - R&amp;D\nKW  - A &lt; B")).toBe(
       "TI  - R&amp;D\nKW  - R&D\nKW  - A < B"
+    );
+  });
+
+  it("should not turn a character reference into a line break", () => {
+    expect(prepareRisKeywords("KW  - Foo&#13;&#10;ER  - \nKW  - b&#10;TI  - X")).toBe(
+      "KW  - Foo ER -\nKW  - b TI - X"
     );
   });
 

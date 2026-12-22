@@ -280,7 +280,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`ref add` cleans up keywords and LaTeX of BibTeX, RIS and NBIB files** (#159):
   - An entity in a keyword (`R&amp;D`) was split at its `;`, and in BibTeX it made the commas of the whole
     list stop separating. The named entities of HTML 4 (`&eacute;`, `&nbsp;`, ...) and character
-    references are decoded first, double-encoded ones too (`&amp;amp;`); any other entity loses its `;`
+    references are decoded first, double-encoded ones too (`&amp;amp;`). `AT&T;` and other text that is
+    no entity is left as written
   - The same keyword is kept once, ignoring letter case (`MH  - Humans` and `OT  - humans` give `Humans`).
     MeSH headings are kept as written (`*Diabetes Mellitus, Type 2/drug therapy`)
   - An indented line in a RIS `KW` value continues the keyword above instead of starting a new one

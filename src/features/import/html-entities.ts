@@ -3,8 +3,12 @@
  *
  * Exporters write keywords with HTML escapes (`R&amp;D`, `Caf&eacute;`, `Health&nbsp;care`).
  * HTML 4 names Latin-1, Greek letters, punctuation and symbols, which covers what such exporters
- * write; the longer HTML5 list is mostly symbols that no keyword needs. `lang` and `rang` take
- * their HTML5 code points (U+27E8, U+27E9). Generated from the `he` package.
+ * write; the longer HTML5 list is mostly symbols that no keyword needs.
+ *
+ * The table is Python's `html.entities.name2codepoint` (the HTML 4.01 list), except that `lang`
+ * and `rang` take their HTML5 code points (U+27E8, U+27E9). To generate its entries again:
+ *
+ *   python3 -c 'from html.entities import name2codepoint as m; m.update(lang=0x27E8, rang=0x27E9); print("\n".join(f"  {n}: 0x{c:04x}," for n, c in m.items()))'
  */
 export const HTML4_ENTITIES: Readonly<Record<string, number>> = {
   nbsp: 0x00a0,

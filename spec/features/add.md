@@ -111,20 +111,29 @@ Keywords are converted to the in-memory `keyword` array on import (see `spec/fea
 `;` separates in every format, because the library file joins keywords with it.
 
 In every format (#159):
-- **Entities** are decoded before the separators are looked for, so that the `;` of an entity never
-  separates (`R&amp;D`; in BibTeX it would also switch the whole list to `;`). Only keywords are decoded:
+- **Entities** are decoded before the separators are looked for, so that the `;` of an entity does not
+  separate (`R&amp;D`; in BibTeX it would also switch the whole list to `;`). Only keywords are decoded:
   - The named entities of HTML 4 (Latin-1 letters such as `&eacute;`, `&nbsp;`, Greek letters, dashes,
     quotes, symbols; 252 in all) and `&apos;`, and character references (`&#38;`, `&#x26;`)
-  - What an entity decodes to is decoded again: a double-encoded `&amp;amp;` gives `&`
-  - An entity that is not decoded (another name, `&AMP;`, a surrogate such as `&#xD800;`, a control
-    character, a code point beyond Unicode) keeps its name but loses its `;` (`&bogus;` gives `&bogus`):
-    the library cannot keep a `;` in a keyword
+  - What an entity decodes to is decoded again, up to four rounds in all: a double-encoded `&amp;amp;`
+    gives `&`
+  - A tab or line break (`&#9;`, `&#10;`, `&#13;`) becomes a space: in RIS it would end the line, and with
+    it the field or the record
+  - In BibTeX, a character that LaTeX reads as syntax is written escaped (`&#123;` as `\{`, `&#92;` as
+    `\textbackslash{}`, also `}`, `$`, `%`, `#`, `_`, `~`, `^`), so it is read as that character: a bare
+    `{` would make the whole file unreadable
+  - `&` with a name that is not in the table is not an entity and is left as written, so its `;` separates
+    as on any other text: `AT&T;Verizon`, `R\&D; Innovation` and RIS `R&D;Innovation` are two keywords
+  - A character reference that is not decoded (a surrogate such as `&#xD800;`, NUL or another control
+    character, a code point beyond Unicode) keeps its digits but loses its `;` (`&#0;` gives `&#0`): it is
+    always an entity, and the library cannot keep a `;` in a keyword
   - A `;` or `,` written as a character reference (`&#59;`, `&#44;`) is decoded too, and then separates
     where a written one would (`;` always; `,` in a BibTeX comma list)
 - **Duplicates** are dropped within each reference, ignoring letter case and Unicode form (NFC); the first
   form is kept. PubMed often gives a term both as a MeSH heading and an author keyword (`MH  - Humans`,
   `OT  - humans`)
-- **White space** inside a keyword is collapsed to one space
+- **White space** inside a keyword is collapsed to one space (in RIS before citation-js reads the line,
+  which would end a value at `  - `)
 - **MeSH headings** are kept as written, with `*` for a major topic and `/` for a qualifier
   (`*Diabetes Mellitus, Type 2/drug therapy`): nothing is lost, and a heading reads the same from RIS and NBIB
 
@@ -159,7 +168,8 @@ A BibTeX entry keeps its key as `id`, and a RIS record its `ID` tag. Any other e
 NBIB) gets an id generated as for DOI or PMID imports (`<Author>-<Year>`, `spec/core/data-model.md`), and
 then the collision suffix. citation-js names entries without an id `temp_id_<digits>`; such an id is never
 kept (#159). A BibTeX key or RIS `ID` of that form (an export of a library with old ones) is replaced by a
-generated id too, and a BibTeX `citation-key` equal to it is dropped. References added before with a `temp_id_` id keep it; `ref update <id> --set id=<new>` renames one.
+generated id too, and a BibTeX `citation-key` equal to it is dropped. References added before with a
+`temp_id_` id keep it; `ref update <id> --set id=<new>` renames one.
 
 ### Keywords (CSL-JSON)
 

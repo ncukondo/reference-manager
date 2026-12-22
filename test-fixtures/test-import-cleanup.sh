@@ -17,11 +17,11 @@ cat > refs.bib <<'E1'
 @article{bib1,
   title = {Dosing 10\,mg {{DNA}}}, author = {Smith, John}, year = {2024},
   doi = {10.1000/a\_b}, url = {https://example.com/a\_b\%20c},
-  keywords = {Health &amp; safety, Risk, risk, 5\,mg, Caf&eacute;, R&amp;amp;D, Foo&bogus;bar}
+  keywords = {Health &amp; safety, Risk, risk, 5\,mg, Caf&eacute;, R&amp;amp;D, a&#123;b}
 }
 E1
 printf '%s\n' 'TY  - JOUR' 'TI  - From RIS' 'AU  - Brown, Bo' 'PY  - 2022' \
-  'KW  - R&amp;D' 'KW  - Health&nbsp;care' 'KW  - A very long keyword that' '      continues here' 'KW  - r&amp;d' \
+  'KW  - R&amp;D' 'KW  - Health&nbsp;care' 'KW  - AT&T;Verizon' 'KW  - A very long keyword that' '      continues here' 'KW  - r&amp;d' \
   'KW  - *Diabetes Mellitus, Type 2/drug therapy' 'ER  - ' > refs.ris
 printf '%s\n' 'PMID- 12345678' 'TI  - From NBIB' 'FAU - Green, Gil' 'AU  - Green G' 'DP  - 2021 Jan' \
   'MH  - Humans' 'OT  - humans' 'OT  - A &lt; B' > refs.nbib
@@ -50,9 +50,9 @@ check() {
 
 check refs.bib 'i.id === "bib1" && i.title === "Dosing 10 mg DNA" && i.DOI === "10.1000/a_b"
   && i.URL === "https://example.com/a_b%20c"
-  && i.keyword === "Health & safety; Risk; 5 mg; Café; R&D; Foo&bogusbar"'
+  && i.keyword === "Health & safety; Risk; 5 mg; Café; R&D; a{b"'
 check refs.ris 'i.id === "brown-2022" && i.keyword ===
-  "R&D; Health care; A very long keyword that continues here; *Diabetes Mellitus, Type 2/drug therapy"'
+  "R&D; Health care; AT&T; Verizon; A very long keyword that continues here; *Diabetes Mellitus, Type 2/drug therapy"'
 check refs.nbib 'i.id === "green-2021" && i.PMID === "12345678" && i.keyword === "Humans; A < B"'
 
 exit "$FAIL"
