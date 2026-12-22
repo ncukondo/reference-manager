@@ -137,6 +137,45 @@ ER  - `;
       expect(result.exitCode).toBe(0);
       expect(result.stderr).toContain("Added 2 reference");
     });
+
+    // The line endings are written here, so that git cannot convert them
+    const crlfNbib = [
+      "PMID- 12345678",
+      "TI  - A PubMed Export with CRLF",
+      "FAU - Smith, John",
+      "DP  - 2024",
+      "",
+    ].join("\r\n");
+
+    it("should import an NBIB file with CRLF line endings", async () => {
+      const nbibPath = path.join(testDir, "pubmed.nbib");
+      await fs.writeFile(nbibPath, crlfNbib, "utf-8");
+
+      const result = await runCli(["add", "--library", libraryPath, nbibPath]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toContain("Added 1 reference");
+      expect(result.stderr).toContain("A PubMed Export with CRLF");
+    });
+
+    it("should import NBIB with CRLF line endings from stdin", async () => {
+      const result = await runCli(["add", "--library", libraryPath], crlfNbib);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toContain("A PubMed Export with CRLF");
+    });
+
+    it("should fail on a file with nothing to import", async () => {
+      const risPath = path.join(testDir, "empty.ris");
+      await fs.writeFile(risPath, "TY  - JOUR\r\nER  - \r\n", "utf-8");
+
+      const result = await runCli(["add", "--library", libraryPath, risPath]);
+
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain("Failed to add 1 item(s)");
+      expect(result.stderr).toContain("RIS entry 1 has no fields that could be read");
+      expect(JSON.parse(await fs.readFile(libraryPath, "utf-8"))).toEqual([]);
+    });
   });
 
   describe("identifier input via CLI", () => {

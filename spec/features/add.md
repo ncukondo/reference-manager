@@ -52,6 +52,24 @@ NBIB is the tagged MEDLINE format exported from PubMed's "Send to: Citation mana
 
 **Note**: NBIB and RIS share similar tagged structure. Some MEDLINE-specific fields may not be fully preserved during conversion to CSL-JSON.
 
+### Line Endings
+
+Files and stdin in BibTeX, RIS and NBIB may use LF, CRLF (Windows) or CR line endings, also mixed. They are
+read the same: the tag formats match whole lines, so a line that kept its CR would not be read (#152).
+
+### Inputs With Nothing to Import
+
+An input from which no reference can be read is a failure (`parse_error`), never an empty success:
+
+| Input | Result |
+|-------|--------|
+| File or stdin content without entries (empty, whitespace or comments only, `[]` in CSL-JSON) | One failure: `No <format> entries found` |
+| BibTeX, RIS or NBIB entry with no field besides `id`, `type`, `citation-key` and `custom` | A failure for that entry: `<format> entry <n> has no fields that could be read`; the other entries are added |
+
+A CSL-JSON item is kept as written, even with only `id` and `type`: nothing was converted, so nothing was
+lost. Empty stdin is no input: `ref add` without arguments and with nothing on stdin adds nothing and exits
+with 0. See: `src/features/import/importer.ts`.
+
 ### Keywords (BibTeX, RIS, NBIB)
 
 Keywords are converted to the in-memory `keyword` array on import (see `spec/features/metadata.md`).
