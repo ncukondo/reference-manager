@@ -1,7 +1,12 @@
 import { isEqual, isPlainObject } from "../utils/object";
 import { splitKeywords } from "./csl-json/keyword";
 import type { CslItem } from "./csl-json/types";
-import { CslValidationError, assertValidCslItem, assertValidValues } from "./csl-json/validator";
+import {
+  CslValidationError,
+  assertValidCslItem,
+  assertValidNewItem,
+  assertValidValues,
+} from "./csl-json/validator";
 import {
   type Ambiguity,
   type FindOptions,
@@ -108,7 +113,10 @@ function resolveRemovals(existingItem: CslItem, updates: Partial<CslItem>): Part
     resolved.keyword = splitKeywords(keyword);
   }
   if (isPlainObject(raw.custom)) {
-    resolved.custom = nullToRemoval(existingItem.custom ?? {}, raw.custom);
+    const custom = nullToRemoval(existingItem.custom ?? {}, raw.custom);
+    // Like keyword: no tag left means no field
+    if (Array.isArray(custom.tags) && custom.tags.length === 0) custom.tags = undefined;
+    resolved.custom = custom;
   }
   return resolved as Partial<CslItem>;
 }
@@ -231,16 +239,7 @@ export class ReferenceCollection implements LibraryDraft {
         ? { ...requested, custom: { ...requested.custom, uuid: undefined, attachments: undefined } }
         : requested;
     // Check now, to tell which item is invalid. The id may be absent here; it is generated below.
-    assertValidCslItem(
-      { ...item, id: item?.id || "" },
-      { heading: "Cannot add an invalid reference" }
-    );
-    // An empty id is not checked: one is made up for it
-    const { id, ...fields } = item;
-    assertValidValues(fields, {
-      ...(id?.trim() && { id }),
-      heading: "Cannot add an invalid reference",
-    });
+    assertValidNewItem(item);
 
     // Collecting the ids takes long in a large library, and only a new id needs them
     const ref = item.id?.trim()

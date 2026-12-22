@@ -75,9 +75,15 @@ export interface InvalidValue {
 const pad = (n: number) => String(n).padStart(2, "0");
 
 function daysInMonth(year: number, month: number): number {
-  // Day 0 of the next month is the last day of this one; Date.UTC handles leap years
-  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+  // Day 0 of the next month is the last day of this one. setUTCFullYear, unlike Date.UTC, does not
+  // take the years 0–99 for 1900–1999
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, 0);
+  return date.getUTCDate();
 }
+
+/** Months that stand for seasons, as citeproc-js reads them: 13–16 (CSL) and 21–24 (EDTF). */
+const isSeason = (month: number) => (month >= 13 && month <= 16) || (month >= 21 && month <= 24);
 
 /** What is wrong with one date, given as year, month and day; undefined if it exists. */
 export function checkDateParts(parts: readonly unknown[]): string | undefined {
@@ -86,7 +92,10 @@ export function checkDateParts(parts: readonly unknown[]): string | undefined {
   if (wrong !== undefined) return `${wrong} is not a whole number`;
   const [year, month, day] = parts;
   if (typeof month !== "number") return undefined;
-  if (month < 1 || month > 12) return `month ${month} is not between 1 and 12`;
+  if (month < 1 || month > 12) {
+    if (isSeason(month) && day === undefined) return undefined;
+    return `month ${month} is not between 1 and 12, nor a season (13–16, 21–24) without a day`;
+  }
   if (typeof year !== "number" || typeof day !== "number") return undefined;
   if (day < 1 || day > daysInMonth(year, month)) {
     return `day ${day} is not in ${year}-${pad(month)}`;

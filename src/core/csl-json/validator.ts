@@ -202,6 +202,20 @@ export function assertValidValues(
   );
 }
 
+const ADD_HEADING = "Cannot add an invalid reference";
+
+/**
+ * Reject an item that is to be added: one that the schema rejects, or that has a value that must not
+ * be saved (`assertValidValues()`). The id may be absent or empty, as one is made up for it; such an
+ * item is named by its title.
+ * @throws CslValidationError
+ */
+export function assertValidNewItem(item: CslItem): void {
+  assertValidCslItem({ ...item, id: item?.id || "" }, { heading: ADD_HEADING });
+  const { id, ...fields } = item;
+  assertValidValues(fields, { ...(id?.trim() && { id }), heading: ADD_HEADING });
+}
+
 /**
  * Validate a single CSL-JSON item
  * @param data - Data to validate (can be any type)

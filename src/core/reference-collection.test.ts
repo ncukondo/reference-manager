@@ -116,6 +116,20 @@ describe("ReferenceCollection", () => {
       expect(collection.find("a")?.type).toBe("book");
     });
 
+    // Like keyword: no tag left means no field
+    it("should remove an emptied tag list", () => {
+      const collection = new ReferenceCollection([
+        {
+          ...item("a", UUIDS[0]),
+          custom: { ...item("a", UUIDS[0]).custom, tags: ["t"] },
+        } as CslItem,
+      ]);
+
+      collection.update("a", { custom: { tags: [] } } as Partial<CslItem>);
+
+      expect(collection.find("a")?.custom).not.toHaveProperty("tags");
+    });
+
     it("should not check again what an update leaves as it is", () => {
       const stored = item("a", UUIDS[0], {
         type: "journal-article",

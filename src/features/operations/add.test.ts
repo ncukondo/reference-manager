@@ -117,6 +117,21 @@ describe("addReferences", () => {
       ]);
     });
 
+    it("should not name an item without id by an id that it was not given", async () => {
+      const { id: _id, ...noId } = createItem("x");
+      mockedImportFromInputs.mockResolvedValue({
+        results: [
+          { success: true, item: { ...noId, type: "nonsense" } as CslItem, source: "a.json" },
+        ],
+      });
+
+      const result = await addReferences(["a.json"], library, { force: true });
+
+      const [failure] = result.failed;
+      expect(failure?.error).toContain('(no id, title "Test Article") type');
+      expect(failure?.error).not.toMatch(/\[[^\]]*\] type/);
+    });
+
     it("should still propagate other errors from the library", async () => {
       library.saveError = new Error("disk on fire");
       mockedImportFromInputs.mockResolvedValue({

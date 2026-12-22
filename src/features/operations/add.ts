@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UrlArchiveFormat, UrlConfig } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import { CslValidationError } from "../../core/csl-json/validator.js";
+import { CslValidationError, assertValidNewItem } from "../../core/csl-json/validator.js";
 import { generateId } from "../../core/identifier/generator.js";
 import type { LibraryAccess, LibraryDraft } from "../../core/library-interface.js";
 import { DuplicateIndex } from "../duplicate/duplicate-index.js";
@@ -262,6 +262,8 @@ function addSingleResult(
   // One invalid item must not abort the batch
   let addedToLibrary: CslItem;
   try {
+    // Checked before it gets an id, so that an error names it as it was given (#157)
+    if (!hasOriginalId) assertValidNewItem({ ...item, id: "" });
     addedToLibrary = draft.add(finalItem);
   } catch (error) {
     if (!(error instanceof CslValidationError)) throw error;
