@@ -39,6 +39,15 @@ describe("scanDuplicates", () => {
     expect(ids(groups)).toEqual([["A", "B"]]);
   });
 
+  it("compares DOIs without regard to case", () => {
+    const groups = scanDuplicates([
+      item("A", { DOI: "10.1000/ABC" }),
+      item("B", { DOI: "https://doi.org/10.1000/abc" }),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.types).toEqual(["doi"]);
+  });
+
   it("groups by PMID, arXiv, ERIC and Scopus ids", () => {
     const groups = scanDuplicates([
       item("P1", { PMID: "123" }),

@@ -472,7 +472,12 @@ describe("addReferences", () => {
 
       expect(result.added.map((item) => item.id)).toEqual(["First-2020", "Other-2021"]);
       expect(result.skipped).toEqual([
-        { source: "Second-2020", existingId: "First-2020", duplicateType: "doi" },
+        {
+          source: "Second-2020",
+          existingId: "First-2020",
+          duplicateType: "doi",
+          inSameInput: true,
+        },
       ]);
       expect(library.items.map((item) => item.id)).toEqual(["First-2020", "Other-2021"]);
     });
@@ -486,6 +491,19 @@ describe("addReferences", () => {
 
       expect(result.added).toEqual([]);
       expect(result.skipped.map((item) => item.existingId)).toEqual(["Known-2019", "Known-2019"]);
+      expect(result.skipped.some((item) => item.inSameInput)).toBe(false);
+    });
+
+    it("should compare DOIs without regard to case", async () => {
+      importItems([
+        createItem("First-2020", { doi: "10.1234/ABC" }),
+        createItem("Second-2020", { doi: "doi:10.1234/abc" }),
+      ]);
+
+      const result = await addReferences(["refs.json"], library, {});
+
+      expect(result.added.map((item) => item.id)).toEqual(["First-2020"]);
+      expect(result.skipped.map((item) => item.existingId)).toEqual(["First-2020"]);
     });
 
     it("should add them all with force", async () => {

@@ -23,6 +23,9 @@ ISBN matching considers the reference type:
 
 ## Default Behavior
 
+- DOIs are compared without regard to case (`10.1038/ABC` = `10.1038/abc`), after removing a `doi:` or
+  `https://doi.org/` prefix; the same in `add`, in `ref duplicates` and between the items of one `add`.
+  The DOI is kept as written (#156)
 - Duplicate detected → **reject**
 - Use `--force` to skip duplicate check
 - The check runs under the lock of the library, on the current file: of two simultaneous `add` of one DOI, one

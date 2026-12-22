@@ -21,6 +21,13 @@ export function normalizeDoi(doi: string): string {
 }
 
 /**
+ * DOI to compare by: DOIs are case-insensitive, so `10.1038/ABC` and `10.1038/abc` are the same
+ */
+export function doiKey(doi: string): string {
+  return normalizeDoi(doi).toLowerCase();
+}
+
+/**
  * Extract year from CSL-JSON issued field
  */
 export function extractYear(item: CslItem): string | null {
@@ -59,16 +66,12 @@ function checkDoiMatch(item: CslItem, existing: CslItem): DuplicateMatch | null 
     return null;
   }
 
-  const normalizedItemDoi = normalizeDoi(item.DOI);
-  const normalizedExistingDoi = normalizeDoi(existing.DOI);
-
-  // DOI comparison is case-sensitive
-  if (normalizedItemDoi === normalizedExistingDoi) {
+  if (doiKey(item.DOI) === doiKey(existing.DOI)) {
     return {
       type: "doi",
       existing,
       details: {
-        doi: normalizedExistingDoi,
+        doi: normalizeDoi(existing.DOI),
       },
     };
   }

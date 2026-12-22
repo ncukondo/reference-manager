@@ -165,14 +165,30 @@ describe("references with the same id or uuid", () => {
 
   it("add skips an item that duplicates an earlier one of the same input", async () => {
     const input = path.join(root, "input.json");
-    const item = (id: string) => ({ id, type: "article-journal", title: id, DOI: "10.1234/once" });
-    fs.writeFileSync(input, JSON.stringify([item("new-a"), item("new-b")]));
+    const item = (id: string, DOI: string) => ({ id, type: "article-journal", title: id, DOI });
+    fs.writeFileSync(
+      input,
+      JSON.stringify([item("new-a", "10.1234/ONCE"), item("new-b", "10.1234/once")])
+    );
 
     const { code, stdout } = await run("add", input, "-o", "json");
 
     const result = JSON.parse(stdout);
     expect(result.added.map(({ id }: { id: string }) => id)).toEqual(["new-a"]);
-    expect(result.skipped).toMatchObject([{ existingId: "new-a", duplicateType: "doi" }]);
+    expect(result.skipped).toMatchObject([
+      { existingId: "new-a", duplicateType: "doi", inSameInput: true },
+    ]);
+    expect(code).toBe(0);
+  });
+
+  it("add says in text that the duplicate was added from the same input", async () => {
+    const input = path.join(root, "input-text.json");
+    const item = (id: string) => ({ id, type: "article-journal", title: id, DOI: "10.1234/text" });
+    fs.writeFileSync(input, JSON.stringify([item("text-a"), item("text-b")]));
+
+    const { code, stderr, stdout } = await run("add", input);
+
+    expect(`${stdout}${stderr}`).toContain("matches 'text-a', added from the same input");
     expect(code).toBe(0);
   });
 });

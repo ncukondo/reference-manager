@@ -86,6 +86,7 @@ interface AddJsonOutput {
     reason: "duplicate";   // Skip reason
     existingId: string;    // Existing entry's citation key
     duplicateType: DuplicateType;  // Type of duplicate match (hyphen-case)
+    inSameInput?: true;    // The match was added earlier by the same call, not in the library
   }>;
 
   failed: Array<{

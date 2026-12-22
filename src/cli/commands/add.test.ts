@@ -261,6 +261,22 @@ describe("add command", () => {
       expect(output).toContain("Smith-2024");
     });
 
+    it("should say when a duplicate was added from the same input", () => {
+      const result: AddCommandResult = {
+        added: [{ id: "Smith-2024", title: "Paper 1" }],
+        failed: [],
+        skipped: [
+          { source: "second.json", existingId: "Smith-2024", inSameInput: true },
+          { source: "third.json", existingId: "Jones-2023" },
+        ],
+      };
+
+      const output = formatAddOutput(result, false);
+
+      expect(output).toContain("  - second.json: matches 'Smith-2024', added from the same input");
+      expect(output).toContain("  - third.json: matches existing 'Jones-2023'");
+    });
+
     it("should format mixed results", () => {
       const result: AddCommandResult = {
         added: [{ id: "Smith-2024", title: "Paper 1" }],

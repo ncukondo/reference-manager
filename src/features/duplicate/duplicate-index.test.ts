@@ -23,7 +23,15 @@ function createItems(count: number, seed: number): CslItem[] {
       id: `ref-${seed}-${i}`,
       type: pick("article-journal", "book", "chapter", "webpage"),
       ...optional({
-        DOI: pick(`10.1/${n}`, `https://doi.org/10.1/${n}`, `doi:10.1/${n}`, "doi:", ""),
+        DOI: pick(
+          `10.1/${n}`,
+          `https://doi.org/10.1/${n}`,
+          `doi:10.1/${n}`,
+          `10.1/a${n}`,
+          `10.1/A${n}`,
+          "doi:",
+          ""
+        ),
       }),
       ...optional({ PMID: String(n) }),
       ...optional({ ISBN: pick(`978-0-00-00000${n}-x`, `9780000000${n}X`, "-") }),

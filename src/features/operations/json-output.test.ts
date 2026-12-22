@@ -123,6 +123,22 @@ describe("JSON output formatters", () => {
         });
       });
 
+      it("should mark a duplicate that was added from the same input", () => {
+        const result: AddReferencesResult = {
+          added: [],
+          failed: [],
+          skipped: [
+            { source: "b", existingId: "a", duplicateType: "doi", inSameInput: true },
+            { source: "c", existingId: "x", duplicateType: "doi" },
+          ],
+        };
+
+        const output = formatAddJsonOutput(result, {});
+
+        expect(output.skipped[0]?.inSameInput).toBe(true);
+        expect(output.skipped[1]).not.toHaveProperty("inSameInput");
+      });
+
       it("should format result with failed items", () => {
         const failed: FailedItem[] = [
           { source: "99999999", error: "Not found", reason: "not_found" },

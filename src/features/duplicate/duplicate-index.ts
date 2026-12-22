@@ -2,9 +2,9 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import { normalize } from "../search/normalizer.js";
 import {
   checkSingleDuplicate,
+  doiKey,
   extractYear,
   normalizeAuthors,
-  normalizeDoi,
   normalizeIsbnForComparison,
   stripArxivVersion,
 } from "./detector.js";
@@ -17,7 +17,7 @@ import type { DuplicateMatch } from "./types.js";
 function getKeys(item: CslItem): string[] {
   const keys: string[] = [];
   const { DOI, PMID, ISBN, custom } = item;
-  if (DOI) keys.push(`doi:${normalizeDoi(DOI)}`);
+  if (DOI) keys.push(`doi:${doiKey(DOI)}`);
   if (PMID) keys.push(`pmid:${PMID}`);
   if (ISBN) keys.push(`isbn:${normalizeIsbnForComparison(ISBN)}`);
   if (custom?.arxiv_id) keys.push(`arxiv:${stripArxivVersion(custom.arxiv_id)}`);
