@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Manual testing script for sync interactive role assignment (Step 33.7)
+# Manual testing script for sync interactive role assignment (Step 33.7), one fulltext of each
+# format (#154) and the report of what was recorded (#169)
 #
 # Non-TTY tests (automated). TTY tests require a real terminal — see task file.
 #
@@ -41,6 +42,18 @@ cat > "$LIBRARY_FILE" <<'JSONEOF'
       "created_at": "2024-01-01T00:00:00.000Z",
       "timestamp": "2024-01-01T00:00:00.000Z"
     }
+  },
+  {
+    "id": "Jones-2025",
+    "type": "article-journal",
+    "title": "Another Article",
+    "author": [{"family": "Jones", "given": "Jane"}],
+    "issued": {"date-parts": [[2025]]},
+    "custom": {
+      "uuid": "987e6543-e21b-42d3-a456-426614174000",
+      "created_at": "2024-01-01T00:00:00.000Z",
+      "timestamp": "2024-01-01T00:00:00.000Z"
+    }
   }
 ]
 JSONEOF
@@ -51,8 +64,7 @@ mkdir -p "$ATTACHMENTS_DIR"
 echo "=== Test 1: --yes with non-standard PDF (suggestion + rename) ==="
 
 # Create attachment directory
-OUTPUT=$(ref attach open Smith-2024 --print --no-sync 2>&1 || true)
-REF_DIR=$(find "$ATTACHMENTS_DIR" -maxdepth 1 -type d | tail -1)
+REF_DIR=$(ref attach open Smith-2024 --print --no-sync 2>/dev/null)
 
 # Add a non-standard PDF
 echo "pdf content" > "$REF_DIR/mmc1.pdf"
@@ -86,8 +98,7 @@ echo "=== Test 2: --yes --no-rename keeps original filenames ==="
 
 # Reset: detach all and re-create directory
 ref attach detach Smith-2024 fulltext-mmc1.pdf --remove-files > /dev/null 2>&1 || true
-ref attach open Smith-2024 --print --no-sync > /dev/null 2>&1 || true
-REF_DIR=$(find "$ATTACHMENTS_DIR" -maxdepth 1 -type d | tail -1)
+REF_DIR=$(ref attach open Smith-2024 --print --no-sync 2>/dev/null)
 
 # Add another non-standard file
 echo "supplement content" > "$REF_DIR/PIIS0092867424000011.pdf"
@@ -112,8 +123,7 @@ echo "=== Test 3: dry-run shows suggestion preview ==="
 
 # Reset: detach and re-create directory
 ref attach detach Smith-2024 PIIS0092867424000011.pdf --remove-files > /dev/null 2>&1 || true
-ref attach open Smith-2024 --print --no-sync > /dev/null 2>&1 || true
-REF_DIR=$(find "$ATTACHMENTS_DIR" -maxdepth 1 -type d | tail -1)
+REF_DIR=$(ref attach open Smith-2024 --print --no-sync 2>/dev/null)
 
 # Add non-standard file
 echo "data" > "$REF_DIR/mmc2.pdf"
@@ -176,6 +186,98 @@ if echo "$OUTPUT" | grep -q "supplement"; then
   pass ".xlsx suggested as supplement"
 else
   fail ".xlsx should be suggested as supplement" "$OUTPUT"
+fi
+echo ""
+
+# --- Test 6: two new PDFs with unknown names: only one becomes fulltext (#154) ---
+echo "=== Test 6: two unknown PDFs, one fulltext ==="
+
+JONES_DIR=$(ref attach open Jones-2025 --print --no-sync 2>/dev/null)
+echo "a" > "$JONES_DIR/a.pdf"
+echo "b" > "$JONES_DIR/b.pdf"
+
+OUTPUT=$(ref attach sync Jones-2025 --yes 2>&1 || true)
+if echo "$OUTPUT" | grep -qF "fulltext-a.pdf (renamed from a.pdf) → role: fulltext" &&
+  echo "$OUTPUT" | grep -qF "supplement-b.pdf (renamed from b.pdf) → role: supplement"; then
+  pass "a.pdf recorded as fulltext, b.pdf as supplement, under their new names"
+else
+  fail "only the first PDF should become fulltext" "$OUTPUT"
+fi
+echo ""
+
+# --- Test 7: a fulltext PDF is recorded: no second one, and the report says what was recorded ---
+echo "=== Test 7: recorded fulltext PDF, new mmc1.pdf and fulltext-v2.pdf (#154, #169) ==="
+
+echo "mmc1" > "$JONES_DIR/mmc1.pdf"
+echo "v2" > "$JONES_DIR/fulltext-v2.pdf"
+
+OUTPUT=$(ref attach sync Jones-2025 2>&1 || true)
+if echo "$OUTPUT" | grep -qF "role: supplement (suggested, inferred: fulltext)"; then
+  pass "dry-run suggests supplement for fulltext-v2.pdf"
+else
+  fail "dry-run should suggest supplement for fulltext-v2.pdf" "$OUTPUT"
+fi
+
+OUTPUT=$(ref attach sync Jones-2025 --yes 2>&1 || true)
+echo "$OUTPUT" | sed 's/^/    /'
+if echo "$OUTPUT" | grep -qF "supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement" &&
+  echo "$OUTPUT" | grep -qF 'supplement-v2.pdf (renamed from fulltext-v2.pdf) → role: supplement, label: "v2"' &&
+  ! echo "$OUTPUT" | grep -q "role: other"; then
+  pass "report shows the recorded names and roles"
+else
+  fail "report should show the recorded names and roles" "$OUTPUT"
+fi
+
+OUTPUT=$(ref attach list Jones-2025 --role fulltext 2>&1 || true)
+if [ "$(echo "$OUTPUT" | grep -c '\.pdf')" = "1" ] && echo "$OUTPUT" | grep -q "fulltext-a.pdf"; then
+  pass "one fulltext PDF recorded"
+else
+  fail "only fulltext-a.pdf should be the fulltext" "$OUTPUT"
+fi
+echo ""
+
+# --- Test 8: --no-rename reports the kept name with the role applied (#169) ---
+echo "=== Test 8: --yes --no-rename report ==="
+
+echo "c" > "$JONES_DIR/c.pdf"
+OUTPUT=$(ref attach sync Jones-2025 --yes --no-rename 2>&1 || true)
+if echo "$OUTPUT" | grep -qF "  c.pdf → role: supplement"; then
+  pass "c.pdf → role: supplement"
+else
+  fail "report should show c.pdf with role supplement" "$OUTPUT"
+fi
+echo ""
+
+# --- Test 9: fulltext.pdf and fulltext-v2.pdf both new: fulltext.pdf stays the fulltext (#154) ---
+echo "=== Test 9: fulltext.pdf wins over fulltext-v2.pdf ==="
+
+SMITH_DIR=$(ref attach open Smith-2024 --print --no-sync 2>/dev/null)
+ref attach detach Smith-2024 --role fulltext --all --remove-files > /dev/null 2>&1 || true
+echo "v2" > "$SMITH_DIR/fulltext-v2.pdf"
+echo "main" > "$SMITH_DIR/fulltext.pdf"
+OUTPUT=$(ref attach sync Smith-2024 --yes 2>&1 || true)
+if echo "$OUTPUT" | grep -qF "  fulltext.pdf → role: fulltext" &&
+  echo "$OUTPUT" | grep -qF "supplement-v2.pdf (renamed from fulltext-v2.pdf)"; then
+  pass "fulltext.pdf recorded as fulltext, fulltext-v2.pdf as supplement-v2.pdf"
+else
+  fail "fulltext.pdf should stay the fulltext" "$OUTPUT"
+fi
+echo ""
+
+# --- Test 10: a recorded fulltext Markdown leaves fulltext free for a PDF (#154) ---
+echo "=== Test 10: fulltext.md recorded, new paper.pdf ==="
+
+PAPER_DIR=$(ref attach open Jones-2025 --print --no-sync 2>/dev/null)
+ref attach detach Jones-2025 --role fulltext --all > /dev/null 2>&1 || true
+rm -f "$PAPER_DIR"/fulltext*
+echo "# md" > "$TEST_DIR/paper.md"
+ref attach add Jones-2025 "$TEST_DIR/paper.md" --role fulltext > /dev/null 2>&1
+echo "pdf" > "$PAPER_DIR/paper.pdf"
+OUTPUT=$(ref attach sync Jones-2025 --yes 2>&1 || true)
+if echo "$OUTPUT" | grep -qF "fulltext-paper.pdf (renamed from paper.pdf) → role: fulltext"; then
+  pass "paper.pdf recorded as the fulltext PDF"
+else
+  fail "paper.pdf should become the fulltext PDF" "$OUTPUT"
 fi
 echo ""
 
