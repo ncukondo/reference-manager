@@ -213,6 +213,19 @@ describe("fix-interaction", () => {
       expect(result).toMatchObject({ applied: 2, totalFindings: 3 });
     });
 
+    it("should pass the user's contact address to each fix (#162)", async () => {
+      const { applyFixAction } = await import("./fix-actions.js");
+      vi.mocked(applyFixAction).mockResolvedValue({ applied: true, message: "ok", item });
+      const { runFixInteraction } = await import("./fix-interaction.js");
+      const contact = { email: "user@example.com" };
+
+      await runFixInteraction(results, mockLibrary as never, () => item, undefined, contact);
+
+      for (const call of vi.mocked(applyFixAction).mock.calls) {
+        expect(call[5]).toEqual(contact);
+      }
+    });
+
     it("should stop at a fix that cannot be saved, and say what was saved", async () => {
       const { applyFixAction } = await import("./fix-actions.js");
       vi.mocked(applyFixAction)

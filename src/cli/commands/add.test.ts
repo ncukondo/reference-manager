@@ -123,6 +123,23 @@ describe("add command", () => {
       });
     });
 
+    it("should pass contactEmail option", async () => {
+      mockImport.mockResolvedValue({ added: [], failed: [], skipped: [] });
+
+      const options: AddCommandOptions = {
+        inputs: ["10.1000/xyz"],
+        force: false,
+        contactEmail: "user@example.com",
+      };
+
+      await executeAdd(options, createContext());
+
+      expect(mockImport).toHaveBeenCalledWith(["10.1000/xyz"], {
+        force: false,
+        contactEmail: "user@example.com",
+      });
+    });
+
     it("should pass stdinContent option", async () => {
       const mockResult: AddReferencesResult = {
         added: [],

@@ -31,6 +31,8 @@ export interface AddReferencesOptions {
   format?: InputFormat | "auto";
   /** PubMed API configuration */
   pubmedConfig?: PubmedConfig;
+  /** The user's contact address (`email` setting), for the services that ask for one */
+  contactEmail?: string | undefined;
   /** Content from stdin (if provided, processed before file/identifier inputs) */
   stdinContent?: string;
   /** URL import configuration */
@@ -170,6 +172,9 @@ function buildImportOptions(options: AddReferencesOptions): ImportInputsOptions 
   }
   if (options.pubmedConfig !== undefined) {
     importOptions.pubmedConfig = options.pubmedConfig;
+  }
+  if (options.contactEmail !== undefined) {
+    importOptions.contactEmail = options.contactEmail;
   }
   if (options.stdinContent !== undefined) {
     importOptions.stdinContent = options.stdinContent;

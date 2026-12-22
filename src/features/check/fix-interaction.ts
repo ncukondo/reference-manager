@@ -3,6 +3,7 @@ import { createElement } from "react";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { LibraryAccess } from "../../core/library-interface.js";
 import type { AttachmentLocations } from "../attachments/cleanup.js";
+import type { ContactOptions } from "../import/fetcher.js";
 import { restoreStdinAfterInk } from "../interactive/alternate-screen.js";
 import { Select } from "../interactive/components/index.js";
 import type { SelectOption } from "../interactive/components/index.js";
@@ -87,7 +88,8 @@ async function processFinding(
   item: CslItem,
   resultId: string,
   finding: CheckFinding,
-  locations: AttachmentLocations | undefined
+  locations: AttachmentLocations | undefined,
+  contact: ContactOptions
 ): Promise<CslItem> {
   result.totalFindings++;
   const options = buildSelectOptions(finding);
@@ -102,7 +104,14 @@ async function processFinding(
     return item;
   }
 
-  const actionResult = await applyFixAction(library, item, finding, selectedAction, locations);
+  const actionResult = await applyFixAction(
+    library,
+    item,
+    finding,
+    selectedAction,
+    locations,
+    contact
+  );
 
   if (!actionResult.applied) {
     process.stderr.write(`  Error: ${actionResult.message}\n`);
@@ -126,7 +135,9 @@ export async function runFixInteraction(
   results: CheckResult[],
   library: LibraryAccess,
   findItem: (id: string) => CslItem | undefined,
-  locations?: AttachmentLocations
+  locations?: AttachmentLocations,
+  /** The user's contact address, sent with the DOI requests (#162) */
+  contact: ContactOptions = {}
 ): Promise<FixInteractionResult> {
   const interactionResult: FixInteractionResult = {
     totalFindings: 0,
@@ -149,7 +160,8 @@ export async function runFixInteraction(
           item,
           checkResult.id,
           finding,
-          locations
+          locations,
+          contact
         );
       } catch (error) {
         // Such as a lock that is not free: the next fixes would fail the same way

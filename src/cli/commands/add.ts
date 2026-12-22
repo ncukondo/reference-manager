@@ -28,6 +28,8 @@ export interface AddCommandOptions {
   format?: string;
   /** PubMed API configuration */
   pubmedConfig?: PubmedConfig;
+  /** The user's contact address (`email` setting), for the services that ask for one */
+  contactEmail?: string | undefined;
   /** Show verbose error output */
   verbose?: boolean;
   /** Content from stdin */
@@ -78,6 +80,9 @@ export async function executeAdd(
   }
   if (pubmedConfig !== undefined) {
     importOptions.pubmedConfig = pubmedConfig;
+  }
+  if (options.contactEmail !== undefined) {
+    importOptions.contactEmail = options.contactEmail;
   }
   if (stdinContent !== undefined) {
     importOptions.stdinContent = stdinContent;

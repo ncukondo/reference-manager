@@ -425,7 +425,7 @@ DP  - 2024`;
         expect(result.results).toHaveLength(1);
         expect(result.results[0].success).toBe(true);
         // fetchDoi should be called with normalized DOI
-        expect(mockFetchDoi).toHaveBeenCalledWith("10.1000/xyz");
+        expect(mockFetchDoi).toHaveBeenCalledWith("10.1000/xyz", {});
       });
 
       it("should handle DOI not found", async () => {
@@ -490,7 +490,7 @@ DP  - 2024`;
           expect(result.results[0].source).toBe("9784000000000");
         }
         // fetchIsbn should be called with normalized ISBN
-        expect(mockFetchIsbn).toHaveBeenCalledWith("9784000000000");
+        expect(mockFetchIsbn).toHaveBeenCalledWith("9784000000000", {});
       });
 
       it("should fetch ISBN-10 with prefix", async () => {
@@ -510,7 +510,7 @@ DP  - 2024`;
         expect(result.results).toHaveLength(1);
         expect(result.results[0].success).toBe(true);
         // fetchIsbn should be called with normalized ISBN-10
-        expect(mockFetchIsbn).toHaveBeenCalledWith("400000000X");
+        expect(mockFetchIsbn).toHaveBeenCalledWith("400000000X", {});
       });
 
       it("should handle ISBN not found", async () => {
@@ -994,5 +994,32 @@ describe("URL import", () => {
       expect(result.results[0].error).toContain("URL import requires browser configuration");
     }
     expect(mockFetchUrl).not.toHaveBeenCalled();
+  });
+});
+
+// The user's contact address reaches the services that ask for one (#162)
+describe("contact address", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("passes contactEmail to the DOI and ISBN fetchers", async () => {
+    mockFetchDoi.mockResolvedValue({ success: false, error: "x", reason: "not_found" });
+    mockFetchIsbn.mockResolvedValue({ success: false, error: "x", reason: "not_found" });
+
+    await importFromIdentifiers(["10.1000/xyz", "ISBN:9784000000000"], {
+      contactEmail: "user@example.com",
+    });
+
+    expect(mockFetchDoi).toHaveBeenCalledWith("10.1000/xyz", { email: "user@example.com" });
+    expect(mockFetchIsbn).toHaveBeenCalledWith("9784000000000", { email: "user@example.com" });
+  });
+
+  it("passes no address when none is set", async () => {
+    mockFetchDoi.mockResolvedValue({ success: false, error: "x", reason: "not_found" });
+
+    await importFromIdentifiers(["10.1000/xyz"], {});
+
+    expect(mockFetchDoi).toHaveBeenCalledWith("10.1000/xyz", {});
   });
 });

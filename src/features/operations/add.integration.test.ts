@@ -437,7 +437,7 @@ ER  - `,
         const result = await addReferences(["https://doi.org/10.1000/xyz"], library, {});
 
         expect(result.added).toHaveLength(1);
-        expect(mockFetchDoi).toHaveBeenCalledWith("10.1000/xyz");
+        expect(mockFetchDoi).toHaveBeenCalledWith("10.1000/xyz", {});
       });
     });
   });

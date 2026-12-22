@@ -32,7 +32,7 @@ import {
 } from "./detector.js";
 import type { InputFormat } from "./detector.js";
 import { fetchArxiv, fetchDoi, fetchIsbn, fetchPmids } from "./fetcher.js";
-import type { FailureReason, PubmedConfig } from "./fetcher.js";
+import type { ContactOptions, FailureReason, PubmedConfig } from "./fetcher.js";
 import { normalizeArxiv, normalizeDoi, normalizePmid, parseIsbnInput } from "./normalizer.js";
 import { parseBibtex, parseNbib, parseRis } from "./parser.js";
 import type { ArchiveResult } from "./url-archive.js";
@@ -69,6 +69,8 @@ export interface ImportResult {
  */
 export interface ImportOptions {
   pubmedConfig?: PubmedConfig;
+  /** The user's contact address (`email` setting), for the services that ask for one (#162) */
+  contactEmail?: string | undefined;
 }
 
 /**
@@ -178,7 +180,10 @@ async function fetchPmidsWithCache(
 /**
  * Fetch DOIs with cache support
  */
-async function fetchDoisWithCache(dois: string[]): Promise<ImportItemResult[]> {
+async function fetchDoisWithCache(
+  dois: string[],
+  contact: ContactOptions
+): Promise<ImportItemResult[]> {
   const results: ImportItemResult[] = [];
 
   for (const doi of dois) {
@@ -188,7 +193,7 @@ async function fetchDoisWithCache(dois: string[]): Promise<ImportItemResult[]> {
       continue;
     }
 
-    const fetchResult = await fetchDoi(doi);
+    const fetchResult = await fetchDoi(doi, contact);
     if (fetchResult.success) {
       cacheDoiResult(doi, fetchResult.item);
       results.push({ success: true, item: clearItemId(fetchResult.item), source: doi });
@@ -208,7 +213,10 @@ async function fetchDoisWithCache(dois: string[]): Promise<ImportItemResult[]> {
 /**
  * Fetch ISBNs with caching
  */
-async function fetchIsbnsWithCache(isbns: string[]): Promise<ImportItemResult[]> {
+async function fetchIsbnsWithCache(
+  isbns: string[],
+  contact: ContactOptions
+): Promise<ImportItemResult[]> {
   const results: ImportItemResult[] = [];
 
   for (const isbn of isbns) {
@@ -218,7 +226,7 @@ async function fetchIsbnsWithCache(isbns: string[]): Promise<ImportItemResult[]>
       continue;
     }
 
-    const fetchResult = await fetchIsbn(isbn);
+    const fetchResult = await fetchIsbn(isbn, contact);
     if (fetchResult.success) {
       cacheIsbnResult(isbn, fetchResult.item);
       results.push({ success: true, item: clearItemId(fetchResult.item), source: isbn });
@@ -488,12 +496,16 @@ export async function importFromIdentifiers(
   const pmidResults = await fetchPmidsWithCache(pmids, options.pubmedConfig ?? {});
   results.push(...pmidResults);
 
+  // The services that ask for a contact get the user's, when one is set
+  const contact: ContactOptions =
+    options.contactEmail !== undefined ? { email: options.contactEmail } : {};
+
   // Fetch DOIs with cache
-  const doiResults = await fetchDoisWithCache(dois);
+  const doiResults = await fetchDoisWithCache(dois, contact);
   results.push(...doiResults);
 
   // Fetch ISBNs with cache
-  const isbnResults = await fetchIsbnsWithCache(isbns);
+  const isbnResults = await fetchIsbnsWithCache(isbns, contact);
   results.push(...isbnResults);
 
   // Fetch arXiv IDs with cache

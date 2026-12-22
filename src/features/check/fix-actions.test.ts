@@ -302,13 +302,42 @@ describe("applyFixAction", () => {
       const result = await applyFixAction(library, baseItem, finding, "update_from_published");
 
       expect(result.applied).toBe(true);
-      expect(mockFetch).toHaveBeenCalledWith("10.5678/published");
+      expect(mockFetch).toHaveBeenCalledWith("10.5678/published", {});
       expect(saved()).toMatchObject({
         DOI: "10.5678/published",
         title: "Published Title",
         "container-title": "Nature",
       });
       expect(library.saves).toBe(1);
+    });
+
+    it("should send the user's contact address with the DOI request (#162)", async () => {
+      const { fetchDoi } = await import("../import/fetcher.js");
+      const mockFetch = vi.mocked(fetchDoi);
+      mockFetch.mockResolvedValue({ success: false, error: "Not found", reason: "not_found" });
+      const finding: CheckFinding = {
+        type: "version_changed",
+        message: "Published version available",
+        details: { newDoi: "10.5678/published" },
+      };
+      const contact = { email: "user@example.com" };
+
+      for (const action of ["update_from_published", "add_published_and_supersede"] as const) {
+        mockFetch.mockClear();
+        await applyFixAction(library, baseItem, finding, action, undefined, contact);
+        expect(mockFetch).toHaveBeenCalledWith("10.5678/published", contact);
+      }
+
+      mockFetch.mockClear();
+      await applyFixAction(
+        library,
+        { ...baseItem, DOI: "10.1234/original" },
+        { type: "metadata_mismatch", message: "", details: { updatedFields: ["title"] } },
+        "update_all_fields",
+        undefined,
+        contact
+      );
+      expect(mockFetch).toHaveBeenCalledWith("10.1234/original", contact);
     });
 
     it("should fail if no newDoi in finding details", async () => {

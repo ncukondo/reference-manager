@@ -314,7 +314,8 @@ export async function handleCheckAction(
         result.results,
         context.library,
         findItem,
-        getAttachmentLocations(config)
+        getAttachmentLocations(config),
+        config.email !== undefined ? { email: config.email } : {}
       );
 
       process.stderr.write(`\n${formatFixSummary(fixResult)}\n`);
