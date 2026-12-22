@@ -12,7 +12,7 @@ import { reportWarning } from "../utils/warnings";
 import { assertReadableCslJson, isReadableCslJson, parseLibraryFile } from "./csl-json/parser";
 import { serializeCslJson } from "./csl-json/serializer";
 import type { CslItem } from "./csl-json/types";
-import type { FindOptions, LibraryDraft } from "./library-interface.js";
+import type { FileSteps, FindOptions, LibraryDraft } from "./library-interface.js";
 import {
   LibraryPathError,
   createLibraryFile,
@@ -28,6 +28,7 @@ import {
 
 // Re-export types from library-interface for backward compatibility
 export type {
+  FileSteps,
   FindOptions,
   FoundAgain,
   IdentifierType,
@@ -189,27 +190,31 @@ export class Library {
    * Writes of this process run one after another. A change must not wait for another write.
    *
    * When this resolves, the change is in the file. If it rejects, nothing was changed, neither in
-   * the file nor in memory.
+   * the file nor in memory, unless the error comes from `steps.afterSave`.
    *
    * @param change - Gets the current content of the file. It must be synchronous, and it can run
    *   more than once, so it must compute everything from the draft again and collect its results
    *   in new variables
+   * @param steps - Steps on files around the save, under the lock; see `FileSteps`
    * @returns What `change` returned
    * @throws LibraryLockUnavailableError, LibraryLockTimeoutError, LibrarySaveError
-   * @throws whatever `change` throws, and the reason of the `signal` given to `load()`
+   * @throws whatever `change` or a step throws, and the reason of the `signal` given to `load()`
    */
-  async write<T>(change: (draft: LibraryDraft) => T): Promise<T> {
-    return this.enqueue(() => this.writeWhenReadable(change));
+  async write<T>(change: (draft: LibraryDraft) => T, steps: FileSteps<T> = {}): Promise<T> {
+    return this.enqueue(() => this.writeWhenReadable(change, steps));
   }
 
   /** A library that cannot be read is tried again without the lock, so that others can go on. */
-  private async writeWhenReadable<T>(change: (draft: LibraryDraft) => T): Promise<T> {
+  private async writeWhenReadable<T>(
+    change: (draft: LibraryDraft) => T,
+    steps: FileSteps<T>
+  ): Promise<T> {
     let deadline: number | undefined;
     while (true) {
       this.signal.throwIfAborted();
       try {
         this.createFileIfNew();
-        return await this.writeUnderLock(change);
+        return await this.writeUnderLock(change, steps);
       } catch (error) {
         const isUnreadable =
           error instanceof UnreadableLibraryError || error instanceof LibraryPathError;
@@ -221,43 +226,75 @@ export class Library {
     }
   }
 
-  /** Steps 1 to 8 of ADR-018, section 1. */
-  private async writeUnderLock<T>(change: (draft: LibraryDraft) => T): Promise<T> {
-    const { signal } = this;
+  /** Steps 1 to 8 of ADR-018, section 1, with the steps on files of section 4. */
+  private async writeUnderLock<T>(
+    change: (draft: LibraryDraft) => T,
+    steps: FileSteps<T>
+  ): Promise<T> {
     let directoryOfFirstWrite: string | undefined;
     const result = await withLibraryLock(
       this.filePath,
-      { signal },
+      { signal: this.signal },
       async (realPath, lockDirectory) => {
-        for (let restarts = 0; restarts <= MAX_RESTARTS; restarts++) {
-          signal.throwIfAborted();
-          const { content, hash } = this.readCurrent(realPath);
-
-          const draft = this.collection.copy();
-          const result = change(draft);
-          if (result instanceof Promise) {
-            throw new TypeError("A change to the library must be synchronous");
-          }
-          if (!draft.isChanged()) return result;
-          const newContent = serializeValid(draft.getAll());
-
-          // After validation, so that a refused change leaves the backups alone
-          this.backupBeforeWrite(content);
-          if (await replaceLibraryFile(realPath, newContent, hash, signal)) {
-            this.commit(draft, newContent);
-            deleteStaleTemporaryFiles(realPath);
-            if (!this.isNewFile) directoryOfFirstWrite = lockDirectory;
-            return result;
-          }
+        let isPrepared = false;
+        const prepare = async (result: T) => {
+          if (isPrepared) return;
+          await steps.beforeSave?.(result);
+          isPrepared = true;
+        };
+        let saved: { result: T; isWritten: boolean };
+        try {
+          saved = await this.saveChange(realPath, change, prepare);
+        } catch (error) {
+          // Its own failures are for the caller of write() to deal with
+          if (isPrepared) await steps.undo?.().catch(() => {});
+          throw error;
         }
-        throw new LibrarySaveError(
-          this.filePath,
-          "another program changes it again and again. Try again later"
-        );
+        if (saved.isWritten && !this.isNewFile) directoryOfFirstWrite = lockDirectory;
+        await steps.afterSave?.(saved.result);
+        return saved.result;
       }
     );
     if (directoryOfFirstWrite) reportOldVersionsOnce(directoryOfFirstWrite);
     return result;
+  }
+
+  /**
+   * Apply the change to the current file and save it, starting again if another program changes
+   * the file meanwhile. Call only under the lock.
+   * @param prepare - Runs after each run of `change`, before anything is saved
+   */
+  private async saveChange<T>(
+    realPath: string,
+    change: (draft: LibraryDraft) => T,
+    prepare: (result: T) => Promise<void>
+  ): Promise<{ result: T; isWritten: boolean }> {
+    const { signal } = this;
+    for (let restarts = 0; restarts <= MAX_RESTARTS; restarts++) {
+      signal.throwIfAborted();
+      const { content, hash } = this.readCurrent(realPath);
+
+      const draft = this.collection.copy(hash);
+      const result = change(draft);
+      if (result instanceof Promise) {
+        throw new TypeError("A change to the library must be synchronous");
+      }
+      await prepare(result);
+      if (!draft.isChanged()) return { result, isWritten: false };
+      const newContent = serializeValid(draft.getAll());
+
+      // After validation, so that a refused change leaves the backups alone
+      this.backupBeforeWrite(content);
+      if (await replaceLibraryFile(realPath, newContent, hash, signal)) {
+        this.commit(draft, newContent);
+        deleteStaleTemporaryFiles(realPath);
+        return { result, isWritten: true };
+      }
+    }
+    throw new LibrarySaveError(
+      this.filePath,
+      "another program changes it again and again. Try again later"
+    );
   }
 
   /** Read the file, and make it the content in memory if it is not. */

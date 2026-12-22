@@ -121,6 +121,8 @@ export class ReferenceCollection implements LibraryDraft {
   /** Ids that several references may have; see `locateById()` */
   private repeatedIds = new Set<string>();
   private changed = false;
+  /** See `LibraryDraft.version`; given by whoever makes a draft with `copy()` */
+  version = "";
 
   /**
    * @param generatedUuids - Uuids that are not in the file but were made up when it was read, each
@@ -140,9 +142,13 @@ export class ReferenceCollection implements LibraryDraft {
     }
   }
 
-  /** An independent copy, not changed yet. */
-  copy(): ReferenceCollection {
+  /**
+   * An independent copy, not changed yet.
+   * @param version - Of the content that the copy starts from; see `LibraryDraft.version`
+   */
+  copy(version = this.version): ReferenceCollection {
     const copy = new ReferenceCollection([], this.generatedUuids);
+    copy.version = version;
     copy.references = [...this.references];
     copy.uuidIndex = new Map(this.uuidIndex);
     copy.idIndex = new Map(this.idIndex);

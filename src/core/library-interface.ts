@@ -136,6 +136,12 @@ export interface Ambiguity {
  * Do not modify the items that it returns; use `update()`.
  */
 export interface LibraryDraft {
+  /**
+   * Names the content of the library that the draft starts from: two drafts with the same version
+   * start from the same content. To tell whether the library has changed since an earlier write
+   */
+  readonly version: string;
+
   /** @param options - Applies to a string only */
   find(target: ReferenceTarget, options?: FindOptions): CslItem | undefined;
 
@@ -161,6 +167,26 @@ export interface LibraryDraft {
   update(target: ReferenceTarget, updates: Partial<CslItem>, options?: UpdateOptions): UpdateResult;
 
   remove(target: ReferenceTarget, options?: RemoveOptions): RemoveResult;
+}
+
+/**
+ * Steps on files that run under the lock of a write, around the saving of the change: renames of
+ * attachment files (ADR-018, section 4). They hold up every other process that writes the library,
+ * so the caller limits their time.
+ */
+export interface FileSteps<T> {
+  /**
+   * Runs once, after `change` has run for the first time, before anything is saved; also if nothing
+   * is to be saved. If it throws, nothing is saved, and `write()` throws its error.
+   */
+  beforeSave?: (result: T) => Promise<void>;
+  /**
+   * Runs after the change was saved, or if nothing was to be saved, with what the last run of
+   * `change` returned. If it throws, the change stays saved, and `write()` throws its error.
+   */
+  afterSave?: (result: T) => Promise<void>;
+  /** Runs if `beforeSave` has run and the change was not saved. Then `write()` throws. */
+  undo?: () => Promise<void>;
 }
 
 /**

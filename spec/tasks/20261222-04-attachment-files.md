@@ -39,9 +39,9 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 1: File steps under the lock of a write
 
-- [ ] `Library.write(change, steps)`: `beforeSave`, `afterSave`, `undo` run under the lock around the save
-- [ ] The draft tells the version of the content it starts from
-- [ ] `InMemoryLibrary` runs the steps in the same order
+- [x] `Library.write(change, steps)`: `beforeSave`, `afterSave`, `undo` run under the lock around the save
+- [x] The draft tells the version of the content it starts from
+- [x] `InMemoryLibrary` runs the steps in the same order
 
 ### Step 2: Helpers for files in a reference's folder
 
