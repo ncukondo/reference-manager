@@ -395,6 +395,9 @@ ref config <subcommand> [options]
 | `--local` | Write to current directory config |
 | `--user` | Write to user config |
 
+With the global `--config <file>`, set/unset/edit change that file only; combined with `--local` or
+`--user` it is an error. See `spec/features/config-command.md`.
+
 ## Pagination and Sorting
 
 Available for `list` and `search` commands.

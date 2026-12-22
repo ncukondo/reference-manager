@@ -97,6 +97,30 @@ describe("resolveWriteTarget", () => {
     });
   });
 
+  describe("with --config <file>", () => {
+    const configPath = () => join(testDir, "chosen", "config.toml");
+
+    it("should return the given file even if local config exists", () => {
+      writeFileSync(localConfigPath, 'log_level = "info"\n');
+
+      const result = resolveWriteTarget({ configPath: configPath(), cwd: testDir, userConfigPath });
+
+      expect(result).toBe(configPath());
+    });
+
+    it("should return the given file even if it does not exist", () => {
+      const result = resolveWriteTarget({ configPath: configPath(), cwd: testDir, userConfigPath });
+
+      expect(result).toBe(configPath());
+    });
+
+    it.each([{ local: true }, { user: true }])("should reject it with %o", (flag) => {
+      expect(() =>
+        resolveWriteTarget({ ...flag, configPath: configPath(), cwd: testDir, userConfigPath })
+      ).toThrow(/--config/);
+    });
+  });
+
   describe("flag priority", () => {
     it("--local takes precedence over --user", () => {
       // Both flags set (edge case, shouldn't happen in practice)

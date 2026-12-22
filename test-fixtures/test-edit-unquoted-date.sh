@@ -10,20 +10,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CLI="$SCRIPT_DIR/../bin/cli.js"
-TEST_DIR="$(mktemp -d)"
-trap 'rm -rf "$TEST_DIR"' EXIT
-export HOME="$TEST_DIR/home" TMPDIR="$TEST_DIR/tmp" # HOME: macOS ignores the XDG variables
-export XDG_CONFIG_HOME="$TEST_DIR/xdg-config" XDG_DATA_HOME="$TEST_DIR/xdg-data"
-export XDG_CACHE_HOME="$TEST_DIR/xdg-cache"
-export REFERENCE_MANAGER_LOCK_DIR="$TEST_DIR/locks" # the lock of newer versions, kept apart too
-export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
-unset REFERENCE_MANAGER_LIBRARY REFERENCE_MANAGER_CONFIG VISUAL EDITOR
-mkdir -p "$HOME" "$TMPDIR"
+source "$SCRIPT_DIR/lib/isolation.sh"
+unset VISUAL EDITOR
 
 LIB="$TEST_DIR/lib.json"
-CONFIG="$TEST_DIR/config.toml"
 EDITOR_SCRIPT="$TEST_DIR/editor.mjs"
-printf '[backup]\ndirectory = "%s"\n[server]\nauto_start = false\n' "$TEST_DIR/backups" > "$CONFIG"
 
 # The editor puts $ADD after the line that matches $AFTER, as someone would type it
 cat > "$EDITOR_SCRIPT" <<'EOF'

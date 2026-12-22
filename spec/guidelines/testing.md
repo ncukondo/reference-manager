@@ -115,10 +115,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-TEST_DIR=$(mktemp -d)
-export REFERENCE_MANAGER_LOCK_DIR="$TEST_DIR/locks"
+source "$SCRIPT_DIR/lib/isolation.sh" # sets TEST_DIR and CONFIG; see Guidelines
 LIBRARY_FILE="$TEST_DIR/library.json"
-REF="node $PROJECT_DIR/bin/cli.js --library $LIBRARY_FILE"
+ref() { node "$PROJECT_DIR/bin/cli.js" --config "$CONFIG" --library "$LIBRARY_FILE" "$@"; }
 
 PASS=0; FAIL=0
 pass() { PASS=$((PASS + 1)); echo "  PASS: $1"; }
@@ -129,7 +128,7 @@ node "$SCRIPT_DIR/generate-dummy-library.mjs" "$LIBRARY_FILE" 40
 
 # --- Tests ---
 echo "=== Test N: description ==="
-OUTPUT=$($REF <command> 2>&1 || true)
+OUTPUT=$(ref <command> 2>&1 || true)
 if echo "$OUTPUT" | grep -q '<expected>'; then
   pass "description"
 else
@@ -137,7 +136,7 @@ else
 fi
 
 # JSON assertion example (using node inline):
-# JSON_OUT=$($REF <command> -o json 2>/dev/null || true)
+# JSON_OUT=$(ref <command> -o json 2>/dev/null || true)
 # if echo "$JSON_OUT" | node -e "
 #   const d=[];process.stdin.on('data',c=>d.push(c));
 #   process.stdin.on('end',()=>{
@@ -146,8 +145,7 @@ fi
 #   })
 # "; then pass "..."; else fail "..." "$JSON_OUT"; fi
 
-# --- Cleanup & Summary ---
-rm -rf "$TEST_DIR"
+# --- Summary (lib/isolation.sh removes TEST_DIR on exit) ---
 echo ""; echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -gt 0 ] && exit 1 || exit 0
 ```
@@ -157,13 +155,27 @@ echo ""; echo "Results: $PASS passed, $FAIL failed"
 - **Non-TTY tests** (update, add, remove, etc.) can be fully automated in the script
 - **TTY-required tests** (edit with EDITOR, search -t, etc.) should be documented as
   manual steps in the task file, with a note that they require a real terminal
-- **`--library <path>`** flag isolates tests from the user's real library
-- **`REFERENCE_MANAGER_LOCK_DIR`** must point to a temporary directory: the default lock directory is the
-  real one whatever `HOME` is. `vitest.isolation.ts` sets it for vitest; a unit test checks the scripts
-- **`REFERENCE_MANAGER_NO_OPEN=1`** must be exported, so that `fulltext open`, `attach open`,
-  `url --open` and the like start no application (on WSL, `wslview` hands files to Windows).
-  `vitest.isolation.ts` sets it for vitest; the same unit test checks the scripts
-- **`REFERENCE_MANAGER_LIBRARY` env var** is an alternative to `--library`
+- **Every script sources `test-fixtures/lib/isolation.sh`** before it runs `ref`, and sets no trap of
+  its own (#155). The file makes `TEST_DIR` (removed on exit) and `CONFIG` (backups and attachments in
+  `TEST_DIR`), and:
+  - points `HOME`, the XDG directories, `TMPDIR` and the Windows ones into `TEST_DIR`, so that `ref`
+    finds no config, library or cache of the user
+  - changes to `TEST_DIR`: `ref` reads `.reference-manager.config.toml` in the working directory. Use
+    absolute paths (`$SCRIPT_DIR`, `$PROJECT_DIR`) after it, and `cd` only within `TEST_DIR`
+  - writes the paths in `$CONFIG` as Windows ones in Git Bash (`native_path`, with `cygpath -m`)
+  - points **`REFERENCE_MANAGER_LOCK_DIR`** into `TEST_DIR`: the default lock directory is the real
+    one whatever `HOME` is
+  - exports **`REFERENCE_MANAGER_NO_OPEN=1`**, so that `fulltext open`, `attach open`, `url --open` and
+    the like start no application (on WSL, `wslview` hands files to Windows), and
+    `REFERENCE_MANAGER_NO_UPDATE_CHECK=1`
+  - unsets the caller's `REFERENCE_MANAGER_*` settings, e-mail addresses and API keys, and
+    `REF_SKIP_TTY_CHECK` (it pretends to have a terminal and changes what non-TTY checks test)
+- **Every `ref` gets `--config "$CONFIG"` and `--library <file in TEST_DIR>`** all the same; do not
+  choose the library with `REFERENCE_MANAGER_LIBRARY`. Commands printed for manual steps use a
+  temporary config and library, too
+- `src/test-isolation.test.ts` runs `lib/isolation.sh` and checks every script; `vitest.isolation.ts`
+  does the same for vitest
+- A script that needs the network (e.g. `test-check-metadata.sh`, Crossref) says so in its header
 - Scripts live in `test-fixtures/` and are not gitignored
 - Dummy data generator: `node test-fixtures/generate-dummy-library.mjs [path] [count]`
 

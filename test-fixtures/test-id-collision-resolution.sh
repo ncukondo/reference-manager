@@ -5,11 +5,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-TEST_DIR=$(mktemp -d)
-export REFERENCE_MANAGER_LOCK_DIR="$TEST_DIR/locks"
-export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
+source "$SCRIPT_DIR/lib/isolation.sh"
 LIBRARY_FILE="$TEST_DIR/library.json"
-REF="node $PROJECT_DIR/bin/cli.js --library $LIBRARY_FILE"
+ref() { node "$PROJECT_DIR/bin/cli.js" --config "$CONFIG" --library "$LIBRARY_FILE" "$@"; }
 
 PASS=0; FAIL=0
 pass() { PASS=$((PASS + 1)); echo "  PASS: $1"; }
@@ -39,7 +37,7 @@ echo ""
 # Test 1: update --set id=<existing-id> resolves collision with suffix
 # =============================================================================
 echo "=== Test 1: update --set id=<existing-id> resolves collision ==="
-OUTPUT=$($REF update "$FIRST_ID" --set "id=$SECOND_ID" 2>&1 || true)
+OUTPUT=$(ref update "$FIRST_ID" --set "id=$SECOND_ID" 2>&1 || true)
 if echo "$OUTPUT" | grep -q "Updated:"; then
   pass "update resolves collision (shows Updated)"
 else
@@ -70,7 +68,7 @@ SECOND_ID=$(node -e "
   console.log(items[1].id);
 ")
 
-JSON_OUT=$($REF update "$FIRST_ID" --set "id=$SECOND_ID" -o json 2>/dev/null || true)
+JSON_OUT=$(ref update "$FIRST_ID" --set "id=$SECOND_ID" -o json 2>/dev/null || true)
 if echo "$JSON_OUT" | node -e "
   const d=[];process.stdin.on('data',c=>d.push(c));
   process.stdin.on('end',()=>{
@@ -107,7 +105,7 @@ FIRST_ID=$(node -e "
   console.log(items[0].id);
 ")
 
-OUTPUT=$($REF update "$FIRST_ID" --set "title=Brand New Title" 2>&1 || true)
+OUTPUT=$(ref update "$FIRST_ID" --set "title=Brand New Title" 2>&1 || true)
 if echo "$OUTPUT" | grep -q "Updated:"; then
   pass "normal update shows Updated"
 else
@@ -125,17 +123,17 @@ fi
 # =============================================================================
 echo ""
 echo "=== Manual Tests (TTY required) ==="
-echo "  To verify edit ID collision resolution manually:"
-echo "  1. Run: node $PROJECT_DIR/bin/cli.js --library $LIBRARY_FILE list"
+echo "  To verify edit ID collision resolution manually, with a temporary config and library:"
+echo "  0. Run: CONFIG=\$(mktemp) LIB=\$(mktemp); node test-fixtures/generate-dummy-library.mjs \"\$LIB\" 10"
+echo "  1. Run: ref --config \"\$CONFIG\" --library \"\$LIB\" list"
 echo "     (note two IDs, e.g. FIRST_ID and SECOND_ID)"
-echo "  2. Run: EDITOR='vi' node $PROJECT_DIR/bin/cli.js --library $LIBRARY_FILE edit FIRST_ID"
+echo "  2. Run: EDITOR='vi' ref --config \"\$CONFIG\" --library \"\$LIB\" edit FIRST_ID"
 echo "  3. Change the 'id:' field to match SECOND_ID"
 echo "  4. Save and quit the editor"
 echo "  5. Expected: output shows the resolved ID with '(was: FIRST_ID)' notation"
 echo ""
 
-# --- Cleanup & Summary ---
-rm -rf "$TEST_DIR"
+# --- Summary (lib/isolation.sh removes TEST_DIR) ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -gt 0 ] && exit 1 || exit 0

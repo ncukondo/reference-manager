@@ -4,13 +4,16 @@ set -euo pipefail
 # Manual verification script for single-binary distribution
 # Usage: ./test-fixtures/test-binary-distribution.sh [path-to-binary]
 
-BINARY="${1:-./dist/ref-linux-x64}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+BINARY="${1:-$SCRIPT_DIR/../dist/ref-linux-x64}"
+# Absolute: lib/isolation.sh changes to its test directory
+if [[ "$BINARY" == */* ]]; then BINARY="$(cd "$(dirname "$BINARY")" && pwd)/$(basename "$BINARY")"; fi
 PASS=0
 FAIL=0
-TMPDIR="$(mktemp -d)"
-trap 'rm -rf "$TMPDIR"' EXIT
-export REFERENCE_MANAGER_LOCK_DIR="$TMPDIR/locks"
-export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
+source "$SCRIPT_DIR/lib/isolation.sh"
+LIBRARY="$TEST_DIR/library.json"
+echo "[]" > "$LIBRARY"
+ref() { "$BINARY" --config "$CONFIG" --library "$LIBRARY" "$@"; }
 
 check() {
   local desc="$1"
@@ -31,16 +34,13 @@ echo ""
 echo "=== Non-TTY Tests (automated) ==="
 
 check "binary exists and is executable" test -x "$BINARY"
-check "--version outputs version" "$BINARY" --version
-check "--help shows usage" "$BINARY" --help
-check "add --help shows help" "$BINARY" add --help
+check "--version outputs version" ref --version
+check "--help shows usage" ref --help
+check "add --help shows help" ref add --help
 
-# Test with a temporary library
-export REFERENCE_MANAGER_LIBRARY="$TMPDIR/library.json"
-echo "[]" > "$REFERENCE_MANAGER_LIBRARY"
-
-check "list works with empty library" "$BINARY" list --quiet
-check "search works with empty library" "$BINARY" search test --quiet
+# With the empty temporary library
+check "list works with empty library" ref list --quiet
+check "search works with empty library" ref search test --quiet
 
 echo ""
 echo "=== Results ==="
@@ -49,8 +49,8 @@ echo "  Failed: $FAIL"
 
 echo ""
 echo "=== TTY-required tests (run manually in a terminal) ==="
-echo "  - $BINARY                    # launches TUI search mode"
-echo "  - $BINARY search --tui       # interactive search"
+echo "  - $BINARY --config <temp config> --library <temp library>             # TUI search mode"
+echo "  - $BINARY --config <temp config> --library <temp library> search --tui # interactive search"
 
 if [[ $FAIL -gt 0 ]]; then
   exit 1

@@ -791,6 +791,7 @@ ref config show --sources         # Show where each value comes from
 ref config get citation.default_style
 ref config set citation.default_style chicago-author-date
 ref config set --local citation.default_style ieee  # Project-local config
+ref --config ./my-config.toml config set citation.default_style ieee  # This file only
 
 # Reset to default
 ref config unset citation.default_style

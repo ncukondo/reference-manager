@@ -337,6 +337,94 @@ describe("Config Command E2E", () => {
     });
   });
 
+  describe("config set/unset/edit with --config <file> (#155)", () => {
+    const chosenPath = () => path.join(testDir, "chosen", "config.toml");
+    const userConfigPath = () => path.join(testDir, ".config", "reference-manager", "config.toml");
+    const readToml = async (file: string) =>
+      parseTOML(await fs.readFile(file, "utf-8")) as ParsedConfig;
+
+    beforeEach(async () => {
+      await fs.mkdir(path.dirname(chosenPath()), { recursive: true });
+    });
+
+    it("should set the value in the given file only", async () => {
+      await writeLocalConfig('log_level = "info"\n');
+      await fs.writeFile(userConfigPath(), 'log_level = "warn"\n', "utf-8");
+
+      const result = await runCli([
+        "--config",
+        chosenPath(),
+        "config",
+        "set",
+        "log_level",
+        "debug",
+      ]);
+
+      expect(result.exitCode).toBe(0);
+      expect((await readToml(chosenPath())).log_level).toBe("debug");
+      expect((await readLocalConfig()).log_level).toBe("info");
+      expect((await readToml(userConfigPath())).log_level).toBe("warn");
+    });
+
+    it("should not create the user config", async () => {
+      const result = await runCli([
+        "--config",
+        chosenPath(),
+        "config",
+        "set",
+        "log_level",
+        "debug",
+      ]);
+
+      expect(result.exitCode).toBe(0);
+      expect(existsSync(userConfigPath())).toBe(false);
+      expect(existsSync(localConfigPath)).toBe(false);
+    });
+
+    it("should unset the value in the given file only", async () => {
+      await fs.writeFile(
+        chosenPath(),
+        'log_level = "debug"\n[citation]\ndefault_style = "ieee"\n',
+        "utf-8"
+      );
+      await writeLocalConfig('log_level = "info"\n');
+      await fs.writeFile(userConfigPath(), 'log_level = "warn"\n', "utf-8");
+
+      const result = await runCli(["--config", chosenPath(), "config", "unset", "log_level"]);
+
+      expect(result.exitCode).toBe(0);
+      const chosen = await readToml(chosenPath());
+      expect(chosen.log_level).toBeUndefined();
+      expect((chosen.citation as ParsedConfig).default_style).toBe("ieee");
+      expect((await readLocalConfig()).log_level).toBe("info");
+      expect((await readToml(userConfigPath())).log_level).toBe("warn");
+    });
+
+    it("config path should list the --config file", async () => {
+      const result = await runCli(["--config", chosenPath(), "config", "path"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain(`Config:  ${chosenPath()} (not found) (--config)`);
+    });
+
+    it.each([
+      ["set", "--user", "log_level", "debug"],
+      ["set", "--local", "log_level", "debug"],
+      ["unset", "--user", "log_level"],
+      ["unset", "--local", "log_level"],
+    ])("should reject `config %s %s` with --config and change nothing", async (...args) => {
+      await fs.writeFile(userConfigPath(), 'log_level = "warn"\n', "utf-8");
+
+      const result = await runCli(["--config", chosenPath(), "config", ...args]);
+
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain("--config");
+      expect(existsSync(chosenPath())).toBe(false);
+      expect(existsSync(localConfigPath)).toBe(false);
+      expect((await readToml(userConfigPath())).log_level).toBe("warn");
+    });
+  });
+
   describe("config set/unset auto-detection", () => {
     it("should write to local config when it exists (no flag)", async () => {
       // Create local config first

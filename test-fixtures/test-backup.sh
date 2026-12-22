@@ -7,28 +7,18 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-TEST_DIR=$(mktemp -d)
-export XDG_CONFIG_HOME="$TEST_DIR/xdg-config" XDG_DATA_HOME="$TEST_DIR/xdg-data"
-export XDG_CACHE_HOME="$TEST_DIR/xdg-cache" TMPDIR="$TEST_DIR/tmp"
-export REFERENCE_MANAGER_LOCK_DIR="$TEST_DIR/locks"
-export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
-unset REFERENCE_MANAGER_LIBRARY REFERENCE_MANAGER_CONFIG
-export HOME="$TEST_DIR/home"
-mkdir -p "$TMPDIR" "$HOME"
+source "$SCRIPT_DIR/lib/isolation.sh"
 
 LIBRARY="$TEST_DIR/library.json"
-CONFIG="$TEST_DIR/config.toml"
 BACKUPS="$TEST_DIR/backups"
 cat > "$CONFIG" <<EOF
-library = "$LIBRARY"
+library = "$(native_path "$LIBRARY")"
 [backup]
-directory = "$BACKUPS"
+directory = "$(native_path "$BACKUPS")"
 EOF
 
 ref() { node "$PROJECT_DIR/bin/cli.js" --no-update-check --config "$CONFIG" --library "$LIBRARY" "$@"; }
 count() { find "$1" -name '*.json.gz' 2>/dev/null | wc -l | tr -d ' '; }
-
-trap 'rm -rf "$TEST_DIR"' EXIT
 
 PASS=0; FAIL=0
 check() { # description expected actual

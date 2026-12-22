@@ -2,9 +2,11 @@
  * Tests for CLI helper functions
  */
 
+import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../config/schema.js";
 import { TimeLimit } from "../features/attachments/file-steps.js";
@@ -14,6 +16,7 @@ import {
   isTTY,
   loadConfigWithOverrides,
   parseJsonInput,
+  readChoice,
   readConfirmation,
   readJsonInput,
   readStdinInputs,
@@ -213,6 +216,68 @@ describe("readConfirmation", () => {
 
   // Note: Interactive prompt testing requires mocking stdin/stdout
   // Detailed tests would be added in integration tests
+});
+
+/**
+ * REF_SKIP_TTY_CHECK=1 pretends to have a terminal. When stdin is then a file, such as /dev/null,
+ * Node gives a stream without ref(): the prompts must still read it (#155).
+ */
+describe("prompts with REF_SKIP_TTY_CHECK and a stdin without ref()", () => {
+  const stdin = Object.getOwnPropertyDescriptor(process, "stdin");
+  const originalEnv = process.env;
+
+  function useStdin(text: string): void {
+    const stream = Readable.from([text]);
+    expect("ref" in stream).toBe(false);
+    Object.defineProperty(process, "stdin", { value: stream, configurable: true });
+  }
+
+  beforeEach(() => {
+    process.env = { ...originalEnv, REF_SKIP_TTY_CHECK: "1" };
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  });
+
+  afterEach(() => {
+    process.env = originalEnv;
+    if (stdin) Object.defineProperty(process, "stdin", stdin);
+    vi.restoreAllMocks();
+  });
+
+  it("readConfirmation should read the answer", async () => {
+    useStdin("y\n");
+    await expect(readConfirmation("Apply?")).resolves.toBe(true);
+  });
+
+  it("readChoice should read the choice", async () => {
+    useStdin("2\n");
+    const choices = [
+      { label: "first", value: "a" },
+      { label: "second", value: "b" },
+    ];
+    await expect(readChoice("Which?", choices, 0)).resolves.toBe("b");
+  });
+
+  /** A stdin that has ended (/dev/null, or Ctrl+D at an earlier prompt) gives no more answers */
+  async function useEndedStdin(): Promise<void> {
+    const stream = Readable.from([]);
+    stream.resume();
+    await once(stream, "end");
+    Object.defineProperty(process, "stdin", { value: stream, configurable: true });
+  }
+
+  it("readConfirmation should answer no when stdin has ended", async () => {
+    await useEndedStdin();
+    await expect(readConfirmation("Apply?")).resolves.toBe(false);
+  });
+
+  it("readChoice should answer the default when stdin has ended", async () => {
+    await useEndedStdin();
+    const choices = [
+      { label: "first", value: "a" },
+      { label: "second", value: "b" },
+    ];
+    await expect(readChoice("Which?", choices, 1)).resolves.toBe("b");
+  });
 });
 
 describe("readStdinInputs", () => {

@@ -8,20 +8,10 @@ set -euo pipefail
 # Config, data, cache (backups) and temp directories are all isolated from the user's own.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-TEST_DIR="$(mktemp -d)"
-trap 'rm -rf "$TEST_DIR"' EXIT
-export HOME="$TEST_DIR/home" TMPDIR="$TEST_DIR/tmp" # HOME: macOS ignores the XDG variables
-export XDG_CONFIG_HOME="$TEST_DIR/xdg-config" XDG_DATA_HOME="$TEST_DIR/xdg-data"
-export XDG_CACHE_HOME="$TEST_DIR/xdg-cache"
-export REFERENCE_MANAGER_LOCK_DIR="$TEST_DIR/locks"
-export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
-unset REFERENCE_MANAGER_LIBRARY REFERENCE_MANAGER_CONFIG
-mkdir -p "$HOME" "$TMPDIR"
+source "$SCRIPT_DIR/lib/isolation.sh"
 
 LIB="$TEST_DIR/lib.json"
-CONFIG="$TEST_DIR/config.toml"
 PATCH="$TEST_DIR/patch.json"
-printf '[backup]\ndirectory = "%s"\n' "$TEST_DIR/backups" > "$CONFIG"
 
 PASS=0; FAIL=0
 ref() { node "$SCRIPT_DIR/../bin/cli.js" --no-update-check --config "$CONFIG" --library "$LIB" "$@"; }

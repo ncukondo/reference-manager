@@ -134,10 +134,15 @@ Set a configuration value in a configuration file.
 | `--local` | Write to current directory config (create if not exists) |
 | `--user` | Write to user config (ignore local config even if exists) |
 
+The global `--config <file>` also selects the target.
+
 **Behavior:**
 - Validates value against schema before writing
 - Creates config file if it doesn't exist
 - Warns if environment variable overrides the value
+- With the global `--config <file>`, writes to that file only (created if not exists), never to the
+  local or user config. Combined with `--local` or `--user` it is an error (exit 1): a script that
+  names its own config must not change the user's (#155)
 - Write target selection (without flags):
   1. If `.reference-manager.config.toml` exists in current directory → write there
   2. Otherwise → write to user config
@@ -153,6 +158,9 @@ ref config set --local citation.default_style ieee
 
 # Explicitly write to user config (even if local config exists)
 ref config set --user citation.default_style apa
+
+# Write to a given config file only (e.g. a temporary one in a test)
+ref --config ./test-config.toml config set citation.default_style ieee
 
 # Set numeric value
 ref config set cli.default_limit 50
@@ -195,7 +203,7 @@ Remove a configuration value, reverting to default.
 | `--user` | Remove from user config (ignore local config even if exists) |
 
 **Behavior:**
-- Write target selection follows same rules as `set` command
+- Write target selection follows same rules as `set` command, `--config <file>` included
 - No error if key doesn't exist in file
 
 **Examples:**
@@ -268,7 +276,11 @@ Show configuration file paths and their status.
 User:    ~/.config/reference-manager/config.toml (exists)
 Local:   ./.reference-manager.config.toml (not found)
 Env:     /custom/path/config.toml (REFERENCE_MANAGER_CONFIG)
+Config:  ./test-config.toml (exists) (--config)
 ```
+
+The `Config:` line appears only with the global `--config <file>`, the file that `set`, `unset` and
+`edit` then change. `--user` and `--local` still print that one path.
 
 ### `ref config edit`
 
@@ -281,6 +293,7 @@ Open a configuration file in the default editor.
 | `--local` | Edit current directory config (default: user config) |
 
 **Behavior:**
+- With the global `--config <file>`, edits that file; combined with `--local` it is an error
 - If file doesn't exist, creates it with a commented template
 - Uses `$VISUAL`, `$EDITOR`, or platform fallback (same as `ref edit`)
 
