@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FulltextConfig } from "../../config/schema.js";
+import { withContactHint } from "../../features/import/contact.js";
 import type { AddReferencesResult } from "../../features/operations/add.js";
 import type { FulltextFetchResult } from "../../features/operations/fulltext/fetch.js";
 import type { ExecutionContext } from "../execution-context.js";
@@ -123,6 +124,23 @@ describe("add command", () => {
       });
     });
 
+    it("should pass contactEmail option", async () => {
+      mockImport.mockResolvedValue({ added: [], failed: [], skipped: [] });
+
+      const options: AddCommandOptions = {
+        inputs: ["10.1000/xyz"],
+        force: false,
+        contactEmail: "user@example.com",
+      };
+
+      await executeAdd(options, createContext());
+
+      expect(mockImport).toHaveBeenCalledWith(["10.1000/xyz"], {
+        force: false,
+        contactEmail: "user@example.com",
+      });
+    });
+
     it("should pass stdinContent option", async () => {
       const mockResult: AddReferencesResult = {
         added: [],
@@ -148,6 +166,39 @@ describe("add command", () => {
   });
 
   describe("formatAddOutput", () => {
+    // The hint is longer than the 80 characters an error is cut to (#162)
+    describe("contact address hint", () => {
+      const message = (doi: string) => `Crossref API responded with status 429 for DOI ${doi}`;
+      const result: AddCommandResult = {
+        added: [],
+        failed: [
+          {
+            source: "10.1000/a",
+            error: withContactHint(message("10.1000/a"), "crossref", 429, {}),
+            reason: "fetch_error",
+          },
+          {
+            source: "10.1000/b",
+            error: withContactHint(message("10.1000/b"), "crossref", 429, {}),
+            reason: "fetch_error",
+          },
+          { source: "10.1000/c", error: "Not found", reason: "not_found" },
+        ],
+        skipped: [],
+      };
+      const hint = withContactHint("x", "crossref", 429, {}).slice("x. ".length);
+
+      it.each([false, true])("prints it whole on its own line, once (verbose: %s)", (verbose) => {
+        const lines = formatAddOutput(result, verbose).split("\n");
+
+        expect(lines).toContain(`  - 10.1000/a: ${message("10.1000/a")}`);
+        expect(lines).toContain(`  - 10.1000/b: ${message("10.1000/b")}`);
+        expect(lines).toContain("  - 10.1000/c: Not found");
+        expect(lines.filter((line) => line === hint)).toHaveLength(1);
+        expect(lines.indexOf(hint)).toBeGreaterThan(lines.indexOf("  - 10.1000/c: Not found"));
+      });
+    });
+
     it("should format successful additions", () => {
       const result: AddCommandResult = {
         added: [

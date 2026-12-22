@@ -19,6 +19,14 @@ describe("queryPubmed", () => {
     vi.restoreAllMocks();
   });
 
+  it("should send no email parameter for a blank address (#162)", async () => {
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ result: {} }) });
+
+    await queryPubmed("12345678", { email: "  " });
+
+    expect(String(mockFetch.mock.calls[0]?.[0])).not.toContain("email=");
+  });
+
   it("should detect retraction via PubMed", async () => {
     // esummary returns article info
     mockFetch.mockResolvedValueOnce({

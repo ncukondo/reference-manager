@@ -719,9 +719,8 @@ library = "~/references.json"
 # Logging level: silent, info, debug
 log_level = "info"
 
-# Shared email for API services (Crossref, PubMed, Unpaywall, NCBI)
-# Each service uses this as a fallback when no service-specific email is set
-email = "your@email.com"
+# Your contact address for external services (see "Contact Address" below)
+email = "user@example.com"
 
 [backup]
 max_generations = 50
@@ -741,11 +740,35 @@ directory = "~/references/attachments"
 | `REFERENCE_MANAGER_LIBRARY` | Override library file path |
 | `REFERENCE_MANAGER_ATTACHMENTS_DIR` | Override attachments directory |
 | `REFERENCE_MANAGER_LOCK_DIR` | Override the directory of the lock files, `~/.reference-manager/locks`. Must be an absolute path. See the warning in [Simultaneous Commands](#simultaneous-commands) |
-| `EMAIL` | Shared email for API services (fallback for all services) |
-| `PUBMED_EMAIL` | Email for PubMed API (overrides `EMAIL`) |
+| `REFERENCE_MANAGER_EMAIL` | Your contact address (overrides `email`). See [Contact Address](#contact-address) |
+| `PUBMED_EMAIL` | Email for PubMed API (overrides `pubmed.email` and the contact address) |
 | `PUBMED_API_KEY` | API key for PubMed (higher rate limits) |
-| `UNPAYWALL_EMAIL` | Email for Unpaywall API (overrides `EMAIL`) |
-| `NCBI_EMAIL` | Email for NCBI API (overrides `EMAIL`) |
+| `UNPAYWALL_EMAIL` | Email for Unpaywall API (overrides the contact address) |
+| `NCBI_EMAIL` | Email for NCBI API (overrides the contact address) |
+
+### Contact Address
+
+Some services ask clients to give a contact address. Set yours with `email` in the config, or with
+`REFERENCE_MANAGER_EMAIL`:
+
+```bash
+ref config set email user@example.com
+```
+
+| Service | Used for | With your address |
+|---------|----------|-------------------|
+| Crossref | `ref add <DOI>`, `ref check` | 10 requests/second instead of 5 (the "polite pool"); Crossref can contact you before blocking |
+| Google Books, Open Library | `ref add <ISBN>` | Open Library allows 3 requests/second instead of 1 (both receive the address) |
+| PubMed, Unpaywall, NCBI | `ref add <PMID>`, `ref check`, `ref fulltext` | Used when `pubmed.email`, `fulltext.sources.unpaywall_email` or `fulltext.sources.ncbi_email` is not set |
+
+Without an address, reference-manager sends none; Unpaywall is then skipped, as it requires one. A blank
+address counts as none, and `REFERENCE_MANAGER_EMAIL=` (set but empty) sends none whatever the config
+says. When Crossref or Open Library answers `ref add` that you sent too many requests, `ref add` says how
+to set `email`.
+
+> **Upgrading:** reference-manager no longer reads the general `EMAIL` environment variable, which other
+> programs (git, mail tools) also read. If you relied on it, set `REFERENCE_MANAGER_EMAIL` or
+> `ref config set email <address>` instead.
 
 ### Config Command
 
@@ -777,7 +800,7 @@ ref config edit --local           # Edit project-local config
 ```
 
 **Key categories:**
-- `library`, `log_level`, `email` — Core settings
+- `library`, `log_level`, `email` — Core settings (`email`: your [contact address](#contact-address))
 - `backup.*` — Backup configuration
 - `citation.*` — Citation defaults (style, locale, format)
 - `pubmed.*` — PubMed API credentials

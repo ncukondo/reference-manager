@@ -15,19 +15,264 @@ vi.mock("@citation-js/core", () => {
     util: {
       setUserAgent: vi.fn(),
     },
+    // citation-js logs every request it sends: [scope, [method, url, options]]
+    logger: { _log: mockCitationLog },
   };
 });
+const mockCitationLog = vi.hoisted((): unknown[] => []);
 
+/** Record a request in citation-js's log, as fetchFileAsync does */
+function logCitationRequest(url: string): void {
+  mockCitationLog.push("[core]", ["GET", url, {}], "[core]", ["Some debug message", "text"]);
+}
+
+import { util } from "@citation-js/core";
 import {
   type FetchResult,
   type FetchResults,
   type PubmedConfig,
+  buildUserAgent,
   fetchArxiv,
   fetchDoi,
   fetchIsbn,
   fetchPmids,
 } from "./fetcher.js";
-import { resetRateLimiters } from "./rate-limiter.js";
+import { getRateLimiter, resetRateLimiters } from "./rate-limiter.js";
+
+// The contact address is the user's (#162): the source holds none, and without one the requests
+// carry none.
+describe("contact address", () => {
+  const email = "user@example.com";
+  const setUserAgent = vi.mocked(util.setUserAgent);
+
+  /** The User-Agent that citation-js had when Cite.async was called */
+  function userAgentAtCiteCall(): string | undefined {
+    const citeOrder = mockCiteAsync.mock.invocationCallOrder[0];
+    if (citeOrder === undefined) return undefined;
+    const before = setUserAgent.mock.invocationCallOrder
+      .map((order, index) => ({ order, index }))
+      .filter(({ order }) => order < citeOrder);
+    const last = before[before.length - 1];
+    return last ? (setUserAgent.mock.calls[last.index]?.[0] as string) : undefined;
+  }
+
+  function crossrefRequestHeaders(): Record<string, string> {
+    const init = mockFetch.mock.calls[0]?.[1] as { headers?: Record<string, string> } | undefined;
+    return init?.headers ?? {};
+  }
+
+  const doiItem: CslItem = { id: "10.1000/xyz", type: "article-journal", title: "T" };
+
+  beforeEach(() => {
+    mockCitationLog.length = 0;
+    resetRateLimiters();
+    mockCiteAsync.mockReset();
+    mockFetch.mockReset();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe("buildUserAgent", () => {
+    it("names the tool and its project page, with no contact when none is given", () => {
+      const ua = buildUserAgent();
+      expect(ua).toMatch(
+        /^reference-manager\/\S+ \(https:\/\/github\.com\/ncukondo\/reference-manager\)$/
+      );
+      expect(ua).not.toContain("mailto");
+    });
+
+    it("adds the given address as mailto", () => {
+      expect(buildUserAgent(email)).toMatch(
+        /^reference-manager\/\S+ \(https:\/\/github\.com\/ncukondo\/reference-manager; mailto:user@example\.com\)$/
+      );
+    });
+
+    it("treats an empty or blank address as none", () => {
+      expect(buildUserAgent("")).not.toContain("mailto");
+      expect(buildUserAgent("  ")).not.toContain("mailto");
+    });
+  });
+
+  describe("fetchDoi", () => {
+    it("asks citation-js with the user's address", async () => {
+      mockCiteAsync.mockResolvedValueOnce({ get: () => [doiItem] });
+
+      await fetchDoi("10.1000/xyz", { email });
+
+      expect(userAgentAtCiteCall()).toBe(buildUserAgent(email));
+    });
+
+    it("asks citation-js with no address when none is set", async () => {
+      mockCiteAsync.mockResolvedValueOnce({ get: () => [doiItem] });
+
+      await fetchDoi("10.1000/xyz");
+
+      expect(userAgentAtCiteCall()).toBe(buildUserAgent());
+      for (const [ua] of setUserAgent.mock.calls) {
+        expect(ua).not.toContain("mailto");
+      }
+    });
+
+    it("sends the user's address to the Crossref REST API fallback", async () => {
+      mockCiteAsync.mockRejectedValueOnce(new Error("Server responded with status code 500"));
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          message: { DOI: "10.1000/xyz", type: "article-journal", title: ["T"] },
+        }),
+      });
+
+      const result = await fetchDoi("10.1000/xyz", { email });
+
+      expect(result.success).toBe(true);
+      expect(String(mockFetch.mock.calls[0]?.[0])).toBe(
+        "https://api.crossref.org/works/10.1000%2Fxyz"
+      );
+      expect(crossrefRequestHeaders()["User-Agent"]).toBe(buildUserAgent(email));
+    });
+
+    it("sends no address to the Crossref REST API fallback when none is set", async () => {
+      mockCiteAsync.mockRejectedValueOnce(new Error("Server responded with status code 500"));
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          message: { DOI: "10.1000/xyz", type: "article-journal", title: ["T"] },
+        }),
+      });
+
+      await fetchDoi("10.1000/xyz");
+
+      const url = String(mockFetch.mock.calls[0]?.[0]);
+      expect(url).not.toContain("mailto");
+      expect(crossrefRequestHeaders()["User-Agent"]).toBe(buildUserAgent());
+    });
+
+    it.each([429, 403])(
+      "tells how to set an address when Crossref answers %i and none is set",
+      async (status) => {
+        mockCiteAsync.mockRejectedValueOnce(
+          new Error(`Server responded with status code ${status}`)
+        );
+        mockFetch.mockResolvedValueOnce({ ok: false, status });
+
+        const result = await fetchDoi("10.1000/xyz");
+
+        expect(result.success).toBe(false);
+        expect(result.error).toContain(`status ${status}`);
+        expect(result.error).toContain("Crossref allows");
+        expect(result.error).not.toContain("Open Library");
+        expect(result.error).toContain('"email"');
+        expect(result.error).toContain("REFERENCE_MANAGER_EMAIL");
+      }
+    );
+
+    it("gives no hint when an address is set", async () => {
+      mockCiteAsync.mockRejectedValueOnce(new Error("Server responded with status code 429"));
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 429 });
+
+      const result = await fetchDoi("10.1000/xyz", { email });
+
+      expect(result.success).toBe(false);
+      expect(result.error).not.toContain("REFERENCE_MANAGER_EMAIL");
+    });
+
+    it("gives no hint for other failures", async () => {
+      mockCiteAsync.mockRejectedValueOnce(new Error("Server responded with status code 404"));
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 404 });
+
+      const result = await fetchDoi("10.9999/missing");
+
+      expect(result.success).toBe(false);
+      expect(result.error).not.toContain("REFERENCE_MANAGER_EMAIL");
+    });
+  });
+
+  describe("Crossref rate limit", () => {
+    it("uses the polite pool's limit with an address, the public one without", async () => {
+      mockCiteAsync.mockResolvedValue({ get: () => [doiItem] });
+
+      await fetchDoi("10.1000/xyz");
+      expect(getRateLimiter("crossref", {}).requestsPerSecond).toBe(5);
+
+      resetRateLimiters();
+      await fetchDoi("10.1000/xyz", { email });
+      expect(getRateLimiter("crossref", {}).requestsPerSecond).toBe(10);
+    });
+  });
+
+  describe("fetchIsbn", () => {
+    const isbnItem: CslItem = { id: "9784000000000", type: "book", title: "B" };
+
+    it("asks citation-js with the user's address", async () => {
+      mockCiteAsync.mockResolvedValueOnce({ get: () => [isbnItem] });
+
+      await fetchIsbn("9784000000000", { email });
+
+      expect(userAgentAtCiteCall()).toBe(buildUserAgent(email));
+    });
+
+    it("asks citation-js with no address when none is set", async () => {
+      mockCiteAsync.mockResolvedValueOnce({ get: () => [isbnItem] });
+
+      await fetchIsbn("9784000000000");
+
+      expect(userAgentAtCiteCall()).toBe(buildUserAgent());
+    });
+
+    /** Cite.async that asks the given URLs and fails with the status */
+    function failingAt(urls: string[], status: number): () => Promise<never> {
+      return async () => {
+        for (const url of urls) logCitationRequest(url);
+        throw Object.assign(new Error(`Server responded with status code ${status}`), { status });
+      };
+    }
+    const googleBooks = "https://www.googleapis.com/books/v1/volumes?q=isbn:9784000000000";
+    const openLibrary = "https://openlibrary.org/api/books?bibkeys=ISBN:9784000000000";
+
+    it("tells how to set an address when Open Library answers 429 and none is set", async () => {
+      mockCiteAsync.mockImplementationOnce(failingAt([googleBooks, openLibrary], 429));
+
+      const result = await fetchIsbn("9784000000000");
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("status code 429");
+      expect(result.error).toContain("Open Library");
+      expect(result.error).not.toContain("Crossref");
+      expect(result.error).toContain("REFERENCE_MANAGER_EMAIL");
+    });
+
+    // Google Books' limit does not depend on a contact address
+    it("gives no hint when Google Books answers 429", async () => {
+      mockCiteAsync.mockImplementationOnce(failingAt([googleBooks], 429));
+
+      const result = await fetchIsbn("9784000000000");
+
+      expect(result.error).toBe("Server responded with status code 429");
+    });
+
+    it("gives no hint when the failing service is not known", async () => {
+      mockCiteAsync.mockRejectedValueOnce(
+        Object.assign(new Error("Server responded with status code 429"), { status: 429 })
+      );
+
+      const result = await fetchIsbn("9784000000000");
+
+      expect(result.error).toBe("Server responded with status code 429");
+    });
+
+    it("gives no hint when an address is set", async () => {
+      mockCiteAsync.mockImplementationOnce(failingAt([googleBooks, openLibrary], 429));
+
+      const result = await fetchIsbn("9784000000000", { email });
+
+      expect(result.error).not.toContain("REFERENCE_MANAGER_EMAIL");
+    });
+  });
+});
 
 describe("fetchPmids", () => {
   beforeEach(() => {
@@ -127,6 +372,14 @@ describe("fetchPmids", () => {
         expect.stringContaining("email=user%40example.com"),
         expect.any(Object)
       );
+    });
+
+    it("should send no email parameter for a blank address (#162)", async () => {
+      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve([]) });
+
+      await fetchPmids(["12345678"], { email: "  " });
+
+      expect(String(mockFetch.mock.calls[0]?.[0])).not.toContain("email=");
     });
 
     it("should include api_key parameter when configured", async () => {

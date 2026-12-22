@@ -1,3 +1,4 @@
+import { contactAddress } from "../import/contact.js";
 import { getRateLimiter } from "../import/rate-limiter.js";
 
 const PUBMED_ESUMMARY_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi";
@@ -14,8 +15,9 @@ function buildEsummaryUrl(pmid: string, config?: { email?: string; apiKey?: stri
   url.searchParams.set("db", "pubmed");
   url.searchParams.set("id", pmid);
   url.searchParams.set("retmode", "json");
-  if (config?.email) {
-    url.searchParams.set("email", config.email);
+  const email = contactAddress({ email: config?.email });
+  if (email) {
+    url.searchParams.set("email", email);
   }
   if (config?.apiKey) {
     url.searchParams.set("api_key", config.apiKey);

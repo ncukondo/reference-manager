@@ -415,6 +415,10 @@ function buildAddOptions(
   if (Object.keys(pubmedConfig).length > 0) {
     addOptions.pubmedConfig = pubmedConfig;
   }
+  // Crossref and Open Library get the user's contact address, when one is set (#162)
+  if (config.email !== undefined) {
+    addOptions.contactEmail = config.email;
+  }
 
   // URL import options
   addOptions.urlConfig = config.url;

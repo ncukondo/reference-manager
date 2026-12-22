@@ -17,6 +17,8 @@ export type ApiType = "pubmed" | "crossref" | "isbn" | "arxiv";
  */
 export interface RateLimiterConfig {
   pubmedApiKey?: string;
+  /** Whether the Crossref requests carry a contact address (polite pool) */
+  crossrefContact?: boolean;
 }
 
 /**
@@ -37,7 +39,13 @@ const RATE_LIMITS = {
     withoutApiKey: 3, // 3 req/sec
     withApiKey: 10, // 10 req/sec
   },
-  crossref: 50, // 50 req/sec
+  // DOI lookups. ref add sends them one at a time, within both pools' concurrency limits (1 and 3);
+  // ref check runs several checks at once and can exceed them (see spec/features/add.md).
+  // See: https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/
+  crossref: {
+    publicPool: 5, // 5 req/sec without a contact address
+    politePool: 10, // 10 req/sec with one (mailto)
+  },
   isbn: 10, // 10 req/sec (conservative for Google Books API daily limit)
   arxiv: 1, // 1 req/sec (arXiv API is strict about rate limiting)
 } as const;
@@ -124,7 +132,9 @@ function getRequestsPerSecond(api: ApiType, config: RateLimiterConfig): number {
     case "pubmed":
       return config.pubmedApiKey ? RATE_LIMITS.pubmed.withApiKey : RATE_LIMITS.pubmed.withoutApiKey;
     case "crossref":
-      return RATE_LIMITS.crossref;
+      return config.crossrefContact
+        ? RATE_LIMITS.crossref.politePool
+        : RATE_LIMITS.crossref.publicPool;
     case "isbn":
       return RATE_LIMITS.isbn;
     case "arxiv":

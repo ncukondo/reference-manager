@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildUserAgent } from "../import/contact.js";
 import { queryCrossref } from "./crossref-client.js";
 
 // Mock rate limiter
+const mockGetRateLimiter = vi.hoisted(() =>
+  vi.fn((_api: string, _config: object) => ({ acquire: () => Promise.resolve() }))
+);
 vi.mock("../import/rate-limiter.js", () => ({
-  getRateLimiter: () => ({ acquire: vi.fn().mockResolvedValue(undefined) }),
+  getRateLimiter: mockGetRateLimiter,
 }));
 
 // Mock global fetch
@@ -17,6 +21,47 @@ describe("queryCrossref", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  // The polite pool allows twice the public one's rate (#162)
+  it("should ask for the polite pool's rate limit with a contact address", async () => {
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ message: {} }) });
+
+    await queryCrossref("10.1234/test", { email: "user@example.com" });
+
+    expect(mockGetRateLimiter).toHaveBeenCalledWith("crossref", { crossrefContact: true });
+    expect(String(mockFetch.mock.calls[0]?.[0])).toContain("mailto=user%40example.com");
+  });
+
+  it("should name the tool in the User-Agent, with the address when set", async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ message: {} }) });
+
+    await queryCrossref("10.1234/test", { email: "user@example.com" });
+    await queryCrossref("10.1234/test");
+
+    const headers = (call: number) =>
+      (mockFetch.mock.calls[call]?.[1] as { headers?: Record<string, string> } | undefined)
+        ?.headers ?? {};
+    expect(headers(0)["User-Agent"]).toBe(buildUserAgent("user@example.com"));
+    expect(headers(1)["User-Agent"]).toBe(buildUserAgent());
+  });
+
+  it("should treat a blank address as none", async () => {
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ message: {} }) });
+
+    await queryCrossref("10.1234/test", { email: "  " });
+
+    expect(mockGetRateLimiter).toHaveBeenCalledWith("crossref", {});
+    expect(String(mockFetch.mock.calls[0]?.[0])).not.toContain("mailto");
+  });
+
+  it("should ask for the public pool's rate limit without a contact address", async () => {
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ message: {} }) });
+
+    await queryCrossref("10.1234/test");
+
+    expect(mockGetRateLimiter).toHaveBeenCalledWith("crossref", {});
+    expect(String(mockFetch.mock.calls[0]?.[0])).not.toContain("mailto");
   });
 
   it("should return updates when article has retraction", async () => {

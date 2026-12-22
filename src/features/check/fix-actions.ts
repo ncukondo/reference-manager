@@ -1,6 +1,7 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { LibraryAccess } from "../../core/library-interface.js";
 import { type AttachmentLocations, formatAttachmentCleanup } from "../attachments/cleanup.js";
+import type { ContactOptions } from "../import/fetcher.js";
 import { describeAmbiguity } from "../operations/ambiguity.js";
 import { AmbiguousReferenceError, removeReference } from "../operations/remove.js";
 import { applyUserChanges } from "../operations/user-changes.js";
@@ -153,14 +154,15 @@ async function applyNoteAction(
 async function applyUpdateFromPublished(
   library: LibraryAccess,
   item: CslItem,
-  finding: CheckFinding
+  finding: CheckFinding,
+  contact: ContactOptions
 ): Promise<FixActionResult> {
   const newDoi = finding.details?.newDoi;
   if (!newDoi) {
     return { applied: false, message: "No published DOI available in finding details" };
   }
   const { fetchDoi } = await import("../import/fetcher.js");
-  const fetchResult = await fetchDoi(newDoi);
+  const fetchResult = await fetchDoi(newDoi, contact);
   if (!fetchResult.success) {
     return {
       applied: false,
@@ -181,7 +183,8 @@ async function applyUpdateFromPublished(
 async function applyAddPublishedAndSupersede(
   library: LibraryAccess,
   item: CslItem,
-  finding: CheckFinding
+  finding: CheckFinding,
+  contact: ContactOptions
 ): Promise<FixActionResult> {
   const newDoi = finding.details?.newDoi;
   if (!newDoi) {
@@ -193,7 +196,7 @@ async function applyAddPublishedAndSupersede(
   let metadata: CslItem | undefined;
   if (!(await library.find(newDoi, { idType: "doi" }))) {
     const { fetchDoi } = await import("../import/fetcher.js");
-    const fetchResult = await fetchDoi(newDoi);
+    const fetchResult = await fetchDoi(newDoi, contact);
     if (!fetchResult.success) {
       return {
         applied: false,
@@ -241,13 +244,14 @@ async function applyAddPublishedAndSupersede(
 async function applyUpdateAllFields(
   library: LibraryAccess,
   item: CslItem,
-  finding: CheckFinding
+  finding: CheckFinding,
+  contact: ContactOptions
 ): Promise<FixActionResult> {
   let fetchedItem: CslItem;
 
   if (item.DOI) {
     const { fetchDoi } = await import("../import/fetcher.js");
-    const fetchResult = await fetchDoi(item.DOI);
+    const fetchResult = await fetchDoi(item.DOI, contact);
     if (!fetchResult.success) {
       return {
         applied: false,
@@ -313,7 +317,9 @@ export async function applyFixAction(
   item: CslItem,
   finding: CheckFinding,
   actionType: FixActionType,
-  locations?: AttachmentLocations
+  locations?: AttachmentLocations,
+  /** The user's contact address, sent with the DOI requests (#162) */
+  contact: ContactOptions = {}
 ): Promise<FixActionResult> {
   switch (actionType) {
     case "add_retracted_tag":
@@ -335,13 +341,13 @@ export async function applyFixAction(
       return applyRemoval(library, item, locations);
 
     case "update_from_published":
-      return applyUpdateFromPublished(library, item, finding);
+      return applyUpdateFromPublished(library, item, finding, contact);
 
     case "add_published_and_supersede":
-      return applyAddPublishedAndSupersede(library, item, finding);
+      return applyAddPublishedAndSupersede(library, item, finding, contact);
 
     case "update_all_fields":
-      return applyUpdateAllFields(library, item, finding);
+      return applyUpdateAllFields(library, item, finding, contact);
 
     // Individual field selection is not available in the CLI.
     case "update_selected_fields":

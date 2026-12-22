@@ -226,6 +226,7 @@ List all available configuration keys with their types and descriptions.
 ```
 library                      string    Path to library file
 log_level                    enum      Log level (silent, info, debug)
+email                        string    Your contact address for Crossref and Open Library; fallback for other services
 
 backup.max_generations       integer   Maximum backup generations
 backup.max_age_days          integer   Maximum backup age in days
@@ -291,6 +292,7 @@ Open a configuration file in the default editor.
 
 # library = "~/.local/share/reference-manager/library.json"
 # log_level = "info"  # silent, info, debug
+# email = "user@example.com"  # contact address (env REFERENCE_MANAGER_EMAIL)
 
 [backup]
 # max_generations = 50
@@ -340,6 +342,7 @@ All configuration keys can be read and written via `config get/set`:
 | `citation.csl_directory` | string[] | `[{data}/csl]` | CSL directories |
 | `citation.default_locale` | string | `en-US` | Default locale |
 | `citation.default_format` | enum | `text` | Format: `text`, `html`, `rtf` |
+| `email` | string | (none) | Contact address sent to Crossref and Open Library (see `features/add.md`); fallback for `pubmed.email`, `fulltext.sources.unpaywall_email`, `fulltext.sources.ncbi_email` |
 | `pubmed.email` | string | (none) | PubMed API email |
 | `pubmed.api_key` | string | (none) | PubMed API key |
 | `attachments.directory` | string | `{data}/attachments` | Attachments storage |
@@ -377,10 +380,14 @@ The following environment variables override config file values:
 | `REFERENCE_MANAGER_LIBRARY` | `library` |
 | `REFERENCE_MANAGER_ATTACHMENTS_DIR` | `attachments.directory` |
 | `REFERENCE_MANAGER_CLI_DEFAULT_LIMIT` | `cli.default_limit` |
+| `REFERENCE_MANAGER_EMAIL` | `email` |
 | `PUBMED_EMAIL` | `pubmed.email` |
 | `PUBMED_API_KEY` | `pubmed.api_key` |
 
 When these are set, `config get` returns the environment value, and `config set` warns the user.
+
+A set variable wins even when empty. For the e-mail addresses, an empty or blank value means no address:
+`REFERENCE_MANAGER_EMAIL=` sends none whatever `email` says (see `features/add.md`, Contact Address).
 
 ## Validation
 

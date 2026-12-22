@@ -188,12 +188,44 @@ reference-manager add 12345678 -o json --full
 PMID fetching uses PMC Citation Exporter API directly (see ADR-007).
 arXiv fetching uses arXiv Atom API directly (`http://export.arxiv.org/api/query`).
 
+## Contact Address
+
+Some services ask clients to identify themselves with a contact address. The address is the user's own,
+from the top-level `email` setting or `REFERENCE_MANAGER_EMAIL`. The general `EMAIL` variable is not read:
+other programs use it, and an address set for them is not one the user chose to send (#162).
+
+| Service | Gets `email` as | Why |
+|---------|-----------------|-----|
+| Crossref (DOI: doi.org content negotiation, REST API fallback) | `mailto:` in the User-Agent | Optional; puts requests in the polite pool (higher limits) and lets Crossref contact the user before blocking |
+| Google Books, Open Library (ISBN, through citation-js) | `mailto:` in the User-Agent | Open Library asks frequent clients for a contact (higher limit). citation-js has one User-Agent for both |
+| PMC Citation Exporter (PMID) | `email` query parameter, from `pubmed.email` (fallback: `email`) | Not asked; sent as before |
+| arXiv | Not sent | Not asked |
+
+- Without an address, requests carry none: the User-Agent is `reference-manager/<version> (<project URL>)`
+- The source and the tests hold no real address; tests use `example.com`
+- A blank address is no address on every path. A set `REFERENCE_MANAGER_EMAIL` wins even when empty, as
+  the other variables do: `REFERENCE_MANAGER_EMAIL=` sends no address whatever the config says. A blank
+  value in the config is unset, so a service's own address falls back to `email`
+- No service requires an address, so there is no notice on every request. When Crossref or Open Library
+  answers 429 (rate limited) or 403 (blocked) and no address is set, the error ends with a hint naming
+  that service. Google Books, whose limit does not depend on a contact, gets none; nor does a failure
+  whose service is not known (citation-js does not say which URL failed: its request log tells)
+- Text output of `ref add` prints each hint once, whole, after the list of failures, which is cut to 80
+  characters. JSON output keeps the hint at the end of `error`
+
+See: `src/features/import/contact.ts`
+
 ## Rate Limiting
 
 | API | Rate Limit |
 |-----|------------|
 | PubMed (no API key) | 3 req/sec |
 | PubMed (with API key) | 10 req/sec |
-| Crossref (DOI) | 50 req/sec |
+| Crossref (DOI), no contact address (public pool) | 5 req/sec |
+| Crossref (DOI), with `email` (polite pool) | 10 req/sec |
 | Google Books (ISBN) | 1,000 req/day |
 | arXiv | 1 req/3sec (see arXiv API ToS) |
+
+Crossref's limits are for DOI lookups. `ref add` sends them one at a time, within both pools' concurrency
+limits (1 and 3); `ref check` checks several references at once and can exceed them (to do). Source:
+Crossref REST API "Access and authentication".

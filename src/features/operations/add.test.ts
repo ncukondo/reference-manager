@@ -504,6 +504,17 @@ describe("addReferences", () => {
       );
     });
 
+    it("should pass contactEmail option to importFromInputs", async () => {
+      mockedImportFromInputs.mockResolvedValue({ results: [] });
+
+      await addReferences(["10.1000/xyz"], library, { contactEmail: "user@example.com" });
+
+      expect(mockedImportFromInputs).toHaveBeenCalledWith(
+        ["10.1000/xyz"],
+        expect.objectContaining({ contactEmail: "user@example.com" })
+      );
+    });
+
     it("should pass pubmedConfig option to importFromInputs", async () => {
       mockedImportFromInputs.mockResolvedValue({ results: [] });
 

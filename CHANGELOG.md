@@ -98,6 +98,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING: the contact address is read from `REFERENCE_MANAGER_EMAIL`, not `EMAIL`** (#162): `EMAIL` is a
+  general variable that other programs (git, mail tools) also read, and an address set for them was sent to
+  Crossref, PubMed, Unpaywall and NCBI
+  - If you set `EMAIL` for reference-manager, set `REFERENCE_MANAGER_EMAIL` instead, or run
+    `ref config set email <address>`
+  - Without either, no contact address is sent. Unpaywall is skipped unless
+    `fulltext.sources.unpaywall_email` or `UNPAYWALL_EMAIL` is set
+  - A blank address is no address. `REFERENCE_MANAGER_EMAIL=` (set but empty) sends none whatever the
+    config says
+
+- **Crossref requests follow its published rate limits** (#162): 5 per second without a contact address
+  and 10 with one (the limiter allowed 50). Adding many uncached DOIs is slower: about 20 seconds per 100
+  without an address, 10 with one
+
 - **Node.js 22.13 or later is required** (not 23.0–23.3) (#135): these versions have the built-in SQLite
   that will protect the library from simultaneous writes. The single binary is not affected
 
@@ -181,6 +195,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`ref add` sends your contact address, or none** (#162): DOI and ISBN imports sent a contact address
+  fixed in the source to Crossref, Google Books and Open Library. They now send the `email` setting
+  (or `REFERENCE_MANAGER_EMAIL`), and no address when it is not set. `ref check --fix` does the same.
+  When Crossref or Open Library limits or blocks requests sent without an address, `ref add` says how to
+  set one, on its own line. `ref check` sends the same User-Agent to Crossref. See "Contact Address" in
+  the README
 - **Tests no longer open files with the system's applications** (#145): two e2e tests ran
   `ref fulltext open` with the real opener, so on WSL a fake PDF reached Windows and Acrobat showed an
   error. `REFERENCE_MANAGER_NO_OPEN=1` now turns opening off (the path is still resolved and reported);

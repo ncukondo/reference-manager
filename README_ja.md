@@ -567,9 +567,8 @@ library = "~/references.json"
 # ログレベル: silent, info, debug
 log_level = "info"
 
-# APIサービス共通のメールアドレス（Crossref、PubMed、Unpaywall、NCBI）
-# サービス固有のメールが未設定の場合にフォールバックとして使用
-email = "your@email.com"
+# 外部サービスに伝える連絡先（下の「連絡先のメールアドレス」を参照）
+email = "user@example.com"
 
 [backup]
 max_generations = 50
@@ -589,11 +588,33 @@ directory = "~/references/attachments"
 | `REFERENCE_MANAGER_LIBRARY` | ライブラリファイルパスを上書き |
 | `REFERENCE_MANAGER_ATTACHMENTS_DIR` | 添付ファイルディレクトリを上書き |
 | `REFERENCE_MANAGER_LOCK_DIR` | ロックファイルのディレクトリ（`~/.reference-manager/locks`）を上書き。絶対パスで指定。[同時に実行するコマンド](#同時に実行するコマンド)の警告を参照 |
-| `EMAIL` | APIサービス共通のメールアドレス（全サービスのフォールバック） |
-| `PUBMED_EMAIL` | PubMed API用メールアドレス（`EMAIL`より優先） |
+| `REFERENCE_MANAGER_EMAIL` | 連絡先のメールアドレス（`email`より優先）。[連絡先のメールアドレス](#連絡先のメールアドレス)を参照 |
+| `PUBMED_EMAIL` | PubMed API用メールアドレス（`pubmed.email`と連絡先より優先） |
 | `PUBMED_API_KEY` | PubMed APIキー（レートリミット向上） |
-| `UNPAYWALL_EMAIL` | Unpaywall API用メールアドレス（`EMAIL`より優先） |
-| `NCBI_EMAIL` | NCBI API用メールアドレス（`EMAIL`より優先） |
+| `UNPAYWALL_EMAIL` | Unpaywall API用メールアドレス（連絡先より優先） |
+| `NCBI_EMAIL` | NCBI API用メールアドレス（連絡先より優先） |
+
+### 連絡先のメールアドレス
+
+外部のサービスには、利用者の連絡先を伝えるよう求めているものがあります。自分のアドレスを、設定の`email`か
+環境変数`REFERENCE_MANAGER_EMAIL`で指定します：
+
+```bash
+ref config set email user@example.com
+```
+
+| サービス | 使うコマンド | 連絡先を指定すると |
+|----------|--------------|--------------------|
+| Crossref | `ref add <DOI>`、`ref check` | 毎秒5件ではなく10件まで問い合わせられる（polite pool）。遮断の前にCrossrefから連絡を受けられる |
+| Google Books、Open Library | `ref add <ISBN>` | Open Libraryは毎秒1件ではなく3件まで（アドレスは両方に送られる） |
+| PubMed、Unpaywall、NCBI | `ref add <PMID>`、`ref check`、`ref fulltext` | `pubmed.email`・`fulltext.sources.unpaywall_email`・`fulltext.sources.ncbi_email`が未設定のときに使う |
+
+指定しなければ連絡先は送りません。その場合、連絡先が必須のUnpaywallは使いません。空白だけのアドレスは指定なしと
+同じです。`REFERENCE_MANAGER_EMAIL=`（空で設定）は、設定ファイルにかかわらず連絡先を送りません。`ref add`で
+CrossrefやOpen Libraryから問い合わせが多すぎると返されたときは、`ref add`が`email`の設定方法を表示します。
+
+> **更新するとき：** 一般的な環境変数`EMAIL`（gitやメールのツールなども読む）は読まなくなりました。これに頼って
+> いた場合は、代わりに`REFERENCE_MANAGER_EMAIL`を設定するか、`ref config set email <アドレス>`を実行してください。
 
 ### configコマンド
 
@@ -625,7 +646,7 @@ ref config edit --local           # プロジェクトローカル設定を編�
 ```
 
 **キーのカテゴリ：**
-- `library`, `log_level`, `email` — 基本設定
+- `library`, `log_level`, `email` — 基本設定（`email`：[連絡先のメールアドレス](#連絡先のメールアドレス)）
 - `backup.*` — バックアップ設定
 - `citation.*` — 引用のデフォルト（スタイル、ロケール、フォーマット）
 - `pubmed.*` — PubMed API認証情報
