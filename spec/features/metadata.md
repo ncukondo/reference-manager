@@ -46,7 +46,7 @@ every output use the string, which is what citeproc and pandoc read.
 
 | | Form |
 |---|---|
-| Library file, `export`, any JSON/YAML output of a CSL-JSON item | String, keywords joined with `"; "` |
+| Library file, `export`, any JSON/YAML output of a CSL-JSON item, items given to citeproc (`cite`) | String, keywords joined with `"; "` |
 | In memory | Array of strings |
 | `edit` buffer | List (an editing view); the string form is accepted as well |
 

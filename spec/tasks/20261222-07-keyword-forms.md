@@ -21,8 +21,9 @@ a value that is not accepted: report it.
   `keyword+=`/`keyword-=` take one or more `;`-separated keywords
 - **In memory**: array of keywords (unchanged)
 - **Emitted**: the CSL-JSON string wherever a CSL-JSON item is written (library file, `export`,
-  `list`/`search`/`show` JSON, `add`/`update`/`remove --full`, interactive export). The `edit` buffer
-  keeps a list, as it is an editing view
+  `list`/`search`/`show` JSON, `add`/`update`/`remove`/`deprecate`/`check --full`, interactive export)
+  and in what is given to the CSL processor (`cite`). The `edit` buffer keeps a list, as it is an
+  editing view
 
 ## References
 
@@ -72,6 +73,14 @@ Library file, `add` JSON, fetched records, `edit` validation (`CslItemSchema`).
 
 - [x] Specs, README (en/ja), CHANGELOG
 
+### Step 6: Review of PR #165
+
+- [x] `deprecate -o json --full`: test in `keyword-output.test.ts`, then `toSerializableCslItem`
+- [x] Every other place that writes or hands on a CSL item checked again; `cite` gave the array to
+  citeproc, which printed only the first keyword: test in `citation-csl.test.ts`, then fixed
+- [x] Fix hints (`→ ...`) for keyword errors again: test in `validator.test.ts`, then implemented
+- [x] Spec and CHANGELOG
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-keyword-forms.sh`
@@ -85,11 +94,11 @@ Non-TTY tests (automated):
 
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] Manual verification: `./test-fixtures/test-keyword-forms.sh`
-- [ ] CHANGELOG.md updated
-- [ ] Close linked issue (include `Closes #153` in PR description)
+- [x] All tests pass (`npm run test`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] Manual verification: `./test-fixtures/test-keyword-forms.sh`
+- [x] CHANGELOG.md updated
+- [x] Close linked issue (include `Closes #153` in PR description)
 - [ ] Move this file to `spec/tasks/completed/`

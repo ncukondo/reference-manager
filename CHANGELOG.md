@@ -99,10 +99,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **BREAKING: `keyword` is given as the CSL-JSON string in every JSON output** (#153): `list`/`search -o json`,
-  `show -o json`/`-o yaml`, `add`/`update`/`remove`/`check -o json --full` and the CSL-JSON/YAML export of
+  `show -o json`/`-o yaml`, `add`/`update`/`remove`/`deprecate`/`check -o json --full` and the CSL-JSON/YAML export of
   `search -t` gave `keyword` as an array (`["a", "b"]`), which pandoc and other CSL-JSON readers reject.
   They now give `"a; b"`, as `ref export` and the library file do. Scripts that read the array split the
   string on `;`. The editor of `ref edit` still shows a list
+
 - **BREAKING: `ref update --set keyword=...` separates keywords with `;`, not `,`** (#153), as the CSL-JSON
   string form does: `--set "keyword=AI; Diabetes Mellitus, Type 2"` gives two keywords, keeping the comma.
   `--set keyword=` removes the field instead of storing an empty string, and `keyword+=`/`keyword-=` take one
@@ -209,10 +210,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and gone after the next change to the reference. It is now read, and written back as the CSL-JSON string
   (`"a; b"`). A `keyword` of another type (number, object, `null`) is reported with the reference and the
   field instead of being dropped
+
 - **`ref add` accepts `keyword` in the CSL-JSON string form** (#153): CSL-JSON written by other tools
   (`"keyword": "a; b"`) was refused with `expected array`. Every path (library file, `add`, records fetched
   by DOI/PMID/ISBN, `update`, `edit`) now reads the string and an array alike; see
   `spec/features/metadata.md`
+
+- **`ref cite` with a style that prints keywords gives all of them** (#153): citeproc was given the
+  in-memory array and printed only the first keyword
 
 - **`ref add` sends your contact address, or none** (#162): DOI and ISBN imports sent a contact address
   fixed in the source to Crossref, Google Books and Open Library. They now send the `email` setting
