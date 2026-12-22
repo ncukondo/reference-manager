@@ -326,6 +326,28 @@ describe("ReferenceCollection", () => {
       expect(collection.find("a")?.title).toBe("First");
     });
 
+    it("should still see the id of the other one after one of two is renamed", () => {
+      const collection = twoWithId().copy();
+      collection.update(UUIDS[2], { id: "a2" }, { idType: "uuid" });
+
+      expect(collection.update("b", { id: "a" })).toEqual({
+        updated: false,
+        errorType: "id_collision",
+      });
+      expect(collection.update("b", { id: "a" }, { onIdCollision: "suffix" }).newId).not.toBe("a");
+      expect(collection.getAll().filter(({ id }) => id === "a")).toHaveLength(1);
+    });
+
+    it("should still see the uuid of the other one after one of two is removed", () => {
+      const collection = new ReferenceCollection([item("x", UUIDS[0]), item("y", UUIDS[0])]).copy();
+      collection.remove("y");
+
+      const added = collection.add(item("z", UUIDS[0]));
+
+      expect(added.custom?.uuid).not.toBe(UUIDS[0]);
+      expect(collection.find(UUIDS[0], { idType: "uuid" })?.id).toBe("x");
+    });
+
     it("should find a uuid again that only one reference has now", () => {
       const collection = new ReferenceCollection([item("a", UUIDS[0]), item("b", UUIDS[0])]).copy();
       collection.remove("b");

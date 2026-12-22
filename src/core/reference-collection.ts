@@ -557,23 +557,49 @@ export class ReferenceCollection implements LibraryDraft {
    * Remove a reference from all indices.
    */
   private removeFromIndices(ref: Reference): void {
-    this.uuidIndex.delete(ref.getUuid());
-    this.idIndex.delete(ref.getId());
+    const uuid = ref.getUuid();
+    this.dropFromIndex(this.uuidIndex, uuid, ref, () =>
+      this.repeatedUuids.has(uuid)
+        ? this.references.find((r) => r !== ref && r.getUuid() === uuid)
+        : undefined
+    );
+    const id = ref.getId();
+    this.dropFromIndex(this.idIndex, id, ref, () =>
+      this.repeatedIds.has(id)
+        ? this.references.find((r) => r !== ref && r.getId() === id)
+        : undefined
+    );
 
     const doi = ref.getDoi();
     if (doi) {
-      this.doiIndex.delete(doi);
+      this.dropFromIndex(this.doiIndex, doi, ref);
     }
 
     const pmid = ref.getPmid();
     if (pmid) {
-      this.pmidIndex.delete(pmid);
+      this.dropFromIndex(this.pmidIndex, pmid, ref);
     }
 
     const isbn = ref.getIsbn();
     if (isbn) {
-      this.isbnIndex.delete(isbn);
+      this.dropFromIndex(this.isbnIndex, isbn, ref);
     }
+  }
+
+  /**
+   * Take a reference out of one index. A key that another reference also has stays, pointing to
+   * that one, so that it is still found and still counts when a new id or uuid is checked
+   */
+  private dropFromIndex(
+    index: Map<string, Reference>,
+    key: string,
+    ref: Reference,
+    another: () => Reference | undefined = () => undefined
+  ): void {
+    if (index.get(key) !== ref) return;
+    const remaining = another();
+    if (remaining) index.set(key, remaining);
+    else index.delete(key);
   }
 
   /**
