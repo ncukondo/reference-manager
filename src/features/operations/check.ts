@@ -1,6 +1,7 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
 import type { CheckResult } from "../check/types.js";
+import { describeAmbiguity } from "./ambiguity.js";
 
 export interface CheckOperationOptions {
   identifiers?: string[];
@@ -13,8 +14,16 @@ export interface CheckOperationOptions {
   config?: { email?: string; pubmed?: { email?: string; apiKey?: string } };
 }
 
+/** A result that was not saved into its reference, and why. */
+export interface UnsavedCheckResult {
+  id: string;
+  reason: string;
+}
+
 export interface CheckOperationResult {
   results: CheckResult[];
+  /** Results that could not be saved; absent if all were */
+  notSaved?: UnsavedCheckResult[];
   summary: {
     total: number;
     ok: number;
@@ -64,11 +73,13 @@ export async function checkReferences(
   };
   await checkInParallel(toCheck, results, checkReference, checkConfig);
 
-  if (save) {
-    await saveAllResults(library, toCheck, results);
-  }
+  const notSaved = save ? await saveAllResults(library, toCheck, results) : [];
 
-  return { results, summary: computeSummary(results) };
+  return {
+    results,
+    ...(notSaved.length > 0 && { notSaved }),
+    summary: computeSummary(results),
+  };
 }
 
 /**
@@ -125,24 +136,36 @@ function buildFallbackResult(item: CslItem): CheckResult {
 }
 
 /**
- * Save all results in one write. A reference that was removed since the check began has nothing to
- * save.
+ * Save all results in one write, into the references as they are now.
+ * @returns Those that could not be saved: the reference was removed since the check began, or it
+ *   cannot be told apart from another one
  */
 async function saveAllResults(
   library: LibraryAccess,
   tasks: IndexedTask[],
   results: CheckResult[]
-): Promise<void> {
+): Promise<UnsavedCheckResult[]> {
   const checked = tasks.flatMap(({ item, index }) => {
     const result = results[index];
     return result && result.status !== "skipped" ? [{ item, result }] : [];
   });
-  if (checked.length === 0) return;
-  await library.write((draft) => {
+  if (checked.length === 0) return [];
+  return library.write((draft) => {
+    const notSaved: UnsavedCheckResult[] = [];
     for (const { item, result } of checked) {
+      const found = draft.findAgain(item);
+      if (!found.item) {
+        const reason =
+          found.problem === "removed"
+            ? "It was removed meanwhile"
+            : describeAmbiguity(item.id, found.ambiguity);
+        notSaved.push({ id: item.id, reason });
+        continue;
+      }
       // Only this field: the others may have changed since the item was read
-      draft.update(item, { custom: { check: toCheckData(result) } } as Partial<CslItem>);
+      draft.update(found.item, { custom: { check: toCheckData(result) } } as Partial<CslItem>);
     }
+    return notSaved;
   });
 }
 

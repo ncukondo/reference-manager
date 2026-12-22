@@ -1,6 +1,7 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { LibraryAccess } from "../../core/library-interface.js";
 import { type AttachmentLocations, formatAttachmentCleanup } from "../attachments/cleanup.js";
+import { describeAmbiguity } from "../operations/ambiguity.js";
 import { AmbiguousReferenceError, removeReference } from "../operations/remove.js";
 import { applyUserChanges } from "../operations/user-changes.js";
 import type { CheckFinding } from "./types.js";
@@ -118,10 +119,10 @@ async function applyUpdates(
       message: `Not applied: another command has changed ${fields} of ${item.id} since the check`,
     };
   }
-  if (result.errorType === "ambiguous") {
+  if (result.errorType === "ambiguous" && "ambiguity" in result) {
     return {
       applied: false,
-      message: `Not applied: several references have the uuid of ${item.id}, so it is not certain which one is meant`,
+      message: `Not applied: ${describeAmbiguity(item.id, result.ambiguity)}`,
     };
   }
   return result.item

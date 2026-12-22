@@ -166,7 +166,7 @@ export async function detachAttachment(
   // If the reference was removed meanwhile, there is no entry left either
   if (saved.problem === "ambiguous") {
     return {
-      ...errorResult(describeAttachmentsProblem(identifier, saved.problem)),
+      ...errorResult(describeAttachmentsProblem(identifier, saved)),
       deleted: deletedFiles,
     };
   }

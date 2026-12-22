@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { InMemoryLibrary, uuidOf } from "../../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../../core/csl-json/types.js";
 import type { Attachments } from "../../attachments/types.js";
-import { updateAttachments } from "./save.js";
+import { type AttachmentsProblem, describeAttachmentsProblem, updateAttachments } from "./save.js";
 
 describe("updateAttachments", () => {
   const attachments = { directory: "a-1", files: [{ filename: "notes.md", role: "notes" }] };
@@ -64,7 +64,11 @@ describe("updateAttachments", () => {
     elsewhere();
     const before = library.items;
 
-    expect(await updateAttachments(library, item, setTo(attachments))).toEqual({ problem });
+    const result = await updateAttachments(library, item, setTo(attachments));
+    expect(result.problem).toBe(problem);
+    expect(describeAttachmentsProblem("a", result as AttachmentsProblem)).toContain(
+      problem === "removed" ? "removed meanwhile" : "References a, copy have the same uuid"
+    );
     expect(library.items).toEqual(before);
   });
 });

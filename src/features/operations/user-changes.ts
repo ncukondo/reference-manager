@@ -5,7 +5,12 @@
  */
 
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { LibraryDraft, UpdateOptions, UpdateResult } from "../../core/library-interface.js";
+import type {
+  Ambiguity,
+  LibraryDraft,
+  UpdateOptions,
+  UpdateResult,
+} from "../../core/library-interface.js";
 import { isEqual, isPlainObject } from "../../utils/object.js";
 
 /** The result of `applyUserChanges()`. */
@@ -18,6 +23,12 @@ export type UserChangesResult =
       conflicts: string[];
       /** The reference as it is now */
       item: CslItem;
+    }
+  | {
+      updated: false;
+      errorType: "ambiguous";
+      /** Which references cannot be told apart */
+      ambiguity: Ambiguity;
     };
 
 type Fields = Record<string, unknown>;
@@ -88,7 +99,8 @@ export function applyUserChanges(
 ): UserChangesResult {
   const found = draft.findAgain(shown);
   if (!found.item) {
-    return { updated: false, errorType: found.problem === "removed" ? "not_found" : "ambiguous" };
+    if (found.problem === "removed") return { updated: false, errorType: "not_found" };
+    return { updated: false, errorType: "ambiguous", ambiguity: found.ambiguity };
   }
   const current = found.item;
   const updates: Fields = {};

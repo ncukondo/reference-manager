@@ -245,9 +245,7 @@ export async function addAttachment(
   const saved = await updateAttachments(library, item, (current) =>
     addToList(current, newFile, dirName)
   );
-  const outcome = saved.problem
-    ? describeAttachmentsProblem(identifier, saved.problem)
-    : saved.result;
+  const outcome = saved.problem ? describeAttachmentsProblem(identifier, saved) : saved.result;
   if (typeof outcome === "string") {
     return { success: false, error: `${outcome}. The file is at ${destPath}` };
   }

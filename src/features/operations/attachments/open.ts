@@ -189,7 +189,7 @@ export async function openAttachment(
       result: undefined,
     }));
     if (saved.problem) {
-      return { success: false, error: describeAttachmentsProblem(identifier, saved.problem) };
+      return { success: false, error: describeAttachmentsProblem(identifier, saved) };
     }
   }
 

@@ -3,6 +3,7 @@ import { parseKeyword } from "./csl-json/parser";
 import type { CslItem } from "./csl-json/types";
 import { CslValidationError, assertValidCslItem } from "./csl-json/validator";
 import {
+  type Ambiguity,
   type FindOptions,
   type FoundAgain,
   type IdentifierType,
@@ -178,7 +179,20 @@ export class ReferenceCollection implements LibraryDraft {
 
   findAgain(item: CslItem): FoundAgain {
     const found = this.locate(item);
-    return typeof found === "string" ? { problem: found } : { item: found.getItem() };
+    if (found === "removed") return { problem: found };
+    if (found === "ambiguous") return { problem: found, ambiguity: this.ambiguityOf(item) };
+    return { item: found.getItem() };
+  }
+
+  private ambiguityOf(item: CslItem): Ambiguity {
+    const uuid = item.custom?.uuid;
+    const idsWith = (has: (ref: Reference) => boolean) =>
+      this.references.filter(has).map((ref) => ref.getId());
+    if (uuid && this.repeatedUuids.has(uuid)) {
+      return { key: "uuid", value: uuid, ids: idsWith((ref) => ref.getUuid() === uuid) };
+    }
+    const id = (uuid && this.generatedUuids.get(uuid)) ?? item.id;
+    return { key: "id", value: id, ids: idsWith((ref) => ref.getId() === id) };
   }
 
   /**

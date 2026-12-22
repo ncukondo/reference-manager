@@ -113,8 +113,21 @@ export type ReferenceTarget = string | CslItem;
  * one it is would be a guess, as its uuid (or its id if the file has no uuid for it) occurs twice.
  */
 export type FoundAgain =
-  | { item: CslItem; problem?: undefined }
-  | { item?: undefined; problem: "removed" | "ambiguous" };
+  | { item: CslItem; problem?: undefined; ambiguity?: undefined }
+  | { item?: undefined; problem: "removed"; ambiguity?: undefined }
+  | { item?: undefined; problem: "ambiguous"; ambiguity: Ambiguity };
+
+/** Why a reference that was read earlier cannot be told apart from others. */
+export interface Ambiguity {
+  /** The uuid occurs twice, or the id when the file has no uuid for the reference */
+  key: "uuid" | "id";
+  value: string;
+  /**
+   * The ids of the references that have it now. Fewer than two if another reference had it when
+   * the library was read earlier
+   */
+  ids: string[];
+}
 
 /**
  * The current content of the library, to be changed in `Library.write()`.

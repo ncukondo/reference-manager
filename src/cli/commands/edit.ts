@@ -16,6 +16,7 @@ import {
 } from "../../features/edit/index.js";
 import { matchOriginal } from "../../features/edit/match-originals.js";
 import { getUserChanges } from "../../features/edit/user-changes.js";
+import { describeAmbiguity } from "../../features/operations/ambiguity.js";
 import { formatChangeDetails } from "../../features/operations/change-details.js";
 import {
   type UserChangesResult,
@@ -66,7 +67,8 @@ const FAILURE_REASONS: Partial<Record<EditItemState, string>> = {
 
 const hasFailed = ({ state }: EditItemResult) => state in FAILURE_REASONS;
 
-function describeFailure({ state, conflicts }: EditItemResult): string | undefined {
+function describeFailure({ state, conflicts, reason }: EditItemResult): string | undefined {
+  if (reason) return `Not saved: ${reason}`;
   if (state !== "conflict" || !conflicts?.length) return FAILURE_REASONS[state];
   const verb = conflicts.length === 1 ? "was" : "were";
   return `Not saved: ${conflicts.join(", ")} ${verb} changed by another command meanwhile`;
@@ -90,6 +92,8 @@ export interface EditItemResult {
   newId?: string;
   /** Fields that another command has changed since the editor was opened (state 'conflict') */
   conflicts?: string[];
+  /** Why it was not saved, in place of the general reason of its state */
+  reason?: string;
 }
 
 /**
@@ -139,6 +143,10 @@ function toEditItemResult(
 ): EditItemResult {
   if (result.errorType === "conflict") {
     return { id: result.item.id, state: "conflict", conflicts: result.conflicts, oldItem };
+  }
+  if (result.errorType === "ambiguous" && "ambiguity" in result) {
+    const reason = describeAmbiguity(editedId, result.ambiguity);
+    return { id: editedId, state: "ambiguous", reason, oldItem };
   }
   if (result.errorType || !result.item) {
     return { id: editedId, state: result.errorType ?? "not_found", oldItem };

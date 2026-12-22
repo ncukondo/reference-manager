@@ -1,9 +1,10 @@
 import type { CslItem } from "../../../core/csl-json/types.js";
 import type { FoundAgain, LibraryAccess } from "../../../core/library-interface.js";
 import type { Attachments } from "../../attachments/types.js";
+import { describeAmbiguity } from "../ambiguity.js";
 
 /** Why the reference that was read earlier could not be changed. */
-export type AttachmentsProblem = NonNullable<FoundAgain["problem"]>;
+export type AttachmentsProblem = Exclude<FoundAgain, { problem?: undefined }>;
 
 /**
  * The new list of attachments, computed from the current one, and what to tell the caller.
@@ -27,12 +28,10 @@ export async function updateAttachments<T>(
   library: LibraryAccess,
   item: CslItem,
   change: (current: Attachments | undefined) => AttachmentsChange<T>
-): Promise<
-  { result: T; problem?: undefined } | { result?: undefined; problem: AttachmentsProblem }
-> {
+): Promise<{ result: T; problem?: undefined } | (AttachmentsProblem & { result?: undefined })> {
   return library.write((draft) => {
     const found = draft.findAgain(item);
-    if (!found.item) return { problem: found.problem };
+    if (!found.item) return found;
     const current = found.item.custom?.attachments;
     const { attachments, result } = change(current);
     if (attachments !== current) {
@@ -42,12 +41,12 @@ export async function updateAttachments<T>(
   });
 }
 
-/** The reason for the user. */
+/** The reason for the user, with what to do about it. */
 export function describeAttachmentsProblem(
   identifier: string,
-  problem: AttachmentsProblem
+  failure: AttachmentsProblem
 ): string {
-  return problem === "removed"
+  return failure.problem === "removed"
     ? `Reference '${identifier}' was removed meanwhile`
-    : `Several references have the uuid of '${identifier}', so it is not certain which one is meant`;
+    : describeAmbiguity(identifier, failure.ambiguity);
 }

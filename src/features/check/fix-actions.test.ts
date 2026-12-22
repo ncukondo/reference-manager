@@ -688,6 +688,22 @@ describe("applyFixAction", () => {
     });
   });
 
+  it("should say how to tell apart references with one uuid", async () => {
+    library = new InMemoryLibrary([baseItem, { ...baseItem, id: "test-copy" }]);
+
+    const result = await applyFixAction(
+      library,
+      baseItem,
+      { type: "retracted", message: "Retracted" },
+      "add_retracted_tag"
+    );
+
+    expect(result.applied).toBe(false);
+    expect(result.message).toMatch(
+      /^Not applied: References test-2024, test-copy have the same uuid .*`ref remove <id>`/
+    );
+  });
+
   describe("skip", () => {
     it("should do nothing and return applied=true", async () => {
       const finding: CheckFinding = {

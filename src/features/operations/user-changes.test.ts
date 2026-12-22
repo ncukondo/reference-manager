@@ -127,9 +127,11 @@ describe("applyUserChanges", () => {
         : new ReferenceCollection([shown, { ...shown, id: "copy" }]);
     if (problem === "removed") draft.remove("a");
 
+    const ambiguity = { key: "uuid", value: shown.custom?.uuid, ids: ["a", "copy"] };
     expect(applyUserChanges(draft, shown, { title: "Ours" })).toEqual({
       updated: false,
       errorType,
+      ...(problem === "ambiguous" && { ambiguity }),
     });
   });
 

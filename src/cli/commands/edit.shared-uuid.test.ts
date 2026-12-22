@@ -141,6 +141,14 @@ describe.each(["yaml", "json"] as const)("edit (%s) of references with one uuid"
     }
   );
 
+  it("names the references with the uuid and says how to tell them apart", async () => {
+    const { result } = await edit(["copy"], (text) => text.replace("Other", "New"));
+    expect(formatEditOutput(result)).toContain(
+      "  - copy (Not saved: References orig, copy have the same uuid"
+    );
+    expect(formatEditOutput(result)).toContain('delete the "uuid" line of one of them');
+  });
+
   it("saves the others, which have a uuid of their own", async () => {
     library = new InMemoryLibrary([
       createItem("orig", "Work"),

@@ -122,7 +122,10 @@ describe("ReferenceCollection", () => {
       ]);
       const read = item(id, UUIDS[0]);
       expect(current.find(read)).toBeUndefined();
-      expect(current.findAgain(read)).toEqual({ problem: "ambiguous" });
+      expect(current.findAgain(read)).toEqual({
+        problem: "ambiguous",
+        ambiguity: { key: "uuid", value: UUIDS[0], ids: ["a", "b"] },
+      });
       const copy = current.copy();
       expect(copy.update(read, { title: "changed" })).toEqual({
         updated: false,
@@ -138,7 +141,10 @@ describe("ReferenceCollection", () => {
         new Map(),
         new Set([UUIDS[0]])
       );
-      expect(current.findAgain(item("a", UUIDS[0]))).toEqual({ problem: "ambiguous" });
+      expect(current.findAgain(item("a", UUIDS[0]))).toEqual({
+        problem: "ambiguous",
+        ambiguity: { key: "uuid", value: UUIDS[0], ids: ["a"] },
+      });
       expect(current.copy().find(item("a", UUIDS[0]))).toBeUndefined();
     });
 
@@ -184,7 +190,10 @@ describe("ReferenceCollection", () => {
         generated
       );
       expect(current.find(read)).toBeUndefined();
-      expect(current.findAgain(read)).toEqual({ problem: "ambiguous" });
+      expect(current.findAgain(read)).toEqual({
+        problem: "ambiguous",
+        ambiguity: { key: "id", value: "a", ids: ["a", "a"] },
+      });
     });
 
     it("should find it again if the other one with its id is gone", () => {

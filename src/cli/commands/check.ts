@@ -232,7 +232,19 @@ export function formatCheckTextOutput(result: CheckOperationResult): string {
   if (summary.skipped > 0) parts.push(`${summary.skipped} skipped`);
   lines.push(`Summary: ${parts.join(", ")}`);
 
+  lines.push(...formatNotSaved(result.notSaved ?? []));
+
   return lines.join("\n");
+}
+
+/** Results that could not be saved into their references, and why. */
+function formatNotSaved(notSaved: NonNullable<CheckOperationResult["notSaved"]>): string[] {
+  if (notSaved.length === 0) return [];
+  const references = notSaved.length === 1 ? "reference" : "references";
+  return [
+    `Not saved: the result of ${notSaved.length} ${references}`,
+    ...notSaved.map(({ id, reason }) => `  ${id}: ${reason}`),
+  ];
 }
 
 export interface FormatCheckJsonOptions {

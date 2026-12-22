@@ -324,7 +324,7 @@ export async function syncAttachments(
       return { attachments: { ...base, files }, result: undefined };
     });
     if (saved.problem) {
-      return errorResult(describeAttachmentsProblem(identifier, saved.problem));
+      return errorResult(describeAttachmentsProblem(identifier, saved));
     }
   }
 

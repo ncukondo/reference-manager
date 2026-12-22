@@ -518,6 +518,21 @@ describe("check command", () => {
     });
   });
 
+  describe("results that were not saved", () => {
+    it("should be named after the summary", () => {
+      const output = formatCheckTextOutput({
+        results: [],
+        notSaved: [{ id: "a", reason: "It was removed meanwhile" }],
+        summary: { total: 0, ok: 0, warnings: 0, skipped: 0 },
+      });
+
+      expect(output.split("\n").slice(-2)).toEqual([
+        "Not saved: the result of 1 reference",
+        "  a: It was removed meanwhile",
+      ]);
+    });
+  });
+
   describe("formatFixSummary", () => {
     const counts = { totalFindings: 3, applied: 1, skipped: 1, removed: [] };
 
