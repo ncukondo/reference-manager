@@ -69,9 +69,10 @@ A reference is `ok` only if every source that should know it has answered (#192)
 | Crossref 404; doi.org's doiRA names another agency (JaLC, DataCite, ...) | `other_agency`, with `agency` | yes |
 | Crossref 404; doiRA says that the DOI is not registered | `not_found` | yes |
 | PubMed has no such PMID, or no record to compare the metadata with | `not_found` | yes |
+| The PMID is malformed (not digits only): PubMed is not asked | `invalid_identifier` | yes |
 | Crossref 404, but doiRA names Crossref | `service_failed`, `service: "crossref"` | no |
 | Crossref 404, and doiRA does not tell the agency | `service_failed`, `service: "doi.org"` | no |
-| Another HTTP error, a network error, a timeout, an answer without the record | `service_failed`, with `service` and `error` | no |
+| Another HTTP error, a network error, a timeout, an answer without a usable record | `service_failed`, with `service` and `error` | no |
 | The check itself threw | `check_failed`, with `error` | no |
 
 - **Status**: `warning` if there are findings, with `unverified` beside them: a retraction found in PubMed
@@ -83,6 +84,10 @@ A reference is `ok` only if every source that should know it has answered (#192)
 - Of a DOI of another agency neither the metadata nor updates are checked: Crossref alone publishes the
   updates, and the metadata is not compared with the record of doi.org or the agency
 - doiRA is asked only after a Crossref 404
+- A usable record: from Crossref a DOI or a field to compare, and lists of well-formed updates; from PubMed's
+  esummary a list `pubtype`. Of a record that is usable in part, only the rest is unverified (`parts`), and
+  the updates that can be read are reported
+- After a timeout of PubMed's esummary, the record to compare the metadata with is not asked for
 - `--fix` offers nothing for `unverified`
 
 See: `src/features/check/checker.ts`, `src/features/check/unverified.ts`
@@ -257,8 +262,6 @@ A DOI of another agency (`status` is that of the finding if there is one):
 ### Text Output (default)
 
 ```
-Checking 5 references...
-
 [RETRACTED] Smith-2024
   This article was retracted on 2024-06-01
   Retraction notice: https://doi.org/10.1234/retraction
