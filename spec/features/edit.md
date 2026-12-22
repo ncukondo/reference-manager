@@ -257,8 +257,8 @@ printed (`The edited text is kept in <path>`), if a reference was not saved (con
 collision), if the library could not be written (for example, the lock was not free), and if the text could not
 be parsed. It is deleted when the editor exits with an error or the user aborts after a validation error.
 
-Kept texts are not left for ever (#161): before it makes a new text, `ref edit` deletes those in its folder
-(see Temporary File) that were last changed more than 7 days ago. The message says so
+Kept texts are not left for ever (#161): they are in the folder of the texts (see Temporary File), and before
+it makes a new text, `ref edit` deletes those there that were last changed more than 7 days ago. The message says so
 (`ref edit deletes it after 7 days.`), so the user knows to save or copy the text before. A text that cannot be
 deleted (an editor on Windows still has it open) is tried again by the next `ref edit`. Only files named
 `ref-edit-*.yaml` or `ref-edit-*.json` in that folder are deleted. Versions before 0.39.0 kept texts in the temp
@@ -400,12 +400,15 @@ When editing multiple references:
 
 ### Temporary File
 
-- Location: `reference-manager-<uid>/edit/` in the system temp directory (`os.tmpdir()`), a folder for each
-  account, as accounts can share the temp directory (`reference-manager/edit/` on Windows, whose temp directory
-  is the account's own). A folder of its own, so that removing old kept texts touches no other program's files
-- Access: for the account only. The folders are created with mode 0700 and the text with 0600. A folder that is
-  there already is used only if it belongs to the account, is not a link and no one else can write to it;
-  otherwise `ref edit` fails and names it
+- Location: `edit/` in the cache folder of the account (`src/config/paths.ts`): `$XDG_CACHE_HOME/reference-manager/edit`
+  (`~/.cache/reference-manager/edit`) on Linux, `~/Library/Caches/reference-manager/edit` on macOS,
+  `%LOCALAPPDATA%\reference-manager\Cache\edit` on Windows. Not the system temp directory: accounts can share
+  it. A folder of its own, so that removing old kept texts touches no other file
+- Access: for the account only. The folder is created with mode 0700 (a folder that is there is set to 0700)
+  and the text with 0600; Windows has no such modes
+- If the folder cannot be created or used (a file is in the way, permission denied, read-only or full drive),
+  `ref edit` opens no editor, says why in words (`Cannot keep the text to edit in <folder>: <problem>`) and exits
+  with 1
   (See: `src/features/edit/edit-session.ts`)
 - Naming: `ref-edit-{timestamp}-{random}.{yaml|json}`, created only if absent, so edits started at the same moment never share a file
 - Encoding: UTF-8

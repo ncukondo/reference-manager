@@ -69,6 +69,11 @@ Small maintenance items found in PR reviews and releases (#161):
 - [x] Exit-code changes and `AmbiguousReferenceError` in the list of breaking changes
 - [x] Entries for developers only removed from CHANGELOG
 
+### Step 7: Second review of PR #193
+
+- [x] Texts to edit in `edit/` of the account's cache folder instead of the shared temp directory (0700/0600 and
+  the 7-day removal stay); a folder that cannot be used is reported in words with exit code 1
+
 ## Completion Checklist
 
 - [x] All tests pass (`npm run test`)

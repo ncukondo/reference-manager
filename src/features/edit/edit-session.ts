@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { getPaths } from "../../config/paths.js";
 
 /**
  * Edit session manager for handling temporary file creation,
@@ -21,37 +21,50 @@ export const KEEP_EDIT_TEXT_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EDIT_TEXT_NAME = /^ref-edit-.*\.(yaml|json)$/;
 
+/** The folder of the texts cannot be made or used. */
+export class EditTextError extends Error {}
+
 /**
- * The folder of the texts to edit, and of those kept because they were not saved: one for each
- * account, as accounts can share the temp directory. Windows gives each account a temp directory
- * of its own, and has no user ids.
+ * The folder of the texts to edit, and of those kept because they were not saved: `edit/` in the
+ * cache folder of the account (XDG_CACHE_HOME on Linux, ~/Library/Caches on macOS, %LOCALAPPDATA%
+ * on Windows), not in the temp directory, which accounts can share.
  */
 export function getEditTextDirectory(): string {
-  const account = process.getuid ? `reference-manager-${process.getuid()}` : "reference-manager";
-  return path.join(os.tmpdir(), account, "edit");
+  return path.join(getPaths().cache, "edit");
 }
 
-/** A folder of this account that no other can write to, and not a link */
-function isPrivateDirectory(directory: string, uid: number): boolean {
-  const stats = fs.lstatSync(directory);
-  return stats.isDirectory() && stats.uid === uid && (stats.mode & 0o022) === 0;
+/** Problems of the file system in words: Node's messages name the system call */
+const FOLDER_PROBLEMS: Record<string, string> = {
+  ENOTDIR: "a part of its path is a file, not a folder",
+  EEXIST: "a file of that name is in the way",
+  EACCES: "permission denied",
+  EPERM: "permission denied",
+  EROFS: "the drive is read-only",
+  ENOSPC: "the drive is full",
+  ELOOP: "a symbolic link leads back to itself",
+  EIO: "the drive reported an error",
+};
+
+/** The error of the file system in words, as an EditTextError */
+function editTextError(error: unknown, directory: string): EditTextError {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  const problem =
+    (code && FOLDER_PROBLEMS[code]) ??
+    (code ? `system error ${code}` : error instanceof Error ? error.message : String(error));
+  return new EditTextError(`Cannot keep the text to edit in ${directory}: ${problem}`);
 }
 
 /**
- * Creates the folder of the texts and its parent for this account only (0700), or checks those
- * that are there. Returns the folder.
+ * Creates the folder of the texts for this account only (0700), or makes the one there so.
+ * Returns the folder.
  */
 export function prepareEditTextDirectory(directory = getEditTextDirectory()): string {
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const uid = process.getuid?.();
-  if (uid === undefined) return directory; // Windows: no file modes, see getEditTextDirectory
-  for (const folder of [path.dirname(directory), directory]) {
-    if (!isPrivateDirectory(folder, uid)) {
-      const rule = "it must be a folder of your own that no one else can write to";
-      throw new Error(
-        `Cannot keep the text to edit in ${folder}: ${rule}. Remove it, or set TMPDIR to another folder.`
-      );
-    }
+  try {
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    // Windows has no such modes; the folder is under the account's own profile there
+    if (process.platform !== "win32") fs.chmodSync(directory, 0o700);
+  } catch (error) {
+    throw editTextError(error, directory);
   }
   return directory;
 }
@@ -101,7 +114,7 @@ export function createTempFile(
       fs.writeFileSync(filePath, content, { encoding: "utf-8", flag: "wx", mode: 0o600 });
       return filePath;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw editTextError(error, directory);
     }
   }
 }

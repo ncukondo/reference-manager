@@ -10,6 +10,7 @@ vi.mock("./edit-session.js", () => ({
   deleteTempFile: vi.fn(),
   removeOldEditTexts: vi.fn(),
   prepareEditTextDirectory: vi.fn(),
+  EditTextError: class EditTextError extends Error {},
 }));
 
 vi.mock("./validation-prompt.js", () => ({
@@ -17,6 +18,7 @@ vi.mock("./validation-prompt.js", () => ({
 }));
 
 import {
+  EditTextError,
   createTempFile,
   deleteTempFile,
   openEditor,
@@ -69,6 +71,21 @@ describe("edit feature entry point", () => {
   });
 
   describe("executeEdit", () => {
+    it("fails without opening the editor if the folder of the texts cannot be used", async () => {
+      vi.mocked(prepareEditTextDirectory).mockImplementation(() => {
+        throw new EditTextError("Cannot keep the text to edit in /x: permission denied");
+      });
+
+      const result = await executeEdit([sampleItem], { format: "yaml", editor: "vim" });
+
+      expect(result).toEqual({
+        success: false,
+        editedItems: [],
+        error: "Cannot keep the text to edit in /x: permission denied",
+      });
+      expect(mockOpenEditor).not.toHaveBeenCalled();
+    });
+
     it("deletes old kept texts before it makes the new one", async () => {
       vi.mocked(prepareEditTextDirectory).mockReturnValue("/tmp/edit-texts");
       mockReadTempFile.mockReturnValue("- id: Smith-2024\n  type: article-journal\n");

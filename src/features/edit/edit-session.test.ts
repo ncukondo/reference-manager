@@ -2,7 +2,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getPaths } from "../../config/paths.js";
 import {
+  EditTextError,
   KEEP_EDIT_TEXT_DAYS,
   createTempFile,
   deleteTempFile,
@@ -59,15 +61,7 @@ describe("edit-session", () => {
       expect(fs.readFileSync(filePath, "utf-8")).toBe(content);
     });
 
-    it("creates file in system temp directory", () => {
-      const filePath = createTempFile("test", "yaml");
-      tempFiles.push(filePath);
-
-      const tmpDir = os.tmpdir();
-      expect(filePath.startsWith(tmpDir)).toBe(true);
-    });
-
-    it("creates the file in the folder of the account in the temp directory", () => {
+    it("creates the file in the folder of the account", () => {
       const filePath = createTempFile("test", "yaml");
       tempFiles.push(filePath);
 
@@ -224,16 +218,8 @@ describe("edit-session", () => {
   });
 
   describe("getEditTextDirectory", () => {
-    it.skipIf(isWindows)("names the account, as accounts can share the temp directory", () => {
-      const uid = (process.getuid as () => number)();
-      expect(getEditTextDirectory()).toBe(
-        path.join(os.tmpdir(), `reference-manager-${uid}`, "edit")
-      );
-    });
-
-    // Windows gives each account a temp directory of its own (%LOCALAPPDATA%\Temp)
-    it.runIf(isWindows)("uses the temp directory of the account on Windows", () => {
-      expect(getEditTextDirectory()).toBe(path.join(os.tmpdir(), "reference-manager", "edit"));
+    it("is the folder edit/ in the cache folder of the account", () => {
+      expect(getEditTextDirectory()).toBe(path.join(getPaths().cache, "edit"));
     });
   });
 
@@ -243,58 +229,57 @@ describe("edit-session", () => {
 
     beforeEach(() => {
       base = fs.mkdtempSync(path.join(os.tmpdir(), "edit-dir-"));
-      directory = path.join(base, "account", "edit");
+      directory = path.join(base, "cache", "edit");
     });
 
     afterEach(() => {
-      vi.restoreAllMocks();
+      fs.chmodSync(base, 0o700);
       fs.rmSync(base, { recursive: true, force: true });
     });
 
-    it("creates the folder and its parent if they do not exist", () => {
+    it("creates the folder and its parents if they do not exist", () => {
       expect(prepareEditTextDirectory(directory)).toBe(directory);
       expect(fs.statSync(directory).isDirectory()).toBe(true);
       expect(prepareEditTextDirectory(directory)).toBe(directory);
     });
 
-    describe.skipIf(isWindows)("on systems with file modes", () => {
-      it("creates both for the account only (0700)", () => {
-        prepareEditTextDirectory(directory);
+    it.skipIf(isWindows)("creates the folder for the account only (0700)", () => {
+      prepareEditTextDirectory(directory);
 
-        expect(fs.statSync(directory).mode & 0o777).toBe(0o700);
-        expect(fs.statSync(path.dirname(directory)).mode & 0o777).toBe(0o700);
-      });
+      expect(fs.statSync(directory).mode & 0o777).toBe(0o700);
+    });
 
-      it("refuses a folder that others can write to", () => {
-        fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-        fs.chmodSync(directory, 0o777);
+    it.skipIf(isWindows)("makes a folder that is there for the account only", () => {
+      fs.mkdirSync(directory, { recursive: true });
+      fs.chmodSync(directory, 0o755);
 
-        expect(() => prepareEditTextDirectory(directory)).toThrow(directory);
-      });
+      prepareEditTextDirectory(directory);
 
-      it("refuses a folder in a parent that others can write to", () => {
-        fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-        fs.chmodSync(path.dirname(directory), 0o775);
+      expect(fs.statSync(directory).mode & 0o777).toBe(0o700);
+    });
 
-        expect(() => prepareEditTextDirectory(directory)).toThrow(path.dirname(directory));
-      });
+    it("says in words that a file is in the way", () => {
+      fs.writeFileSync(path.join(base, "cache"), "a file");
 
-      it("refuses a link in place of the folder", () => {
-        const elsewhere = path.join(base, "elsewhere");
-        fs.mkdirSync(elsewhere, { mode: 0o700 });
-        fs.mkdirSync(path.dirname(directory), { mode: 0o700 });
-        fs.symlinkSync(elsewhere, directory);
+      const error = (() => {
+        try {
+          prepareEditTextDirectory(directory);
+        } catch (error) {
+          return error;
+        }
+      })();
+      expect(error).toBeInstanceOf(EditTextError);
+      expect((error as Error).message).toBe(
+        `Cannot keep the text to edit in ${directory}: a part of its path is a file, not a folder`
+      );
+    });
 
-        expect(() => prepareEditTextDirectory(directory)).toThrow(directory);
-      });
+    it.skipIf(isWindows || process.getuid?.() === 0)("says in words that it may not", () => {
+      fs.chmodSync(base, 0o500);
 
-      it("refuses a folder of another account", () => {
-        prepareEditTextDirectory(directory);
-        const uid = (process.getuid as () => number)();
-        vi.spyOn(process, "getuid").mockReturnValue(uid + 1);
-
-        expect(() => prepareEditTextDirectory(directory)).toThrow(/Cannot keep the text to edit/);
-      });
+      expect(() => prepareEditTextDirectory(directory)).toThrow(
+        `Cannot keep the text to edit in ${directory}: permission denied`
+      );
     });
   });
 });
