@@ -15,7 +15,8 @@ import { Library } from "../../core/library.js";
 import type { EditValidationResult } from "../../features/edit/edit-validator.js";
 import { runValidationPrompt } from "../../features/edit/validation-prompt.js";
 import type { ExecutionContext } from "../execution-context.js";
-import { executeEditCommand } from "./edit.js";
+import { ExitCode } from "../helpers.js";
+import { executeEditCommand, getEditExitCode } from "./edit.js";
 
 const ITEM = {
   id: "ref",
@@ -227,6 +228,8 @@ describe.each(["yaml", "json"] as const)("edit (%s): checks and removals (#157)"
         message: expect.stringContaining(message),
       });
       expect(result.aborted).toBe(true);
+      // The user cancelled, as with `remove` (cli.md, exit codes)
+      expect(getEditExitCode(result)).toBe(ExitCode.CANCELLED);
       expect(saved).toEqual(ITEM);
     });
 

@@ -373,8 +373,9 @@ function formatEditSummary(result: EditCommandResult): string {
   return lines.join("\n");
 }
 
-/** An edit that was saved only in part has failed, too. */
+/** An edit that was saved only in part has failed, too. One that the user aborted is cancelled. */
 export function getEditExitCode(result: EditCommandResult): number {
+  if (result.aborted) return ExitCode.CANCELLED;
   return result.success && !result.results.some(hasFailed) ? ExitCode.SUCCESS : ExitCode.ERROR;
 }
 
