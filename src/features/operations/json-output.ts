@@ -327,7 +327,7 @@ export interface DeprecateJsonOutput {
   cleared?: boolean;
   /** True when --unset ran against a reference that carried no mark */
   unchanged?: boolean;
-  item?: CslItem;
+  item?: SerializedCslItem;
   error?: string;
 }
 
@@ -407,7 +407,7 @@ export function formatDeprecateJsonOutput(
   }
 
   if (full && item) {
-    output.item = item;
+    output.item = toSerializableCslItem(item);
   }
 
   return output;

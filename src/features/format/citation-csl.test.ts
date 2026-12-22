@@ -484,3 +484,35 @@ describe("CSL Processor Wrapper", () => {
     });
   });
 });
+
+describe("keyword given to the CSL processor (#153)", () => {
+  const keywordStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0" default-locale="en-US">
+  <info>
+    <title>Keyword Test Style</title>
+    <id>http://test/keyword-style</id>
+    <updated>2024-01-01T00:00:00+00:00</updated>
+  </info>
+  <citation>
+    <layout><text variable="keyword"/></layout>
+  </citation>
+  <bibliography>
+    <layout><text variable="keyword"/></layout>
+  </bibliography>
+</style>`;
+  const item: CslItem = {
+    id: "kw-2024",
+    type: "article-journal",
+    title: "Keywords",
+    keyword: ["alpha", "Diabetes Mellitus, Type 2"],
+  };
+  const options = { style: "keyword-test", styleXml: keywordStyle };
+
+  it("is the CSL-JSON string in a bibliography", () => {
+    expect(formatBibliographyCSL([item], options)).toContain("alpha; Diabetes Mellitus, Type 2");
+  });
+
+  it("is the CSL-JSON string in a citation", () => {
+    expect(formatInTextCSL([item], options)).toContain("alpha; Diabetes Mellitus, Type 2");
+  });
+});

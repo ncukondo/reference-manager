@@ -9,6 +9,7 @@ import type { CslItem } from "../core/csl-json/types.js";
 import { generateOutput } from "../features/interactive/action-menu.js";
 import {
   formatAddJsonOutput,
+  formatDeprecateJsonOutput,
   formatRemoveJsonOutput,
   formatUpdateJsonOutput,
 } from "../features/operations/json-output.js";
@@ -68,6 +69,19 @@ describe("keyword in JSON output (#153)", () => {
     );
     expect(output.before?.keyword).toBe("alpha");
     expect(output.after?.keyword).toBe(KEYWORD);
+  });
+
+  it("deprecate -o json --full", () => {
+    const target: CslItem = { ...ITEM, id: "new-2025", keyword: [] };
+    const output = formatDeprecateJsonOutput(
+      { applied: true, item: ITEM, target },
+      ITEM.id,
+      target.id,
+      {
+        full: true,
+      }
+    );
+    expect(output.item?.keyword).toBe(KEYWORD);
   });
 
   it("check -o json --full", () => {
