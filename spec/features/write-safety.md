@@ -186,38 +186,14 @@ PowerShell has no `gunzip`; see the README for the equivalent.
 - An external change that is there before step 6 is taken over. One that comes between this last look and the
   rename is lost; this gap is small but cannot be closed
 
-The merge described below is not implemented (#136).
+## Conflict Copies
 
-## Merge Strategy
-
-- 3-way merge with **Last-Write-Wins (LWW)** strategy
-- Identity via `custom.uuid`
-- Field-by-field comparison
-- Automatic conflict resolution via `custom.timestamp`
-
-Resolution priority:
-1. **No change** (base == local == remote) → keep base
-2. **One side changed** → use changed version
-3. **Both changed to same value** → use that value
-4. **Both changed to different values:**
-   - Compare `custom.timestamp` (last modification time)
-   - **Newer timestamp wins automatically** (LWW)
-   - If timestamps equal → apply `--prefer` or report conflict
-
-Default behavior:
-- Auto-resolved (LWW or unambiguous) → write, exit 0
-- Conflict (same timestamp, no --prefer) →
-  - Generate conflict CSL file: `<library>.conflict.csl.json`
-  - Generate conflict report: `<library>.conflict-report.txt`
-  - Do not update canonical file
-  - Exit 2
-
-## `--prefer`
-
-- `--prefer=local|remote`
-- Used as tie-breaker when `custom.timestamp` values are equal
-- Applies only to conflicting fields
-- Overrides LWW strategy for same-timestamp conflicts
+Two computers that change the library before the sync client has passed the first change on make the client
+keep one version as a conflict copy beside the library. `ref` names such copies on every command, and
+`ref conflicts` lists, sets aside and ignores them: `features/conflict-copies.md`, ADR-019. Merging them is
+not implemented yet (ADR-019, steps 2 and 3). It will match references by uuid, merge field by field from a
+common ancestor among the backups, and ask about a field changed on both sides; there is no last-write-wins
+by `custom.timestamp`, and no conflict file is written.
 
 ## Timestamp Update
 
@@ -231,6 +207,7 @@ Default behavior:
 ## Exit Codes
 
 - `0` success
-- `2` conflict
+- `2` stopped without a change because a decision is missing: a cancelled prompt, and (with merging) a
+  conflict without `--prefer`
 - `3` parse error
 - `4` I/O error

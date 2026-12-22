@@ -126,7 +126,7 @@ About 13,000 lines including tests; production packages go from 221 to 133. **To
 ### 7. Related issues
 
 - **#133** is solved by the draft (steps 3 and 7 of a write).
-- **#136**: looking before saving, keeping both changes, stopping at a damaged file and backing up external content are solved; applying the change again replaces the merge. #136 shrinks to conflict copies made by sync clients; `threeWayMerge()` stays, unused, until that is decided. The merge, `--prefer` and conflict files, never connected, leave `write-safety.md`.
+- **#136**: looking before saving, keeping both changes, stopping at a damaged file and backing up external content are solved; applying the change again replaces the merge. #136 shrinks to conflict copies made by sync clients; `threeWayMerge()` stays, unused, until that is decided. The merge, `--prefer` and conflict files, never connected, leave `write-safety.md`. Decided in ADR-019.
 - **#115, #116** concern only MCP and are closed with step 2.
 
 ### 8. Implementation steps

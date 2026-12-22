@@ -49,6 +49,7 @@ spec/
 │   ├── duplicate-detection.md   # Duplicate detection rules
 │   ├── superseded.md            # Superseded pointers, deprecate command
 │   ├── write-safety.md          # Atomic write, backup, merge
+│   ├── conflict-copies.md       # Conflict copies of sync clients
 │   ├── library-lock.md          # Lock between processes
 │   ├── metadata.md              # Standard and custom fields
 │   └── json-output.md           # JSON output for add/remove/update
@@ -106,6 +107,7 @@ spec/
 | `check` | `features/check.md` |
 | `deprecate` | `features/superseded.md` |
 | `duplicates` | `features/superseded.md` |
+| `conflicts` | `features/conflict-copies.md` |
 | `completion` | `features/shell-completion.md` |
 
 ### Core Concepts
@@ -118,6 +120,7 @@ spec/
 | Duplicate detection | `features/duplicate-detection.md` |
 | Superseded references | `features/superseded.md` |
 | Conflict resolution | `features/write-safety.md` |
+| Conflict copies of sync clients | `features/conflict-copies.md` |
 | Lock between processes | `features/library-lock.md` |
 | JSON output (add/remove/update) | `features/json-output.md` |
 

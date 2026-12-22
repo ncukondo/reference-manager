@@ -1,7 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultConfig } from "../config/defaults.js";
 import type { Config } from "../config/schema.js";
 import type { Library } from "../core/library.js";
@@ -32,7 +32,7 @@ describe("createExecutionContext", () => {
   describe("conflict copies beside the library", () => {
     let testDir: string;
     let config: Config;
-    let stderr: ReturnType<typeof vi.spyOn>;
+    let stderr: MockInstance<typeof process.stderr.write>;
     const libraryItems = [{ id: "a", type: "book", custom: { uuid: "uuid-a" } }];
     const load = vi.fn(
       async () =>

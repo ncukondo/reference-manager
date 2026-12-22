@@ -700,6 +700,28 @@ ref config edit --local           # プロジェクトローカル設定を編�
 
 > **警告**: `REFERENCE_MANAGER_LOCK_DIR`は、既定のディレクトリを使えない場合にだけ設定してください。設定するときは、`ref`を実行するエディタやエージェントも含め、ライブラリに書き込む**すべての**プロセスに設定します。1つのプロセスだけに設定すると、ほかのプロセスとの間の保護が無くなり、そのことを知らせる表示も出ません。`/tmp`のように自動で掃除されるディレクトリは使わず、ロックファイルも削除しないでください。
 
+### 競合コピー（OneDrive、Dropboxなど）
+
+1つのライブラリを2台のコンピューターで使い、同期クライアントが最初の変更を届ける前に両方で変更すると、クライアントは一方の版をライブラリとして残し、もう一方を*競合コピー*としてその横に置きます。たとえば`library-DESKTOP-1AB2C3D.json`（OneDrive）、`library (Taro's conflicted copy 2026-12-22).json`（Dropbox。表示する言語によって名前が変わります）、`library 2.json`（iCloud）です。そのコピーにある変更はライブラリに入っていません。
+
+`ref`はコマンドのたびにライブラリの横にこのようなファイルがないか調べ、変更を含むコピーを標準エラー出力に表示します。
+
+```
+Warning: library-DESKTOP-1AB2C3D.json beside the library may be a sync conflict copy with changes that are not in the library. Run 'ref conflicts' to see what to do.
+```
+
+```bash
+ref conflicts             # コピーの一覧と、できること
+ref conflicts -o json
+ref conflicts set-aside   # 新しい内容のないコピーをフォルダから移す
+```
+
+- このコンピューターのライブラリがすでに持ったことのある内容（バックアップと同じ内容）のコピーは*既知の状態*（known state）です。足りないものはないので、コマンドのたびには表示しません。
+- コピーを取り込む（マージする）機能はまだありません。それまでは、コピーとライブラリを見比べ、足りない変更を`ref update`か`ref edit`で加えてから、`--force`を付けてコピーを移してください。例: `ref conflicts set-aside --force library-DESKTOP-1AB2C3D.json`
+- `set-aside`はコピーを圧縮してバックアップのディレクトリ（バックアップの横の`conflict-copies/`）に移し、フォルダから削除します。削除は同期されるので、ほかのコンピューターでも表示されなくなります。
+- わざと置いているファイルは、`ref conflicts ignore library-2024.json`のようにすると、ファイルが変わるまで表示しなくなります（`--undo`で元に戻します）。
+- Google ドライブの`Lost & Found`フォルダや版の履歴など、クライアントがほかの場所に置くコピーは見つけられません。
+
 ### バックアップ
 
 書き込みのたびに、直前の`library.json`をバックアップディレクトリへ保存します。

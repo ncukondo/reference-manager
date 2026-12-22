@@ -859,6 +859,28 @@ Several `ref` commands can change one library at the same time, for example when
 
 > **Warning**: Set `REFERENCE_MANAGER_LOCK_DIR` only if the default directory cannot be used, and then for **every** process that writes the library, including editors and agents that run `ref`. If only one of them has it, there is no protection between them, and no message tells you. Do not use a directory that is cleaned automatically, such as `/tmp`, and do not delete the lock files.
 
+### Conflict Copies (OneDrive, Dropbox, ...)
+
+If you use one library on two computers and both change it before the sync client has passed the first change on, the client keeps one version as the library and the other as a *conflict copy* beside it, for example `library-DESKTOP-1AB2C3D.json` (OneDrive), `library (Taro's conflicted copy 2026-12-22).json` (Dropbox) or `library 2.json` (iCloud). The changes in that copy are not in your library.
+
+`ref` looks for such files beside the library on every command and names each copy with changes on stderr:
+
+```
+Warning: library-DESKTOP-1AB2C3D.json beside the library may be a sync conflict copy with changes that are not in the library. Run 'ref conflicts' to see what to do.
+```
+
+```bash
+ref conflicts             # list the copies and what to do
+ref conflicts -o json
+ref conflicts set-aside   # move copies that hold nothing new out of the folder
+```
+
+- A copy whose content the library has already had on this computer (a backup) is a *known state*: nothing in it is missing, and it is not named on every command.
+- Merging copies is not available yet. Until it is, compare the copy with your library, add what is missing with `ref update` or `ref edit`, and then set the copy aside with `--force`, for example `ref conflicts set-aside --force library-DESKTOP-1AB2C3D.json`.
+- `set-aside` compresses the copy into the backup directory (`conflict-copies/` beside the backups) and deletes it from the folder, so the other computers stop seeing it too.
+- For a file that you keep there on purpose, `ref conflicts ignore library-2024.json` stops the warning until the file changes (`--undo` takes this back).
+- Copies that a client keeps elsewhere, such as Google Drive's `Lost & Found` folder or a version history, are not found.
+
 ### Backups
 
 Before every write, the current `library.json` is saved to the backup directory.

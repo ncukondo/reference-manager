@@ -60,7 +60,7 @@ if (error instanceof DuplicateReferenceError) {
 |------|------------|
 | `0` | Success |
 | `1` | General error |
-| `2` | Conflict |
+| `2` | Stopped without a change because a decision is missing (cancelled prompt; merge conflict) |
 | `3` | Parse error |
 | `4` | I/O error |
 
