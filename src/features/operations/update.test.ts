@@ -72,6 +72,21 @@ describe("updateReference", () => {
     expect(library.items[0]).toMatchObject(expected);
   });
 
+  // #176: the steps are applied to the list as it is under the lock
+  it("should apply several steps to the current list in order", async () => {
+    library.changeExternally((draft) =>
+      draft.update("smith-2023", { custom: { tags: ["a", "b"] } } as Partial<CslItem>)
+    );
+    const updates = {
+      custom: { tags: { $steps: [{ $remove: "a" }, { $add: "z" }] } },
+    } as unknown as Partial<CslItem>;
+
+    const result = await updateReference(library, { identifier: "smith-2023", updates });
+
+    expect(result.updated).toBe(true);
+    expect(library.items[0]?.custom?.tags).toEqual(["b", "z"]);
+  });
+
   it("should not find a missing reference for an operation on a list", async () => {
     const updates = { custom: { tags: { $add: "x" } } } as unknown as Partial<CslItem>;
     expect(await updateReference(library, { identifier: "none", updates })).toEqual({

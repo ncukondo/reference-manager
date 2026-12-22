@@ -1,23 +1,27 @@
 /**
  * `+=` and `-=` of `ref update --set`: `{ $add: value }` or `{ $remove: value }` in place of the new
- * value of a list, where the value is one element or several. They are resolved against the reference as it is when the change is written, so
- * that simultaneous commands add to the same list (ADR-018, section 3).
+ * value of a list, where the value is one element or several. Several of them on one list are
+ * `{ $steps: [...] }`, applied in order (#176). They are resolved against the reference as it is when
+ * the change is written, so that simultaneous commands add to the same list (ADR-018, section 3).
  */
 
 import type { CslItem } from "../../core/csl-json/types.js";
 
-/** Elements to add to or remove from a list */
-type ArrayOperation = { $add?: string | string[]; $remove?: string | string[] };
+/** Elements to add to or remove from a list, or several such operations in order */
+export type ArrayOperation =
+  | { $add?: string | string[]; $remove?: string | string[] }
+  | { $steps: ArrayOperation[] };
+
+const OPERATION_KEYS = ["$add", "$remove", "$steps"];
 
 /**
- * Check if updates contain $add or $remove operations that need resolution.
+ * Check if updates contain $add, $remove or $steps operations that need resolution.
  */
 export function hasArrayOperations(updates: Record<string, unknown>): boolean {
   for (const value of Object.values(updates)) {
     if (typeof value !== "object" || value === null) continue;
-    const obj = value as Record<string, unknown>;
-    if ("$add" in obj || "$remove" in obj) return true;
-    if (hasArrayOperations(obj)) return true;
+    if (isArrayOperation(value)) return true;
+    if (hasArrayOperations(value as Record<string, unknown>)) return true;
   }
   return false;
 }
@@ -55,9 +59,8 @@ export function resolveArrayOperations(
 }
 
 function isArrayOperation(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  const obj = value as Record<string, unknown>;
-  return "$add" in obj || "$remove" in obj;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  return OPERATION_KEYS.some((key) => key in value);
 }
 
 function resolveCustomArrayOperations(
@@ -86,7 +89,12 @@ function resolveTopLevelArrayOperation(
   return applyArrayOperation(existingArray ?? [], op);
 }
 
-function applyArrayOperation(existingArray: string[], op: ArrayOperation): string[] {
+/**
+ * Apply an operation to a list: its additions, then its removals, or its steps in order.
+ * @returns A new list; the given one is not changed
+ */
+export function applyArrayOperation(existingArray: string[], op: ArrayOperation): string[] {
+  if ("$steps" in op) return op.$steps.reduce(applyArrayOperation, existingArray);
   const newArray = [...existingArray];
 
   for (const value of toList(op.$add)) {

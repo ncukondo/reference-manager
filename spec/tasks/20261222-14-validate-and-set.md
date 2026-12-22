@@ -49,9 +49,9 @@ Fix #157 and #176.
 
 ### Step 2: `--set`: empty values and several operations on one field (#176)
 
-- [ ] Write test: `src/cli/commands/update.test.ts`, `src/features/operations/update.test.ts`
-- [ ] Implement: `src/cli/commands/update.ts`, `src/features/operations/array-operations.ts`
-- [ ] Verify Green, lint, typecheck
+- [x] Write test: `src/cli/commands/update.test.ts`, `src/features/operations/update.test.ts`
+- [x] Implement: `src/cli/commands/update.ts`, `src/features/operations/array-operations.ts`
+- [x] Verify Green, lint, typecheck
 
 ### Step 3: `edit`: checks before saving, removing fields, dates as objects
 
