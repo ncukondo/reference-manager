@@ -198,6 +198,33 @@ describe("Update Command E2E --set option", () => {
       const library = await readLibrary();
       expect(library[0].id).toBe("Smith-2024-updated");
     });
+
+    // The command passes the id it asked for to the output, which compares it with the one given
+    it("should not report a collision for a free id (#160)", async () => {
+      const result = await runCli(["update", "Smith-2024", "--set", "id=Jones-2024"]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).not.toContain("collision");
+      expect(result.stderr).toContain('id: "Smith-2024" → "Jones-2024"');
+    });
+
+    it.each([
+      ["--set", (_dir: string) => ["--set", "id=Smith-2024"], ""],
+      ["a JSON file", (dir: string) => [path.join(dir, "patch.json")], '{"id":"Smith-2024"}'],
+    ])(
+      "should name the requested and the given id of a collision, from %s (#160)",
+      async (_, args, patch) => {
+        const library = await readLibrary();
+        library.push({ id: "Other-2024", type: "book", title: "Other" });
+        await fs.writeFile(libraryPath, JSON.stringify(library), "utf-8");
+        if (patch) await fs.writeFile(path.join(testDir, "patch.json"), patch, "utf-8");
+
+        const result = await runCli(["update", "Other-2024", ...args(testDir)]);
+
+        expect(result.exitCode).toBe(0);
+        expect(result.stderr).toContain("ID collision resolved: Smith-2024 → Smith-2024a");
+      }
+    );
   });
 
   describe("error cases", () => {

@@ -229,9 +229,11 @@ ref completion
 # Or explicitly
 ref completion install
 
-# Remove completion
+# Remove completion (for every shell that has it)
 ref completion uninstall
 ```
+
+The completion script is that of the shell you choose, even if `$SHELL` names another one.
 
 After installation, restart your shell or source the config file. Then:
 
@@ -723,6 +725,14 @@ ref list --sort published --order desc # Newest first (default)
 # Pagination
 ref list --limit 20                    # Show first 20 results
 ref list -n 20 --offset 40             # Show items 41-60
+```
+
+When only part of the results is shown, the output starts with a line such as
+`# Showing 41-60 of 150 references`. With `--ids-only`, `--uuid-only`, the key formats and BibTeX, that
+line goes to stderr, so that a pipe gets only data:
+
+```bash
+ref search "author:smith" --limit 5 --ids-only | xargs ref cite
 ```
 
 Sort field aliases: `pub`→`published`, `mod`→`updated`, `add`→`created`, `rel`→`relevance`
