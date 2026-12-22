@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CslItemSchema } from "../../core/csl-json/types.js";
-import {
-  type ParseResult,
-  attachNbibIdentifiers,
-  convertNbibToRis,
-  parseBibtex,
-  parseNbib,
-  parseRis,
-} from "./parser.js";
+import { type ParseResult, convertNbibToRis, parseBibtex, parseNbib, parseRis } from "./parser.js";
 
 describe("parseBibtex", () => {
   describe("valid BibTeX parsing", () => {
@@ -766,43 +759,6 @@ AU  - GARCÍA-LÓPEZ J`);
       { family: "van der Berg", given: "Jan" },
       { family: "García-López", given: "José" },
     ]);
-  });
-});
-
-describe("attachNbibIdentifiers", () => {
-  it("should fail when citation-js read another number of items than entries", () => {
-    const entries = [[{ tag: "PMID", value: "11111111" }], [{ tag: "PMID", value: "22222222" }]];
-
-    const result = attachNbibIdentifiers(entries, [{ id: "a", type: "article-journal" }]);
-
-    expect(result).toEqual({
-      success: false,
-      items: [],
-      error: "Failed to parse NBIB: 2 entries were read as 1",
-    });
-  });
-
-  it("should set the identifiers of each entry on the item in its place", () => {
-    const entries = [
-      [{ tag: "PMID", value: "11111111" }],
-      [
-        { tag: "PMID", value: "22222222" },
-        { tag: "PMC", value: "PMC2222222" },
-      ],
-    ];
-
-    const result = attachNbibIdentifiers(entries, [
-      { id: "a", type: "article-journal" },
-      { id: "b", type: "book" },
-    ]);
-
-    expect(result).toEqual({
-      success: true,
-      items: [
-        { id: "a", type: "article-journal", PMID: "11111111" },
-        { id: "b", type: "book", PMID: "22222222", PMCID: "PMC2222222" },
-      ],
-    });
   });
 });
 

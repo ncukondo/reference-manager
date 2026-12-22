@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { chooseStandIn } from "./bibtex-spaces.js";
+import { parseBibtex } from "./parser.js";
+
+const SPACE = "\u3000";
+/** `_` stands for U+3000 */
+const bib = (text: string) => text.replaceAll("_", SPACE);
+const read = (fields: string) => {
+  const result = parseBibtex(bib(`@article{key, ${fields}}`));
+  expect(result.error).toBeUndefined();
+  return result.items[0];
+};
+
+describe("ideographic spaces of BibTeX (#186)", () => {
+  // Shaped like the export of a Japanese literature database, with made-up data
+  it("should keep them in a Japanese export", () => {
+    const { items } = parseBibtex(
+      bib(`@article{1000000000000001,
+_author="例山_太郎 and 見本_花子",
+_title="医療_安全の{\\"o}研究_:_第1報",
+_journal="架空_医学雑誌",
+_publisher="架空_学会",
+_year="2020",
+_volume="12",
+_number="3",
+_pages="1-9",
+_keywords="医療_安全,_看護 , 医療&#x3000;事故",
+_note="特集_記事"
+}`)
+    );
+
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: "1000000000000001",
+      author: [{ family: bib("例山_太郎") }, { family: bib("見本_花子") }],
+      title: bib("医療_安全のö研究_:_第1報"),
+      "container-title": bib("架空_医学雑誌"),
+      publisher: bib("架空_学会"),
+      issued: { "date-parts": [[2020]] },
+      volume: "12",
+      issue: "3",
+      page: "1-9",
+      keyword: [bib("医療_安全"), "看護", bib("医療_事故")],
+      note: bib("特集_記事"),
+    });
+  });
+
+  it("should keep them in the key", () => {
+    const { items } = parseBibtex(
+      bib("@string{j_=_{学会_誌}}\n@article{_山田_2020_, title = {A}, journal = j}")
+    );
+    expect(items[0]).toMatchObject({ id: bib("山田_2020"), "container-title": bib("学会_誌") });
+    expect(items[0]?.["citation-key"]).toBe(bib("山田_2020"));
+  });
+
+  it("should read them as spaces around the separators of names and lists", () => {
+    const item = read(
+      "author = {鈴木,_花子_and_{架空_学会,_本部}_AND Smith, John_A}, publisher = {A_社_and_B}"
+    );
+    expect(item?.author).toEqual([
+      { family: "鈴木", given: "花子" },
+      { family: bib("架空_学会,_本部") },
+      { family: "Smith", given: bib("John_A") },
+    ]);
+    expect(item?.publisher).toBe(bib("A_社"));
+  });
+
+  it("should not change dates and URLs", () => {
+    const item = read("title = {A}, year = {2020_}, url = {https://example.com/a_b}");
+    expect(item?.issued).toEqual({ "date-parts": [[2020]] });
+    expect(item?.URL).toBe("https://example.com/a%E3%80%80b");
+  });
+
+  it("should not change private-use characters of the input", () => {
+    const item = read("title = {A_\ue001\ue002}, note = {\ue003}, keywords = {x_&#xE004;}");
+    expect(item?.title).toBe(bib("A_\ue001\ue002"));
+    expect(item?.note).toBe("\ue003");
+    expect(item?.keyword).toEqual([bib("x_\ue004")]);
+  });
+
+  it("should not show the stand-in in an error", () => {
+    const result = parseBibtex(bib("@article{a_b, title = {x_y}, note = $_}"));
+    expect(result.success).toBe(false);
+    expect(result.error).not.toMatch(/[\ue000-\uf8ff]/);
+  });
+
+  it("should choose no stand-in when the input holds all of them", () => {
+    const all = Array.from({ length: 0xf8ff - 0xe001 + 1 }, (_, i) =>
+      String.fromCharCode(0xe001 + i)
+    ).join("");
+    expect(chooseStandIn(all)).toBeUndefined();
+    expect(parseBibtex(`@article{a, title = {${all}}}`).items[0]?.title).toBe(all);
+  });
+});
