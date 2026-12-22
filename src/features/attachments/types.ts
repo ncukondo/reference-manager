@@ -37,6 +37,29 @@ export function getExtension(filename: string): string {
 }
 
 /**
+ * The fulltext file among `files` of the format of `filename` (its extension), other than that file.
+ * A list records one fulltext file of each format; lists written by earlier versions may record more,
+ * and the first is then the one that commands use.
+ */
+export function findFulltextOfFormat<T extends Pick<AttachmentFile, "filename" | "role">>(
+  files: readonly T[],
+  filename: string
+): T | undefined {
+  const ext = getExtension(filename);
+  return files.find(
+    (f) => f.role === "fulltext" && f.filename !== filename && getExtension(f.filename) === ext
+  );
+}
+
+/**
+ * Whether the name is that of the convention for a fulltext file: `fulltext.<ext>`, without a label.
+ * Of two new fulltext files of a format, this one is the fulltext.
+ */
+export function isFulltextName(filename: string): boolean {
+  return path.parse(filename).name === "fulltext";
+}
+
+/**
  * Check if fulltext files satisfy the constraint: max 2 files (1 PDF + 1 Markdown)
  */
 export function isValidFulltextFiles(files: AttachmentFile[]): boolean {

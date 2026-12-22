@@ -913,6 +913,22 @@ describe("fulltext command", () => {
       expect(output).toContain("pdf");
     });
 
+    it("should name each file detached, also two of one format", () => {
+      const result: FulltextDetachResult = {
+        success: true,
+        detached: ["pdf", "pdf"],
+        deleted: ["pdf"],
+        files: [
+          { type: "pdf", filename: "fulltext.pdf", deleted: true },
+          { type: "pdf", filename: "fulltext-mmc1.pdf", deleted: false },
+        ],
+      };
+
+      expect(formatFulltextDetachOutput(result)).toBe(
+        "Detached and deleted pdf: fulltext.pdf\nDetached pdf: fulltext-mmc1.pdf"
+      );
+    });
+
     it("should format detach with delete", () => {
       const result: FulltextDetachResult = {
         success: true,

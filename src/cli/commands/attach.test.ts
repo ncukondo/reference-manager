@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Library } from "../../core/library.js";
 import type {
   AddAttachmentResult,
@@ -80,6 +80,9 @@ vi.mock("../helpers.js", async (importOriginal) => {
     setExitCodeAfterSave: (...args: unknown[]) => mockSetExitCodeAfterSave(...args),
     readChoice: (...args: unknown[]) => mockReadChoice(...args),
     readConfirmation: (...args: unknown[]) => mockReadConfirmation(...args),
+    // The prompts of the sync steps, which end the command when the user cancels
+    askChoice: (...args: unknown[]) => mockReadChoice(...args),
+    askConfirmation: (...args: unknown[]) => mockReadConfirmation(...args),
   };
 });
 
@@ -887,7 +890,7 @@ describe("attach command", () => {
       expect(overrides).toEqual({});
     });
 
-    it("should use all newFiles as context for suggestions", () => {
+    it("should use the new files named by the convention as context for suggestions", () => {
       const newFiles: InferredFile[] = [
         { filename: "mmc1.pdf", role: "other" },
         { filename: "fulltext.pdf", role: "fulltext" },
@@ -899,8 +902,444 @@ describe("attach command", () => {
       expect(overrides).toEqual({
         "mmc1.pdf": { role: "supplement" },
       });
-      // suggestRoleFromContext should receive all files as context
-      expect(mockSuggestRoleFromContext).toHaveBeenCalledWith("mmc1.pdf", newFiles);
+      // suggestRoleFromContext should receive the files named by the convention as context
+      expect(mockSuggestRoleFromContext).toHaveBeenCalledWith("mmc1.pdf", [
+        { filename: "fulltext.pdf", role: "fulltext" },
+      ]);
+    });
+  });
+
+  describe("role suggestions with the recorded files (#154)", () => {
+    beforeEach(async () => {
+      const actual = await vi.importActual<
+        typeof import("../../features/operations/attachments/sync.js")
+      >("../../features/operations/attachments/sync.js");
+      mockSuggestRoleFromContext.mockImplementation(actual.suggestRoleFromContext);
+      mockLoadConfigWithOverrides.mockResolvedValue({
+        attachments: { directory: attachmentsDirectory },
+      });
+      mockCreateExecutionContext.mockResolvedValue(localContext);
+      mockIsTTY.mockReturnValue(false);
+      vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    });
+
+    afterEach(() => {
+      mockSuggestRoleFromContext.mockReset();
+      mockReadChoice.mockReset();
+      mockReadConfirmation.mockReset();
+    });
+
+    const dryRun = (
+      newFiles: InferredFile[],
+      existingFiles: SyncAttachmentResult["existingFiles"],
+      missingFiles: string[] = []
+    ): SyncAttachmentResult => ({
+      success: true,
+      newFiles,
+      missingFiles,
+      applied: false,
+      existingFiles,
+    });
+    const applied: SyncAttachmentResult = {
+      success: true,
+      newFiles: [],
+      missingFiles: [],
+      applied: true,
+    };
+
+    it("should not suggest fulltext for a PDF when a fulltext PDF is recorded", () => {
+      const overrides = buildRoleOverridesFromSuggestions(
+        [{ filename: "mmc1.pdf", role: "other", label: "mmc1.pdf" }],
+        [{ filename: "fulltext.pdf", role: "fulltext" }]
+      );
+      expect(overrides).toEqual({ "mmc1.pdf": { role: "supplement" } });
+    });
+
+    it("should suggest fulltext for only one of two unknown PDFs", () => {
+      const overrides = buildRoleOverridesFromSuggestions(
+        [
+          { filename: "a.pdf", role: "other", label: "a.pdf" },
+          { filename: "b.pdf", role: "other", label: "b.pdf" },
+        ],
+        []
+      );
+      expect(overrides).toEqual({
+        "a.pdf": { role: "fulltext" },
+        "b.pdf": { role: "supplement" },
+      });
+    });
+
+    it("should suggest another role for a file named as fulltext of a recorded format", () => {
+      const newFiles: InferredFile[] = [
+        { filename: "fulltext-v2.pdf", role: "fulltext", label: "v2" },
+      ];
+      const overrides = buildRoleOverridesFromSuggestions(newFiles, [
+        { filename: "fulltext.pdf", role: "fulltext" },
+      ]);
+      expect(overrides).toEqual({ "fulltext-v2.pdf": { role: "supplement", label: "v2" } });
+      expect(generateRenameMap(newFiles, overrides)).toEqual({
+        "fulltext-v2.pdf": "supplement-v2.pdf",
+      });
+    });
+
+    it("should keep a file named as fulltext of a format that is not recorded", () => {
+      const overrides = buildRoleOverridesFromSuggestions(
+        [{ filename: "fulltext.md", role: "fulltext" }],
+        [{ filename: "fulltext.pdf", role: "fulltext" }]
+      );
+      expect(overrides).toEqual({});
+    });
+
+    it("should keep only the first of two new files named as fulltext of one format", () => {
+      const overrides = buildRoleOverridesFromSuggestions(
+        [
+          { filename: "fulltext-a.pdf", role: "fulltext", label: "a" },
+          { filename: "fulltext-b.pdf", role: "fulltext", label: "b" },
+        ],
+        []
+      );
+      expect(overrides).toEqual({ "fulltext-b.pdf": { role: "supplement", label: "b" } });
+    });
+
+    it("should prefer fulltext.pdf to fulltext-v2.pdf, in the order sync reads them", () => {
+      // The order of syncAttachments(): "-" sorts before "."
+      const overrides = buildRoleOverridesFromSuggestions(
+        [
+          { filename: "fulltext-v2.pdf", role: "fulltext", label: "v2" },
+          { filename: "fulltext.pdf", role: "fulltext" },
+        ],
+        []
+      );
+      expect(overrides).toEqual({ "fulltext-v2.pdf": { role: "supplement", label: "v2" } });
+    });
+
+    it("should suggest fulltext for a PDF when only a fulltext Markdown is recorded", () => {
+      const overrides = buildRoleOverridesFromSuggestions(
+        [{ filename: "paper.pdf", role: "other", label: "paper" }],
+        [{ filename: "fulltext.md", role: "fulltext" }]
+      );
+      expect(overrides).toEqual({ "paper.pdf": { role: "fulltext" } });
+    });
+
+    it("should apply supplement with --yes when a fulltext PDF is recorded", async () => {
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun(
+            [{ filename: "mmc1.pdf", role: "other", label: "mmc1.pdf" }],
+            [{ filename: "fulltext.pdf", role: "fulltext" }]
+          )
+        )
+        .mockResolvedValueOnce(applied);
+
+      await handleAttachSyncAction("Smith-2024", { yes: true }, {});
+
+      expect(mockSyncAttachments.mock.calls[1][1]).toEqual(
+        expect.objectContaining({
+          roleOverrides: { "mmc1.pdf": { role: "supplement" } },
+          renames: { "mmc1.pdf": "supplement-mmc1.pdf" },
+        })
+      );
+    });
+
+    it("should not count a missing fulltext that --fix removes", async () => {
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun(
+            [{ filename: "mmc1.pdf", role: "other", label: "mmc1.pdf" }],
+            [{ filename: "fulltext.pdf", role: "fulltext" }],
+            ["fulltext.pdf"]
+          )
+        )
+        .mockResolvedValueOnce(applied);
+
+      await handleAttachSyncAction("Smith-2024", { yes: true, fix: true }, {});
+
+      expect(mockSyncAttachments.mock.calls[1][1]).toEqual(
+        expect.objectContaining({ roleOverrides: { "mmc1.pdf": { role: "fulltext" } } })
+      );
+    });
+
+    it("should show the suggestion in the dry-run preview", async () => {
+      mockSyncAttachments.mockResolvedValueOnce(
+        dryRun(
+          [{ filename: "mmc1.pdf", role: "other", label: "mmc1.pdf" }],
+          [{ filename: "fulltext.pdf", role: "fulltext" }]
+        )
+      );
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await handleAttachSyncAction("Smith-2024", {}, {});
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      expect(output).toContain("role: supplement (suggested, inferred: other)");
+      expect(output).toContain("rename: supplement-mmc1.pdf");
+    });
+
+    it("should ask about both files, offering no fulltext for a recorded format (TTY)", async () => {
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun(
+            [
+              { filename: "mmc1.pdf", role: "other", label: "mmc1.pdf" },
+              { filename: "fulltext-v2.pdf", role: "fulltext", label: "v2" },
+            ],
+            [{ filename: "fulltext.pdf", role: "fulltext" }]
+          )
+        )
+        .mockResolvedValueOnce(applied);
+      mockReadChoice.mockResolvedValueOnce("supplement").mockResolvedValueOnce("draft");
+      // Two renames, then the confirmation
+      mockReadConfirmation.mockResolvedValue(true);
+
+      await syncNewFilesWithRolePrompt("Smith-2024", attachmentsDirectory, undefined, localContext);
+
+      expect(mockReadChoice).toHaveBeenCalledTimes(2);
+      for (const [, choices, defaultIndex] of mockReadChoice.mock.calls) {
+        const values = (choices as { value: string }[]).map((c) => c.value);
+        expect(values).not.toContain("fulltext");
+        expect(values[defaultIndex as number]).toBe("supplement");
+      }
+      expect(mockReadChoice.mock.calls[1][0]).toContain("fulltext-v2.pdf");
+      expect(mockSyncAttachments.mock.calls[1][1]).toEqual(
+        expect.objectContaining({
+          roleOverrides: {
+            "mmc1.pdf": { role: "supplement" },
+            "fulltext-v2.pdf": { role: "draft", label: "v2" },
+          },
+          renames: { "mmc1.pdf": "supplement-mmc1.pdf", "fulltext-v2.pdf": "draft-v2.pdf" },
+        })
+      );
+    });
+
+    it("should default to fulltext for a PDF when only a fulltext Markdown is recorded (TTY)", async () => {
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun(
+            [{ filename: "paper.pdf", role: "other", label: "paper" }],
+            [{ filename: "fulltext.md", role: "fulltext" }]
+          )
+        )
+        .mockResolvedValueOnce(applied);
+      mockReadChoice.mockImplementation(async (_q, choices, index) => choices[index].value);
+      mockReadConfirmation.mockResolvedValue(true);
+
+      await syncNewFilesWithRolePrompt("Smith-2024", attachmentsDirectory, undefined, localContext);
+
+      expect(mockSyncAttachments.mock.calls[1][1]).toEqual(
+        expect.objectContaining({ roleOverrides: { "paper.pdf": { role: "fulltext" } } })
+      );
+    });
+
+    it("should not say that a file named by the convention could not be classified (TTY)", async () => {
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun(
+            [
+              { filename: "fulltext-v2.pdf", role: "fulltext", label: "v2" },
+              { filename: "mmc1.pdf", role: "other", label: "mmc1" },
+            ],
+            [{ filename: "fulltext.pdf", role: "fulltext" }]
+          )
+        )
+        .mockResolvedValueOnce(applied);
+      mockReadChoice.mockResolvedValue("supplement");
+      mockReadConfirmation.mockResolvedValue(true);
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await syncNewFilesWithRolePrompt("Smith-2024", attachmentsDirectory, undefined, localContext);
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      const named = output.indexOf("fulltext-v2.pdf is named as fulltext");
+      const unclassified = output.indexOf("could not be classified");
+      expect(named).toBeGreaterThanOrEqual(0);
+      // Said before the question about mmc1.pdf, after the one about fulltext-v2.pdf
+      expect(unclassified).toBeGreaterThan(named);
+      expect(mockReadChoice.mock.calls.map((c) => c[0])).toEqual([
+        '\nRole for "fulltext-v2.pdf"?',
+        '\nRole for "mmc1.pdf"?',
+      ]);
+    });
+
+    it("should ask whether to remove a missing fulltext before the roles (TTY sync)", async () => {
+      mockIsTTY.mockReturnValue(true);
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun(
+            [{ filename: "paper.pdf", role: "other", label: "paper" }],
+            [{ filename: "fulltext.pdf", role: "fulltext" }],
+            ["fulltext.pdf"]
+          )
+        )
+        .mockResolvedValueOnce(applied);
+      const asked: string[] = [];
+      mockReadConfirmation.mockImplementation(async (question: string) => {
+        asked.push(question);
+        return true;
+      });
+      mockReadChoice.mockImplementation(async (question: string, choices, index) => {
+        asked.push(question);
+        return choices[index].value;
+      });
+
+      await handleAttachSyncAction("Smith-2024", {}, {});
+
+      expect(asked[0]).toBe("Remove missing files from metadata?");
+      expect(asked[1]).toContain("paper.pdf");
+      const choices = (mockReadChoice.mock.calls[0][1] as { value: string }[]).map((c) => c.value);
+      expect(choices).toContain("fulltext");
+      expect(mockSyncAttachments.mock.calls[1][1]).toEqual(
+        expect.objectContaining({
+          yes: true,
+          fix: true,
+          roleOverrides: { "paper.pdf": { role: "fulltext" } },
+        })
+      );
+    });
+
+    it("should not offer fulltext when a missing fulltext is kept (TTY sync)", async () => {
+      mockIsTTY.mockReturnValue(true);
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun(
+            [{ filename: "paper.pdf", role: "other", label: "paper" }],
+            [{ filename: "fulltext.pdf", role: "fulltext" }],
+            ["fulltext.pdf"]
+          )
+        )
+        .mockResolvedValueOnce(applied);
+      // Keep the missing entry, add the new file
+      mockReadConfirmation.mockResolvedValueOnce(false).mockResolvedValue(true);
+      mockReadChoice.mockImplementation(async (_q, choices, index) => choices[index].value);
+
+      await handleAttachSyncAction("Smith-2024", {}, {});
+
+      const choices = (mockReadChoice.mock.calls[0][1] as { value: string }[]).map((c) => c.value);
+      expect(choices).not.toContain("fulltext");
+      expect(mockSyncAttachments.mock.calls[1][1]).not.toHaveProperty("fix");
+    });
+
+    it("should change nothing and exit with 2 when a question is cancelled (TTY sync)", async () => {
+      const { PromptCancelledError } =
+        await vi.importActual<typeof import("../helpers.js")>("../helpers.js");
+      mockIsTTY.mockReturnValue(true);
+      mockSyncAttachments.mockResolvedValueOnce(
+        dryRun([{ filename: "paper.pdf", role: "other", label: "paper" }], [])
+      );
+      // Ctrl+D at the question about the role
+      mockReadChoice.mockRejectedValueOnce(new PromptCancelledError());
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await handleAttachSyncAction("Smith-2024", {}, {});
+
+      expect(mockSyncAttachments).toHaveBeenCalledTimes(1);
+      expect(write.mock.calls.map((c) => String(c[0])).join("")).toContain("Cancelled.\n");
+      expect(mockSetExitCode).toHaveBeenCalledWith(2);
+      expect(mockSetExitCode).not.toHaveBeenCalledWith(0);
+    });
+
+    it("should exit with 0 when the user answers no (TTY sync)", async () => {
+      mockIsTTY.mockReturnValue(true);
+      mockSyncAttachments.mockResolvedValueOnce(
+        dryRun([{ filename: "notes.md", role: "notes" }], [])
+      );
+      mockReadConfirmation.mockResolvedValue(false);
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await handleAttachSyncAction("Smith-2024", {}, {});
+
+      expect(write.mock.calls.map((c) => String(c[0])).join("")).toContain("No changes applied.");
+      expect(mockSetExitCode).toHaveBeenCalledWith(0);
+    });
+
+    it("should offer fulltext for the second PDF only if the first was not chosen (TTY)", async () => {
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun(
+            [
+              { filename: "a.pdf", role: "other", label: "a.pdf" },
+              { filename: "b.pdf", role: "other", label: "b.pdf" },
+            ],
+            []
+          )
+        )
+        .mockResolvedValueOnce(applied);
+      mockReadChoice.mockResolvedValueOnce("fulltext").mockResolvedValueOnce("supplement");
+      mockReadConfirmation.mockResolvedValue(true);
+
+      await syncNewFilesWithRolePrompt("Smith-2024", attachmentsDirectory, undefined, localContext);
+
+      const values = (call: number) =>
+        (mockReadChoice.mock.calls[call][1] as { value: string }[]).map((c) => c.value);
+      expect(values(0)).toContain("fulltext");
+      expect(values(1)).not.toContain("fulltext");
+    });
+  });
+
+  describe("formatAttachSyncOutput after --yes (#169)", () => {
+    it("should show the names and roles that were recorded", () => {
+      const result: SyncAttachmentResult = {
+        success: true,
+        newFiles: [
+          { filename: "mmc1.pdf", role: "other", label: "mmc1.pdf" },
+          { filename: "supplement-data.csv", role: "supplement", label: "data" },
+        ],
+        missingFiles: [],
+        applied: true,
+        addedFiles: [
+          { filename: "fulltext-mmc1.pdf", role: "fulltext", renamedFrom: "mmc1.pdf" },
+          { filename: "supplement-data.csv", role: "supplement", label: "data" },
+        ],
+      };
+      const output = formatAttachSyncOutput(result);
+      expect(output).toContain("Added 2 files:");
+      expect(output).toContain("  fulltext-mmc1.pdf (renamed from mmc1.pdf) → role: fulltext\n");
+      expect(output).toContain('  supplement-data.csv → role: supplement, label: "data"');
+      expect(output).not.toContain("role: other");
+    });
+
+    it("should not say that missing files were removed without --fix", () => {
+      const result: SyncAttachmentResult = {
+        success: true,
+        newFiles: [{ filename: "notes.md", role: "notes" }],
+        missingFiles: ["fulltext.pdf"],
+        applied: true,
+        addedFiles: [{ filename: "notes.md", role: "notes" }],
+      };
+      const output = formatAttachSyncOutput(result);
+      expect(output).not.toContain("Removed");
+      expect(output).toContain("Missing 1 file (in metadata but not on disk):\n  fulltext.pdf");
+      expect(output).toContain("Run with --fix to remove missing files from metadata");
+    });
+
+    it("should list the files that --fix removed", () => {
+      const result: SyncAttachmentResult = {
+        success: true,
+        newFiles: [],
+        missingFiles: ["a.pdf", "b.pdf"],
+        applied: true,
+        addedFiles: [],
+        // b.pdf was removed by another command meanwhile
+        removedFiles: ["a.pdf"],
+      };
+      const output = formatAttachSyncOutput(result);
+      expect(output).toContain("Removed 1 missing file from metadata:\n  a.pdf");
+      expect(output).not.toContain("b.pdf");
+    });
+
+    it("should count only the files that were added", () => {
+      const result: SyncAttachmentResult = {
+        success: true,
+        newFiles: [
+          { filename: "a.pdf", role: "other", label: "a.pdf" },
+          { filename: "b.pdf", role: "other", label: "b.pdf" },
+        ],
+        missingFiles: [],
+        applied: true,
+        addedFiles: [{ filename: "a.pdf", role: "supplement" }],
+      };
+      const output = formatAttachSyncOutput(result);
+      expect(output).toContain("Added 1 file:");
+      expect(output).not.toContain("b.pdf");
     });
   });
 

@@ -441,7 +441,8 @@ See `spec/features/pagination.md` for complete specification.
 A command that finished in spite of the signal exits with `0`. See `spec/features/write-safety.md`.
 
 At a prompt, Ctrl+C is read as a key, like Ctrl+D: the prompt ends without an answer, and a command that
-then stops (`remove`, `completion install`) prints `Cancelled.` and exits with `2`, not `130`.
+then stops (`remove`, `completion install`, the questions of `attach sync` and of `attach open` in a
+terminal) prints `Cancelled.` and exits with `2`, not `130`.
 
 ## Configuration
 

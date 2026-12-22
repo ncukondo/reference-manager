@@ -2,7 +2,7 @@
  * Tests for attachment sync operation
  */
 
-import { access, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -356,6 +356,16 @@ describe("syncAttachments", () => {
       expect(suggestRoleFromContext("readme.md", existingFiles)).toBe("supplement");
     });
 
+    it("should suggest fulltext for .pdf when only a fulltext Markdown exists (#154)", () => {
+      const existingFiles: InferredFile[] = [{ filename: "fulltext.md", role: "fulltext" }];
+      expect(suggestRoleFromContext("paper.pdf", existingFiles)).toBe("fulltext");
+    });
+
+    it("should suggest fulltext for .md when only a fulltext PDF exists (#154)", () => {
+      const existingFiles: InferredFile[] = [{ filename: "fulltext.pdf", role: "fulltext" }];
+      expect(suggestRoleFromContext("summary.md", existingFiles)).toBe("fulltext");
+    });
+
     it("should suggest supplement for data-like extensions (.xlsx)", () => {
       const existingFiles: InferredFile[] = [];
       expect(suggestRoleFromContext("data.xlsx", existingFiles)).toBe("supplement");
@@ -514,7 +524,7 @@ describe("syncAttachments", () => {
         yes: true,
         attachmentsDirectory: attachmentsBaseDir,
         roleOverrides: {
-          "PIIS0092867424000011.pdf": { role: "fulltext" },
+          "PIIS0092867424000011.pdf": { role: "supplement" },
         },
       };
 
@@ -525,7 +535,7 @@ describe("syncAttachments", () => {
         (f: { filename: string }) => f.filename === "PIIS0092867424000011.pdf"
       );
       expect(file).toBeDefined();
-      expect(file?.role).toBe("fulltext");
+      expect(file?.role).toBe("supplement");
       expect(file?.label).toBeUndefined();
     });
   });
@@ -638,11 +648,11 @@ describe("syncAttachments", () => {
         attachmentsDirectory: attachmentsBaseDir,
         roleOverrides: {
           "mmc1.pdf": { role: "supplement" },
-          "PIIS123.pdf": { role: "fulltext" },
+          "PIIS123.pdf": { role: "notes" },
         },
         renames: {
           "mmc1.pdf": "supplement-mmc1.pdf",
-          "PIIS123.pdf": "fulltext-PIIS123.pdf",
+          "PIIS123.pdf": "notes-PIIS123.pdf",
         },
       };
 
@@ -652,14 +662,14 @@ describe("syncAttachments", () => {
 
       // Verify both files renamed on disk
       await expect(access(join(attachDir, "supplement-mmc1.pdf"))).resolves.toBeUndefined();
-      await expect(access(join(attachDir, "fulltext-PIIS123.pdf"))).resolves.toBeUndefined();
+      await expect(access(join(attachDir, "notes-PIIS123.pdf"))).resolves.toBeUndefined();
 
       // Verify metadata
       expect(saved()?.custom?.attachments?.files).toContainEqual(
         expect.objectContaining({ filename: "supplement-mmc1.pdf", role: "supplement" })
       );
       expect(saved()?.custom?.attachments?.files).toContainEqual(
-        expect.objectContaining({ filename: "fulltext-PIIS123.pdf", role: "fulltext" })
+        expect.objectContaining({ filename: "notes-PIIS123.pdf", role: "notes" })
       );
     });
 
@@ -682,6 +692,206 @@ describe("syncAttachments", () => {
 
       // File should not be renamed
       await expect(access(join(attachDir, "mmc1.pdf"))).resolves.toBeUndefined();
+    });
+  });
+
+  describe("a second fulltext of a format (#154)", () => {
+    it("should refuse to record a new file as fulltext of a recorded format", async () => {
+      await writeFile(join(attachDir, "mmc1.pdf"), "Content");
+      await writeFile(join(attachDir, "notes.md"), "Notes");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        yes: true,
+        attachmentsDirectory: attachmentsBaseDir,
+        roleOverrides: { "mmc1.pdf": { role: "fulltext" } },
+        renames: { "mmc1.pdf": "fulltext-mmc1.pdf" },
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe(
+        "Cannot record mmc1.pdf as fulltext: a fulltext PDF is already recorded (fulltext.pdf). Nothing was changed"
+      );
+      expect(library.saves).toBe(0);
+      expect((await readdir(attachDir)).sort()).toEqual(["fulltext.pdf", "mmc1.pdf", "notes.md"]);
+    });
+
+    it("should refuse a file named as fulltext of a recorded format", async () => {
+      await writeFile(join(attachDir, "fulltext-v2.pdf"), "Content");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        yes: true,
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Cannot record fulltext-v2.pdf as fulltext");
+      expect(library.saves).toBe(0);
+    });
+
+    it("should refuse two new fulltext files of one format", async () => {
+      library = new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            ...mockReference.custom,
+            attachments: { directory: "Smith-2024-123e4567", files: [] },
+          },
+        },
+      ]);
+      await writeFile(join(attachDir, "fulltext-v2.pdf"), "Content");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        yes: true,
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result.success).toBe(false);
+      // The name of the convention is the fulltext; the other one is refused
+      expect(result.error).toBe(
+        "Cannot record fulltext-v2.pdf as fulltext: fulltext.pdf is a fulltext PDF too. Nothing was changed"
+      );
+      expect(library.saves).toBe(0);
+    });
+
+    it("should record a fulltext of another format", async () => {
+      await writeFile(join(attachDir, "fulltext.md"), "Markdown");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        yes: true,
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result.success).toBe(true);
+      expect(saved()?.custom?.attachments?.files).toContainEqual({
+        filename: "fulltext.md",
+        role: "fulltext",
+      });
+    });
+
+    it("should record a new fulltext when --fix removes the missing one", async () => {
+      await rm(join(attachDir, "fulltext.pdf"));
+      await writeFile(join(attachDir, "mmc1.pdf"), "Content");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        yes: true,
+        fix: true,
+        attachmentsDirectory: attachmentsBaseDir,
+        roleOverrides: { "mmc1.pdf": { role: "fulltext" } },
+      });
+
+      expect(result.success).toBe(true);
+      expect(saved()?.custom?.attachments?.files).toEqual([
+        { filename: "mmc1.pdf", role: "fulltext" },
+      ]);
+    });
+  });
+
+  describe("what was recorded (#169)", () => {
+    it("should return the recorded list in a dry run", async () => {
+      await writeFile(join(attachDir, "mmc1.pdf"), "Content");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result.existingFiles).toEqual([{ filename: "fulltext.pdf", role: "fulltext" }]);
+      expect(result.addedFiles).toBeUndefined();
+    });
+
+    it("should return the names and roles that were recorded", async () => {
+      await writeFile(join(attachDir, "mmc1.pdf"), "Content");
+      await writeFile(join(attachDir, "supplement-data.csv"), "Data");
+      await writeFile(join(attachDir, "readme.txt"), "Text");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        yes: true,
+        attachmentsDirectory: attachmentsBaseDir,
+        roleOverrides: { "mmc1.pdf": { role: "supplement" } },
+        renames: { "mmc1.pdf": "supplement-mmc1.pdf" },
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.addedFiles).toEqual([
+        { filename: "supplement-mmc1.pdf", role: "supplement", renamedFrom: "mmc1.pdf" },
+        { filename: "readme.txt", role: "other", label: "readme" },
+        { filename: "supplement-data.csv", role: "supplement", label: "data" },
+      ]);
+    });
+
+    it("should return the old name when a rename was skipped", async () => {
+      await writeFile(join(attachDir, "mmc1.pdf"), "Content");
+      await writeFile(join(attachDir, "supplement-mmc1.pdf"), "Theirs");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        yes: true,
+        attachmentsDirectory: attachmentsBaseDir,
+        roleOverrides: { "mmc1.pdf": { role: "supplement" } },
+        renames: { "mmc1.pdf": "supplement-mmc1.pdf" },
+      });
+
+      expect(result.addedFiles).toContainEqual({ filename: "mmc1.pdf", role: "supplement" });
+    });
+
+    it("should return the removed files with --fix, and none without", async () => {
+      library = new InMemoryLibrary([
+        {
+          ...mockReference,
+          custom: {
+            ...mockReference.custom,
+            attachments: {
+              directory: "Smith-2024-123e4567",
+              files: [
+                { filename: "fulltext.pdf", role: "fulltext" },
+                { filename: "notes-gone.md", role: "notes", label: "gone" },
+              ],
+            },
+          },
+        },
+      ]);
+      await writeFile(join(attachDir, "mmc1.pdf"), "Content");
+      const options = { identifier: "Smith-2024", attachmentsDirectory: attachmentsBaseDir };
+
+      const kept = await syncAttachments(library, { ...options, yes: true });
+      expect(kept.applied).toBe(true);
+      expect(kept.removedFiles).toBeUndefined();
+
+      const fixed = await syncAttachments(library, { ...options, fix: true });
+      expect(fixed.removedFiles).toEqual(["notes-gone.md"]);
+    });
+
+    it("should take the files in the order of their names in NFC", async () => {
+      // "é" as NFD (e + combining accent) sorts before "a" by code unit, after it in NFC
+      await writeFile(join(attachDir, "e\u0301b.pdf"), "1");
+      await writeFile(join(attachDir, "\u00e9a.pdf"), "2");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      const names = result.newFiles.map((f) => f.filename.normalize("NFC"));
+      expect(names).toEqual(["\u00e9a.pdf", "\u00e9b.pdf"]);
+    });
+
+    it("should list no added files with --fix only", async () => {
+      await writeFile(join(attachDir, "mmc1.pdf"), "Content");
+
+      const result = await syncAttachments(library, {
+        identifier: "Smith-2024",
+        fix: true,
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result.applied).toBe(false);
+      expect(result.addedFiles).toBeUndefined();
     });
   });
 
