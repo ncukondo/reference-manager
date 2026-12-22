@@ -23,48 +23,48 @@ Small maintenance items found in PR reviews and releases (#161):
 
 ### Step 1: Packages that the build imports are dependencies
 
-- [ ] Write test: `src/dist-imports.test.ts` (bare imports found in built files, package names, undeclared ones)
-- [ ] Create stub: `test-fixtures/dist-imports.ts`
-- [ ] Verify Red
-- [ ] Implement
-- [ ] Verify Green
-- [ ] E2E test on the real build: `src/dist-dependencies.e2e.test.ts`
-- [ ] CI: install the packed package (`npm pack`) without devDependencies and run it
+- [x] Write test: `src/dist-imports.test.ts` (bare imports found in built files, package names, undeclared ones)
+- [x] Create stub: `test-fixtures/dist-imports.ts`
+- [x] Verify Red
+- [x] Implement
+- [x] Verify Green
+- [x] E2E test on the real build: `src/dist-dependencies.e2e.test.ts`
+- [x] CI: install the packed package (`npm pack`) without devDependencies and run it
   (`test-fixtures/test-packed-install.sh`, runs only in CI or with `--offline`)
 
 ### Step 2: No `punycode` deprecation warning
 
-- [ ] Write test: e2e, `ref` loads no built-in `punycode` and prints no DEP0040
-- [ ] Verify Red
-- [ ] Implement: `bin/cli.js` gives `require("punycode")` the userland package before loading the CLI
-- [ ] Verify Green
+- [x] Write test: e2e, `ref` loads no built-in `punycode` and prints no DEP0040
+- [x] Verify Red
+- [x] Implement: `bin/cli.js` gives `require("punycode")` the userland package before loading the CLI
+- [x] Verify Green
 
 ### Step 3: Kept edit texts are cleaned up
 
-- [ ] Write test: `src/features/edit/edit-session.test.ts` (folder, removal of old texts, legacy files)
-- [ ] Create stub
-- [ ] Verify Red
-- [ ] Implement, message names how long the text is kept
-- [ ] Verify Green
-- [ ] Spec: `spec/features/edit.md`
+- [x] Write test: `src/features/edit/edit-session.test.ts` (folder, removal of old texts; texts of earlier versions in the temp directory itself are left alone)
+- [x] Create stub
+- [x] Verify Red
+- [x] Implement, message names how long the text is kept
+- [x] Verify Green
+- [x] Spec: `spec/features/edit.md`
 
 ### Step 4: Lock time limit of `add-large`
 
-- [ ] Limit per OS, reasons in the test
+- [x] Limit per OS, reasons in the test
 
 ### Step 5: CHANGELOG versions and release procedure
 
-- [ ] Split `[Unreleased]` into `[Unreleased]`, `[0.38.0]`, `[0.37.1]`, `[0.37.0]` and the earlier versions,
+- [x] Split `[Unreleased]` into `[Unreleased]`, `[0.38.0]`, `[0.37.1]`, `[0.37.0]` and the earlier versions,
   by the release tags
-- [ ] Breaking changes first in `[Unreleased]`
-- [ ] Release procedure in `spec/meta/development-process.md`
+- [x] Breaking changes first in `[Unreleased]`
+- [x] Release procedure in `spec/meta/development-process.md`
 
 ## Completion Checklist
 
-- [ ] All tests pass (`npm run test`)
-- [ ] Lint passes (`npm run lint`)
-- [ ] Type check passes (`npm run typecheck`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] CHANGELOG.md updated
+- [x] All tests pass (`npm run test`)
+- [x] Lint passes (`npm run lint`)
+- [x] Type check passes (`npm run typecheck`)
+- [x] Build succeeds (`npm run build`)
+- [x] CHANGELOG.md updated
 - [ ] Close linked issue (include `Closes #161` in PR description)
 - [ ] Move this file to `spec/tasks/completed/`
