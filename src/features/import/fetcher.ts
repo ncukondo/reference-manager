@@ -236,11 +236,10 @@ export async function fetchPmids(pmids: string[], config: PubmedConfig): Promise
     // Build results for each requested PMID
     return pmids.map((pmid) => buildPmidResult(pmid, foundItems, validationErrors));
   } catch (error) {
-    const errorMsg = error instanceof Error ? error.message : String(error);
     return pmids.map((pmid) => ({
       pmid,
       success: false as const,
-      error: errorMsg,
+      error: requestError("PubMed", `PMID ${pmid}`, error),
       reason: "fetch_error",
     }));
   }
@@ -399,6 +398,22 @@ async function fetchDoiViaJalcApi(doi: string): Promise<FetchResult> {
 /** doiRA statuses that say the DOI is not registered; others (`Unknown`) tell nothing */
 const NOT_REGISTERED_STATUSES = new Set(["DOI does not exist", "Invalid DOI"]);
 
+/** Texts in place of an agency's name, in lower case */
+const NOT_AN_AGENCY = new Set([
+  "unknown",
+  "none",
+  "null",
+  "undefined",
+  "n/a",
+  "not found",
+  "error",
+]);
+
+/** Whether doiRA's `RA` can be a name: it has a letter and is not a placeholder */
+function isAgencyName(ra: string): boolean {
+  return /\p{L}/u.test(ra) && !NOT_AN_AGENCY.has(ra.toLowerCase());
+}
+
 /** What doi.org says of a DOI's registration agency */
 export type DoiRaAnswer = { ra: string } | { notRegistered: string } | { noAnswer: string };
 
@@ -416,7 +431,8 @@ export async function fetchDoiRa(doi: string): Promise<DoiRaAnswer> {
     const data = (await response.json()) as unknown;
     const entry = Array.isArray(data) ? data[0] : undefined;
     const ra = isRecord(entry) && typeof entry.RA === "string" ? entry.RA.trim() : "";
-    if (ra) return { ra };
+    if (isAgencyName(ra)) return { ra };
+    if (ra) return { noAnswer: `"${ra}"` };
     const status = isRecord(entry) && typeof entry.status === "string" ? entry.status.trim() : "";
     if (NOT_REGISTERED_STATUSES.has(status)) return { notRegistered: status };
     return { noAnswer: status ? `"${status}"` : "no agency in its answer" };

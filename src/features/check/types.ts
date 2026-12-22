@@ -36,6 +36,8 @@ export type Unverified = { parts: CheckPart[]; message: string } & (
   | { reason: "other_agency"; source: "crossref"; agency: string }
   /** The DOI is not registered, or PubMed has no such PMID */
   | { reason: "not_found"; source: CheckSource }
+  /** The PMID is malformed: PubMed was not asked */
+  | { reason: "invalid_identifier"; source: CheckSource }
   | {
       reason: "service_failed";
       source: CheckSource;

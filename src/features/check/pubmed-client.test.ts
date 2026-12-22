@@ -116,7 +116,17 @@ describe("queryPubmed", () => {
   });
 
   it("should fail when the answer does not have the PMID (#192)", async () => {
-    for (const body of [{ result: {} }, { error: "API rate limit exceeded" }, {}, null]) {
+    const record = (fields: object) => ({ result: { "99999999": fields } });
+    for (const body of [
+      record({}),
+      record({ uid: "99999999", title: "No pubtype" }),
+      record({ pubtype: "Retracted Publication" }),
+      record({ pubtype: [null] }),
+      { result: {} },
+      { error: "API rate limit exceeded" },
+      {},
+      null,
+    ]) {
       mockFetch.mockResolvedValueOnce({ ok: true, json: async () => body });
       expect(await queryPubmed("99999999")).toMatchObject({
         success: false,
@@ -153,8 +163,31 @@ describe("queryPubmed", () => {
     expect(mockFetch.mock.calls[0]?.[1]?.signal).toBe(timeout.mock.results[0]?.value);
     expect(result).toEqual({
       success: false,
-      reason: "fetch_error",
+      reason: "timeout",
       error: "PubMed did not answer within 10 seconds for PMID 12345678",
+    });
+  });
+
+  it("should send no request for a malformed PMID (#192)", async () => {
+    for (const pmid of ["PMC123", "PMID: 123", "12345678 ", "0", "1,2"]) {
+      expect(await queryPubmed(pmid)).toEqual({
+        success: false,
+        reason: "invalid_identifier",
+        error: `"${pmid}" is not a PMID (a number such as 12345678)`,
+      });
+    }
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("should take a record without publication types as neither retracted nor of concern", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ result: { "12345678": { uid: "12345678", pubtype: [] } } }),
+    });
+    expect(await queryPubmed("12345678")).toEqual({
+      success: true,
+      isRetracted: false,
+      hasConcern: false,
     });
   });
 

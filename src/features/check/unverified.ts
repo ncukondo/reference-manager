@@ -37,6 +37,14 @@ export function notFound(source: CheckSource, parts: CheckPart[], why: string): 
   return { source, parts, reason: "not_found", message: notChecked(source, parts, why) };
 }
 
+export function invalidIdentifier(
+  source: CheckSource,
+  parts: CheckPart[],
+  why: string
+): Unverified {
+  return { source, parts, reason: "invalid_identifier", message: notChecked(source, parts, why) };
+}
+
 export function serviceFailed(
   source: CheckSource,
   parts: CheckPart[],

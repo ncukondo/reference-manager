@@ -1,12 +1,19 @@
 import { contactAddress } from "../import/contact.js";
 import { getRateLimiter } from "../import/rate-limiter.js";
-import { REQUEST_TIMEOUT_MS, isRecord, requestError } from "../import/request.js";
+import { REQUEST_TIMEOUT_MS, isRecord, isTimeout, requestError } from "../import/request.js";
 
 const PUBMED_ESUMMARY_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi";
 
 export type PubmedResult =
   | { success: true; isRetracted: boolean; hasConcern: boolean }
-  | { success: false; error: string; reason: "not_found" | "fetch_error" };
+  | {
+      success: false;
+      error: string;
+      /** `invalid_identifier`: not a PMID, so PubMed was not asked */
+      reason: "not_found" | "invalid_identifier" | "timeout" | "fetch_error";
+    };
+
+const PMID_PATTERN = /^[1-9]\d*$/;
 
 /** What esummary says in place of the record of a PMID that does not exist */
 const NO_SUCH_PMID = "cannot get document summary";
@@ -40,6 +47,14 @@ export async function queryPubmed(
   pmid: string,
   config?: { email?: string; apiKey?: string }
 ): Promise<PubmedResult> {
+  if (!PMID_PATTERN.test(pmid)) {
+    return {
+      success: false,
+      error: `"${pmid}" is not a PMID (a number such as 12345678)`,
+      reason: "invalid_identifier",
+    };
+  }
+
   const rateLimiterConfig = config?.apiKey ? { pubmedApiKey: config.apiKey } : {};
   const rateLimiter = getRateLimiter("pubmed", rateLimiterConfig);
   await rateLimiter.acquire();
@@ -75,7 +90,14 @@ export async function queryPubmed(
       };
     }
 
-    const pubTypes = (articleData.pubtype ?? []) as string[];
+    const pubTypes = articleData.pubtype;
+    if (!Array.isArray(pubTypes) || !pubTypes.every((type) => typeof type === "string")) {
+      return {
+        success: false,
+        error: `PubMed API returned a record without publication types for PMID ${pmid}`,
+        reason: "fetch_error",
+      };
+    }
     const isRetracted = pubTypes.some(
       (t) => t === "Retracted Publication" || t === "Retraction of Publication"
     );
@@ -86,7 +108,7 @@ export async function queryPubmed(
     return {
       success: false,
       error: requestError("PubMed", `PMID ${pmid}`, error),
-      reason: "fetch_error",
+      reason: isTimeout(error) ? "timeout" : "fetch_error",
     };
   }
 }

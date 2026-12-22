@@ -207,12 +207,32 @@ describe("queryCrossref", () => {
   });
 
   it("should fail when the answer has no record (#192)", async () => {
-    for (const body of [{}, null, { message: "text" }]) {
+    for (const body of [{}, null, { message: "text" }, { message: {} }, { message: { a: 1 } }]) {
       mockFetch.mockResolvedValueOnce({ ok: true, json: async () => body });
       expect(await queryCrossref("10.1234/test")).toMatchObject({
         success: false,
         reason: "fetch_error",
       });
+    }
+  });
+
+  it("should say that the updates cannot be read, and keep those that can (#192)", async () => {
+    const retraction = { type: "retraction", DOI: "10.1234/notice" };
+    for (const [fields, updates] of [
+      [{ "update-to": "retraction" }, []],
+      [{ "updated-by": { type: "retraction" } }, []],
+      [{ "update-to": "text", "updated-by": [retraction] }, ["retraction"]],
+      [{ "updated-by": [null, retraction, { DOI: "10.1234/other" }] }, ["retraction"]],
+    ] as const) {
+      const message = { title: ["Title"], ...fields };
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ message }) });
+      const result = await queryCrossref("10.1234/test");
+      expect(result).toMatchObject({
+        success: true,
+        metadata: { title: "Title" },
+        updatesError: "Crossref API returned unreadable updates for DOI 10.1234/test",
+      });
+      expect(result.success && result.updates.map(({ type }) => type)).toEqual(updates);
     }
   });
 

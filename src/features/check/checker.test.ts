@@ -473,7 +473,7 @@ describe("checkReference", () => {
       expect(mockCompare).not.toHaveBeenCalled();
     });
 
-    it("should skip metadata comparison when no Crossref metadata available", async () => {
+    it("should report the metadata as unverified when no Crossref metadata available", async () => {
       const { queryCrossref } = await import("./crossref-client.js");
       const { compareMetadata } = await import("./metadata-comparator.js");
       const mockQuery = vi.mocked(queryCrossref);
@@ -494,7 +494,8 @@ describe("checkReference", () => {
 
       const result = await checkReference(item);
 
-      expect(result.status).toBe("ok");
+      expect(result.status).toBe("unverified");
+      expect(result.unverified).toMatchObject([{ reason: "service_failed", parts: ["metadata"] }]);
       expect(mockCompare).not.toHaveBeenCalled();
     });
 

@@ -1,7 +1,15 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { CrossrefUpdateInfo, RemoteMetadata } from "./crossref-client.js";
+import type { PubmedResult } from "./pubmed-client.js";
 import type { CheckFinding, CheckPart, CheckResult, CheckSource, Unverified } from "./types.js";
-import { checkFailed, checkedParts, notFound, otherAgency, serviceFailed } from "./unverified.js";
+import {
+  checkFailed,
+  checkedParts,
+  invalidIdentifier,
+  notFound,
+  otherAgency,
+  serviceFailed,
+} from "./unverified.js";
 
 export interface CheckConfig {
   email?: string;
@@ -94,8 +102,16 @@ async function checkCrossref(
     unverified: [],
     answered: true,
   };
-  if (config?.metadata !== false && response.metadata) {
-    await addMetadataComparison(result, item, response.metadata);
+  if (response.updatesError) {
+    result.unverified.push(serviceFailed("crossref", ["updates"], response.updatesError));
+  }
+  if (config?.metadata !== false) {
+    if (response.metadata) {
+      await addMetadataComparison(result, item, response.metadata);
+    } else {
+      const error = `Crossref API returned no metadata for DOI ${doi}`;
+      result.unverified.push(serviceFailed("crossref", ["metadata"], error));
+    }
   }
   return result;
 }
@@ -230,17 +246,30 @@ async function checkPubmed(
         message: "Expression of concern noted in PubMed",
       });
     }
-  } else if (response.reason === "not_found") {
-    // No record to compare the metadata with either
-    const why = `PubMed has no record of PMID ${pmid}`;
-    result.unverified.push(notFound("pubmed", checkedParts(comparesMetadata), why));
-    return result;
-  } else {
+  } else if (response.reason === "fetch_error") {
     result.unverified.push(serviceFailed("pubmed", ["updates"], response.error));
+  } else {
+    // The metadata cannot be compared either, or PubMed would be waited for once more
+    const parts = checkedParts(comparesMetadata);
+    result.unverified.push(explainPubmedFailure(pmid, parts, response));
+    return result;
   }
 
   if (comparesMetadata) await comparePubmedMetadata(result, item, pmid, config);
   return result;
+}
+
+/** Why nothing of a reference could be checked with PubMed */
+function explainPubmedFailure(
+  pmid: string,
+  parts: CheckPart[],
+  { reason, error }: Extract<PubmedResult, { success: false }>
+): Unverified {
+  if (reason === "not_found") {
+    return notFound("pubmed", parts, `PubMed has no record of PMID ${pmid}`);
+  }
+  if (reason === "invalid_identifier") return invalidIdentifier("pubmed", parts, error);
+  return serviceFailed("pubmed", parts, error);
 }
 
 /**
@@ -259,7 +288,7 @@ async function comparePubmedMetadata(
     await addMetadataComparison(result, item, cslItemToRemoteMetadata(fetched.item));
     return;
   }
-  const error = `The PubMed record of PMID ${pmid} could not be fetched: ${fetched?.error ?? "no answer"}`;
+  const error = fetched?.error ?? `PubMed API returned no record for PMID ${pmid}`;
   result.unverified.push(
     fetched?.reason === "not_found"
       ? notFound("pubmed", ["metadata"], error)
