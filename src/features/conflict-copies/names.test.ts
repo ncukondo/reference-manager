@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { isConflictCopyName } from "./names";
+
+describe("isConflictCopyName", () => {
+  // Names that sync clients give a conflict copy of library.json (ADR-019)
+  it.each([
+    ["OneDrive", "library-DESKTOP-1AB2C3D.json"],
+    ["OneDrive, Japanese computer name", "library-山田のノートPC.json"],
+    ["Dropbox", "library (Taro's conflicted copy 2026-12-22).json"],
+    ["Dropbox, Japanese label", "library (Taro の競合したコピー 2026-12-22).json"],
+    ["Google Drive, mark after the stem", "library [Conflict].json"],
+    ["Google Drive, numbered", "library (1).json"],
+    ["iCloud Drive (Mac)", "library 2.json"],
+    ["iCloud for Windows", "library(1).json"],
+    ["Box", "library (user@example.com).json"],
+    ["Nextcloud", "library (conflicted copy 2026-12-22 093612).json"],
+    ["Syncthing", "library.sync-conflict-20261222-093612-ABCDEFG.json"],
+    ["underscore", "library_copy.json"],
+    ["upper-case extension", "library-PC.JSON"],
+    ["upper-case stem", "Library-PC.json"],
+  ])("matches %s: %s", (_client, name) => {
+    expect(isConflictCopyName("library.json", name)).toBe(true);
+  });
+
+  it("compares the names in NFC", () => {
+    const stemNfd = "文献ライブラリ".normalize("NFD");
+    expect(isConflictCopyName(`${stemNfd}.json`, "文献ライブラリ-PC.json".normalize("NFC"))).toBe(
+      true
+    );
+    expect(
+      isConflictCopyName("文献ライブラリ.json", "文献ライブラリ-PC.json".normalize("NFD"))
+    ).toBe(true);
+  });
+
+  it.each([
+    ["the library itself", "library.json"],
+    ["the library itself, other case", "LIBRARY.json"],
+    ["a temporary file of a write", "library.json.0a1b2c3d-1111-2222-3333-444455556666.tmp"],
+    ["a temporary copy with the extension in front", "library-PC.json.tmp"],
+    ["another extension", "library.jsonl"],
+    ["a kept damaged file", "library.json.broken"],
+    ["another stem", "references-PC.json"],
+    ["a longer word", "libraryX.json"],
+    ["a word in front", "old library.json"],
+    ["no separator before the extension", "library2.json"],
+  ])("does not match %s: %s", (_case, name) => {
+    expect(isConflictCopyName("library.json", name)).toBe(false);
+  });
+
+  it("works for a library without an extension", () => {
+    expect(isConflictCopyName("library", "library-PC")).toBe(true);
+    expect(isConflictCopyName("library", "library")).toBe(false);
+    expect(isConflictCopyName("library", "library.0a1b.tmp")).toBe(false);
+  });
+});
