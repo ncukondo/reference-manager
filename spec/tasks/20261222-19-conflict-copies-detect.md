@@ -119,6 +119,20 @@ set aside and ignore copies with `ref conflicts`. Merging (ADR-019 steps 2 and 3
 - [x] Spec, ADR-019 (rule, misses, rejected options, acceptance row), READMEs (held name, rule, misses,
       `--by-name` for own files), CHANGELOG
 
+### Step 11: Fourth review of #191
+
+- [x] Write tests: `--by-name --undo` (also for a client name) and `--undo` alone take the marks back;
+      `set-aside --force` without files; a name mark lapses at half of the library's references and holds
+      below; it goes when the file is gone, not while it is unreadable; `conflict` only in the clients' forms;
+      a held name keeps the client's mark; advice for client-named copies; names quoted for the shell; wide
+      characters lined up
+- [x] Verify Red against the previous code
+- [x] Implement: undo first, `likeLibrary` by the library's count, name marks of absent files, client
+      marks, `quoteFileName`, `displayWidth`
+- [x] Verify Green, Lint/Type check
+- [x] Spec, ADR-019 (client forms, like the library, the copy with most references deleted, cost), READMEs,
+      CHANGELOG
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-conflict-copies.sh`

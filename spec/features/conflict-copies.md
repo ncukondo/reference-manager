@@ -32,11 +32,13 @@ client keeps elsewhere (Google's `Lost & Found`, version histories), a copy that
 (its placeholder `.library 2.json.icloud` starts with a dot), and a mark that a client would put before the
 stem.
 
-A candidate's name is **marked by a client** if what lies between the stem and the extension contains
-`conflict` or `競合` (Dropbox, Google's `[Conflict]`, Nextcloud, Syncthing), or is ` <1–3 digits>` (iCloud on a
-Mac) or `(<1–3 digits>)` (iCloud for Windows, Google). Users rarely give such names. OneDrive's
-`-<computer name>` and Box's `(<address>)` look like names that a user gives (`library-thesis.json`), so they are
-not marked.
+A candidate's name is **marked by a client** if what lies between the stem and the extension has one of the
+forms that clients give: ` (… conflicted copy …)` (Dropbox, Nextcloud), ` (… 競合したコピー …)` (Dropbox in
+Japanese), ` [Conflict]` (Google), `.sync-conflict-<date>-<time>[-<device>]` (Syncthing), ` <1–3 digits>` (iCloud
+on a Mac) or `(<1–3 digits>)` (iCloud for Windows, Google). The word alone elsewhere does not mark a name
+(`library_conflicts_notes.json`). A copy held by an interrupted `set-aside` (`<name>.set-aside-<pid>-<ms>`)
+keeps the mark of its name. Users rarely give such names. OneDrive's `-<computer name>` and Box's
+`(<address>)` look like names that a user gives (`library-thesis.json`), so they are not marked.
 
 See: `src/features/conflict-copies/names.ts`
 
@@ -66,9 +68,9 @@ copied into another library keeps its uuid.
 computer replaced more than half of the references that both had, such as 11 of 20 deleted and 10 added, or the
 only reference of a library replaced. Such a copy is `not-a-library`; `ref conflicts` still lists it.
 
-A JSON array is **like the library** if the shared references are at least half of the larger of the two, as
-with a copy of the whole library rather than a library made from part of it. This decides whether a mark to
-ignore by name still holds (below).
+A JSON array is **like the library** if at least half of the library's references are in it, as with a copy of
+the whole library rather than a library made from part of it. This decides whether a mark to ignore by name
+still holds (below).
 
 If the library cannot be loaded (`ref conflicts` with a damaged library), a JSON array that is not a known
 state counts as `has-changes`, and this verdict is not kept.
@@ -85,7 +87,10 @@ unchanged is not read again; one whose content is unchanged is not judged again,
 compared with the library's and the backups' each time: a copy whose content the library has taken over
 becomes `known-state`. A verdict made while the library has no references is not kept: a library not yet
 synced to this computer can still get them. Entries of files that are gone are dropped, except marks to
-ignore. A cache that cannot be read is empty; one that cannot be written is not an error.
+ignore a content: a mark to ignore a name goes with its file, since a client may give the name to a new copy.
+A file that is there but cannot be read at the moment keeps its entry, and a folder that is missing (a drive
+not mounted) changes nothing. A cache that cannot be read is empty; one that cannot be written is not an
+error.
 
 The marks to ignore belong to `ref conflicts ignore`. The cache is changed under the library's lock
 (ADR-018), on the cache as it is then: a search takes the marks from it, and `ignore` changes only the mark of
@@ -113,9 +118,10 @@ Warning: library (1).json beside the library may be a sync conflict copy, but it
 stdout, `-o json` and the exit code stay the same, and the command goes on, writes included. Nothing here
 fails a command: a folder that cannot be listed is looked at again by the next one.
 
-**Cost**: one `realpath` of the library and one `readdir` of its folder, without file types. Only candidates
-are `lstat`ed, and only then the backup directory is found (another `realpath` of the library) and the cache
-is read; the library's lock is taken only when the cache changes. On a cloud or network drive each of these
+**Cost**: one `realpath` of the library and one `readdir` of its folder, without file types, and one read of
+the cache on this computer's disk (also without candidates, to drop the name marks of files that are gone).
+The backup directory is derived from the same real path. Only candidates are `lstat`ed; the library's lock is
+taken only when the cache changes. On a cloud or network drive each of these
 is a round trip. With 5,000 references (4.5 MB) and five candidates, `ref list --limit 1` took 749 ms
 against 736 ms without them (median of 7, Linux); the first run, which judges the copies, 799 ms.
 
@@ -138,9 +144,11 @@ If the library cannot be loaded, `set-aside` and `ignore` change nothing, give i
 ### `ref conflicts`
 
 Lists the candidates, oldest first, with verdict, `ignored`, `ignored by name` or `no longer ignored by name`,
-local modification time and size, and what can be done. For a copy with changes that is: compare it, add what
+local modification time and size, lined up by terminal columns (names can hold wide characters), and what can
+be done. For a copy with changes that is: compare it, add what
 is missing, then `set-aside --force`; for a file that the user named and keeps there on purpose, such as another
-library, not that, but `ignore --by-name` (not offered for names marked by a client). `-o json`:
+library, not that, but `ignore --by-name`; for a copy with a name marked by a client, never that, but giving
+the file a name of one's own or `set-aside`. `-o json`:
 
 ```json
 {
@@ -194,12 +202,14 @@ See: `src/features/conflict-copies/set-aside.ts`
 ### `ref conflicts ignore`
 
 Marks each copy in the cache, with its hash: it is no longer named until its content changes, also while the
-file is away for a while. With `--by-name`, it is no longer named whatever its content, until `--undo` or
-`set-aside`: for a file that the user named and keeps there on purpose, such as another library. It is refused
-(exit 1, nothing marked) for a name marked by a client, which the client reuses for new copies. A name mark
-stops holding, and the file is named again (`no longer ignored by name`), once the file is like the library
-while it was not when ignored: a client may have reused a name such as `library-<computer>.json` for a copy.
-Ignoring it by name again renews the mark for its present state. `--undo` takes both marks back. The marks
+file is away for a while. With `--by-name`, it is no longer named whatever its content, until `--undo`,
+`set-aside` or the file is gone: for a file that the user named and keeps there on purpose, such as another
+library. It is refused (exit 1, nothing marked) for a name marked by a client, which the client reuses for new
+copies; the error offers giving the file a name of one's own, or `set-aside`. A name mark stops holding, and
+the file is named again (`no longer ignored by name`), once the file is like the library while it was not
+when ignored: a client may have reused a name such as `library-<computer>.json` for a copy. Ignoring it by name
+again renews the mark for its present state. `--undo` takes both marks back, also given with `--by-name`.
+Commands in messages quote a name for the shell when needed (`'library (Taro'\''s conflicted copy).json'`). The marks
 are kept on this computer only. stdout: `Ignoring <name> until it changes.` / `Ignoring <name> by name, whatever its
 content.` / `No longer ignoring <name>.`
 

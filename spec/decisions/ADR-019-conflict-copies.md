@@ -94,10 +94,12 @@ On each command that loads the library (section 2), `ref`:
 Either the uuid or the id is enough to count a reference as shared: two PCs that write a library without uuids
 give its references different ones (review of #191). A JSON array is a version of the library if:
 
-- its name is **marked by a client**: between the stem and the extension, `conflict` or `競合` (Dropbox,
-  Google's `[Conflict]`, Nextcloud, Syncthing), ` <n>` (iCloud on a Mac) or `(<n>)` (iCloud for Windows,
-  Google), with n of 1 to 3 digits. Users rarely name files so, and such a copy is found whatever it shares,
-  also when all its references were replaced; or
+- its name is **marked by a client**: between the stem and the extension, one of the forms that clients give,
+  ` (… conflicted copy …)` (Dropbox, Nextcloud), ` (… 競合したコピー …)`, ` [Conflict]` (Google),
+  `.sync-conflict-<date>-<time>[-<device>]` (Syncthing), ` <n>` (iCloud on a Mac) or `(<n>)` (iCloud for
+  Windows, Google), with n of 1 to 3 digits; not the word alone elsewhere (`library_conflicts_notes.json`). A
+  copy held by an interrupted `set-aside` keeps the mark. Users rarely name files so, and such a copy is found
+  whatever it shares, also when all its references were replaced; or
 - at least half of the smaller of the two is shared; if the smaller has fewer than 5 references, one shared
   reference is enough (third review of #191: in a small library a few replaced references are already half).
 
@@ -120,20 +122,28 @@ listed by `ref conflicts`, but not named on every command. Weighed and rejected:
 - *A lower share, such as a third.* It moves the miss from more than half replaced to more than two thirds
   but names more files kept on purpose, for every user; a clearer cut is the client's mark above.
 
-A JSON array is **like the library** if at least half of the **larger** of the two is shared: a copy of the
-whole library rather than a library made from part of it. A mark to ignore by name (`ignore --by-name`, for a
-file that the user named and keeps there) stops holding once the file becomes like the library while it was
+A JSON array is **like the library** if at least half of **the library's** references are in it: a copy of
+the whole library rather than a library made from part of it. A mark to ignore by name (`ignore --by-name`, for
+a file that the user named and keeps there) stops holding once the file becomes like the library while it was
 not when ignored, so a client that reuses the name for a copy (OneDrive's `library-<computer>.json`) cannot hide
-it; ignoring it by name again renews the mark. `--by-name` is refused for names marked by a client, and
-`set-aside` forgets the name and its marks, since clients reuse names. A cached verdict is compared with the library's and the
+it; ignoring it by name again renews the mark. `--by-name` is refused for names marked by a client (the user
+renames such a file or sets it aside), and the mark goes with `set-aside` and when the file is gone, since
+clients reuse names; a file that is only unreadable for a moment keeps it.
+
+A copy under a name ignored by name in which the other PC deleted more than half of the library's references
+is not like the library, so the mark still hides it (fourth review of #191). Decided: accepted. Such a copy
+holds deletions, which lose nothing if missed, and the edits of the references left; for it to be hidden, the
+user must have ignored that very name, and the client must have put the copy there without the file ever
+being gone, since the mark goes with the file. Counting the copy's size instead would lift the mark for every library
+kept by name that grows. A cached verdict is compared with the library's and the
 backups' hashes again on every search, so a copy whose content the library has taken over becomes
 `known-state`.
 
 The hash test needs no parsing; parsing (the second test) happens only for a new candidate whose hash is
 unknown.
 
-**Cost**: one `realpath` of the library and one `readdir` of its folder per command, plus, with candidates, a
-`stat` per candidate, another `realpath` and one read of the local cache. On a cloud mount the `readdir` is the only network round trip (step 1 measures it; the
+**Cost**: one `realpath` of the library, one `readdir` of its folder and one read of the local cache per command
+(to drop the name marks of files that are gone), plus, with candidates, a `stat` per candidate. On a cloud mount the `readdir` is the only network round trip (step 1 measures it; the
 folder is listed, not searched). A new candidate costs one read and hash (about 0.05 s for 23 MB) and at most
 one parse (about 0.3 s), once.
 

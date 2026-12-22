@@ -52,7 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A file counts as a candidate if its name starts with the library's name and a separator and
     ends with its extension, whatever the client and the language. Its content decides: a state
     that the library has had on this computer (the library or a backup) holds nothing new, a file
-    whose name only a client gives (`conflicted copy`, `library 2.json`) is a copy, any other is a
+    whose name only a client gives (`(… conflicted copy …)`, `library 2.json`) is a copy, any other is a
     copy only if at least half of the smaller of the two is shared with the library (by uuid or id;
     one reference if the smaller has fewer than 5), and a file that is not JSON (damaged, or not
     completely synced) is named as unreadable
@@ -60,7 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     hold nothing new into the backup directory, compressed, and others with `--force`; they are
     deleted from there after `max_age_days`, except the newest 10. `ref conflicts ignore <file>`
     silences a file until it changes, and `--by-name` silences a file that you named yourself, such
-    as another library, until it comes to hold most of the library or is set aside
+    as another library, until half of the library's references come to be in it, it is set aside
+    or it is gone
   - Merging a copy into the library follows in a later version. `write-safety.md` no longer
     describes the merge by timestamps, `--prefer` and conflict files that were never connected
 
