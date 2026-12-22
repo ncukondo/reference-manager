@@ -3,7 +3,9 @@ import { parseKeyword } from "./csl-json/parser";
 import type { CslItem } from "./csl-json/types";
 import { CslValidationError, assertValidCslItem } from "./csl-json/validator";
 import {
+  type Ambiguity,
   type FindOptions,
+  type FoundAgain,
   type IdentifierType,
   type LibraryDraft,
   MANAGED_CUSTOM_FIELDS,
@@ -111,18 +113,26 @@ export class ReferenceCollection implements LibraryDraft {
   private doiIndex = new Map<string, Reference>();
   private pmidIndex = new Map<string, Reference>();
   private isbnIndex = new Map<string, Reference>();
-  /** Uuids that several references have had, as in a hand-edited or merged library */
-  private repeatedUuids = new Set<string>();
+  /**
+   * Uuids that several references have had, as in a hand-edited or merged library. A reference read
+   * earlier with one of them is not found again: which one it is would be a guess
+   */
+  private repeatedUuids: Set<string>;
+  /** Ids that several references may have; see `locateById()` */
+  private repeatedIds = new Set<string>();
   private changed = false;
 
   /**
    * @param generatedUuids - Uuids that are not in the file but were made up when it was read, each
    *   with the id of its reference. Reading the file again makes up others, see `resolve()`
+   * @param repeatedUuids - Uuids that several references had in an earlier read
    */
   constructor(
     items: CslItem[],
-    private readonly generatedUuids: ReadonlyMap<string, string> = new Map()
+    private readonly generatedUuids: ReadonlyMap<string, string> = new Map(),
+    repeatedUuids: ReadonlySet<string> = new Set()
   ) {
+    this.repeatedUuids = new Set(repeatedUuids);
     for (const item of items) {
       const ref = new Reference(item);
       this.references.push(ref);
@@ -140,12 +150,18 @@ export class ReferenceCollection implements LibraryDraft {
     copy.pmidIndex = new Map(this.pmidIndex);
     copy.isbnIndex = new Map(this.isbnIndex);
     copy.repeatedUuids = new Set(this.repeatedUuids);
+    copy.repeatedIds = new Set(this.repeatedIds);
     return copy;
   }
 
   /** Whether anything was added, updated or removed since this collection was created. */
   isChanged(): boolean {
     return this.changed;
+  }
+
+  /** Uuids that several references have, or have had in this or an earlier read. */
+  getRepeatedUuids(): ReadonlySet<string> {
+    return this.repeatedUuids;
   }
 
   /** Whether a reference has exactly this uuid. */
@@ -161,11 +177,37 @@ export class ReferenceCollection implements LibraryDraft {
     return this.resolve(target, options.idType)?.getItem();
   }
 
+  findAgain(item: CslItem): FoundAgain {
+    const found = this.locate(item);
+    if (found === "removed") return { problem: found };
+    if (found === "ambiguous") return { problem: found, ambiguity: this.ambiguityOf(item) };
+    return { item: found.getItem() };
+  }
+
+  private ambiguityOf(item: CslItem): Ambiguity {
+    const uuid = item.custom?.uuid;
+    const idsWith = (has: (ref: Reference) => boolean) =>
+      this.references.filter(has).map((ref) => ref.getId());
+    if (uuid && this.repeatedUuids.has(uuid)) {
+      return { key: "uuid", value: uuid, ids: idsWith((ref) => ref.getUuid() === uuid) };
+    }
+    const id = (uuid && this.generatedUuids.get(uuid)) ?? item.id;
+    return { key: "id", value: id, ids: idsWith((ref) => ref.getId() === id) };
+  }
+
   /**
-   * Add a reference, with a new id and uuid if it has none.
+   * Add a reference, with a new id if it has none, and a new uuid if it has none or another
+   * reference has its uuid.
    * @throws CslValidationError if the item does not match the schema
    */
-  add(item: CslItem): CslItem {
+  add(requested: CslItem): CslItem {
+    // A uuid that another reference has would make the two impossible to tell apart, as after
+    // `ref export`, a change and `ref add`. A new one is made up below
+    const uuid = requested?.custom?.uuid;
+    const item =
+      uuid && this.uuidIndex.has(uuid)
+        ? { ...requested, custom: { ...requested.custom, uuid: undefined } }
+        : requested;
     // Check now, to tell which item is invalid. The id may be absent here; it is generated below.
     assertValidCslItem(
       { ...item, id: item?.id || "" },
@@ -194,6 +236,9 @@ export class ReferenceCollection implements LibraryDraft {
     options: UpdateOptions = {}
   ): UpdateResult {
     const { idType, ...updateOptions } = options;
+    if (typeof target !== "string" && this.locate(target) === "ambiguous") {
+      return { updated: false, errorType: "ambiguous" };
+    }
     const ref = this.resolve(target, idType);
     return ref ? this.updateReference(ref, updates, updateOptions) : { updated: false };
   }
@@ -223,25 +268,38 @@ export class ReferenceCollection implements LibraryDraft {
 
   /** Find a reference again that was read earlier, also if its id has changed meanwhile. */
   private resolveItem(item: CslItem): Reference | undefined {
-    const uuid = item.custom?.uuid;
-    if (uuid && this.repeatedUuids.has(uuid)) {
-      // Only together with the id. Another one with this uuid would be a guess
-      return this.references.findLast((ref) => ref.getUuid() === uuid && ref.getId() === item.id);
-    }
-    const sameId = this.idIndex.get(item.id);
-    if (!uuid || sameId?.getUuid() === uuid) return sameId;
-    return this.resolve(uuid, "uuid");
+    const found = this.locate(item);
+    return typeof found === "string" ? undefined : found;
   }
 
   /**
-   * The file has no uuid for this reference, so only its id identifies it after the file was read
-   * again. Not if the id occurs twice: it would be a guess.
+   * Find a reference again by its uuid, or by its id if the file has no uuid for it. A uuid or id
+   * that occurs twice is refused, as it would be a guess.
    */
+  private locate(item: CslItem): Reference | "removed" | "ambiguous" {
+    const uuid = item.custom?.uuid;
+    if (!uuid) return this.locateById(item.id);
+    if (this.repeatedUuids.has(uuid)) return "ambiguous";
+    const ref = this.uuidIndex.get(uuid);
+    if (ref) return ref;
+    const id = this.generatedUuids.get(uuid);
+    return id === undefined ? "removed" : this.locateById(id);
+  }
+
+  private locateById(id: string): Reference | "removed" | "ambiguous" {
+    if (!this.repeatedIds.has(id)) return this.idIndex.get(id) ?? "removed";
+    // The index has only one of them, or none after one was removed
+    const [ref, ...others] = this.references.filter((other) => other.getId() === id);
+    if (!ref) return "removed";
+    return others.length === 0 ? ref : "ambiguous";
+  }
+
+  /** The reference with this generated uuid, unless its id occurs twice. */
   private resolveGeneratedUuid(uuid: string): Reference | undefined {
     const id = this.generatedUuids.get(uuid);
     if (id === undefined) return undefined;
-    const matches = this.references.filter((ref) => ref.getId() === id);
-    return matches.length === 1 ? matches[0] : undefined;
+    const found = this.locateById(id);
+    return typeof found === "string" ? undefined : found;
   }
 
   /**
@@ -253,6 +311,7 @@ export class ReferenceCollection implements LibraryDraft {
     this.uuidIndex.set(ref.getUuid(), ref);
 
     // ID index
+    if (this.idIndex.has(ref.getId())) this.repeatedIds.add(ref.getId());
     this.idIndex.set(ref.getId(), ref);
 
     // DOI index

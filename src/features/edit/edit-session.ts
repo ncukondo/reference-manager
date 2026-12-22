@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -18,13 +19,19 @@ export interface EditSessionOptions {
  * Creates a temporary file for editing.
  */
 export function createTempFile(content: string, format: EditFormat): string {
-  const timestamp = Date.now();
   const extension = format === "yaml" ? ".yaml" : ".json";
-  const fileName = `ref-edit-${timestamp}${extension}`;
-  const filePath = path.join(os.tmpdir(), fileName);
-
-  fs.writeFileSync(filePath, content, "utf-8");
-  return filePath;
+  // The random part keeps edits started in the same millisecond apart; "wx" never takes a file
+  // that exists, which another edit may still be using
+  for (;;) {
+    const fileName = `ref-edit-${Date.now()}-${randomBytes(4).toString("hex")}${extension}`;
+    const filePath = path.join(os.tmpdir(), fileName);
+    try {
+      fs.writeFileSync(filePath, content, { encoding: "utf-8", flag: "wx" });
+      return filePath;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
 }
 
 /**

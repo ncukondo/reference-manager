@@ -525,6 +525,21 @@ describe("Library.write", () => {
     expect(read()[0]?.custom?.uuid).toBe((await other.find("a"))?.custom?.uuid);
   });
 
+  // Otherwise, after the other one is removed, a change for it would go to this one
+  it("should refuse a reference whose uuid two references had when it was read", async () => {
+    const uuid = "11111111-1111-4111-8111-111111111111";
+    const withUuid = (id: string) => ({ ...book(id), custom: { uuid } });
+    write([withUuid("a"), withUuid("b")]);
+    const library = await Library.load(file);
+    const b = (await library.find("b")) as CslItem;
+    write([withUuid("a")]);
+
+    const result = await library.write((draft) => draft.update(b, { title: "ours" }));
+
+    expect(result).toEqual({ updated: false, errorType: "ambiguous" });
+    expect(read().map(({ title }) => title)).toEqual(["a"]);
+  });
+
   describe("notice about old versions", () => {
     it("should appear after the first change that is saved, only once", async () => {
       const library = await Library.load(file);

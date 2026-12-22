@@ -299,5 +299,23 @@ describe("detachAttachment", () => {
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/filename or role/i);
     });
+
+    it("should delete no file when it cannot tell which reference is meant", async () => {
+      // A library that has the uuid twice, as `ref add` of an export did before
+      library = new InMemoryLibrary([mockReference, { ...mockReference, id: "Smith-2024-copy" }]);
+
+      const result = await detachAttachment(library, {
+        identifier: "Smith-2024",
+        filename: "notes.md",
+        removeFiles: true,
+        attachmentsDirectory: attachmentsBaseDir,
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("References Smith-2024, Smith-2024-copy have the same uuid");
+      expect(result.deleted).toEqual([]);
+      expect(await readdir(attachDir)).toContain("notes.md");
+      expect(saved()?.custom?.attachments?.files).toHaveLength(3);
+    });
   });
 });

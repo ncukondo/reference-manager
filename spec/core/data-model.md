@@ -34,7 +34,7 @@
 
 Stored in `custom.uuid` field:
 - Used for internal identity and 3-way merge
-- Generated at load time if missing or invalid
+- Generated at load time if missing or invalid, and on add if missing or already in the library
 - Not relied on for Pandoc citation
 
 ## Custom Metadata

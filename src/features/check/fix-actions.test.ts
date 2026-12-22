@@ -642,6 +642,68 @@ describe("applyFixAction", () => {
     });
   });
 
+  describe("after another command has changed the reference since it was shown", () => {
+    const retracted: CheckFinding = { type: "retracted", message: "Retracted" };
+
+    it("should add a tag to the current ones", async () => {
+      library.changeExternally((draft) =>
+        draft.update(baseItem, { custom: { tags: ["existing-tag", "theirs"] } } as Partial<CslItem>)
+      );
+
+      const result = await applyFixAction(library, baseItem, retracted, "add_retracted_tag");
+
+      expect(result).toMatchObject({ applied: true, item: { id: "test-2024" } });
+      expect(saved().custom?.tags).toEqual(["existing-tag", "theirs", "retracted"]);
+    });
+
+    it("should add a note to the current one", async () => {
+      library.changeExternally((draft) => draft.update(baseItem, { note: "Theirs" }));
+
+      await applyFixAction(library, baseItem, retracted, "add_retraction_note");
+
+      expect(saved().note).toBe("Theirs\n\nRETRACTED");
+    });
+
+    it("should leave the reference alone if a field to update has changed, and say so", async () => {
+      const { fetchDoi } = await import("../import/fetcher.js");
+      vi.mocked(fetchDoi).mockResolvedValueOnce({
+        success: true,
+        item: { id: "x", type: "article-journal", title: "Remote", volume: "2" },
+      });
+      library.changeExternally((draft) => draft.update(baseItem, { title: "Theirs" }));
+      const before = library.items;
+
+      const result = await applyFixAction(
+        library,
+        baseItem,
+        { type: "metadata_mismatch", message: "", details: { updatedFields: ["title", "volume"] } },
+        "update_all_fields"
+      );
+
+      expect(result).toEqual({
+        applied: false,
+        message: "Not applied: another command has changed title of test-2024 since the check",
+      });
+      expect(library.items).toEqual(before);
+    });
+  });
+
+  it("should say how to tell apart references with one uuid", async () => {
+    library = new InMemoryLibrary([baseItem, { ...baseItem, id: "test-copy" }]);
+
+    const result = await applyFixAction(
+      library,
+      baseItem,
+      { type: "retracted", message: "Retracted" },
+      "add_retracted_tag"
+    );
+
+    expect(result.applied).toBe(false);
+    expect(result.message).toMatch(
+      /^Not applied: References test-2024, test-copy have the same uuid .*`ref remove <id>`/
+    );
+  });
+
   describe("skip", () => {
     it("should do nothing and return applied=true", async () => {
       const finding: CheckFinding = {

@@ -14,6 +14,11 @@ export interface FixInteractionResult {
   applied: number;
   skipped: number;
   removed: string[];
+  /**
+   * Why the fixes stopped: one could not be saved. The fixes counted as applied were saved, this one
+   * and those after it were not
+   */
+  error?: string;
 }
 
 function selectFixAction(
@@ -72,6 +77,10 @@ function buildSelectOptions(finding: CheckFinding): SelectOption<FixActionType>[
   }));
 }
 
+/**
+ * Ask for a fix of one finding and apply it.
+ * @returns The reference after the fix, for the next finding
+ */
 async function processFinding(
   result: FixInteractionResult,
   library: LibraryAccess,
@@ -79,10 +88,10 @@ async function processFinding(
   resultId: string,
   finding: CheckFinding,
   locations: AttachmentLocations | undefined
-): Promise<void> {
+): Promise<CslItem> {
   result.totalFindings++;
   const options = buildSelectOptions(finding);
-  if (options.length === 0) return;
+  if (options.length === 0) return item;
 
   const label = getStatusLabel(finding.type);
   const message = `[${label}] ${resultId}: ${finding.message}`;
@@ -90,14 +99,14 @@ async function processFinding(
 
   if (selectedAction === null) {
     result.skipped++;
-    return;
+    return item;
   }
 
   const actionResult = await applyFixAction(library, item, finding, selectedAction, locations);
 
   if (!actionResult.applied) {
     process.stderr.write(`  Error: ${actionResult.message}\n`);
-    return;
+    return item;
   }
 
   process.stderr.write(`  ${actionResult.message}\n`);
@@ -109,6 +118,8 @@ async function processFinding(
       result.removed.push(resultId);
     }
   }
+  // Otherwise the next fix would take its own change for one of another command
+  return actionResult.item ?? item;
 }
 
 export async function runFixInteraction(
@@ -127,11 +138,26 @@ export async function runFixInteraction(
   const warningResults = results.filter((r) => r.status === "warning");
 
   for (const checkResult of warningResults) {
-    const item = findItem(checkResult.id);
+    let item = findItem(checkResult.id);
     if (!item) continue;
 
     for (const finding of checkResult.findings) {
-      await processFinding(interactionResult, library, item, checkResult.id, finding, locations);
+      try {
+        item = await processFinding(
+          interactionResult,
+          library,
+          item,
+          checkResult.id,
+          finding,
+          locations
+        );
+      } catch (error) {
+        // Such as a lock that is not free: the next fixes would fail the same way
+        const reason = error instanceof Error ? error.message : String(error);
+        process.stderr.write(`  Error: ${reason}. Not saved\n`);
+        interactionResult.error = reason;
+        return interactionResult;
+      }
     }
   }
 

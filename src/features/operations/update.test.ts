@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
+import type { CslItem } from "../../core/csl-json/types.js";
 import { updateReference } from "./update.js";
 
 describe("updateReference", () => {
@@ -51,6 +52,31 @@ describe("updateReference", () => {
     await updateReference(library, { identifier: "smith-2023", updates: { title: "New" } });
 
     expect(library.items[0]).toMatchObject({ title: "New", note: "from elsewhere" });
+  });
+
+  it.each([
+    ["tags+=", { custom: { tags: { $add: "x" } } }, { custom: { tags: ["a", "x"] } }],
+    ["tags-=", { custom: { tags: { $remove: "a" } } }, { custom: { tags: [] } }],
+    ["keyword+=", { keyword: { $add: "k" } }, { keyword: ["k"] }],
+  ])("should apply %s to the current reference", async (_, updates, expected) => {
+    library.changeExternally((draft) =>
+      draft.update("smith-2023", { custom: { tags: ["a"] } } as Partial<CslItem>)
+    );
+
+    const result = await updateReference(library, {
+      identifier: "smith-2023",
+      updates: updates as unknown as Partial<CslItem>,
+    });
+
+    expect(result.updated).toBe(true);
+    expect(library.items[0]).toMatchObject(expected);
+  });
+
+  it("should not find a missing reference for an operation on a list", async () => {
+    const updates = { custom: { tags: { $add: "x" } } } as unknown as Partial<CslItem>;
+    expect(await updateReference(library, { identifier: "none", updates })).toEqual({
+      updated: false,
+    });
   });
 
   describe("ID collision handling", () => {

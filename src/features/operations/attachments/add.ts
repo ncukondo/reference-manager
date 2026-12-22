@@ -14,7 +14,7 @@ import {
   getExtension,
   isValidFulltextFiles,
 } from "../../attachments/types.js";
-import { saveAttachments } from "./save.js";
+import { type AttachmentsChange, describeAttachmentsProblem, updateAttachments } from "./save.js";
 
 /**
  * Options for addAttachment operation
@@ -157,6 +157,14 @@ function buildUpdatedFiles(
 }
 
 /**
+ * Tell where the copied file is after a message that may or may not end with a full stop.
+ */
+function withFileLocation(message: string, path: string): string {
+  const sentence = message.endsWith(".") ? message : `${message}.`;
+  return `${sentence} The file is at ${path}`;
+}
+
+/**
  * Add an attachment to a reference
  */
 export async function addAttachment(
@@ -241,25 +249,44 @@ export async function addAttachment(
     return { success: false, error: copyError };
   }
 
-  // Update metadata
-  const updatedFiles = buildUpdatedFiles(existingFiles, newFile, existingFile);
-  const updatedAttachments: Attachments = {
-    ...existingAttachments,
-    directory: dirName,
-    files: updatedFiles,
-  };
-
-  if (!(await saveAttachments(library, item, updatedAttachments))) {
-    return {
-      success: false,
-      error: `Reference '${identifier}' was removed meanwhile. The file is at ${destPath}`,
-    };
+  // Add to the list as it is now: another command may have changed it since it was read
+  const saved = await updateAttachments(library, item, (current) =>
+    addToList(current, newFile, dirName)
+  );
+  const outcome = saved.problem ? describeAttachmentsProblem(identifier, saved) : saved.result;
+  if (typeof outcome === "string") {
+    return { success: false, error: withFileLocation(outcome, destPath) };
   }
 
   return {
     success: true,
     filename,
     directory: dirName,
-    overwritten: !!existingFile,
+    overwritten: outcome.overwritten,
+  };
+}
+
+/**
+ * Add the new file to the current list, or replace the entry of the same name.
+ * @returns The reason as a string if the file cannot be recorded
+ */
+function addToList(
+  current: Attachments | undefined,
+  newFile: AttachmentFile,
+  directory: string
+): AttachmentsChange<{ overwritten: boolean } | string> {
+  if (current && current.directory !== directory) {
+    return { attachments: current, result: `The attachments are in ${current.directory} now` };
+  }
+  const files = current?.files ?? [];
+  const existingFile = findExistingFile(files, newFile.filename);
+  // A fulltext of this format may have been added meanwhile, under another name
+  const constraintError = existingFile ? null : validateFulltextConstraint(files, newFile);
+  if (constraintError) {
+    return { attachments: current, result: constraintError.replace(/\. Use --force.*$/, "") };
+  }
+  return {
+    attachments: { ...current, directory, files: buildUpdatedFiles(files, newFile, existingFile) },
+    result: { overwritten: !!existingFile },
   };
 }

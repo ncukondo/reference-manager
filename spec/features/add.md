@@ -122,6 +122,13 @@ arXiv ID is stored in `custom.arxiv_id`. The `DOI` field receives the journal DO
 If generated ID already exists:
 - Append suffix: `a`, `b`, ... `z`, `aa`, `ab`, ...
 
+### UUID Collision Handling
+
+An input that carries a `custom.uuid` (for example, an edited export of the library) keeps it unless the
+library already has it. A taken uuid is replaced by a new one, so no two references share a uuid: commands
+that change a reference read earlier could not tell them apart (`spec/features/write-safety.md`). The same
+holds for every reference added to the library, also the published version that `check --fix` adds.
+
 ## Exit Codes
 
 | Code | Meaning |

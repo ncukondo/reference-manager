@@ -84,7 +84,9 @@ describe("edit feature entry point", () => {
       expect(mockCreateTempFile).toHaveBeenCalledTimes(1);
       expect(mockOpenEditor).toHaveBeenCalledWith("vim", "/tmp/ref-edit-123.yaml");
       expect(mockReadTempFile).toHaveBeenCalledWith("/tmp/ref-edit-123.yaml");
-      expect(mockDeleteTempFile).toHaveBeenCalledWith("/tmp/ref-edit-123.yaml");
+      // The caller deletes the text once it is saved
+      expect(mockDeleteTempFile).not.toHaveBeenCalled();
+      expect(result.textFile).toBe("/tmp/ref-edit-123.yaml");
       expect(result.success).toBe(true);
       expect(result.editedItems).toHaveLength(1);
       expect(result.editedItems[0].title).toBe("Updated Title");
@@ -168,7 +170,9 @@ describe("edit feature entry point", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBeDefined();
-      expect(mockDeleteTempFile).toHaveBeenCalled();
+      // The edited text is not lost
+      expect(result.textFile).toBe(mockCreateTempFile.mock.results[0]?.value);
+      expect(mockDeleteTempFile).not.toHaveBeenCalled();
     });
 
     it("returns parse error for invalid JSON", async () => {
@@ -182,7 +186,9 @@ describe("edit feature entry point", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBeDefined();
-      expect(mockDeleteTempFile).toHaveBeenCalled();
+      // The edited text is not lost
+      expect(result.textFile).toBe(mockCreateTempFile.mock.results[0]?.value);
+      expect(mockDeleteTempFile).not.toHaveBeenCalled();
     });
 
     it("cleans up temp file even on error", async () => {
@@ -236,6 +242,9 @@ describe("edit feature entry point", () => {
       expect(result.editedItems).toHaveLength(1);
       expect(result.editedItems[0].title).toBe("Updated Title");
       expect(mockRunValidationPrompt).not.toHaveBeenCalled();
+      // Deleted by the caller once the changes are saved
+      expect(result.textFile).toBe("/tmp/ref-edit-123.yaml");
+      expect(mockDeleteTempFile).not.toHaveBeenCalled();
     });
 
     it("validation fails → re-edit → passes on second try", async () => {

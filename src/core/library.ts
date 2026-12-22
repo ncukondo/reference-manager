@@ -29,6 +29,7 @@ import {
 // Re-export types from library-interface for backward compatibility
 export type {
   FindOptions,
+  FoundAgain,
   IdentifierType,
   LibraryDraft,
   UpdateOptions,
@@ -111,6 +112,7 @@ export class Library {
   private hasNamedBackup = false;
   // See ReferenceCollection. Collected over all reads, as callers may still have items of each
   private generatedUuids = new Map<string, string>();
+  private repeatedUuids: ReadonlySet<string> = new Set();
   // Backup problems already written to stderr; cleared when they are over
   private loggedBackupProblems = new Set<"backup" | "deletion">();
 
@@ -173,7 +175,8 @@ export class Library {
   private replaceMemory(content: Buffer): void {
     const { items, hash, generatedUuids } = parseLibraryFile(content, this.filePath);
     for (const [uuid, id] of generatedUuids) this.generatedUuids.set(uuid, id);
-    this.collection = new ReferenceCollection(items, this.generatedUuids);
+    this.collection = new ReferenceCollection(items, this.generatedUuids, this.repeatedUuids);
+    this.repeatedUuids = this.collection.getRepeatedUuids();
     this.currentHash = hash;
   }
 
@@ -272,6 +275,7 @@ export class Library {
   /** The draft is saved: now it becomes the content in memory. */
   private commit(draft: ReferenceCollection, content: string): void {
     this.collection = draft;
+    this.repeatedUuids = draft.getRepeatedUuids();
     this.currentHash = computeHash(content);
     // These are in the file now
     for (const uuid of this.generatedUuids.keys()) {

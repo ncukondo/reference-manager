@@ -332,6 +332,29 @@ Default `--fix` behavior updates all changed fields at once. Individual field se
 
 Non-TTY: `--fix` exits with error.
 
+### Writing the Fixes
+
+Each fix is one write, computed from the reference as it is then (ADR-018, section 3):
+
+- Tags and notes are added to the current ones, as with `tags+=`
+- Updated fields are written only if they still have the value they had at the check. Otherwise the reference
+  is left alone: `Not applied: another command has changed title of <id> since the check`
+- "Add published version as a new record, supersede this one" adds the record and marks the old one in one write
+- Each fix starts from the reference as the fix before it has left it
+- A fix that cannot be saved (for example, the lock is not free) ends `--fix`. The summary says that the fixes
+  applied before were saved and the others were not (`No fix was saved.` if none was), and the command exits
+  with 1
+- A reference that is not certain (its uuid occurs twice) is left alone; the message names the references and
+  how to tell them apart
+
+`check` itself saves all results in one write, setting only `custom.check` of the current references. The
+results of a reference removed since the check began, or of one that is not certain, are not saved. The text
+output lists them (`Not saved: the result of 1 reference`, then `  <id>: <reason>`); JSON has them in `notSaved`.
+The exit code stays 0: the check itself ran and its results are shown, and the reasons say what to do. Unlike
+`--fix`, nothing the user chose was lost.
+
+See: `src/features/check/fix-actions.ts`, `src/features/operations/user-changes.ts`
+
 ## Operation
 
 ```typescript

@@ -27,13 +27,38 @@ See: `src/core/library.ts` (`write`, `writeUnderLock`), `src/core/replace-librar
   the target of an update) must come from the draft, not from what was read earlier
 - Synchronous, and may run more than once. Files, network and prompts come before or after the write
 - To find a reference that was read earlier, give the reference itself: it is found by uuid, or by id if the
-  file has no uuid for it. An id or uuid that occurs twice is refused
+  file has no uuid for it. A uuid that several references have, now or in an earlier read of the process, is
+  refused, and so is an id that occurs twice: which one is meant would be a guess. `findAgain()` tells whether
+  such a reference was removed or is ambiguous, and for the latter which references share the uuid or id. The
+  message (`features/operations/ambiguity.ts`) names them and how to tell them apart: `ref remove <id>` for an
+  unneeded copy, or deleting the `"uuid"` line of one of them in the library file, which gives it a new uuid
+- `add()` gives a new uuid to a reference whose uuid the draft already has, so adding an edited export does not
+  make a uuid occur twice
+- Work outside the lock that cannot be undone (deleting attachment files) comes after the write that may refuse
+  it
 - Writes within a process run one after another. A change must not wait for another write
 
-**Not yet computed from the draft** (ADR-018, step 4): lists of attachments, `tags+=` and notes. They are
-based on what the command read at its start, so for the same field of the same reference, the later command
-still wins. `edit` writes only the fields that the user edited, but does not notice that another command has
-changed one of them meanwhile: there, too, the later command wins.
+### What a Change Computes From the Draft
+
+ADR-018, section 3. Two changes to different fields of a reference both stay; for the same field, the later
+command wins, except as below. An update of a removed reference fails; a changed reference can still be
+removed.
+
+| Operation | In the change |
+|---|---|
+| `add` | Duplicates and new ids, through an index built once |
+| `update`, `deprecate` | The new value; `+=` and `-=` (`--set custom.tags+=x`) apply to the current list |
+| `attach add`, `detach`, `sync`, `open`; `fulltext` | Add, rename or remove entries of the current list of attachments. `open` creates an empty list only if there is still none |
+| `check` | Only `custom.check`, for all results in one write |
+| `edit`, `check --fix` | Only the fields that the user changed. Tags and notes are added to the current ones, as with `tags+=`. If another field no longer has the value that the user was shown, that reference is left alone and the command names the field |
+
+See: `src/features/operations/user-changes.ts`, `src/features/operations/attachments/save.ts`,
+`src/features/operations/array-operations.ts`
+
+**Commands that wait** (prompts, the search TUI, `edit`, `check --fix`, network requests) hold no lock
+meanwhile. What they show may be old; what they write is computed from the current file. A command that writes
+several times says which writes were saved: `check --fix` stops at a fix that cannot be saved, and
+`fulltext fetch` names the files it attached. `edit` keeps its text if not everything in it was saved.
 
 ### Unreadable and Missing Files
 

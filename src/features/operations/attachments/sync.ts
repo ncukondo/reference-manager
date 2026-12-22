@@ -13,7 +13,7 @@ import type { IdentifierType, LibraryAccess } from "../../../core/library-interf
 import { parseFilename } from "../../attachments/filename.js";
 import { isReservedRole } from "../../attachments/types.js";
 import type { AttachmentFile } from "../../attachments/types.js";
-import { saveAttachments } from "./save.js";
+import { describeAttachmentsProblem, updateAttachments } from "./save.js";
 
 /**
  * Options for syncAttachments operation
@@ -305,23 +305,26 @@ export async function syncAttachments(
   const shouldApply = shouldApplyNew || shouldApplyFix;
 
   if (shouldApply) {
-    let updatedFiles = buildUpdatedFiles(
-      metadataFiles,
-      newFiles,
-      missingFiles,
-      shouldApplyNew,
-      shouldApplyFix,
-      roleOverrides
-    );
-
     // Apply file renames on disk if requested
-    if (shouldApplyNew && renames) {
-      const appliedRenames = await applyRenames(dirPath, renames);
-      updatedFiles = applyRenamesInMetadata(updatedFiles, appliedRenames);
-    }
+    const appliedRenames = shouldApplyNew && renames ? await applyRenames(dirPath, renames) : {};
 
-    if (!(await saveAttachments(library, item, { ...attachments, files: updatedFiles }))) {
-      return errorResult(`Reference '${identifier}' was removed meanwhile`);
+    // Change the list as it is now: another command may have changed it since it was read
+    const saved = await updateAttachments(library, item, (current) => {
+      const base = current ?? { ...attachments, files: [] };
+      const recorded = new Set(base.files.map((f) => f.filename));
+      const updatedFiles = buildUpdatedFiles(
+        base.files,
+        newFiles.filter((f) => !recorded.has(f.filename)),
+        missingFiles,
+        shouldApplyNew,
+        shouldApplyFix,
+        roleOverrides
+      );
+      const files = applyRenamesInMetadata(updatedFiles, appliedRenames);
+      return { attachments: { ...base, files }, result: undefined };
+    });
+    if (saved.problem) {
+      return errorResult(describeAttachmentsProblem(identifier, saved));
     }
   }
 

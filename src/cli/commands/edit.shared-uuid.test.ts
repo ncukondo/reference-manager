@@ -1,9 +1,10 @@
 /**
  * `ref edit` of references that share a uuid, as can happen in a hand-edited or merged library.
- * The id decides which one is meant. If it does not, nothing is written, and the command says so.
+ * Which one is meant would be a guess, so nothing is written to them, and the command says so
+ * (ADR-018, section 3).
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
@@ -39,6 +40,9 @@ describe.each(["yaml", "json"] as const)("edit (%s) of references with one uuid"
     const result = await executeEditCommand({ identifiers: ids, format, editor: "editor" }, {
       library,
     } as unknown as ExecutionContext);
+    // The text that was not saved is kept
+    expect(!!result.keptText).toBe(getEditExitCode(result) !== ExitCode.SUCCESS);
+    if (result.keptText) rmSync(result.keptText);
     return { result, states: result.results.map(({ id, state }) => [id, state]) };
   }
 
@@ -71,38 +75,27 @@ describe.each(["yaml", "json"] as const)("edit (%s) of references with one uuid"
     }
   );
 
-  it("changes only the one that is edited", async () => {
-    await edit(["orig", "copy"], (text) => text.replace("Other", "New"));
-    expect(summary()).toEqual([ORIG, ["copy", "New", "10.1/other"]]);
-  });
-
-  it("changes both if both are edited, also in another order", async () => {
-    await edit(["orig", "copy"], (text) =>
-      arrange(text.replace("Other", "New").replace("Work", "Old"), 1, 0)
+  it.each([
+    ["one of them", ["orig", "copy"], (text: string) => text.replace("Other", "New")],
+    [
+      "both",
+      ["orig", "copy"],
+      (text: string) => text.replace("Other", "New").replace("Work", "Old"),
+    ],
+    ["the id of one", ["orig", "copy"], renameTo("new-id")],
+    ["one that was opened alone", ["copy"], (text: string) => text.replace("Other", "New")],
+  ])("changes nothing and says so if %s is edited", async (_, ids, change) => {
+    const { result, states } = await edit(ids, change);
+    expect(states.filter(([, state]) => state !== "unchanged").map(([, state]) => state)).toEqual(
+      expect.arrayContaining(["ambiguous"])
     );
-    expect(summary()).toEqual([
-      ["orig", "Old", "10.1/work"],
-      ["copy", "New", "10.1/other"],
-    ]);
-  });
-
-  it("changes an id if the other reference is still in the text", async () => {
-    const { states } = await edit(["orig", "copy"], (text) =>
-      arrange(renameTo("new-id")(text).replace("Work", "Old"), 1, 0)
+    expect(states.every(([, state]) => ["ambiguous", "unchanged"].includes(state as string))).toBe(
+      true
     );
-    expect(states).toEqual([
-      ["new-id", "updated"],
-      ["orig", "updated"],
-    ]);
-    expect(summary()).toEqual([
-      ["orig", "Old", "10.1/work"],
-      ["new-id", "Other", "10.1/other"],
-    ]);
-  });
-
-  it("leaves a reference alone that was deleted from the text", async () => {
-    await edit(["orig", "copy"], (text) => arrange(text.replace("Other", "New"), 1));
-    expect(summary()).toEqual([ORIG, ["copy", "New", "10.1/other"]]);
+    expect(summary()).toEqual([ORIG, COPY]);
+    expect(library.saves).toBe(0);
+    expect(formatEditOutput(result)).toMatch(/Failed: \d\n.*uuid/);
+    expect(getEditExitCode(result)).toBe(ExitCode.ERROR);
   });
 
   it.each<[string, (text: string) => string]>([
@@ -114,7 +107,6 @@ describe.each(["yaml", "json"] as const)("edit (%s) of references with one uuid"
     expect(new Set(states.map(([, state]) => state))).toEqual(new Set(["ambiguous"]));
     expect(summary()).toEqual([ORIG, COPY]);
     expect(library.saves).toBe(0);
-    expect(formatEditOutput(result)).toMatch(/Failed: \d\n.*uuid/);
     expect(getEditExitCode(result)).toBe(ExitCode.ERROR);
   });
 
@@ -128,40 +120,59 @@ describe.each(["yaml", "json"] as const)("edit (%s) of references with one uuid"
     expect(getEditExitCode(result)).toBe(ExitCode.ERROR);
   });
 
-  it("does not write to the other one if the edited one is removed meanwhile", async () => {
-    const { result, states } = await edit(
-      ["copy"],
-      (text) => text.replace("Other", "New"),
-      () => library.changeExternally((draft) => draft.remove("copy"))
+  it.each<[string, () => void, string[][]]>([
+    ["is removed", () => library.changeExternally((draft) => draft.remove("copy")), [ORIG]],
+    [
+      "gets a new id",
+      () => library.changeExternally((draft) => draft.update("copy", { id: "renamed" })),
+      [ORIG, ["renamed", "Other", "10.1/other"]],
+    ],
+  ])(
+    "does not write to another one if the edited one %s meanwhile",
+    async (_, elsewhere, after) => {
+      const { result, states } = await edit(
+        ["copy"],
+        (text) => text.replace("Other", "New"),
+        elsewhere
+      );
+      expect(states).toEqual([["copy", "ambiguous"]]);
+      expect(summary()).toEqual(after);
+      expect(getEditExitCode(result)).toBe(ExitCode.ERROR);
+    }
+  );
+
+  it("names the references with the uuid and says how to tell them apart", async () => {
+    const { result } = await edit(["copy"], (text) => text.replace("Other", "New"));
+    expect(formatEditOutput(result)).toContain(
+      "  - copy (Not saved: References orig, copy have the same uuid"
     );
-    expect(states).toEqual([["copy", "not_found"]]);
-    expect(summary()).toEqual([ORIG]);
-    expect(getEditExitCode(result)).toBe(ExitCode.ERROR);
+    expect(formatEditOutput(result)).toContain('delete the "uuid" line of one of them');
   });
 
-  it("does not write to another one if the edited one gets a new id meanwhile", async () => {
-    const { states } = await edit(
-      ["copy"],
-      (text) => text.replace("Other", "New"),
-      () => library.changeExternally((draft) => draft.update("copy", { id: "renamed" }))
+  it("saves the others, which have a uuid of their own", async () => {
+    library = new InMemoryLibrary([
+      createItem("orig", "Work"),
+      createItem("copy", "Other"),
+      createItem("own", "Own", uuidOf("own")),
+    ]);
+    const { states } = await edit(["copy", "own"], (text) =>
+      text.replace("Other", "New").replace("Own", "Changed")
     );
-    expect(states).toEqual([["copy", "ambiguous"]]);
-    expect(summary()).toEqual([ORIG, ["renamed", "Other", "10.1/other"]]);
+    expect(states).toEqual([
+      ["copy", "ambiguous"],
+      ["own", "updated"],
+    ]);
+    expect(summary().map(([, title]) => title)).toEqual(["Work", "Other", "Changed"]);
   });
 
   it("finds the edited one if another reference has its id but not its uuid", async () => {
     library = new InMemoryLibrary([
-      createItem("copy", "Other"),
+      createItem("copy", "Other", uuidOf("copy")),
       createItem("copy", "Third", uuidOf("third")),
       createItem("orig", "Work"),
     ]);
     const { states } = await edit(["orig"], (text) => text.replace("Work", "Old"));
     expect(states).toEqual([["orig", "updated"]]);
     expect(summary().map(([, title]) => title)).toEqual(["Other", "Third", "Old"]);
-  });
-
-  it("succeeds if some are changed and none failed", async () => {
-    const { result } = await edit(["orig", "copy"], (text) => text.replace("Other", "New"));
-    expect(getEditExitCode(result)).toBe(ExitCode.SUCCESS);
   });
 });

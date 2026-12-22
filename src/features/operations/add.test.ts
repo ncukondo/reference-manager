@@ -123,6 +123,26 @@ describe("addReferences", () => {
       expect(library.saves).toBe(1);
     });
 
+    // As after `ref export`, a change and `ref add`: two references with one uuid could not be told apart
+    it("should give a new uuid to a reference whose uuid the library has", async () => {
+      library = new InMemoryLibrary([createItem("Smith-2020", { title: "Original" })]);
+      const copy = createItem("Smith-2020-copy", { title: "Changed", uuid: "Smith-2020" });
+      const second = createItem("Jones-2021", { uuid: "Smith-2020" });
+      mockedImportFromInputs.mockResolvedValue({
+        results: [
+          { success: true, item: copy, source: "copy.json" },
+          { success: true, item: second, source: "copy.json" },
+        ],
+      });
+
+      const result = await addReferences(["copy.json"], library, { force: true });
+
+      const uuids = library.items.map((item) => item.custom?.uuid);
+      expect(uuids[0]).toBe(uuidOf("Smith-2020"));
+      expect(new Set(uuids).size).toBe(3);
+      expect(result.added.map(({ uuid }) => uuid)).toEqual(uuids.slice(1));
+    });
+
     it("should add multiple references successfully", async () => {
       const item1 = createItem("Smith-2020", { doi: "10.1234/a" });
       const item2 = createItem("Jones-2021", { doi: "10.1234/b" });

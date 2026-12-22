@@ -470,14 +470,20 @@ async function downloadAndAttach(
     usedSource = pdfResult.source;
   }
 
-  const mdSource = await tryMarkdownConversion(
-    locations,
-    pmcid,
-    tempDir,
-    ctx,
-    attachedFiles,
-    attempts
-  );
+  let mdSource: string | undefined;
+  try {
+    mdSource = await tryMarkdownConversion(locations, pmcid, tempDir, ctx, attachedFiles, attempts);
+  } catch (error) {
+    // Such as a lock that is not free. The PDF is saved, so say so
+    if (attachedFiles.length === 0) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      success: false,
+      referenceId,
+      attachedFiles,
+      error: `${reason}. The PDF was saved, the Markdown was not`,
+    };
+  }
   if (mdSource) {
     attachedFiles.push("markdown");
     if (!usedSource) usedSource = mdSource;

@@ -221,6 +221,64 @@ describe("checkReferences", () => {
     });
   });
 
+  describe("results that cannot be saved", () => {
+    const ok = async (item: CslItem) => ({
+      id: item.id,
+      uuid: item.custom?.uuid ?? "",
+      status: "ok" as const,
+      findings: [],
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      checkedSources: ["crossref"],
+    });
+
+    it("should name a reference whose uuid occurs twice, and save the others", async () => {
+      const { checkReference } = await import("../check/checker.js");
+      vi.mocked(checkReference).mockImplementation(ok);
+      // As `ref add` of an export did before
+      library = new InMemoryLibrary([
+        itemWithDoi,
+        { ...itemWithDoi, id: "smith-copy" },
+        itemWithPmid,
+      ]);
+
+      const result = await checkReferences(library, { all: true, skipDays: 0 });
+
+      expect(result.notSaved).toEqual([
+        {
+          id: "smith-2024",
+          reason: expect.stringContaining("References smith-2024, smith-copy have the same uuid"),
+        },
+        { id: "smith-copy", reason: expect.stringContaining("smith-2024, smith-copy") },
+      ]);
+      expect(library.items.map((item) => item.custom?.check?.status)).toEqual([
+        undefined,
+        undefined,
+        "ok",
+      ]);
+    });
+
+    it("should name a reference that was removed meanwhile", async () => {
+      const { checkReference } = await import("../check/checker.js");
+      vi.mocked(checkReference).mockImplementation(async (item) => {
+        library.changeExternally((draft) => draft.remove("jones-2023"));
+        return ok(item);
+      });
+
+      const result = await checkReferences(library, { identifiers: ["jones-2023"] });
+
+      expect(result.notSaved).toEqual([{ id: "jones-2023", reason: "It was removed meanwhile" }]);
+    });
+
+    it("should not have the field if all were saved", async () => {
+      const { checkReference } = await import("../check/checker.js");
+      vi.mocked(checkReference).mockImplementation(ok);
+
+      expect(await checkReferences(library, { identifiers: ["smith-2024"] })).not.toHaveProperty(
+        "notSaved"
+      );
+    });
+  });
+
   describe("summary", () => {
     it("should compute correct summary with mixed results", async () => {
       const { checkReference } = await import("../check/checker.js");

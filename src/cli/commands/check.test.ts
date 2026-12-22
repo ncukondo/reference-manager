@@ -6,6 +6,7 @@ import {
   executeCheck,
   formatCheckJsonOutput,
   formatCheckTextOutput,
+  formatFixSummary,
   handleCheckAction,
 } from "./check.js";
 
@@ -514,6 +515,44 @@ describe("check command", () => {
 
       expect(stderrOutput).toContain("--fix requires an interactive terminal");
       expect(setExitCodeSpy).toHaveBeenCalledWith(1);
+    });
+  });
+
+  describe("results that were not saved", () => {
+    it("should be named after the summary", () => {
+      const output = formatCheckTextOutput({
+        results: [],
+        notSaved: [{ id: "a", reason: "It was removed meanwhile" }],
+        summary: { total: 0, ok: 0, warnings: 0, skipped: 0 },
+      });
+
+      expect(output.split("\n").slice(-2)).toEqual([
+        "Not saved: the result of 1 reference",
+        "  a: It was removed meanwhile",
+      ]);
+    });
+  });
+
+  describe("formatFixSummary", () => {
+    const counts = { totalFindings: 3, applied: 1, skipped: 1, removed: [] };
+
+    it("should count the fixes", () => {
+      expect(formatFixSummary({ ...counts, removed: ["a"] })).toBe(
+        "Fix summary: 1 applied, 1 skipped, 1 removed"
+      );
+    });
+
+    it("should say that the applied fixes were saved and the others not", () => {
+      expect(formatFixSummary({ ...counts, error: "The lock was not free" })).toBe(
+        "Fix summary: 1 applied, 1 skipped\n" +
+          "Stopped: The lock was not free. The 1 fix applied before was saved; the others were not."
+      );
+    });
+
+    it("should say that no fix was saved when none was applied before", () => {
+      expect(formatFixSummary({ ...counts, applied: 0, error: "The lock was not free" })).toBe(
+        "Fix summary: 0 applied, 1 skipped\nStopped: The lock was not free. No fix was saved."
+      );
     });
   });
 });
