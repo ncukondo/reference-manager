@@ -7,25 +7,16 @@ set -euo pipefail
 # Run `npm run build` first: this exercises the built CLI, not the sources.
 # Everything runs in a temporary directory; no real config, cache or library is touched.
 
-PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/tmp" "$WORK/home"
-export HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
-export XDG_DATA_HOME="$WORK/data" XDG_STATE_HOME="$WORK/state" TMPDIR="$WORK/tmp"
-export REFERENCE_MANAGER_LOCK_DIR="$WORK/locks"
-export REFERENCE_MANAGER_NO_OPEN=1 # open nothing with the system's apps
-unset REFERENCE_MANAGER_LIBRARY REFERENCE_MANAGER_CONFIG
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+source "$SCRIPT_DIR/lib/isolation.sh"
 
-printf '[server]\nauto_start = false\n' > "$WORK/config.toml"
-cd "$WORK"
-
-LIB="$WORK/library.json"
+LIB="$TEST_DIR/library.json"
 KEYWORD="alpha; Diabetes Mellitus, Type 2"
 CUSTOM='"custom":{"uuid":"123e4567-e89b-12d3-a456-426614174153","created_at":"2024-01-01T00:00:00.000Z","timestamp":"2024-01-01T00:00:00.000Z"}'
 FAIL=0
 
-ref() { node "$PROJECT_DIR/bin/cli.js" --config "$WORK/config.toml" --library "$LIB" "$@"; }
+ref() { node "$PROJECT_DIR/bin/cli.js" --config "$CONFIG" --library "$LIB" "$@"; }
 
 # Print the keyword of every item in the library file, one JSON value per line
 keywords() {
