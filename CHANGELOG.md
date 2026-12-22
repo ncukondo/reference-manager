@@ -210,9 +210,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `ref add < file`, `ref remove < file` and `ref fulltext attach <id> --markdown < file` read nothing.
   A redirect, a pipe and `/dev/null` now behave the same in the binary and with Node
 
+- **`ref update` reads JSON that starts with a byte order mark** (#158), as `ref add` does: it failed
+  with `Invalid JSON`
+
+- **`tabtab` is pinned to 3.0.2** (#158): `ref completion install` calls its installer by path
+
 - **`ref completion install` ends at the end of input** (#158): it asks with its own prompts instead of
   tabtab's, which never ended there (Node exited with code 13; the binary used a full CPU and ignored
-  SIGTERM). Ctrl+D cancels (`Cancelled.`, exit code 1). Without a terminal it asks nothing and exits with 1.
+  SIGTERM). Ctrl+D or Ctrl+C cancels (`Cancelled.`, exit code 2, as `remove`). Without a terminal it asks
+  nothing and exits with 1.
   The confirmation of the file and another file work as before; the default shell is now that of `$SHELL`
 
 - **An array `keyword` in `library.json` is no longer lost** (#153): it was dropped when the file was read
