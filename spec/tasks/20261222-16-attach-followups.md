@@ -66,6 +66,16 @@ Small mismatches found while reviewing PR #173 (`attach sync` role suggestions):
 - [x] CHANGELOG.md
 - [x] `test-fixtures/test-sync-role-assignment.sh`: unknown `.md` / `.txt` get `notes`
 
+### Step 6: Review of PR #184
+
+- [x] `fulltext get` without a format returns the first fulltext PDF (`get.test.ts`)
+- [x] `attach sync` says `No changes made.` after `--yes`/`--fix` that changed nothing; `--fix` lists
+      the new files it left, with the hint to run with `--yes`
+- [x] One fulltext limit (`checkFulltext`) for `attach add`, `fulltext attach`, `attach sync`: PDF or
+      Markdown, one of each format; `fulltext attach --pdf x.txt` → `fulltext.pdf`
+- [x] ADR-013 superseded note; `attach open` guide without `{custom}-{label}.ext`
+- [x] Renames with a lower-case extension; reserved roles in names in any case; spec on extension case
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-sync-role-assignment.sh`
