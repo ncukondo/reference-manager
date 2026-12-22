@@ -1,6 +1,7 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { CrossrefUpdateInfo, RemoteMetadata } from "./crossref-client.js";
 import type { PubmedResult } from "./pubmed-client.js";
+import { PUBMED_MESSAGES } from "./types.js";
 import type { CheckFinding, CheckPart, CheckResult, CheckSource, Unverified } from "./types.js";
 import {
   checkFailed,
@@ -238,18 +239,8 @@ async function checkPubmed(
   const response = await queryPubmed(pmid, config?.pubmed);
   if (response.success) {
     result.answered = true;
-    if (response.isRetracted) {
-      result.findings.push({
-        type: "retracted",
-        message: "This article is marked as retracted in PubMed",
-      });
-    }
-    if (response.hasConcern) {
-      result.findings.push({
-        type: "concern",
-        message: "Expression of concern noted in PubMed",
-      });
-    }
+    if (response.isRetracted) result.findings.push(pubmedFinding("retracted"));
+    if (response.hasConcern) result.findings.push(pubmedFinding("concern"));
   } else if (response.reason === "fetch_error") {
     result.unverified.push(serviceFailed("pubmed", ["updates"], response.error));
   } else {
@@ -261,6 +252,10 @@ async function checkPubmed(
 
   if (comparesMetadata) await comparePubmedMetadata(result, item, pmid, config);
   return result;
+}
+
+function pubmedFinding(type: "retracted" | "concern"): CheckFinding {
+  return { type, message: PUBMED_MESSAGES[type] };
 }
 
 /** Why nothing of a reference could be checked with PubMed */

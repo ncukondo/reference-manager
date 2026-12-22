@@ -35,6 +35,15 @@ export interface CheckFinding {
   keptFrom?: string;
 }
 
+/** The text of a finding of PubMed, which gives no details */
+export const PUBMED_MESSAGES: { [type in CheckStatus]?: string } & Record<
+  "retracted" | "concern",
+  string
+> = {
+  retracted: "This article is marked as retracted in PubMed",
+  concern: "Expression of concern noted in PubMed",
+};
+
 /** What is checked: the fields against the remote record, and updates such as retractions */
 export type CheckPart = "metadata" | "updates";
 

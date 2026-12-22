@@ -138,7 +138,12 @@ describe("a failure after an earlier ok", () => {
 
     expect((await check({ crossref: down }, {}))?.status).toBe("unverified");
     expect((await check({ crossref: crossref.clean }, {}))?.status).toBe("ok");
-    expect(saved()).toEqual({ checked_at: expect.any(String), status: "ok", findings: [] });
+    expect(saved()).toEqual({
+      checked_at: expect.any(String),
+      identifiers: { DOI },
+      status: "ok",
+      findings: [],
+    });
     expect((await check({}, {}))?.status).toBe("skipped");
   });
 
@@ -175,7 +180,12 @@ describe("an earlier finding", () => {
     reference({ DOI }, previous(byCrossref));
     await check({ crossref: down });
     expect((await check({ crossref: crossref.clean }, {}))?.status).toBe("ok");
-    expect(saved()).toEqual({ checked_at: expect.any(String), status: "ok", findings: [] });
+    expect(saved()).toEqual({
+      checked_at: expect.any(String),
+      identifiers: { DOI },
+      status: "ok",
+      findings: [],
+    });
   });
 
   it("is replaced, not doubled, when its source finds it again", async () => {
@@ -226,13 +236,9 @@ describe("an earlier finding", () => {
     expect(saved()).toMatchObject({ status: "unverified", findings: [] });
   });
 
-  it("stays when the DOI differs only in case, or was removed", async () => {
+  it("stays when the DOI differs only in case", async () => {
     reference({ DOI: DOI.toUpperCase() }, previous(byCrossref));
     await check({ crossref: down });
-    expect(savedTypes()).toEqual(["retracted"]);
-
-    reference({ PMID }, previous(byCrossref));
-    await check({ pubmed: pubmed.clean }, { skipDays: 0, metadata: false });
     expect(savedTypes()).toEqual(["retracted"]);
   });
 
@@ -245,6 +251,52 @@ describe("an earlier finding", () => {
     });
     await check({ crossref: crossref.clean });
     expect(saved()?.status).toBe("ok");
+  });
+
+  it("whose identifier was removed goes when the other source answers, and stays when it fails", async () => {
+    for (const [ids, finding, clean, failed] of [
+      [{ DOI }, byPubmed, { crossref: crossref.clean }, { crossref: down }],
+      [{ DOI }, byPubmed, { crossref: crossref.clean }, { crossref: crossref.notHeld }],
+      [{ PMID }, byCrossref, { pubmed: pubmed.clean }, { pubmed: down }],
+    ] as const) {
+      const options = { skipDays: 0, metadata: false };
+      reference(ids, previous(finding));
+      await check(failed, options);
+      expect(savedTypes()).toEqual(["retracted"]);
+      expect((await check(clean, options))?.status).toBe("ok");
+      expect(savedTypes()).toEqual([]);
+    }
+  });
+
+  it("is one with the same finding of the other source, and keeps both sources", async () => {
+    reference({ DOI, PMID });
+    await check({ crossref: crossref.retracted, pubmed: pubmed.retracted });
+    const text = saved()?.findings[0]?.message;
+
+    // Each source in turn has it while the other fails: always one finding, with Crossref's text
+    for (const answers of [
+      { crossref: crossref.retracted, pubmed: down },
+      { crossref: down, pubmed: pubmed.retracted },
+    ]) {
+      const result = await check(answers);
+      expect(result?.findings).toMatchObject([
+        { message: text, details: { retractionDoi: "10.1234/notice" } },
+      ]);
+      expect(saved()?.findings).toMatchObject([
+        { message: text, sources: { crossref: DOI, pubmed: PMID } },
+      ]);
+    }
+
+    // Crossref takes it back: what is left is PubMed's, in its words
+    await check({ crossref: crossref.clean, pubmed: down });
+    expect(saved()?.findings).toEqual([
+      {
+        type: "retracted",
+        message: "This article is marked as retracted in PubMed",
+        sources: { pubmed: PMID },
+        kept_from: expect.any(String),
+      },
+    ]);
   });
 
   it("is taken from the library as it is when the result is saved", async () => {
@@ -262,6 +314,91 @@ describe("an earlier finding", () => {
   });
 });
 
+it("keeps two retraction notices of Crossref apart when PubMed's finding is kept", async () => {
+  const notice = (n: number) => ({ type: "retraction", DOI: `10.1234/notice${n}` });
+  const twoNotices = record({ "updated-by": [notice(1), notice(2)] });
+  reference({ DOI, PMID }, previous(byPubmed));
+
+  await check({ crossref: twoNotices, pubmed: down });
+
+  expect(saved()?.findings).toMatchObject([
+    { details: { retraction_doi: "10.1234/notice1" }, sources: { crossref: DOI, pubmed: PMID } },
+    { details: { retraction_doi: "10.1234/notice2" }, sources: { crossref: DOI } },
+  ]);
+});
+
+describe("a change of the reference while it is checked", () => {
+  /** Check with a change by another command while Crossref is asked */
+  async function checkDuring(answer: MockResponse, custom: object, ids: Partial<CslItem> = {}) {
+    fetchMock.mockImplementation(async () => {
+      library.changeExternally((draft) => {
+        draft.update(library.items[0] as CslItem, { ...ids, custom } as Partial<CslItem>);
+      });
+      return answer;
+    });
+    return checkReferences(library, { all: true, skipDays: 0 });
+  }
+
+  it("of the DOI or PMID: the result is not saved, and says why", async () => {
+    for (const ids of [{ DOI: "10.1234/b" }, { PMID }]) {
+      reference({ DOI }, previous());
+      const theirs = { ...previous(byCrossref), checked_at: daysAgo(0) };
+      const { notSaved } = await checkDuring(crossref.clean, { check: theirs }, ids);
+      expect(notSaved).toEqual([{ id: "ref", reason: "Its DOI or PMID was changed meanwhile" }]);
+      expect(saved()).toEqual(theirs);
+    }
+  });
+
+  it("by another check: its retraction is not replaced by an answer without it", async () => {
+    for (const checked_at of [daysAgo(0), daysAgo(0.5)]) {
+      reference({ DOI }, previous());
+      const theirs = { ...previous(byCrossref), checked_at };
+      const { notSaved } = await checkDuring(crossref.clean, { check: theirs });
+      expect(notSaved).toBeUndefined();
+      expect(saved()).toMatchObject({
+        status: "retracted",
+        findings: [{ ...byCrossref, kept_from: checked_at }],
+      });
+    }
+  });
+
+  it("of another field: the result is saved as usual", async () => {
+    reference({ DOI }, previous(byCrossref));
+    await checkDuring(crossref.clean, { tags: ["new"] });
+    expect(library.items[0]?.custom).toMatchObject({ tags: ["new"], check: { status: "ok" } });
+  });
+});
+
+describe("--days", () => {
+  it("does not skip a reference whose DOI or PMID was changed, added or removed", async () => {
+    for (const ids of [{ DOI: "10.1234/b" }, { DOI, PMID }, { PMID }]) {
+      reference({ DOI });
+      await check({ crossref: crossref.clean });
+      expect((await check({}, {}))?.status).toBe("skipped");
+      reference(ids, saved());
+      const answers = { crossref: crossref.clean, pubmed: pubmed.clean };
+      expect((await check(answers, { metadata: false }))?.status).toBe("ok");
+    }
+  });
+
+  it("skips one whose saved check does not say what it was about", async () => {
+    reference({ DOI }, previous());
+    expect((await check({}, {}))?.status).toBe("skipped");
+  });
+
+  it("asks again about metadata that could not be compared, also after --no-metadata", async () => {
+    reference({ DOI });
+    await check({ crossref: down });
+    const result = await check({ crossref: crossref.clean }, { skipDays: 0, metadata: false });
+    expect(result).toMatchObject({
+      status: "unverified",
+      unverified: [{ parts: ["metadata"], reason: "service_failed" }],
+    });
+    expect((await check({ crossref: crossref.clean }, {}))?.status).toBe("ok");
+    expect(saved()).not.toHaveProperty("unverified");
+  });
+});
+
 describe("a finding of 0.39.0 or before, without its source", () => {
   it("stays while a source fails, whichever it is", async () => {
     for (const answers of [
@@ -276,6 +413,15 @@ describe("a finding of 0.39.0 or before, without its source", () => {
         findings: [{ type: "retracted", kept_from: YESTERDAY }],
       });
     }
+  });
+
+  it("becomes one with the same finding of a source, and stands for the one that failed", async () => {
+    reference({ DOI, PMID }, previous(legacy));
+    const result = await check({ crossref: down, pubmed: pubmed.retracted });
+    expect(result?.findings).toHaveLength(1);
+    expect(saved()?.findings).toMatchObject([
+      { message: legacy.message, sources: { crossref: DOI, pubmed: PMID } },
+    ]);
   });
 
   it("goes when all sources that know the reference have answered", async () => {

@@ -3,8 +3,9 @@
  * did not answer (#192). See spec/features/check.md "What Is Kept of the Previous Check".
  */
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { CheckFinding, CheckPart, CheckResult, CheckSource } from "./types.js";
-import { isWorthRetrying } from "./unverified.js";
+import { PUBMED_MESSAGES } from "./types.js";
+import type { CheckFinding, CheckPart, CheckResult, CheckSource, Unverified } from "./types.js";
+import { checkFailed, isWorthRetrying, serviceFailed } from "./unverified.js";
 
 type SavedCheck = NonNullable<NonNullable<CslItem["custom"]>["check"]>;
 
@@ -13,6 +14,8 @@ export interface CheckedReference {
   item: CslItem;
   metadata: boolean;
 }
+
+type Identifiers = { DOI?: unknown; PMID?: unknown };
 
 const SOURCES: CheckSource[] = ["crossref", "pubmed"];
 
@@ -32,10 +35,14 @@ export function mostSevereType(findings: Pick<CheckFinding, "type">[]): string |
   return findings.map(({ type }) => type).sort((a, b) => rank(a) - rank(b))[0];
 }
 
-/** Convert a check result to the custom.check field of a reference. */
-export function toSavedCheck(result: CheckResult): SavedCheck {
+/** Convert a check result to the custom.check field of the reference that has these identifiers. */
+export function toSavedCheck(
+  result: CheckResult,
+  { DOI, PMID }: Pick<CslItem, "DOI" | "PMID">
+): SavedCheck {
   return {
     checked_at: result.checkedAt,
+    identifiers: { ...(DOI && { DOI }), ...(PMID && { PMID }) },
     status:
       result.status === "warning" ? (mostSevereType(result.findings) ?? "warning") : result.status,
     findings: result.findings.map((f) => ({
@@ -56,20 +63,104 @@ export function hasSavedFailure(saved: SavedCheck): boolean {
   return isWorthRetrying({ unverified: unverified.filter(isObject) as never });
 }
 
+/** Whether two values of an identifier are the same, or both missing */
+function isSameId(a: unknown, b: unknown): boolean {
+  return String(a ?? "").toLowerCase() === String(b ?? "").toLowerCase();
+}
+
+/** Whether two states of a reference have the same DOI and PMID, i.e. are about the same work. */
+export function hasSameIdentifiers(a: Identifiers, b: Identifiers): boolean {
+  return isSameId(a.DOI, b.DOI) && isSameId(a.PMID, b.PMID);
+}
+
+/** Whether a saved check is known to be about another DOI or PMID than the reference has now. */
+export function isAboutOtherWork(saved: SavedCheck, item: CslItem): boolean {
+  return isObject(saved.identifiers) && !hasSameIdentifiers(saved.identifiers, item);
+}
+
 /**
- * Add to a result the findings of the previous check that this one could neither confirm nor refute.
+ * Add to a result what the previous check says and this one could neither confirm nor refute: its
+ * findings, and a failed comparison of the metadata if this check did not compare it.
  */
-export function withPreviousFindings(
+export function withPreviousCheck(
   result: CheckResult,
   previous: SavedCheck | undefined,
   checked: CheckedReference
 ): CheckResult {
-  const kept = (previous?.findings ?? []).flatMap((saved) => {
-    const finding = fromSavedFinding(saved, previous?.checked_at ?? "");
-    return stillStanding(finding, result, checked) ?? [];
+  if (!previous) return result;
+  // Saved by another process while this check ran: its findings are not older than these answers
+  const isConcurrent = previous.checked_at !== checked.item.custom?.check?.checked_at;
+
+  let findings = result.findings;
+  for (const saved of previous.findings) {
+    const finding = fromSavedFinding(saved, previous.checked_at);
+    const kept = isConcurrent ? finding : stillStanding(finding, result, checked);
+    if (kept) findings = addKept(findings, kept, result, checked);
+  }
+  const unverified = [...(result.unverified ?? []), ...metadataFailures(previous, checked)];
+  return {
+    ...result,
+    status: findings.length > 0 ? "warning" : unverified.length > 0 ? "unverified" : "ok",
+    findings,
+    ...(unverified.length > 0 && { unverified }),
+  };
+}
+
+/**
+ * Add a kept finding. If this check has one of the same type, they become one with the sources of both
+ * and the text of Crossref, which has the details.
+ */
+function addKept(
+  findings: CheckFinding[],
+  kept: CheckFinding,
+  result: CheckResult,
+  checked: CheckedReference
+): CheckFinding[] {
+  // Those of this check come first, before those kept until now
+  const found = findings.slice(0, result.findings.length).find(({ type }) => type === kept.type);
+  if (!found) return [...findings, kept];
+  const keptSources = kept.sources ?? possibleSources(kept, result, checked);
+  const { message, details } = !found.sources?.crossref && keptSources.crossref ? kept : found;
+  const merged: CheckFinding = {
+    type: found.type,
+    message,
+    ...(details && { details }),
+    sources: { ...keptSources, ...found.sources },
+  };
+  return findings.map((finding) => (finding === found ? merged : finding));
+}
+
+/** The sources that may have found what 0.39.0 or before saved, of those that did not answer now */
+function possibleSources(
+  finding: CheckFinding,
+  result: CheckResult,
+  checked: CheckedReference
+): NonNullable<CheckFinding["sources"]> {
+  const { DOI, PMID } = checked.item;
+  const isOpen = (source: CheckSource) => !hasAnswered(source, partOf(finding), result, checked);
+  const isFromPubmed = finding.message === PUBMED_MESSAGES[finding.type];
+  return {
+    ...(DOI && !isFromPubmed && isOpen("crossref") && { crossref: DOI }),
+    ...(PMID && isOpen("pubmed") && { pubmed: PMID }),
+  };
+}
+
+/** The failures to compare the metadata, for a check without it: they are still to be repeated */
+function metadataFailures(
+  previous: SavedCheck,
+  { item, metadata }: CheckedReference
+): Unverified[] {
+  if (metadata || isAboutOtherWork(previous, item) || !Array.isArray(previous.unverified))
+    return [];
+  return previous.unverified.filter(isObject).flatMap((entry) => {
+    if (!Array.isArray(entry.parts) || !entry.parts.includes("metadata")) return [];
+    const error = String(entry.error ?? "unknown error");
+    if (entry.reason === "check_failed") return [checkFailed(["metadata"], error)];
+    if (entry.reason !== "service_failed") return [];
+    const source = entry.source === "pubmed" ? "pubmed" : "crossref";
+    const service = entry.service === "doi.org" ? "doi.org" : source;
+    return [serviceFailed(source, ["metadata"], error, service)];
   });
-  if (kept.length === 0) return result;
-  return { ...result, status: "warning", findings: [...result.findings, ...kept] };
 }
 
 function partOf({ type }: Pick<CheckFinding, "type">): CheckPart {
@@ -110,26 +201,36 @@ function stillStanding(
     return isSettled ? undefined : finding;
   }
 
-  const sources = Object.fromEntries(
-    Object.entries(finding.sources).filter(
-      ([source, id]) =>
-        !answered.includes(source as CheckSource) &&
-        !isFoundAgain(finding, source as CheckSource, result) &&
-        isSameWork(source as CheckSource, id, checked.item)
-    )
+  const { DOI, PMID } = checked.item;
+  const current: Record<CheckSource, string | undefined> = { crossref: DOI, pubmed: PMID };
+  // Of a source whose identifier was removed, which is not asked again, the others decide
+  const isRemovedKept = !isAllAnswered(part, answered, result);
+  const standing = Object.entries(finding.sources).filter(([name, id]) => {
+    const source = name as CheckSource;
+    if (answered.includes(source)) return false;
+    return current[source] ? isSameId(current[source], id) : isRemovedKept;
+  });
+  return standing.length > 0 ? withSources(finding, Object.fromEntries(standing)) : undefined;
+}
+
+/** Whether every source that the reference has now answered about a part */
+function isAllAnswered(part: CheckPart, answered: CheckSource[], result: CheckResult): boolean {
+  return (
+    answered.length > 0 && !(result.unverified ?? []).some(({ parts }) => parts.includes(part))
   );
-  return Object.keys(sources).length > 0 ? { ...finding, sources } : undefined;
 }
 
-/** The source could be read in part only, but has the finding again */
-function isFoundAgain({ type }: CheckFinding, source: CheckSource, result: CheckResult): boolean {
-  return result.findings.some((finding) => finding.type === type && finding.sources?.[source]);
-}
-
-/** Whether the reference still has the identifier that the source was asked about, or none */
-function isSameWork(source: CheckSource, id: string, item: CslItem): boolean {
-  const current = source === "crossref" ? item.DOI : item.PMID;
-  return !current || current.toLowerCase() === id.toLowerCase();
+/** A finding for some of its sources. Its text is that of Crossref if both had it */
+function withSources(
+  finding: CheckFinding,
+  sources: NonNullable<CheckFinding["sources"]>
+): CheckFinding {
+  const pubmedMessage = PUBMED_MESSAGES[finding.type];
+  if (!finding.sources?.crossref || sources.crossref || !pubmedMessage) {
+    return { ...finding, sources };
+  }
+  const { details: _crossrefDetails, ...rest } = finding;
+  return { ...rest, message: pubmedMessage, sources };
 }
 
 function fromSavedFinding(saved: SavedCheck["findings"][number], checkedAt: string): CheckFinding {

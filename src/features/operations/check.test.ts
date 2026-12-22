@@ -267,6 +267,7 @@ describe("checkReferences", () => {
       expect(summary).toEqual({ total: 1, ok: 0, warnings: 0, unverified: 1, skipped: 0 });
       expect(saved()).toEqual({
         checked_at: at,
+        identifiers: { DOI: "10.1234/checked" },
         status: "unverified",
         findings: [],
         unverified: [notCovered],
@@ -281,7 +282,12 @@ describe("checkReferences", () => {
     it("replaces what was not covered by the next result", async () => {
       await check({ status: "unverified", findings: [], unverified: [notCovered] });
       await check({ status: "ok", findings: [] });
-      expect(saved()).toEqual({ checked_at: at, status: "ok", findings: [] });
+      expect(saved()).toEqual({
+        checked_at: at,
+        identifiers: { DOI: "10.1234/checked" },
+        status: "ok",
+        findings: [],
+      });
     });
 
     it.each([
@@ -337,7 +343,7 @@ describe("checkReferences", () => {
       });
 
       const updatesOnly = await checkReferences(library, {
-        identifiers: ["smith-2024"],
+        identifiers: ["jones-2023"],
         metadata: false,
       });
       expect(updatesOnly.results[0]?.unverified).toMatchObject([{ parts: ["updates"] }]);

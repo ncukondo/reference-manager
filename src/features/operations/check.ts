@@ -7,9 +7,11 @@ import type { IdentifierType, LibraryAccess } from "../../core/library-interface
 import type { CheckConfig } from "../check/checker.js";
 import {
   type CheckedReference,
+  hasSameIdentifiers,
   hasSavedFailure,
+  isAboutOtherWork,
   toSavedCheck,
-  withPreviousFindings,
+  withPreviousCheck,
 } from "../check/saved-check.js";
 import type { CheckResult } from "../check/types.js";
 import { checkFailed, checkedParts } from "../check/unverified.js";
@@ -114,7 +116,7 @@ export async function checkReferences(
     return result && result.status !== "skipped" ? [{ index, item, result, metadata }] : [];
   });
   for (const { index, item, result } of answers) {
-    results[index] = withPreviousFindings(result, item.custom?.check, { item, metadata });
+    results[index] = withPreviousCheck(result, item.custom?.check, { item, metadata });
   }
   const notSaved = save ? await saveAllResults(library, answers) : [];
 
@@ -229,8 +231,8 @@ function buildFailedResult(item: CslItem, error: unknown, config: CheckConfig): 
 /**
  * Save all results in one write, into the references as they are now, with the findings of the check
  * saved there that these results leave open.
- * @returns Those that could not be saved: the reference was removed since the check began, or it
- *   cannot be told apart from another one
+ * @returns Those that could not be saved: the reference was removed or got another DOI or PMID since
+ *   the check began, or it cannot be told apart from another one
  */
 async function saveAllResults(
   library: LibraryAccess,
@@ -249,9 +251,13 @@ async function saveAllResults(
         notSaved.push({ id: item.id, reason });
         continue;
       }
+      if (!hasSameIdentifiers(found.item, item)) {
+        notSaved.push({ id: item.id, reason: "Its DOI or PMID was changed meanwhile" });
+        continue;
+      }
       // Only this field: the others may have changed since the item was read
       const saved = found.item.custom?.check;
-      const check = toSavedCheck(withPreviousFindings(result, saved, { item, metadata }));
+      const check = toSavedCheck(withPreviousCheck(result, saved, { item, metadata }), item);
       draft.update(found.item, { custom: { check } } as Partial<CslItem>);
     }
     return notSaved;
@@ -298,8 +304,8 @@ function shouldSkipRecentCheck(item: CslItem, skipDays: number): boolean {
   if (skipDays <= 0) return false;
 
   const check = item.custom?.check;
-  // What failed is asked again however recent it is (#192)
-  if (!check?.checked_at || hasSavedFailure(check)) return false;
+  // What failed, or is about another DOI or PMID, is asked again however recent it is (#192)
+  if (!check?.checked_at || hasSavedFailure(check) || isAboutOtherWork(check, item)) return false;
   const checkedAt = check.checked_at;
 
   const checkedAtDate = new Date(checkedAt);
