@@ -96,4 +96,4 @@ Non-TTY tests (automated):
 - [x] Build succeeds (`npm run build`)
 - [x] Manual verification: `./test-fixtures/test-conflict-copies.sh`
 - [x] CHANGELOG.md updated
-- [ ] PR refers to #136 (`Refs #136`; the issue stays open for steps 2 and 3)
+- [x] PR refers to #136 (#191) (`Refs #136`; the issue stays open for steps 2 and 3)
