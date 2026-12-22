@@ -231,6 +231,9 @@ describe("toml-writer", () => {
 
       expect(template).toContain("# Reference Manager Configuration");
       expect(template).toContain("# library =");
+      // The contact address is a top-level key, before the first section (#162)
+      expect(template.indexOf("# email =")).toBeLessThan(template.indexOf("[backup]"));
+      expect(template.indexOf("# email =")).toBeGreaterThan(-1);
       expect(template).toContain("# log_level =");
       expect(template).toContain("[backup]");
       expect(template).toContain("[citation]");

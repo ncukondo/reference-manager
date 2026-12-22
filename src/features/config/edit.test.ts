@@ -64,6 +64,9 @@ describe("config edit", () => {
 
       // Should have commented-out config examples
       expect(template).toContain("# library");
+      // The contact address is a top-level key, before the first section (#162)
+      expect(template.indexOf("# email =")).toBeLessThan(template.indexOf("[backup]"));
+      expect(template.indexOf("# email =")).toBeGreaterThan(-1);
       expect(template).toContain("# log_level");
 
       // Should have section headers

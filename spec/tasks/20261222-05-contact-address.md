@@ -6,8 +6,10 @@
 Crossref and the services that citation-js asks (doi.org, Google Books, Open Library). The user could not
 set their own (#162).
 
-The address now comes from the existing top-level `email` setting (env `EMAIL`), which the README already
-describes as the shared address for Crossref. Without it, requests carry no contact address.
+The address now comes from the top-level `email` setting or `REFERENCE_MANAGER_EMAIL`. The general `EMAIL`
+variable is no longer read anywhere (decided by the user): other programs (git, mail tools) read it, and an
+address set for them was sent to Crossref, PubMed, Unpaywall and NCBI. Without an address, requests carry
+none.
 
 What the services ask, from their public documents:
 
@@ -27,41 +29,56 @@ explain the setting.
 
 - Issue: #162
 - Spec: `spec/features/add.md`, `spec/features/config-command.md`
-- Related: `src/features/import/fetcher.ts`, `src/features/import/importer.ts`,
-  `src/features/operations/add.ts`, `src/cli/commands/add.ts`, `src/cli/index.ts`,
-  `src/features/check/fix-actions.ts`
-
-## TDD Workflow
-
-For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing.md`).
+- Related: `src/features/import/fetcher.ts`, `src/features/import/rate-limiter.ts`, `src/config/loader.ts`,
+  `src/config/env-override.ts`, `src/features/check/fix-actions.ts`
 
 ## Steps
 
 ### Step 1: Fetcher takes the contact address from its caller
 
-- [ ] Write test: `src/features/import/fetcher.test.ts` — User-Agent with and without `mailto`
+- [x] Write test: `src/features/import/fetcher.test.ts` — User-Agent with and without `mailto`
   (Crossref fallback request through a stubbed `fetch`, citation-js `util.setUserAgent`), DOI and ISBN;
   hint on 429/403 only without an address
-- [ ] Verify Red
-- [ ] Implement: `buildUserAgent(email?)`, `fetchDoi(doi, { email })`, `fetchIsbn(isbn, { email })`;
+- [x] Verify Red
+- [x] Implement: `buildUserAgent(email?)`, `fetchDoi(doi, { email })`, `fetchIsbn(isbn, { email })`;
   no address in the source
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Verify Green
+- [x] Lint/Type check
 
-### Step 2: Pass `email` from the config to the import and to `ref check` fixes
+### Step 2: `REFERENCE_MANAGER_EMAIL` instead of `EMAIL`
 
-- [ ] Write test: importer / add operation / `executeAdd` pass `contactEmail` to the fetcher; fix actions pass it
-- [ ] Verify Red
-- [ ] Implement
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Write test: `src/config/loader.test.ts`, `src/config/env-override.test.ts` — the new variable sets
+  `email` and the services' fallbacks; `EMAIL` is ignored
+- [x] Verify Red
+- [x] Implement
+- [x] Verify Green
+- [x] Lint/Type check
 
-### Step 3: Documents
+### Step 3: Pass `email` from the config to `ref add` and `ref check --fix`
 
-- [ ] Spec: `spec/features/add.md` (contact address), `spec/features/config-command.md` (`email`, `EMAIL`)
-- [ ] `ref config keys` description of `email`
-- [ ] README (en, ja): which services receive `email`; examples use `example.com`
-- [ ] CHANGELOG
+- [x] Write test: importer / add operation / `executeAdd` pass `contactEmail`; fix actions and the fix
+  interaction pass the contact to `fetchDoi`
+- [x] Verify Red
+- [x] Implement
+- [x] Verify Green
+- [x] Lint/Type check
+
+### Step 4: Crossref rate limits of the public and polite pools
+
+- [x] Write test: `rate-limiter.test.ts` (5/s without, 10/s with a contact), `fetcher.test.ts`,
+  `crossref-client.test.ts`
+- [x] Verify Red
+- [x] Implement
+- [x] Verify Green
+- [x] Lint/Type check
+
+### Step 5: Documents
+
+- [x] Config templates and the `ref config keys` description of `email` (completion reads the same list)
+- [x] Spec: `spec/features/add.md` (contact address, rate limits), `spec/features/config-command.md`
+- [x] README (en, ja): contact address, `REFERENCE_MANAGER_EMAIL`, migration from `EMAIL`;
+  examples use `example.com`
+- [x] CHANGELOG
 
 ## Completion Checklist
 
@@ -69,6 +86,6 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 - [ ] Lint passes (`npm run lint`)
 - [ ] Type check passes (`npm run typecheck`)
 - [ ] Build succeeds (`npm run build`)
-- [ ] CHANGELOG.md updated
+- [x] CHANGELOG.md updated
 - [ ] Close linked issue (include `Closes #162` in PR description)
 - [ ] Move this file to `spec/tasks/completed/`

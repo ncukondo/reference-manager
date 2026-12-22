@@ -142,6 +142,10 @@ export function createConfigTemplate(): string {
 
 # library = "~/.local/share/reference-manager/library.json"
 # log_level = "info"  # silent, info, debug
+# Your contact address, sent to Crossref and Open Library (higher rate limits) and,
+# unless set in their own sections, to PubMed, Unpaywall and NCBI. None by default.
+# Env: REFERENCE_MANAGER_EMAIL
+# email = "user@example.com"
 
 [backup]
 # max_generations = 50

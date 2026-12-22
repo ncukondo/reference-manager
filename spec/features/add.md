@@ -188,12 +188,36 @@ reference-manager add 12345678 -o json --full
 PMID fetching uses PMC Citation Exporter API directly (see ADR-007).
 arXiv fetching uses arXiv Atom API directly (`http://export.arxiv.org/api/query`).
 
+## Contact Address
+
+Some services ask clients to identify themselves with a contact address. The address is the user's own,
+from the top-level `email` setting or `REFERENCE_MANAGER_EMAIL`. The general `EMAIL` variable is not read:
+other programs use it, and an address set for them is not one the user chose to send (#162).
+
+| Service | Gets `email` as | Why |
+|---------|-----------------|-----|
+| Crossref (DOI: doi.org content negotiation, REST API fallback) | `mailto:` in the User-Agent | Optional; puts requests in the polite pool (higher limits) and lets Crossref contact the user before blocking |
+| Google Books, Open Library (ISBN, through citation-js) | `mailto:` in the User-Agent | Open Library asks frequent clients for a contact (higher limit). citation-js has one User-Agent for both |
+| PMC Citation Exporter (PMID) | `email` query parameter, from `pubmed.email` (fallback: `email`) | Not asked; sent as before |
+| arXiv | Not sent | Not asked |
+
+- Without an address, requests carry none: the User-Agent is `reference-manager/<version> (<project URL>)`
+- The source and the tests hold no real address; tests use `example.com`
+- No service requires an address, so there is no notice on every request. When a service answers 429
+  (rate limited) or 403 (blocked) and no address is set, the error tells how to set `email`
+
+See: `buildUserAgent` in `src/features/import/fetcher.ts`
+
 ## Rate Limiting
 
 | API | Rate Limit |
 |-----|------------|
 | PubMed (no API key) | 3 req/sec |
 | PubMed (with API key) | 10 req/sec |
-| Crossref (DOI) | 50 req/sec |
+| Crossref (DOI), no contact address (public pool) | 5 req/sec |
+| Crossref (DOI), with `email` (polite pool) | 10 req/sec |
 | Google Books (ISBN) | 1,000 req/day |
 | arXiv | 1 req/3sec (see arXiv API ToS) |
+
+Crossref's limits are for DOI lookups; requests are sent one at a time, within both pools' concurrency
+limits. Source: Crossref REST API "Access and authentication".
