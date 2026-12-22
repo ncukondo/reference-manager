@@ -20,37 +20,39 @@ function mapEntryType(cslType: string): string {
   return typeMap[cslType] || "misc";
 }
 
-/**
- * Format a single author as "Family, Given", or an organization in braces, without which BibTeX
- * reads its last word as the family name
- */
-function formatBibtexAuthor(author: {
+type BibtexName = {
   family?: string | undefined;
   given?: string | undefined;
   literal?: string | undefined;
-}): string {
-  if (author.literal) {
-    return `{${author.literal}}`;
+  "dropping-particle"?: string | undefined;
+  "non-dropping-particle"?: string | undefined;
+  suffix?: string | undefined;
+};
+
+/**
+ * Format a single name as "van Family, Jr, Given", or an organization in braces, without which
+ * BibTeX reads its last word as the family name
+ */
+function formatBibtexName(name: BibtexName): string {
+  if (name.literal) {
+    return `{${name.literal}}`;
   }
-  const family = author.family || "";
-  const given = author.given || "";
+  const family = [name["dropping-particle"], name["non-dropping-particle"], name.family]
+    .filter(Boolean)
+    .join(" ");
+  const given = name.given || "";
+  if (name.suffix) {
+    // The comma after the suffix stays without a given name: with one comma, it would be that name
+    return `${family}, ${name.suffix}, ${given}`.trimEnd();
+  }
   return given ? `${family}, ${given}` : family;
 }
 
 /**
  * Format authors or editors for BibTeX as "Family1, Given1 and Family2, Given2"
  */
-function formatBibtexAuthors(
-  authors: Array<{
-    family?: string | undefined;
-    given?: string | undefined;
-    literal?: string | undefined;
-    "dropping-particle"?: string | undefined;
-    "non-dropping-particle"?: string | undefined;
-    suffix?: string | undefined;
-  }>
-): string {
-  return authors.map(formatBibtexAuthor).join(" and ");
+function formatBibtexNames(names: BibtexName[]): string {
+  return names.map(formatBibtexName).join(" and ");
 }
 
 /**
@@ -71,12 +73,12 @@ function addBasicFields(lines: string[], item: CslItem): void {
 
   // Authors
   if (item.author && item.author.length > 0) {
-    lines.push(formatField("author", formatBibtexAuthors(item.author)));
+    lines.push(formatField("author", formatBibtexNames(item.author)));
   }
 
   // Editors
   if (item.editor && item.editor.length > 0) {
-    lines.push(formatField("editor", formatBibtexAuthors(item.editor)));
+    lines.push(formatField("editor", formatBibtexNames(item.editor)));
   }
 
   // Year

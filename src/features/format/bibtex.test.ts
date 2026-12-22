@@ -119,6 +119,20 @@ describe("BibTeX Output Formatter", () => {
       expect(result).toContain("editor = {{World Health Organization} and Doe, Alice}");
     });
 
+    it("should write particles and suffixes of authors and editors (#187)", () => {
+      const names = [
+        { family: "Berg", given: "Jan", "non-dropping-particle": "van der" },
+        { family: "Humboldt", given: "Alex", "dropping-particle": "von" },
+        { family: "King", given: "Ann", suffix: "Jr" },
+        { family: "King", suffix: "Jr" },
+      ];
+      const expected = "{van der Berg, Jan and von Humboldt, Alex and King, Jr, Ann and King, Jr,}";
+      const result = formatBibtex([{ ...book, author: names, editor: names }]);
+
+      expect(result).toContain(`author = ${expected}`);
+      expect(result).toContain(`editor = ${expected}`);
+    });
+
     it("should format single author", () => {
       const result = formatBibtex([book]);
 
