@@ -7,6 +7,7 @@ import {
   type EditCommandResult,
   executeEditCommand,
   formatEditOutput,
+  getEditExitCode,
 } from "./edit.js";
 
 // Mock the edit feature
@@ -184,6 +185,20 @@ describe("edit command", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("Editor exited");
+    });
+
+    it("fails with exit code 1 if the folder of the texts cannot be used", async () => {
+      const error =
+        "Cannot keep the text to edit in /x/edit: a part of its path is a file, not a folder";
+      vi.mocked(executeEdit).mockResolvedValue({ success: false, editedItems: [], error });
+
+      const result = await executeEditCommand(
+        { identifiers: ["Smith-2024"], format: "yaml" },
+        createContext()
+      );
+
+      expect(formatEditOutput(result)).toBe(`Error: ${error}`);
+      expect(getEditExitCode(result)).toBe(1);
     });
 
     it("updates references after successful edit", async () => {

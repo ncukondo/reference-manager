@@ -11,6 +11,7 @@ import type { IdentifierType, LibraryDraft } from "../../core/library-interface.
 import { Library } from "../../core/library.js";
 import {
   type EditFormat,
+  KEEP_EDIT_TEXT_DAYS,
   deleteTempFile,
   executeEdit,
   resolveEditor,
@@ -347,7 +348,9 @@ function formatUpdatedItems(
  * Format edit result for CLI output.
  */
 export function formatEditOutput(result: EditCommandResult): string {
-  const kept = result.keptText ? `\nThe edited text is kept in ${result.keptText}` : "";
+  const kept = result.keptText
+    ? `\nThe edited text is kept in ${result.keptText}\nref edit deletes it after ${KEEP_EDIT_TEXT_DAYS} days.`
+    : "";
   return formatEditSummary(result) + kept;
 }
 

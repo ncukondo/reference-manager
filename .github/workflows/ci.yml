@@ -55,6 +55,12 @@ jobs:
         env:
           REFERENCE_MANAGER_TEST_BUN: ${{ steps.bun.outputs.bun-path }}
 
+      # As npm installs it for a user: no devDependencies, and no warning of Node.js
+      # (with 22.13.0, the oldest version that `engines` allows)
+      - name: Packed install
+        if: matrix.os == 'ubuntu-latest'
+        run: bash test-fixtures/test-packed-install.sh
+
   coverage:
     runs-on: ubuntu-latest
     needs: test
