@@ -372,6 +372,12 @@ ref attach add <ref-id> <file-path> --role <role> [--label <label>]
 --force            Overwrite existing
 ```
 
+A file of the same name in the folder is replaced only with `--force`, also if it is not recorded (it may
+have been put there by hand): `File already exists: <name>` / `Use --force to overwrite.` If the old file
+cannot be replaced (for example, a viewer on Windows has it open), the old file stays, the new one is kept
+beside it as `<name>.new.<ext>`, and the command says where (exit code 1). The source of `--move` is deleted
+only when the file is in place, and never if it is the attached file itself. See "Files and the lock".
+
 **Examples:**
 ```bash
 ref attach add Smith-2024 supp.xlsx --role supplement --label "Table S1"
@@ -416,6 +422,10 @@ ref attach detach <ref-id> --role draft --all  # Detach all files of role
 ref attach detach <ref-id> --role draft --all --delete  # Also delete
 ```
 
+With `--remove-files`, the files are deleted with the checks of `remove` (see "Which files are deleted"),
+against the library as it is then: a file that is recorded again meanwhile, or a folder that another
+reference uses, is kept, and the output says why: `Detached: notes.md (not deleted: <reason>)`.
+
 #### `attach sync`
 
 Synchronize metadata with files on disk.
@@ -430,7 +440,8 @@ ref attach sync --all                        # Sync all references
 
 **Behavior:**
 
-1. Scan directory for files not in metadata
+1. Scan directory for files not in metadata. Files that other commands are adding or deleting
+   (`.refmgr-<uuid>.tmp`, `.refmgr-<uuid>.deleted`) are ignored; those older than a day are deleted
 2. Infer role/label from filename pattern
 3. For ambiguous files (role = "other"), apply context-based role suggestion
 4. In TTY mode, prompt for confirmation/override of suggested roles
@@ -510,6 +521,10 @@ After role and label assignment, if the file's current name doesn't match the na
 When rename is applied:
 - The file is renamed on disk
 - Metadata records the new filename
+
+The new name is created first, as a link or a copy, and only if it is free; then the list is saved, and
+then the old name is removed. If a name differs only in case, the file is renamed. If anything fails,
+nothing is changed and the files keep the names that the library records.
 
 When rename is declined or skipped, the file keeps its original name in both disk and metadata.
 
@@ -647,7 +662,8 @@ Other interfaces:
 ### Which files are deleted
 
 Files are touched only after the removal has been saved to `library.json`. If saving fails, nothing
-is deleted.
+is deleted. The checks below use the library file as it is then, not as the command read it: another
+command may have added a reference that uses the folder meanwhile. See "Files and the lock".
 
 `library.json` may be edited by hand or by other tools, so the recorded paths are not trusted. A
 file is deleted only if all of these hold; otherwise it is kept and reported with the reason:
@@ -689,13 +705,39 @@ See: `src/features/attachments/cleanup.ts`
 - For a reference without attachment metadata, only the folder for its current id and PMID is
   checked. Files in a folder created under an older id are not reported.
 - Parent folders of a nested folder stay, even if they are empty.
-- The files are not protected by the lock of the library. A command that attaches a file while another one removes
-  the reference can leave the file without an entry (ADR-018, step 5).
 - The list of attachments is protected: `attach add`, `detach`, `sync` and `open` change entries of the list as it
   is when they write, so simultaneous commands keep each other's entries (ADR-018, section 3). A file that can no
-  longer be recorded (the reference was removed, a fulltext of its format was added meanwhile) is named.
+  longer be recorded (the reference was removed, a fulltext of its format was added meanwhile) is not added.
 - `attach detach --remove-files` (and `fulltext detach --remove-files`) deletes the files only after the list no
   longer names them. When the change of the list is refused (two references have the uuid), no file is deleted.
+
+## Files and the lock
+
+Attachment files are copied, renamed and deleted in an order that loses no file whatever fails, and that
+never leaves a reference without its file; a crash can leave an extra file (ADR-018, section 4). Copying
+and checking happen without the lock of the library. Under it there are only renames in the folder of the
+reference (and, for `sync`, the removal of the old name), at most 5 s together.
+
+| Operation | Order |
+|-----------|-------|
+| Add (`attach add`, `fulltext attach`, `fulltext fetch`) | Copy to a temporary name in the folder; under the lock: check the list, rename, save. If saving fails or the list refuses the file, the copy is removed |
+| Replace (`--force`) | Copy to a temporary name; under the lock: save, then rename over the old file. If that fails, the old file stays and the new one is kept beside it |
+| `--move` | The source is deleted last, after the save and the rename; never if it is the destination file itself |
+| Rename (`attach sync`) | Link or copy to the new name, only if it is free; save; remove the old name. A name that differs only in case is renamed |
+| Delete (`remove --force`, `detach --remove-files`) | Save, release the lock, check against the current file; take the lock again: if the library is unchanged since the checks, rename the files aside, release, delete. Otherwise check again, up to 3 times, then keep and report the files |
+
+- Temporary and set-aside files are named `.refmgr-<uuid>.tmp` and `.refmgr-<uuid>.deleted`. `attach sync`
+  ignores them and deletes those older than a day (left by a command that was killed).
+- If the folder of a reference disappears during a copy, because a parallel `remove` deletes it, it is
+  created again.
+- A folder that does not answer within 5 s (a cloud drive, a network share) releases the lock, so that other
+  commands can write. A rename cannot be cancelled, so the command touches no more files, ends, and says that
+  the result is unknown and where to look.
+- Ctrl+C or a lock that is not released ends `attach add` before the file is in place: no copy is left, and
+  the source of `--move` stays.
+
+See: `src/features/attachments/file-steps.ts`, `src/features/operations/attachments/add.ts`,
+`src/features/attachments/cleanup.ts`
 
 ## Limitations
 

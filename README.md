@@ -402,7 +402,7 @@ ref attach add smith2024 supplement.xlsx --role supplement
 ref attach add smith2024 notes.md --role notes
 ref attach add smith2024 draft-v1.docx --role draft --label v1
 ref attach add smith2024 file.pdf --move    # Move instead of copy
-ref attach add smith2024 file.pdf --force   # Overwrite existing
+ref attach add smith2024 file.pdf --force   # Overwrite existing (also a file of that name put there by hand)
 
 # List attachments
 ref attach list smith2024                # List all attachments
@@ -791,7 +791,8 @@ Several `ref` commands can change one library at the same time, for example when
 
 - Tags added with `--set custom.tags+=...` and attachments added with `ref attach add` are added to the current list, so all of them are kept.
 - `ref edit` and `ref check --fix` do not overwrite a field that another command has changed since they showed it. They leave that reference alone and name the field; tags and notes are added to instead. `ref edit` then keeps the edited text and prints its path, so nothing you typed is lost.
-- A reference whose uuid another reference also has is not changed by `edit`, `attach`, `fulltext` or `check`, because which one is meant would be a guess. The message names both and how to tell them apart: `ref remove <id>` for an unneeded copy, or delete the `"uuid"` line of one of them in the library file. `ref add` gives an added reference a new uuid if the library already has its uuid, so adding an edited export no longer makes such copies.
+- A reference whose uuid another reference also has is not changed by `edit`, `attach`, `fulltext` or `check`, because which one is meant would be a guess. The message names both and how to tell them apart: `ref remove <id>` for an unneeded copy, or delete the `"uuid"` line of one of them in the library file. `ref add` treats a reference with a uuid that the library already has like any other, so adding your own export again is a duplicate (with `--force` it is added with a new uuid, without the attachments of the original), and no such copies arise.
+- Attachment files are copied outside the lock and put in place together with their entry, so a file is never lost, whatever fails: `ref remove --force` and `ref attach detach --remove-files` delete only files that no reference records at that moment, and keep and report the others. A file of the same name that is not recorded is replaced only with `--force`. If an attachment folder does not answer within 5 seconds (a cloud drive, for example), the command ends and says that the result is unknown, and other commands can go on writing.
 
 - A command that has to wait says so after 2 seconds. It gives up when one other command has held the lock for 30 seconds. Ctrl+C ends this waiting, and nothing is changed. If the command is waiting for the network or for input from a pipe, press Ctrl+C twice.
 - The protection only works between commands of the same user account on the same computer, all in a version that has it. **End older versions that are still running**, above all MCP clients and extensions.

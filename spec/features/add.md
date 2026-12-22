@@ -129,6 +129,12 @@ library already has it. A taken uuid is replaced by a new one, so no two referen
 that change a reference read earlier could not tell them apart (`spec/features/write-safety.md`). The same
 holds for every reference added to the library, also the published version that `check --fix` adds.
 
+A reference that gets a new uuid (because its uuid is taken, or it has none) does not keep
+`custom.attachments`: the folder belongs to the reference it was recorded for. A copy that kept it would
+share the folder of the original, and `attach detach --remove-files` on the copy would delete the original's
+files. Without `--force`, such a copy of a reference in the library is usually refused as a duplicate first
+(`spec/features/duplicate-detection.md`).
+
 ## Exit Codes
 
 | Code | Meaning |

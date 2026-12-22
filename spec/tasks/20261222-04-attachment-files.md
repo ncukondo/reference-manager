@@ -83,7 +83,7 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 8: Documents
 
-- [ ] Specs, READMEs (English and Japanese), CHANGELOG; shell completion
+- [x] Specs, READMEs (English and Japanese), CHANGELOG; shell completion has nothing new (no new options)
 
 ## Manual Verification
 

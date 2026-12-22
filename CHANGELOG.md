@@ -107,7 +107,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command at once. Before, Ctrl+C did not end a running command at all
 
 - **Library API** (#135): change a library with `Library.write(change)`. `Library.load()` no longer creates a
-  missing file; the first write does
+  missing file; the first write does. `write(change, steps)` runs steps on files under the lock around the save
+  (`beforeSave`, `afterSave`, `undo`), and the draft's `version` tells whether the library has changed
 
 - **`ref edit` and `ref check --fix` do not overwrite what another command has changed meanwhile** (#135): if a
   field that the user changed no longer has the value that was shown, that reference is left alone and the
@@ -137,6 +138,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`ref add` gives a new uuid to a reference whose uuid the library already has** (#135): adding an edited
   export of the library created a second reference with the same uuid, which later commands could not tell
   apart. The same holds for the published version that `check --fix` adds. A uuid that is not taken is kept
+  - **Adding one's own export again is a duplicate** (#135): `add` compares a reference with a uuid that the
+    library has like any other, so it is skipped as a duplicate (by DOI and the other rules) unless `--force`
+    is given. Before, the same uuid was never a duplicate
+  - **A reference that `add` gives a new uuid does not keep `custom.attachments`** (#135): the copy shared the
+    attachment folder of the original, and `attach detach --remove-files` on the copy deleted the original's
+    files
+
+- **Attachment files are put in place and deleted under the lock of the library** (#135, ADR-018): whatever
+  fails or runs at the same time, no attachment file is lost, and no reference is left without its file
+  - `attach add` (and `fulltext attach` and `fetch`) copies the file to a temporary name in the folder and puts
+    it in place together with its entry. A failed save, a refused change (the reference was removed meanwhile,
+    or is ambiguous, or a fulltext of the format was added meanwhile), Ctrl+C or a lock that is not released
+    leave no copy behind, and the source of `--move` stays. Before, the file was copied or moved first and
+    stayed without an entry
+  - **A file of the same name that is not recorded is replaced only with `--force`** (`File already exists`).
+    Before, it was overwritten without a word
+  - `--force` replaces the old file only after the entry is saved. If that fails (for example, a viewer on
+    Windows has the file open), the old file stays and the new one is kept beside it as `<name>.new.<ext>`;
+    the command says where and exits with 1
+  - `--move --force` on the attached file itself leaves it unchanged. The source of `--move` is deleted only
+    after the file is in place
+  - `remove --force` and `attach detach --remove-files` check the files against the library as it is then,
+    take the lock again, and set the files aside only if the library has not changed since; then they delete
+    them. A file that another reference started to use meanwhile, or that `attach add` recorded again under
+    the same name, is kept and reported (`Detached: <name> (not deleted: <reason>)`). `detach` now makes the
+    checks of `remove` too (#137)
+  - `attach sync` creates a new name as a link or copy, only if it is free, and removes the old name after the
+    save. Files that other commands are adding or deleting (`.refmgr-<uuid>.tmp`, `.deleted`) are ignored, and
+    those older than a day are deleted
+  - An attachment folder that does not answer within 5 seconds (a cloud drive, a network share) no longer
+    blocks other commands: the command releases the lock, ends, and says that the result is unknown and where
+    to look
 
 ### Fixed
 
