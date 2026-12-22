@@ -712,6 +712,8 @@ describe("syncAttachments", () => {
           },
         },
       ]);
+      // On macOS and Windows, FULLTEXT.PDF would be the fulltext.pdf of beforeEach
+      await rm(join(attachDir, "fulltext.pdf"));
       for (const name of [
         "FULLTEXT.PDF",
         "Fulltext.md",
@@ -727,6 +729,7 @@ describe("syncAttachments", () => {
         attachmentsDirectory: attachmentsBaseDir,
       });
 
+      expect(result.newFiles).toHaveLength(5);
       expect(result.newFiles).toEqual(
         expect.arrayContaining([
           { filename: "FULLTEXT.PDF", role: "fulltext" },
