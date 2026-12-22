@@ -156,6 +156,20 @@ export async function renameIfFree(from: string, to: string): Promise<void> {
   await rename(from, to);
 }
 
+/**
+ * What tells a file apart from one put in its place: device, inode, size and modification time.
+ * @returns `undefined` if there is no file
+ */
+export async function fileIdentity(path: string): Promise<string | undefined> {
+  try {
+    const s = await lstat(path, { bigint: true });
+    return `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}`;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 /** Whether both paths lead to the same file, as with a name that differs only in case. */
 export async function isSameFile(a: string, b: string): Promise<boolean> {
   try {

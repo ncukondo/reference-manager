@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemoryLibrary, uuidOf } from "../../../../test-fixtures/in-memory-library.js";
 import * as fileSteps from "../../attachments/file-steps.js";
 import { asideName, temporaryName } from "../../attachments/file-steps.js";
+import { addAttachment } from "./add.js";
 import { type SyncAttachmentOptions, syncAttachments } from "./sync.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -130,5 +131,100 @@ describe("attach sync and the names of files that are being added or deleted", (
     expect(recorded()).toEqual(["mmc1.pdf"]);
     expect(inFolder()).toEqual([...names, "mmc1.pdf"].sort());
     expect(fileSteps.deleteStaleWorkingFiles).toHaveBeenCalledWith(folder);
+  });
+});
+
+describe("attach sync and changes made meanwhile by other commands", () => {
+  /** Run `meanwhile` after the checks of sync, before it takes the lock. */
+  function beforeTheLock(meanwhile: () => Promise<void> | void) {
+    const write = library.write.bind(library);
+    let done = false;
+    library.write = (async (change, steps) => {
+      if (!done) {
+        done = true;
+        await meanwhile();
+      }
+      return write(change, steps);
+    }) as typeof library.write;
+  }
+  const content = (name: string) => fs.readFileSync(join(folder, name), "utf-8");
+
+  it("should not rename or delete a file that `attach add --force` recorded meanwhile", async () => {
+    const source = join(base, "new.pdf");
+    fs.writeFileSync(source, "new");
+    beforeTheLock(async () => {
+      const added = await addAttachment(library, {
+        identifier: "a",
+        filePath: source,
+        role: "mmc1",
+        force: true,
+        attachmentsDirectory: base,
+      });
+      expect(added.success).toBe(true);
+    });
+
+    const result = await sync();
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("changed meanwhile");
+    expect(recorded()).toEqual(["mmc1.pdf"]);
+    expect(inFolder()).toEqual(["mmc1.pdf"]);
+    expect(content("mmc1.pdf")).toBe("new");
+  });
+
+  it("should not delete the old name if another file took it meanwhile", async () => {
+    beforeTheLock(() => {
+      fs.writeFileSync(join(base, "theirs.pdf"), "theirs");
+      fs.renameSync(join(base, "theirs.pdf"), join(folder, "mmc1.pdf"));
+    });
+
+    const result = await sync();
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("changed meanwhile");
+    expect(recorded()).toEqual([]);
+    expect(inFolder()).toEqual(["mmc1.pdf"]);
+    expect(content("mmc1.pdf")).toBe("theirs");
+  });
+
+  it("should not record a file that was deleted meanwhile", async () => {
+    beforeTheLock(() => fs.unlinkSync(join(folder, "mmc1.pdf")));
+
+    const result = await sync({ renames: {}, roleOverrides: {} });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("changed meanwhile");
+    expect(recorded()).toEqual([]);
+  });
+
+  it("should not record a renamed file that was deleted meanwhile", async () => {
+    beforeTheLock(() => fs.unlinkSync(join(folder, "mmc1.pdf")));
+
+    const result = await sync();
+
+    expect(result.success).toBe(false);
+    expect(recorded()).toEqual([]);
+    expect(inFolder()).toEqual([]);
+  });
+
+  it("should not drop the record of a missing file that was put back meanwhile", async () => {
+    fs.unlinkSync(join(folder, "mmc1.pdf"));
+    library = new InMemoryLibrary([
+      {
+        id: "a",
+        type: "book",
+        custom: {
+          uuid: uuidOf("a"),
+          attachments: { directory: DIRECTORY, files: [{ filename: "mmc1.pdf", role: "mmc1" }] },
+        },
+      },
+    ]);
+    beforeTheLock(() => fs.writeFileSync(join(folder, "mmc1.pdf"), "back"));
+
+    const result = await sync({ yes: false, fix: true });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("changed meanwhile");
+    expect(recorded()).toEqual(["mmc1.pdf"]);
   });
 });

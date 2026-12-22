@@ -37,6 +37,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 const ROUNDS = 50;
+const SYNC_ROUNDS = 20;
 const UUID_A = "11111111-1111-4111-8111-111111111111";
 const UUID_B = "22222222-2222-4222-8222-222222222222";
 const FOLDER = "a-11111111";
@@ -115,6 +116,50 @@ async function untilRemoved(id: string, remover: RunningProcess): Promise<void> 
   while (!isDone && hasReference(id)) await sleep(2);
 }
 
+const SYNC = ["attach", "sync", "a", "--yes", "--fix"];
+
+/** `detach --remove-files` of fulltext.pdf and `sync --yes --fix`, in two processes */
+async function detachWithProcess(cli: Runtime) {
+  const detaching = startRef(cli, ["attach", "detach", "a", "fulltext.pdf", "--remove-files"]);
+  await sleep(Math.random() * 700);
+  const syncing = startRef(cli, SYNC);
+  const [detached, synced] = await Promise.all([detaching.closed, syncing.closed]);
+  return { detached: detached.code, synced };
+}
+
+/**
+ * The steps of `detach --remove-files`, while `sync --yes --fix` sees fulltext.pdf as a new file
+ * and waits for the lock: the file is set aside under the lock, and deleted after it.
+ */
+async function detachInProcessDuringSync(cli: Runtime) {
+  const opened = await Library.load(library);
+  // The save of the list
+  await opened.write((draft) => {
+    const [item] = draft.getAll();
+    const files = item?.custom?.attachments?.files ?? [];
+    const kept = files.filter((f) => f.filename !== fulltext.filename);
+    const custom = { ...item?.custom, attachments: { directory: FOLDER, files: kept } };
+    if (item) draft.update(item, { custom } as Partial<CslItem>);
+  });
+  let syncing: RunningProcess | undefined;
+  const aside = path.join(
+    attachments,
+    FOLDER,
+    ".refmgr-00000000-0000-4000-8000-000000000000.deleted"
+  );
+  await opened.write(() => undefined, {
+    beforeSave: async () => {
+      syncing = startRef(cli, SYNC);
+      // Until sync has looked at the folder and waits for the lock
+      await sleep(1000 + Math.random() * 1000);
+      fs.renameSync(attachedFile(), aside);
+    },
+  });
+  fs.unlinkSync(aside);
+  const synced = await (syncing as RunningProcess).closed;
+  return { detached: 0, synced };
+}
+
 /** Windows refuses to read a file while another process renames it */
 function hasReference(id: string): boolean {
   try {
@@ -150,6 +195,32 @@ function describeRuntime(getCli: () => Runtime) {
         failed.push(`round ${round}: ${JSON.stringify({ code, stderr, wasThere, isThere })}`);
       }
       expect(readLibrary().map(({ id }) => id)).toEqual(["b"]);
+      fs.rmSync(attachments, { recursive: true, force: true });
+    }
+    expect(failed).toEqual([]);
+  }, 300000);
+
+  it(`records no file that \`detach --remove-files\` deletes during \`sync --yes --fix\`, ${SYNC_ROUNDS} of ${SYNC_ROUNDS}`, async () => {
+    const supplement = { filename: "supplement-x.pdf", role: "supplement", label: "x" };
+    const failed: string[] = [];
+    for (let round = 0; round < SYNC_ROUNDS; round++) {
+      writeLibrary([reference("a", UUID_A, [fulltext, supplement])]);
+      fs.mkdirSync(path.dirname(attachedFile()), { recursive: true });
+      fs.writeFileSync(attachedFile(), "pdf");
+      fs.writeFileSync(path.join(attachments, FOLDER, supplement.filename), "supplement");
+
+      const syncing =
+        round % 2 === 0 ? detachWithProcess(getCli()) : detachInProcessDuringSync(getCli());
+      const { detached, synced } = await syncing;
+
+      const files = readLibrary()[0]?.custom?.attachments?.files ?? [];
+      const missing = files.filter(
+        (f) => !fs.existsSync(path.join(attachments, FOLDER, f.filename))
+      );
+      const isSyncRefused = synced.code !== 0 && /changed meanwhile/.test(synced.stderr);
+      if (detached !== 0 || (synced.code !== 0 && !isSyncRefused) || missing.length > 0) {
+        failed.push(`round ${round}: ${JSON.stringify({ detached, synced, files })}`);
+      }
       fs.rmSync(attachments, { recursive: true, force: true });
     }
     expect(failed).toEqual([]);

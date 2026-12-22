@@ -16,6 +16,7 @@ import {
   FilesNotAnsweringError,
   TimeLimit,
   deleteStaleWorkingFiles,
+  fileIdentity,
   isSameFile,
   isWorkingName,
   renameIfFree,
@@ -223,12 +224,31 @@ interface PreparedRename {
   newName: string;
   from: string;
   to: string;
+  /** The file under the old name when the rename was prepared (`fileIdentity()`) */
+  identity: string;
   /** A link or copy of the file under a temporary name; absent if only the case differs */
   copy?: string;
 }
 
 /** A rename under the lock failed; nothing was changed. */
 class RenameError extends Error {}
+
+/** A file changed after sync looked at the folder; nothing was changed. */
+class ChangedMeanwhileError extends RenameError {
+  constructor(name: string) {
+    super(`${name} was changed meanwhile by another command`);
+  }
+}
+
+/** What the change of the list does, for the checks under the lock. */
+interface SyncPlan {
+  /** The names recorded when the list was changed */
+  recorded: Set<string>;
+  /** The new files that are recorded, under the names they have in the folder */
+  added: string[];
+  /** The missing files whose entries are removed */
+  removed: string[];
+}
 
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code;
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -263,10 +283,11 @@ async function prepareRenames(
   for (const [oldName, newName] of Object.entries(renames)) {
     const from = join(dirPath, oldName);
     const to = join(dirPath, newName);
-    if (!(await exists(from))) continue;
+    const identity = await fileIdentity(from);
+    if (!identity) continue;
     // Only the case differs, on a drive that ignores it
     if (await isSameFile(from, to)) {
-      prepared.push({ oldName, newName, from, to });
+      prepared.push({ oldName, newName, from, to, identity });
       continue;
     }
     if (await exists(to)) {
@@ -278,7 +299,7 @@ async function prepareRenames(
     const copy = join(dirPath, temporaryName());
     try {
       await duplicate(from, copy);
-      prepared.push({ oldName, newName, from, to, copy });
+      prepared.push({ oldName, newName, from, to, identity, copy });
     } catch (error) {
       await unlink(copy).catch(() => {});
       process.stderr.write(`Warning: Cannot rename ${oldName} → ${newName}: ${reasonOf(error)}\n`);
@@ -288,14 +309,38 @@ async function prepareRenames(
 }
 
 /**
+ * Under the lock: check that the files are still those that sync saw. Another command may have
+ * recorded a new file, put another file in its place, deleted it, or put a missing file back.
+ */
+async function checkUnchanged(
+  dirPath: string,
+  prepared: PreparedRename[],
+  plan: SyncPlan
+): Promise<void> {
+  for (const r of prepared) {
+    if (plan.recorded.has(r.oldName) || (await fileIdentity(r.from)) !== r.identity) {
+      throw new ChangedMeanwhileError(r.oldName);
+    }
+  }
+  const renamed = new Set(prepared.map((r) => r.oldName));
+  for (const name of plan.added.filter((name) => !renamed.has(name))) {
+    if (!(await fileIdentity(join(dirPath, name)))) throw new ChangedMeanwhileError(name);
+  }
+  for (const name of plan.removed) {
+    if (await fileIdentity(join(dirPath, name))) throw new ChangedMeanwhileError(name);
+  }
+}
+
+/**
  * Under the lock: create the new names before the save, only if they are free, and remove the old
  * names after it. A name that differs only in case is renamed. Whatever fails, the file exists
  * under the name that the library records.
  */
 function renamingSteps(
+  dirPath: string,
   prepared: PreparedRename[],
   limit: TimeLimit
-): FileSteps<AttachmentsOutcome<undefined>> {
+): FileSteps<AttachmentsOutcome<SyncPlan>> {
   const done: PreparedRename[] = [];
   const takeBack = async () => {
     while (done.length > 0) {
@@ -306,6 +351,7 @@ function renamingSteps(
   return {
     beforeSave: async (outcome) => {
       if (outcome.problem) return;
+      await limit.run(() => checkUnchanged(dirPath, prepared, outcome.result));
       for (const r of prepared) {
         try {
           await limit.run(() => (r.copy ? renameIfFree(r.copy, r.to) : rename(r.from, r.to)));
@@ -386,7 +432,7 @@ async function applySync(
   const limit = new TimeLimit(dirPath);
 
   // Change the list as it is now: another command may have changed it since it was read
-  let saved: AttachmentsOutcome<undefined>;
+  let saved: AttachmentsOutcome<SyncPlan>;
   try {
     saved = await updateAttachments(
       library,
@@ -394,23 +440,32 @@ async function applySync(
       (current) => {
         const base = current ?? { ...attachments, files: [] };
         const recorded = new Set(base.files.map((f) => f.filename));
+        const added = newFiles.filter((f) => !recorded.has(f.filename));
         const updatedFiles = buildUpdatedFiles(
           base.files,
-          newFiles.filter((f) => !recorded.has(f.filename)),
+          added,
           missingFiles,
           shouldApplyNew,
           shouldApplyFix,
           roleOverrides
         );
         const files = applyRenamesInMetadata(updatedFiles, appliedRenames);
-        return { attachments: { ...base, files }, result: undefined };
+        const plan: SyncPlan = {
+          recorded,
+          added: shouldApplyNew ? added.map((f) => f.filename) : [],
+          removed: shouldApplyFix ? missingFiles.filter((name) => recorded.has(name)) : [],
+        };
+        return { attachments: { ...base, files }, result: plan };
       },
-      renamingSteps(prepared, limit)
+      renamingSteps(dirPath, prepared, limit)
     );
   } catch (error) {
     // After a time-out, no more files are touched
     if (limit.hasTimedOut) return limit.createError().message;
     await removeCopies(prepared);
+    if (error instanceof ChangedMeanwhileError) {
+      return `${error.message}. Nothing was changed: run the command again`;
+    }
     if (error instanceof RenameError) return `${error.message}. Nothing was changed`;
     throw error;
   }
