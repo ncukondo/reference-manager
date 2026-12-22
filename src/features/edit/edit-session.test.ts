@@ -2,7 +2,15 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createTempFile, deleteTempFile, openEditor, readTempFile } from "./edit-session.js";
+import {
+  KEEP_EDIT_TEXT_DAYS,
+  createTempFile,
+  deleteTempFile,
+  getEditTextDirectory,
+  openEditor,
+  readTempFile,
+  removeOldEditTexts,
+} from "./edit-session.js";
 
 // Mock child_process
 vi.mock("node:child_process", () => ({
@@ -54,6 +62,26 @@ describe("edit-session", () => {
 
       const tmpDir = os.tmpdir();
       expect(filePath.startsWith(tmpDir)).toBe(true);
+    });
+
+    it("creates the file in a folder of its own in the temp directory", () => {
+      const filePath = createTempFile("test", "yaml");
+      tempFiles.push(filePath);
+
+      expect(getEditTextDirectory()).toBe(path.join(os.tmpdir(), "reference-manager", "edit"));
+      expect(path.dirname(filePath)).toBe(getEditTextDirectory());
+    });
+
+    it("creates the folder if it does not exist", () => {
+      const directory = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "edit-dir-")), "a", "b");
+      try {
+        const filePath = createTempFile("test", "json", directory);
+
+        expect(path.dirname(filePath)).toBe(directory);
+        expect(fs.readFileSync(filePath, "utf-8")).toBe("test");
+      } finally {
+        fs.rmSync(path.dirname(path.dirname(directory)), { recursive: true, force: true });
+      }
     });
 
     it("creates file with ref-edit prefix", () => {
@@ -139,6 +167,62 @@ describe("edit-session", () => {
     it("does not throw if file does not exist", () => {
       const filePath = "/tmp/nonexistent-file.yaml";
       expect(() => deleteTempFile(filePath)).not.toThrow();
+    });
+  });
+
+  describe("removeOldEditTexts", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const now = new Date("2026-12-22T12:00:00Z").getTime();
+    let directory: string;
+
+    /** A file in the folder, last changed `days` days before `now` */
+    function file(name: string, days: number): string {
+      const filePath = path.join(directory, name);
+      fs.writeFileSync(filePath, "text");
+      const time = new Date(now - days * DAY);
+      fs.utimesSync(filePath, time, time);
+      return filePath;
+    }
+
+    beforeEach(() => {
+      directory = fs.mkdtempSync(path.join(os.tmpdir(), "edit-texts-"));
+    });
+
+    afterEach(() => {
+      fs.rmSync(directory, { recursive: true, force: true });
+    });
+
+    it("keeps texts for 7 days", () => {
+      expect(KEEP_EDIT_TEXT_DAYS).toBe(7);
+    });
+
+    it("deletes the texts that were last changed more than 7 days ago", () => {
+      const old = file("ref-edit-1700000000000-0a1b2c3d.yaml", 8);
+      const oldJson = file("ref-edit-1700000000001-0a1b2c3d.json", 30);
+      const recent = file("ref-edit-1800000000000-0a1b2c3d.yaml", 6);
+
+      expect(removeOldEditTexts(directory, now).sort()).toEqual([old, oldJson].sort());
+      expect(fs.existsSync(old)).toBe(false);
+      expect(fs.existsSync(oldJson)).toBe(false);
+      expect(fs.existsSync(recent)).toBe(true);
+    });
+
+    it("leaves other files and folders alone, however old", () => {
+      const other = file("notes.yaml", 100);
+      const otherExtension = file("ref-edit-1700000000000-0a1b2c3d.txt", 100);
+      const folder = path.join(directory, "ref-edit-folder.yaml");
+      fs.mkdirSync(folder);
+      const time = new Date(now - 100 * DAY);
+      fs.utimesSync(folder, time, time);
+
+      expect(removeOldEditTexts(directory, now)).toEqual([]);
+      expect(fs.existsSync(other)).toBe(true);
+      expect(fs.existsSync(otherExtension)).toBe(true);
+      expect(fs.existsSync(folder)).toBe(true);
+    });
+
+    it("does nothing if the folder does not exist", () => {
+      expect(removeOldEditTexts(path.join(directory, "missing"), now)).toEqual([]);
     });
   });
 });

@@ -15,16 +15,59 @@ export interface EditSessionOptions {
   editor: string;
 }
 
+/** How long a text that `ref edit` kept stays, counted from its last change */
+export const KEEP_EDIT_TEXT_DAYS = 7;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const EDIT_TEXT_NAME = /^ref-edit-.*\.(yaml|json)$/;
+
+/** The folder of the texts to edit, and of those kept because they were not saved */
+export function getEditTextDirectory(): string {
+  return path.join(os.tmpdir(), "reference-manager", "edit");
+}
+
+/**
+ * Deletes the texts last changed more than KEEP_EDIT_TEXT_DAYS ago, before `ref edit` makes a new
+ * one. A text that cannot be deleted (open in an editor on Windows) is tried again next time.
+ * Returns the paths of those deleted.
+ */
+export function removeOldEditTexts(directory = getEditTextDirectory(), now = Date.now()): string[] {
+  let names: string[];
+  try {
+    names = fs.readdirSync(directory);
+  } catch {
+    return [];
+  }
+  const removed: string[] = [];
+  for (const name of names.filter((name) => EDIT_TEXT_NAME.test(name))) {
+    const filePath = path.join(directory, name);
+    try {
+      const stats = fs.statSync(filePath);
+      if (!stats.isFile() || now - stats.mtimeMs <= KEEP_EDIT_TEXT_DAYS * DAY_MS) continue;
+      fs.unlinkSync(filePath);
+      removed.push(filePath);
+    } catch {
+      // Deleted meanwhile, or in use
+    }
+  }
+  return removed;
+}
+
 /**
  * Creates a temporary file for editing.
  */
-export function createTempFile(content: string, format: EditFormat): string {
+export function createTempFile(
+  content: string,
+  format: EditFormat,
+  directory = getEditTextDirectory()
+): string {
+  fs.mkdirSync(directory, { recursive: true });
   const extension = format === "yaml" ? ".yaml" : ".json";
   // The random part keeps edits started in the same millisecond apart; "wx" never takes a file
   // that exists, which another edit may still be using
   for (;;) {
     const fileName = `ref-edit-${Date.now()}-${randomBytes(4).toString("hex")}${extension}`;
-    const filePath = path.join(os.tmpdir(), fileName);
+    const filePath = path.join(directory, fileName);
     try {
       fs.writeFileSync(filePath, content, { encoding: "utf-8", flag: "wx" });
       return filePath;

@@ -16,6 +16,7 @@ import {
   deleteTempFile,
   openEditor,
   readTempFile,
+  removeOldEditTexts,
   writeTempFile,
 } from "./edit-session.js";
 import type { EditValidationError } from "./edit-validator.js";
@@ -80,7 +81,8 @@ export async function executeEdit(items: CslItem[], options: EditOptions): Promi
     // 1. Serialize items
     const serialized = serialize(items, format);
 
-    // 2. Create temp file
+    // 2. Create temp file, after deleting the texts kept by earlier edits long ago
+    removeOldEditTexts();
     tempFilePath = createTempFile(serialized, format);
 
     // Edit-validate loop
@@ -167,7 +169,7 @@ export async function executeEdit(items: CslItem[], options: EditOptions): Promi
 }
 
 // Re-export utilities for CLI use
-export { deleteTempFile } from "./edit-session.js";
+export { deleteTempFile, KEEP_EDIT_TEXT_DAYS } from "./edit-session.js";
 export { resolveEditor } from "./editor-resolver.js";
 export { deserializeFromJson, serializeToJson } from "./json-serializer.js";
 export { deserializeFromYaml } from "./yaml-deserializer.js";

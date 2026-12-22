@@ -257,6 +257,13 @@ printed (`The edited text is kept in <path>`), if a reference was not saved (con
 collision), if the library could not be written (for example, the lock was not free), and if the text could not
 be parsed. It is deleted when the editor exits with an error or the user aborts after a validation error.
 
+Kept texts are not left for ever (#161): before it makes a new text, `ref edit` deletes those in its folder
+(see Temporary File) that were last changed more than 7 days ago. The message says so
+(`ref edit deletes it after 7 days.`), so the user knows to save or copy the text before. A text that cannot be
+deleted (an editor on Windows still has it open) is tried again by the next `ref edit`. Only files named
+`ref-edit-*.yaml` or `ref-edit-*.json` in that folder are deleted. Versions before 0.39.0 kept texts in the temp
+directory itself; those are not deleted, as other programs' files are there too.
+
 ### References That Share a UUID
 
 A hand-edited or merged library can have one uuid several times. The text is still matched with the opened
@@ -391,10 +398,12 @@ When editing multiple references:
 
 ### Temporary File
 
-- Location: System temp directory (`os.tmpdir()`)
+- Location: `reference-manager/edit/` in the system temp directory (`os.tmpdir()`), created when missing.
+  A folder of its own, so that removing old kept texts touches no other program's files
 - Naming: `ref-edit-{timestamp}-{random}.{yaml|json}`, created only if absent, so edits started at the same moment never share a file
 - Encoding: UTF-8
-- Deleted when everything in it was saved or the edit was aborted; otherwise kept (see Keeping the Edited Text)
+- Deleted when everything in it was saved or the edit was aborted; otherwise kept for 7 days (see Keeping the
+  Edited Text)
 
 ### TTY Requirement
 

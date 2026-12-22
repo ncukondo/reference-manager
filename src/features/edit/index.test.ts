@@ -8,6 +8,7 @@ vi.mock("./edit-session.js", () => ({
   readTempFile: vi.fn(),
   writeTempFile: vi.fn(),
   deleteTempFile: vi.fn(),
+  removeOldEditTexts: vi.fn(),
 }));
 
 vi.mock("./validation-prompt.js", () => ({
@@ -19,6 +20,7 @@ import {
   deleteTempFile,
   openEditor,
   readTempFile,
+  removeOldEditTexts,
   writeTempFile,
 } from "./edit-session.js";
 import { executeEdit } from "./index.js";
@@ -65,6 +67,17 @@ describe("edit feature entry point", () => {
   });
 
   describe("executeEdit", () => {
+    it("deletes old kept texts before it makes the new one", async () => {
+      mockReadTempFile.mockReturnValue("- id: Smith-2024\n  type: article-journal\n");
+
+      await executeEdit([sampleItem], { format: "yaml", editor: "vim" });
+
+      expect(removeOldEditTexts).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(removeOldEditTexts).mock.invocationCallOrder[0]).toBeLessThan(
+        mockCreateTempFile.mock.invocationCallOrder[0] as number
+      );
+    });
+
     it("executes full edit flow with YAML format", async () => {
       const editedYaml = `# === Protected Fields (do not edit) ===
 # uuid: 550e8400-e29b-41d4-a716-446655440000
