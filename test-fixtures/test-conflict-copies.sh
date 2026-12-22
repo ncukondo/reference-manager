@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Manual verification for conflict copies made by sync clients (#136, ADR-019 step 1).
+# Two computers are simulated in temporary folders: a sync conflict is a file renamed beside the
+# library. No cloud drive is used.
+# Usage: ./test-fixtures/test-conflict-copies.sh
+#
+# Run `npm run build` first — this exercises the built CLI, not the sources.
+
+# CLI: the command line to test, with absolute paths (default: node <repository>/bin/cli.js)
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+PASS=0
+FAIL=0
+source "$SCRIPT_DIR/lib/isolation.sh"
+
+mkdir -p "$TEST_DIR/cloud" "$TEST_DIR/pc-b"
+LIB="$TEST_DIR/cloud/library.json"
+LIB_B="$TEST_DIR/pc-b/library.json"
+# shellcheck disable=SC2086 # CLI may be a command line
+cli() { ${CLI:-node "$PROJECT_DIR/bin/cli.js"} --config "$CONFIG" --library "$LIB" "$@"; }
+# The other computer, with its own backups
+# shellcheck disable=SC2086
+cli_b() {
+  ${CLI:-node "$PROJECT_DIR/bin/cli.js"} --config "$CONFIG" --library "$LIB_B" \
+    --backup-dir "$TEST_DIR/backups-b" "$@"
+}
+
+cat > "$LIB" <<'JSON'
+[
+  {"id":"Smith2020","type":"article-journal","title":"Original title",
+   "custom":{"uuid":"11111111-1111-4111-8111-111111111111",
+             "created_at":"2026-01-01T00:00:00.000Z","timestamp":"2026-01-01T00:00:00.000Z"}}
+]
+JSON
+
+expect_contains() {
+  local desc="$1" haystack="$2" needle="$3"
+  if [[ "$haystack" == *"$needle"* ]]; then
+    echo "  PASS: $desc"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $desc"
+    echo "        expected to contain: $needle"
+    echo "        got: $haystack"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
+expect_not_contains() {
+  local desc="$1" haystack="$2" needle="$3"
+  if [[ "$haystack" != *"$needle"* ]]; then
+    echo "  PASS: $desc"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $desc"
+    echo "        expected not to contain: $needle"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
+expect_exit() {
+  local desc="$1" expected="$2"
+  shift 2
+  local code=0
+  "$@" >/dev/null 2>&1 || code=$?
+  if [[ "$code" -eq "$expected" ]]; then
+    echo "  PASS: $desc"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $desc (exit $code, expected $expected)"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
+NOTICE="may be a sync conflict copy"
+
+echo "Two computers change the library before it is synced"
+cp "$LIB" "$LIB_B"
+cli update Smith2020 --set "title=Changed on A" >/dev/null 2>&1
+cli_b update Smith2020 --set "note=Added on B" >/dev/null 2>&1
+BEFORE="$(cli list -o json 2>/dev/null)"
+# The sync client keeps B's version as a copy beside the library
+cp "$LIB_B" "$TEST_DIR/cloud/library-PC-B.json"
+
+ERR="$(cli list -o json 2>&1 >/dev/null)"
+OUT="$(cli list -o json 2>/dev/null)"
+expect_contains "list names the copy on stderr" "$ERR" "library-PC-B.json beside the library $NOTICE"
+if [[ "$OUT" == "$BEFORE" ]]; then
+  echo "  PASS: stdout is unchanged"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL: stdout changed"
+  FAIL=$((FAIL + 1))
+fi
+
+echo "ref conflicts"
+OUT="$(cli conflicts 2>&1)"
+expect_contains "lists the copy with changes" "$OUT" "library-PC-B.json"
+expect_contains "says it has changes" "$OUT" "has changes"
+OUT="$(cli conflicts -o json 2>/dev/null)"
+expect_contains "json gives the verdict" "$OUT" '"verdict": "has-changes"'
+
+echo "ref conflicts ignore"
+cli conflicts ignore library-PC-B.json >/dev/null
+ERR="$(cli show Smith2020 2>&1 >/dev/null)"
+expect_not_contains "an ignored copy is not named" "$ERR" "$NOTICE"
+cli conflicts ignore --undo library-PC-B.json >/dev/null
+ERR="$(cli show Smith2020 2>&1 >/dev/null)"
+expect_contains "after --undo it is named again" "$ERR" "$NOTICE"
+
+echo "ref conflicts set-aside"
+expect_exit "refuses a copy with changes without --force" 1 cli conflicts set-aside library-PC-B.json
+[[ -f "$TEST_DIR/cloud/library-PC-B.json" ]] && { echo "  PASS: copy kept"; PASS=$((PASS + 1)); } \
+  || { echo "  FAIL: copy removed"; FAIL=$((FAIL + 1)); }
+OUT="$(cli conflicts set-aside --force library-PC-B.json 2>&1)"
+expect_contains "sets it aside with --force" "$OUT" "Set aside library-PC-B.json: $TEST_DIR/backups/"
+ERR="$(cli show Smith2020 2>&1 >/dev/null)"
+expect_not_contains "nothing is named afterwards" "$ERR" "$NOTICE"
+OUT="$(cli conflicts 2>&1)"
+expect_contains "the list is empty" "$OUT" "No conflict copies beside"
+
+echo
+echo "PASS: $PASS  FAIL: $FAIL"
+[[ "$FAIL" -eq 0 ]]
