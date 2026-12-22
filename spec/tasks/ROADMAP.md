@@ -316,4 +316,5 @@ Nothing is released from `main` between step 2 and step 5.
   - Task: `spec/tasks/completed/20261222-03-changes-under-lock.md`
   - Status: Done (PR #150)
 - Step 5: attachment files
-  - Status: In progress
+  - Task: `spec/tasks/completed/20261222-04-attachment-files.md`
+  - Status: Done (PR #151)
