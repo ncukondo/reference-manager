@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **One RIS record is one reference** (#190): a record with an empty `TY` was merged into the one before it, or made
+  the whole file fail
+  - Each record is read on its own. One that cannot be read (such as one with two `PY`) is reported with its number
+    and the reason, and the others are added; before, the whole file failed. The same for NBIB entries
+  - A record with an empty or unknown type, or without a `TY` line, is added as `document` with a warning, in text
+    output and in `warnings` of `-o json`. Records with an unknown type lost all their fields before, as did those
+    of type `WEB`, which are now read as web pages
+- **BibTeX keeps full-width spaces** (#186): U+3000 (`医療　安全`) became an ASCII space in every field. A name
+  written with one (`山田　太郎`) is now kept whole as the family name, as from RIS; before, it was split at the
+  space with the family and given names swapped. The id is the BibTeX key as before
+
 ## [0.39.0] - 2026-12-23
 
 Breaking changes, each described below:

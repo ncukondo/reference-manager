@@ -86,6 +86,7 @@ An input from which no reference can be read is a failure (`parse_error`), never
 | File without entries: empty, whitespace only, or BibTeX with only `%` comments | One failure: `No <format> entries found` |
 | Stdin of that kind with `-i <format>`, when it is not only whitespace | One failure: `No <format> entries found` |
 | BibTeX file with only `@comment{...}` (or `@string{...}`) | One failure: `Failed to parse BIBTEX: This format is not supported or recognized` |
+| RIS or NBIB entry that cannot be converted, such as one with two `PY` | A failure for that entry: `<format> entry <n>: <reason>`; the other entries are added (#190) |
 | BibTeX, RIS or NBIB entry with no field besides `id`, `type`, `citation-key` and `custom` | A failure for that entry: `<format> entry <n> has no fields that could be read`; the other entries are added |
 
 These are no failure, and `ref add` exits with 0 after adding nothing:
@@ -134,13 +135,31 @@ In every format (#159):
   `OT  - humans`)
 - **ASCII white space** (space, tab, line break) inside a keyword is collapsed to one space (in RIS before
   citation-js reads the line, which would end a value at `  - `). Other spaces are kept: an ideographic space
-  (U+3000, `医療　安全`) or a no-break space (`&nbsp;`). In BibTeX, citation-js itself reads both as a
-  space in every field, except a no-break space written `~`, as which `&nbsp;` is written
+  (U+3000, `医療　安全`) or a no-break space (`&nbsp;`). In BibTeX, citation-js itself reads a raw no-break
+  space as a space in every field, but not one written `~`, as which `&nbsp;` is written
 - **MeSH headings** are kept as written, with `*` for a major topic and `/` for a qualifier
   (`*Diabetes Mellitus, Type 2/drug therapy`): nothing is lost, and a heading reads the same from RIS and NBIB
 
 A BibTeX value wholly in one more pair of braces (`{{alpha, beta}}`) is one keyword unless it has a `;`
 (`{{alpha; beta}}` is two): the braces protect it as they protect `{Diabetes Mellitus, Type 2}`.
+
+### RIS Records
+
+One record is one reference (#190). citation-js does not see a tag without a value, neither an empty `TY` nor the
+usual `ER  -`, and merged such records; so the records are split before it, and each is converted on its own:
+
+- A `TY` line starts a record, with or without a value. An `ER` line, or the next `TY`, ends it
+- Tags after an `ER`, or before the first `TY`, are a record without a `TY` line: neither lost nor merged. Tags
+  without a value and text without a tag (`Provider: ...`) there are ignored
+- A record that cannot be converted, usually because a tag that may be given only once is repeated, fails with
+  its number and the reason (`RIS entry 3: Failed to convert DA,PY to issued (PY given 2 times)`); the others are added
+- A record with an empty or unknown type, or without a `TY` line, is read as `GEN` and added as `document`, with a
+  warning that names it (`RIS entry 2 has an empty type (TY), imported as document`): below the added reference in
+  text output, in its `warnings` in JSON. As for any `GEN`, citation-js reads no `IS` (issue) and `JA`
+- `WEB` is read as `ELEC` (`webpage`): citation-js knows the type but reads no field of it
+
+Entries are numbered from 1, in the order of the file, counting those that fail. An NBIB entry is one RIS record,
+converted on its own too, so its identifiers stay with it. See: `src/features/import/ris-records.ts`.
 
 ### RIS Lines
 
@@ -163,6 +182,17 @@ that (#159):
 
 Other commands are left to citation-js. A braced organization name (`{{World Health Organization}}`) becomes
 a `family` name. See: `src/features/import/bibtex-fields.ts`.
+
+### BibTeX Ideographic Spaces
+
+U+3000 (`医療　安全`) is kept in every field, in names and in the key (#186). citation-js reads it as a space, so a
+private-use character that the input does not hold stands in for it and is turned back after it. Exceptions, where
+it is read as a space, no part of the value:
+- Around `and` and `,` in names, and around `and` in lists (`publisher`, `school`, ...), outside braces
+- In dates (`year`, `date`, `month`, ...), and between the parts of an entry
+
+A name is one word for citation-js then: `{山田　太郎}` becomes the `family` name `山田　太郎`, as from RIS.
+See: `src/features/import/bibtex-spaces.ts`.
 
 ### Ids of Imported Entries
 
