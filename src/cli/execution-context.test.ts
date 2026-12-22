@@ -1,5 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultConfig } from "../config/defaults.js";
+import type { Config } from "../config/schema.js";
 import type { Library } from "../core/library.js";
 import { createExecutionContext } from "./execution-context.js";
 import { interruptionSignal } from "./interruption.js";
@@ -23,5 +27,75 @@ describe("createExecutionContext", () => {
   it("passes on that the library cannot be loaded", async () => {
     const load = vi.fn().mockRejectedValue(new Error("not valid JSON"));
     await expect(createExecutionContext(defaultConfig, load)).rejects.toThrow("not valid JSON");
+  });
+
+  describe("conflict copies beside the library", () => {
+    let testDir: string;
+    let config: Config;
+    let stderr: ReturnType<typeof vi.spyOn>;
+    const libraryItems = [{ id: "a", type: "book", custom: { uuid: "uuid-a" } }];
+    const load = vi.fn(
+      async () =>
+        ({
+          getAll: async () => libraryItems,
+          getCurrentHash: () => "library-hash",
+        }) as unknown as Library
+    );
+
+    const stderrText = () => stderr.mock.calls.map((call) => String(call[0])).join("");
+
+    beforeEach(() => {
+      testDir = realpathSync(mkdtempSync(join(tmpdir(), "context-conflicts-")));
+      config = {
+        ...defaultConfig,
+        library: join(testDir, "library.json"),
+        backup: { ...defaultConfig.backup, directory: join(testDir, "backups") },
+      };
+      writeFileSync(config.library, JSON.stringify(libraryItems));
+      stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    });
+
+    afterEach(() => {
+      stderr.mockRestore();
+      rmSync(testDir, { recursive: true, force: true });
+    });
+
+    it("warns about each copy with changes, on stderr", async () => {
+      const changed = JSON.stringify([
+        { id: "a", type: "book", custom: { uuid: "uuid-a" }, title: "x" },
+      ]);
+      writeFileSync(join(testDir, "library-DESKTOP-1AB2C3D.json"), changed);
+      writeFileSync(join(testDir, "library (Taro's conflicted copy 2026-12-22).json"), changed);
+      const [earlier, later] = [new Date(2026, 11, 1), new Date(2026, 11, 2)];
+      utimesSync(join(testDir, "library-DESKTOP-1AB2C3D.json"), earlier, earlier);
+      utimesSync(join(testDir, "library (Taro's conflicted copy 2026-12-22).json"), later, later);
+
+      await createExecutionContext(config, load);
+
+      expect(stderrText()).toBe(
+        "Warning: library-DESKTOP-1AB2C3D.json beside the library may be a sync conflict copy with changes that are not in the library. Run 'ref conflicts' to see what to do.\n" +
+          "Warning: library (Taro's conflicted copy 2026-12-22).json beside the library may be a sync conflict copy with changes that are not in the library. Run 'ref conflicts' to see what to do.\n"
+      );
+    });
+
+    it("says nothing about files that are not a library or hold a known state", async () => {
+      writeFileSync(
+        join(testDir, "library-2024.json"),
+        JSON.stringify([{ id: "x", type: "book" }])
+      );
+      writeFileSync(join(testDir, "library-notes.json"), "{ not json");
+
+      await createExecutionContext(config, load);
+
+      expect(stderrText()).toBe("");
+    });
+
+    it("never fails the command", async () => {
+      writeFileSync(join(testDir, "file"), "x");
+      const broken = { ...config, library: join(testDir, "file", "library.json") };
+
+      await expect(createExecutionContext(broken, load)).resolves.toBeDefined();
+      expect(stderrText()).toBe("");
+    });
   });
 });
