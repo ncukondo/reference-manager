@@ -86,7 +86,8 @@ export function parseBibtex(content: string): ParseResult {
     }
     return { success: true, items: items.map(normalizeItem) };
   } catch (error) {
-    const message = restore(error instanceof Error ? error.message : String(error));
+    const text = restore(error instanceof Error ? error.message : String(error));
+    const message = organizationMark ? text.replaceAll(organizationMark, "") : text;
     return { success: false, items: [], error: `Failed to parse BIBTEX: ${message}` };
   }
 }
@@ -252,16 +253,22 @@ function parseNbibTags(entry: string): NbibTag[] {
   return result;
 }
 
-/** Split tags that hold several entries without a blank line between: a second `PMID` starts one */
+/**
+ * Split tags that hold several entries without a blank line between: a second `PMID` starts one,
+ * unless it is empty or repeats the line above it
+ */
 function splitAtPmids(tags: NbibTag[]): NbibTag[][] {
   const entries: NbibTag[][] = [[]];
-  let hasPmid = false;
+  let pmid = "";
+  let previous: NbibTag | undefined;
   for (const tag of tags) {
-    if (tag.tag === "PMID") {
-      if (hasPmid) entries.push([]);
-      hasPmid = true;
+    if (tag.tag === "PMID" && tag.value !== "") {
+      const isRepeated = previous?.tag === "PMID" && tag.value === pmid;
+      if (pmid !== "" && !isRepeated) entries.push([]);
+      pmid = tag.value;
     }
     entries.at(-1)?.push(tag);
+    previous = tag;
   }
   return entries;
 }
@@ -293,10 +300,9 @@ function valuesOf(tags: NbibTag[], tag: string): string[] {
  * The space before the kind is optional ("10.1000/xyz[doi]"), as is anything after it.
  */
 function articleIdsOf(tags: NbibTag[], tag: "AID" | "LID", kind: "doi" | "pii"): string[] {
-  const pattern = new RegExp(`^(.+?)\\s*\\[${kind}\\]`);
   return valuesOf(tags, tag).flatMap((value) => {
-    const id = pattern.exec(value)?.[1]?.trim();
-    return id ? [id] : [];
+    const end = value.indexOf(`[${kind}]`, 1);
+    return end > 0 ? [value.slice(0, end).trim()] : [];
   });
 }
 
@@ -316,8 +322,13 @@ function isShortFormOf(short: string, full: string): boolean {
   return family !== "" && (name === family || name.startsWith(`${family} `));
 }
 
-/** An author of an NBIB entry: a person, or an organization (`CN`, "corporate name") */
-type NbibAuthor = { name: string; isOrganization: boolean };
+/**
+ * What stands for the organization of the given `CN` tag of an entry in RIS, which cannot tell it
+ * from a person
+ */
+function organizationStandIn(index: number): string {
+  return `\ue000${index}`;
+}
 
 /**
  * Collect the authors of an entry, one name per author
@@ -325,10 +336,11 @@ type NbibAuthor = { name: string; isOrganization: boolean };
  * PubMed writes each author as `FAU` (full name) and `AU` (short form), and older records only `AU`.
  * An `AU` belongs to the first earlier `FAU` that has no `AU` yet and whose family name it starts
  * with; that author is named by the `FAU`. Any other `AU` is an author of its own, in its place, and
- * so is every `CN`.
+ * so is every `CN`, given by its stand-in.
  */
-function collectNbibAuthors(tags: NbibTag[]): NbibAuthor[] {
-  const authors: Array<{ full?: string; short?: string; organization?: string }> = [];
+function collectNbibAuthors(tags: NbibTag[]): string[] {
+  const authors: Array<{ full?: string; short?: string }> = [];
+  let organizations = 0;
 
   for (const { tag, value } of tags) {
     if (value === "") {
@@ -337,7 +349,7 @@ function collectNbibAuthors(tags: NbibTag[]): NbibAuthor[] {
     if (tag === "FAU") {
       authors.push({ full: value });
     } else if (tag === "CN") {
-      authors.push({ organization: value });
+      authors.push({ short: organizationStandIn(organizations++) });
     } else if (tag === "AU") {
       const owner = authors.find(
         (author) =>
@@ -353,10 +365,7 @@ function collectNbibAuthors(tags: NbibTag[]): NbibAuthor[] {
     }
   }
 
-  return authors.map(({ organization, full, short }) => ({
-    name: organization ?? full ?? short ?? "",
-    isOrganization: organization !== undefined,
-  }));
+  return authors.map((author) => author.full ?? author.short ?? "");
 }
 
 /**
@@ -394,7 +403,7 @@ function convertNbibTagToRisLine(tag: string, value: string): string | null {
 
   // ISSN: drop the medium PubMed adds ("1234-5678 (Electronic)")
   if (risTag === "SN") {
-    return `SN  - ${value.replace(/\s*\((?:Print|Electronic|Linking)\)$/i, "")}`;
+    return `SN  - ${value.replace(/\((?:Print|Electronic|Linking)\)$/i, "").trimEnd()}`;
   }
 
   return `${risTag}  - ${value}`;
@@ -415,8 +424,8 @@ export function convertNbibEntryToRis(tags: NbibTag[]): string {
     }
   }
 
-  for (const { name } of collectNbibAuthors(tags)) {
-    risLines.push(`AU  - ${name}`);
+  for (const author of collectNbibAuthors(tags)) {
+    risLines.push(`AU  - ${author}`);
   }
 
   // DOI from AID, else from LID (the location ID, which is the DOI of articles published ahead)
@@ -481,18 +490,17 @@ export function parseNbib(content: string): ParseResult {
   return toParseResult(entries.map(parseNbibEntry));
 }
 
-/**
- * Write the organizations among the authors of an NBIB entry as literals. RIS cannot tell them from
- * persons; the item has one author per name, in the same order.
- */
+/** Turn the stand-ins of the organizations (`CN`) among the authors of an item into literals */
 function setNbibOrganizations(item: CslItem, tags: NbibTag[]): CslItem {
-  const names = collectNbibAuthors(tags);
-  if (!item.author || !names.some(({ isOrganization }) => isOrganization)) {
+  const names = new Map(
+    valuesOf(tags, "CN").map((name, index) => [organizationStandIn(index), name])
+  );
+  if (!item.author || names.size === 0) {
     return item;
   }
-  const author = item.author.map((read, index) => {
-    const name = names[index];
-    return name?.isOrganization ? { literal: name.name } : read;
+  const author = item.author.map((read) => {
+    const literal = names.get(read.family ?? "");
+    return literal === undefined ? read : { literal };
   });
   return { ...item, author };
 }
@@ -516,7 +524,8 @@ function parseNbibEntry(tags: NbibTag[]): ParsedRecord {
 
 /**
  * Build the citation-js input: clean the raw BibTeX values (see `cleanBibtexField`), prepare the
- * keywords (see `keywords.ts`) and the names (see `names.ts`), and protect the ideographic spaces (see `bibtex-spaces.ts`)
+ * keywords (see `keywords.ts`) and the names (see `names.ts`), and protect the ideographic spaces
+ * (see `bibtex-spaces.ts`)
  */
 function prepareBibtex(
   content: string,

@@ -93,6 +93,12 @@ describe("organizations in BibTeX (#187)", () => {
     expect(JSON.stringify(result)).not.toMatch(/[\ue000-\uf8ff]/);
   });
 
+  it("should not show the mark in an error", () => {
+    const { error } = parseBibtex("@book{a, title = {T}, author = {{WHO} and $x}}");
+    expect(error).toContain("{WHO} and $x");
+    expect(error).not.toMatch(/[\ue000-\uf8ff]/);
+  });
+
   it("should not read private-use characters of the input as a mark", () => {
     expect(bibtexAuthors("\ue001\ue002\ue003, A and {\ue001 B}")).toEqual([
       { family: "\ue001\ue002\ue003", given: "A" },
@@ -107,7 +113,9 @@ describe("organizations in BibTeX (#187)", () => {
       { literal: "Ministry of Health, Labour and Welfare" },
       { literal: "山田 太郎" },
       { family: "山田", given: "太郎" },
-      { family: "Smith", given: "John" },
+      { family: "Berg", given: "Jan", "non-dropping-particle": "van der" },
+      { family: "Smith", given: "John", suffix: "Jr" },
+      { family: "King", suffix: "Jr" },
     ];
     const items = [{ id: "a", type: "book", title: "T", author: names, editor: names }];
     const [item] = parseBibtex(formatBibtex(items)).items;
@@ -195,6 +203,30 @@ describe("Latin names with U+3000 (#187)", () => {
   });
 });
 
+describe("long values of RIS and NBIB", () => {
+  // Far below a second; the limit is for slow machines
+  it("should be read fast", () => {
+    const spaces = " ".repeat(100_000);
+    const start = performance.now();
+    const ris = parseRis(
+      `TY  - JOUR\nTI  - 題\nAU  - A${spaces}B\nAU  - A${"\t".repeat(100_000)}B\nER  - \n`
+    );
+    expect(ris.items[0]?.author).toHaveLength(2);
+    const nbib = parseNbib(
+      `PMID- 1\nTI  - 題\nFAU - A${spaces}B\nCN  - C${spaces}D\nAID - 1${spaces}x\nLID - 1${spaces}x\nIS  - 1${spaces}x\n`
+    );
+    expect(nbib.items[0]?.author).toHaveLength(2);
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
+
+  it("should keep the identifiers without what follows them", () => {
+    const [item] = parseNbib(
+      "PMID- 1\nTI  - T\nAID - S1  [pii]\nAID - 10.1000/a   [doi] x [doi]\nIS  - 1234-5678   (Print)\n"
+    ).items;
+    expect(item).toMatchObject({ DOI: "10.1000/a", ISSN: "1234-5678" });
+  });
+});
+
 describe("organizations in RIS (#187)", () => {
   it("should read several words without a comma as a literal, and nothing else", () => {
     expect(risAuthors(WHO, "UNESCO", "Ministry of Health, Labour and Welfare")).toEqual([
@@ -226,6 +258,38 @@ CN  -
       { literal: "UNESCO" },
       { literal: "架空 学会" },
     ]);
+  });
+
+  it.each([",", ",,Jr", ", ,", ",,,", "Example  - x"])(
+    "should keep the authors around the malformed name %s",
+    (name) => {
+      const { items } = parseNbib(
+        `PMID- 1\nTI  - T\nFAU - ${name}\nCN  - ${WHO}\nFAU - Doe, J\nCN  - UNESCO\n`
+      );
+      expect(items[0]?.author?.slice(-3)).toEqual([
+        { literal: WHO },
+        { family: "Doe", given: "J" },
+        { literal: "UNESCO" },
+      ]);
+    }
+  );
+
+  it.each([
+    "PMID- 1\nPMID- \n",
+    "PMID- 1\nPMID- 1\n",
+    "PMID- \nPMID- 1\n",
+    "PMID- 1\nPMID-\nPMID- 1\n",
+  ])("should read one entry from %j", (pmids) => {
+    const { records, items } = parseNbib(`${pmids}TI  - T\nPMID- 2\nTI  - U\n`);
+    expect(records).toHaveLength(2);
+    expect(items).toMatchObject([
+      { PMID: "1", title: "T" },
+      { PMID: "2", title: "U" },
+    ]);
+  });
+
+  it("should start an entry when a whole entry is repeated", () => {
+    expect(parseNbib("PMID- 1\nTI  - T\nPMID- 1\nTI  - T\n").items).toHaveLength(2);
   });
 
   it("should generate the id from a CN that is the only author", () => {

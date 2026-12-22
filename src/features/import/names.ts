@@ -5,8 +5,6 @@
 
 import type { CslItem } from "../../core/csl-json/types.js";
 
-const IDEOGRAPHIC_SPACES = /\s*\u3000\s*/g;
-
 /** Kanji and kana, with the marks written in them (ー, 〆, half-width marks) */
 const JAPANESE = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}ー〆ｰﾞﾟ";
 const JAPANESE_CHARACTER = new RegExp(`[${JAPANESE}]`, "u");
@@ -127,12 +125,15 @@ export function readMarkedNames(item: CslItem, mark: string | undefined): CslIte
   });
 }
 
+/** Turn each run of white space that holds U+3000 into one space */
+function narrowAllSpaces(text: string): string {
+  return text.replace(/\s+/g, (space) => (space.includes("\u3000") ? " " : space));
+}
+
 /** Read one name that citation-js took from a RIS record: see `readRisNames` */
 function readRisName(name: Name): Name {
   const hasJapanese = Object.values(name).some((part) => JAPANESE_CHARACTER.test(String(part)));
-  const read = mapParts(name, (text) =>
-    hasJapanese ? text : text.replace(IDEOGRAPHIC_SPACES, " ")
-  );
+  const read = mapParts(name, (text) => (hasJapanese ? text : narrowAllSpaces(text)));
   if (Object.keys(read).length !== 1) return read;
 
   const whole = read.literal ?? read.family;
