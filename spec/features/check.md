@@ -80,7 +80,8 @@ A reference is `ok` only if every source that should know it has answered (#192)
   other source found nothing wrong
 - **Saved**: always, with the reasons. A saved check with a `service_failed` or `check_failed` entry is never
   a reason to skip the reference: the next run asks again, however recent it is. The other reasons are what
-  another try cannot change, so `--days` applies
+  another try cannot change, so `--days` applies. A failure that lasts, such as a Crossref record without
+  fields to compare, is asked about on every run
 - Of a DOI of another agency neither the metadata nor updates are checked: Crossref alone publishes the
   updates, and the metadata is not compared with the record of doi.org or the agency
 - doiRA is asked only after a Crossref 404
@@ -101,20 +102,28 @@ stored retraction must not go because a service was down, nor behind a lesser fi
   (`{ "crossref": "10.1234/x" }`)
 - A finding stays for the sources that did not answer this time about its part (`updates`; `metadata` for
   `metadata_*`): they failed, did not know the reference (`other_agency`, `not_found`,
-  `invalid_identifier`), or were not asked (`--no-metadata`, an identifier that was removed)
+  `invalid_identifier`), or were not asked (`--no-metadata`)
 - It goes for a source that answered. What that source finds now is in the new result; if it finds
   nothing, nothing is left. `metadata_*` goes with any comparison of the metadata, as only one source
   makes it
 - It also goes if the reference now has another DOI or PMID than the source was asked about: it was
-  about another work
+  about another work. If the DOI or PMID was removed, it goes once every source that the reference still has
+  answers about the part, and stays until then
+- DOIs are compared as text, except for case: one rewritten from a URL to the bare DOI counts as another one
+- Found by one source now and kept for the other, a finding is one entry with both `sources` and without
+  `kept_from`. Its text is Crossref's, which has the details; once only PubMed stands for it, PubMed's
 - **Saved by 0.39.0 or before** (no `sources`): it is not known who found it. It stays until, about its
-  part, at least one source has answered and none has failed
+  part, at least one source has answered and none has failed. So it also goes if one source answers and the other does not know
+  the reference, and stays if the DOI is corrected to one that Crossref does not cover and there is no PMID
 - A kept finding has `kept_from` (JSON output: `keptFrom`), the `checked_at` of the check that found it; the text output
   says `Kept from the check of <date>`. The result is a `warning`, and `--fix` offers its fixes
 - `status` in `custom.check` is the type of the most severe finding, new or kept: `retracted`, `concern`,
   `version_changed`, `metadata_mismatch`, `metadata_outdated`
 - Only findings are kept. An earlier `ok` is not: a failure after it is saved as `unverified`
-- What is kept is taken from the reference as it is when the results are saved
+- A check with `--no-metadata` also keeps the entry of a failed comparison of the metadata, so that the next
+  run asks again
+- **Changed while the check ran**: if the reference has another DOI or PMID when the results are saved, the
+  result is not saved and is listed in `notSaved`. If another check has been saved meanwhile, all its findings stay
 
 See: `src/features/check/saved-check.ts`
 
@@ -230,6 +239,7 @@ Check results are saved to `custom.check` by default:
 "custom": {
   "check": {
     "checked_at": "2026-02-15T10:00:00.000Z",
+    "identifiers": { "DOI": "10.1234/smith" },
     "status": "retracted",
     "findings": [
       {
@@ -249,6 +259,7 @@ Metadata drift example (only `updated_fields` saved; full diffs in output only):
 "custom": {
   "check": {
     "checked_at": "2026-02-16T10:00:00.000Z",
+    "identifiers": { "DOI": "10.1234/jones" },
     "status": "metadata_outdated",
     "findings": [
       {
@@ -268,6 +279,7 @@ A DOI of another agency (`status` is that of the finding if there is one):
 "custom": {
   "check": {
     "checked_at": "2026-12-23T10:00:00.000Z",
+    "identifiers": { "DOI": "10.11307/example" },
     "status": "unverified",
     "findings": [],
     "unverified": [
@@ -284,7 +296,9 @@ A DOI of another agency (`status` is that of the finding if there is one):
 ```
 
 - Saved by default; use `--no-save` to skip saving
-- `--days <n>` skips re-checking references whose `custom.check.checked_at` is within n days, unless a service failed in that check
+- `--days <n>` skips re-checking references whose `custom.check.checked_at` is within n days, unless a service failed in that check, or its
+  `identifiers` (the DOI and PMID that it was about) are not those of the reference now. A check of 0.39.0 or before
+  has no `identifiers`: only its age counts
 - `custom.check` follows the passthrough convention (preserved by other operations)
 
 ## Output Formats
@@ -463,7 +477,8 @@ Each fix is one write, computed from the reference as it is then (ADR-018, secti
 - The reference of a result is found by its uuid, not by an id that another reference may have (#156)
 
 `check` itself saves all results in one write, setting only `custom.check` of the current references. The
-results of a reference removed since the check began, or of one that is not certain, are not saved. The text
+results of a reference that was removed or got another DOI or PMID since the check began, or of one that is not
+certain, are not saved. The text
 output lists them (`Not saved: the result of 1 reference`, then `  <id>: <reason>`); JSON has them in `notSaved`.
 The exit code stays 0: the check itself ran and its results are shown, and the reasons say what to do. Unlike
 `--fix`, nothing the user chose was lost.

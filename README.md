@@ -513,7 +513,8 @@ describes it. If the published DOI is already in your library, the existing reco
 retracted without `ref check` noticing; the line below it says why:
 - The DOI is registered with an agency other than Crossref, such as JaLC (J-STAGE) or DataCite: `ref check`
   covers neither its metadata nor its updates. Check such a reference on the publisher's page
-- The DOI is not registered, PubMed does not have the PMID, or the PMID is malformed: the identifier may be mistyped
+- The DOI is not registered, PubMed does not have the PMID, or the PMID is malformed: the identifier may be mistyped.
+  After you correct it, the next run asks again
 - A service failed or did not answer: run `ref check` again later. The next run asks again,
   whatever `--days` says
 

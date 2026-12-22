@@ -17,10 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Run `ref check --all --days 0` once**: an `ok` that an earlier version saved may be of this kind, so a
     retraction may have gone unnoticed
   - When a service failed, that is saved, too, and the next run asks again, whatever `--days` says. For a DOI
-    or PMID that belongs to another agency, does not exist or is malformed, `--days` applies
+    or PMID that belongs to another agency, does not exist or is malformed, `--days` applies.
+    A reference whose DOI or PMID has changed since its check is not skipped either
   - A saved finding, such as a retraction, stays until its source answers again: neither a failure nor a
     lesser finding of the other source removes it. It is shown with `Kept from the check of <date>`. One that
     an earlier version saved stays until at least one source has answered and none has failed
+  - If the DOI or PMID of a reference is changed while it is checked, the result is not saved, and the output says so
   - A retraction found in PubMed is reported and saved even if Crossref failed or does not cover
     the DOI, with what could not be checked below it
   - Requests to Crossref and PubMed are given up after 10 seconds; they could wait much longer
@@ -30,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     reason; `summary.unverified`. `checkedSources` has only the sources that answered. `custom.check` can
     have `status: "unverified"` and `unverified`, too; its `status` is now that of the most severe finding.
     Findings have `sources` (who found it, asked about which DOI or PMID) and, if kept, `keptFrom`
-    (`kept_from` in `custom.check`). The exit code stays 0
+    (`kept_from` in `custom.check`). `custom.check` has `identifiers`, the DOI and PMID that it is about. The exit code stays 0
 
 ## [0.39.0] - 2026-12-23
 
