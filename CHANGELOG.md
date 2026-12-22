@@ -206,6 +206,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The binary reads stdin given as a file** (#158): `ref update <id> < file` failed with "Empty input",
+  and `ref add < file`, `ref remove < file` and `ref fulltext attach <id> --markdown < file` read nothing.
+  A redirect, a pipe and `/dev/null` now behave the same in the binary and with Node
+
+- **`ref completion install` ends at the end of input** (#158): it asks with its own prompts instead of
+  tabtab's, which never ended there (Node exited with code 13; the binary used a full CPU and ignored
+  SIGTERM). Ctrl+D cancels (`Cancelled.`, exit code 1). Without a terminal it asks nothing and exits with 1.
+  The confirmation of the file and another file work as before; the default shell is now that of `$SHELL`
+
 - **An array `keyword` in `library.json` is no longer lost** (#153): it was dropped when the file was read
   and gone after the next change to the reference. It is now read, and written back as the CSL-JSON string
   (`"a; b"`). A `keyword` of another type (number, object, `null`) is reported with the reference and the
