@@ -8,11 +8,14 @@ import {
   getDefaultCurrentDirConfigFilename,
   getDefaultUserConfigPath,
 } from "../../config/defaults.js";
+import { UserInputError } from "../../utils/errors.js";
 
 /**
  * Options for editConfig
  */
 export interface EditConfigOptions {
+  /** The global --config file: edit it instead */
+  configPath?: string;
   /** Edit local (project) config instead of user config */
   local?: boolean;
 }
@@ -46,8 +49,14 @@ export function getConfigEditTarget(
 ): ConfigEditTarget {
   const cwd = context?.cwd ?? process.cwd();
 
+  if (options.configPath && options.local) {
+    throw new UserInputError("--config cannot be combined with --local: give only one of them");
+  }
+
   let path: string;
-  if (options.local) {
+  if (options.configPath) {
+    path = options.configPath;
+  } else if (options.local) {
     path = join(cwd, getDefaultCurrentDirConfigFilename());
   } else {
     path = context?.userConfigPath ?? getDefaultUserConfigPath();

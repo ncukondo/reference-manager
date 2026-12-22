@@ -38,13 +38,13 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 
 ### Step 2: `config set` / `unset` / `edit` follow `--config`
 
-- [ ] Write test: `src/features/config/write-target.test.ts`, `src/features/config/edit.test.ts`,
+- [x] Write test: `src/features/config/write-target.test.ts`, `src/features/config/edit.test.ts`,
       `src/cli/config.e2e.test.ts` (only the given file changes)
-- [ ] Verify Red
-- [ ] Implement: `resolveWriteTarget` and `getConfigEditTarget` take the `--config` path;
+- [x] Verify Red
+- [x] Implement: `resolveWriteTarget` and `getConfigEditTarget` take the `--config` path;
       `--config` with `--local` or `--user` is an error
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 3: Prompts do not fail on a stdin without `ref()`
 

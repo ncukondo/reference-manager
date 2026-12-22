@@ -93,6 +93,7 @@ export function registerConfigCommand(program: Command): void {
       try {
         // Determine config path using consistent write target resolution
         const configPath = resolveWriteTarget({
+          configPath: program.opts().config,
           local: options.local,
           user: options.user,
           cwd: process.cwd(),
@@ -135,6 +136,7 @@ export function registerConfigCommand(program: Command): void {
       try {
         // Determine config path using consistent write target resolution
         const configPath = resolveWriteTarget({
+          configPath: program.opts().config,
           local: options.local,
           user: options.user,
           cwd: process.cwd(),
@@ -205,7 +207,10 @@ export function registerConfigCommand(program: Command): void {
           return;
         }
 
-        const target = getConfigEditTarget({ local: options.local });
+        const target = getConfigEditTarget({
+          configPath: program.opts().config,
+          local: options.local,
+        });
 
         // Create file with template if not exists
         if (!target.exists) {

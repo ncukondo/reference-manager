@@ -34,6 +34,23 @@ describe("config edit", () => {
       expect(result.exists).toBe(false);
     });
 
+    it("should return the --config file when it is given", () => {
+      const configPath = join(tempDir, "chosen.toml");
+      const userConfigPath = join(tempDir, "config.toml");
+      const result = getConfigEditTarget({ configPath }, { cwd: tempDir, userConfigPath });
+
+      expect(result.path).toBe(configPath);
+      expect(result.exists).toBe(false);
+    });
+
+    it("should reject --config with --local", () => {
+      const configPath = join(tempDir, "chosen.toml");
+
+      expect(() => getConfigEditTarget({ configPath, local: true }, { cwd: tempDir })).toThrow(
+        /--config/
+      );
+    });
+
     it("should return local config path when --local is provided", () => {
       const result = getConfigEditTarget({ local: true }, { cwd: tempDir });
 

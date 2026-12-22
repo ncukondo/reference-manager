@@ -630,6 +630,7 @@ ref config show --sources         # 各値のソースを表示
 ref config get citation.default_style
 ref config set citation.default_style chicago-author-date
 ref config set --local citation.default_style ieee  # プロジェクトローカル設定
+ref --config ./my-config.toml config set citation.default_style ieee  # このファイルだけを変更
 
 # デフォルトに戻す
 ref config unset citation.default_style

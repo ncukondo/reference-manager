@@ -7,11 +7,14 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getDefaultCurrentDirConfigFilename } from "../../config/defaults.js";
+import { UserInputError } from "../../utils/errors.js";
 
 /**
  * Options for resolving write target
  */
 export interface ResolveWriteTargetOptions {
+  /** The global --config file: the only file to change */
+  configPath?: string;
   /** Force write to local config (create if not exists) */
   local?: boolean;
   /** Force write to user config (ignore local even if exists) */
@@ -26,15 +29,26 @@ export interface ResolveWriteTargetOptions {
  * Resolve the config file path to write to.
  *
  * Priority:
- * 1. --local flag → local config (create if not exists)
- * 2. --user flag → user config (ignore local even if exists)
- * 3. No flags:
+ * 1. --config <file> → that file (create if not exists); an error with --local or --user
+ * 2. --local flag → local config (create if not exists)
+ * 3. --user flag → user config (ignore local even if exists)
+ * 4. No flags:
  *    - If local config exists → local config
  *    - Otherwise → user config
  */
 export function resolveWriteTarget(options: ResolveWriteTargetOptions): string {
-  const { local, user, cwd, userConfigPath } = options;
+  const { configPath, local, user, cwd, userConfigPath } = options;
   const localConfigPath = join(cwd, getDefaultCurrentDirConfigFilename());
+
+  // A script that names its config must never change another one
+  if (configPath) {
+    if (local || user) {
+      throw new UserInputError(
+        `--config cannot be combined with --${local ? "local" : "user"}: give only one of them`
+      );
+    }
+    return configPath;
+  }
 
   // --local flag takes highest precedence
   if (local) {
