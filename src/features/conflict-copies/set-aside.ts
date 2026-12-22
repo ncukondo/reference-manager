@@ -2,8 +2,19 @@
  * Move a conflict copy out of the synced folder (ADR-019, section 4).
  */
 
-import { chmod, link, mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  chmod,
+  link,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+} from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { getLibraryBackupDirectory } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
@@ -32,7 +43,24 @@ export interface SetAsideOptions {
   /** `backup.max_age_days`: older copies that were set aside are deleted */
   maxAgeDays: number;
   now?: number;
+  /** For tests: what can fail or be raced in the library's folder and in the backup directory */
+  fs?: Partial<SetAsideFileSystem>;
 }
+
+export interface SetAsideFileSystem {
+  rename(from: string, to: string): Promise<void>;
+  /** A hard link; fails if `to` exists */
+  link(from: string, to: string): Promise<void>;
+  rm(path: string): Promise<void>;
+  readFile(path: string): Promise<Buffer>;
+}
+
+const defaultFileSystem: SetAsideFileSystem = {
+  rename: (from, to) => rename(from, to),
+  link: (from, to) => link(from, to),
+  rm: (path) => rm(path),
+  readFile: (path) => readFile(path),
+};
 
 function parseTime(fileName: string): number | undefined {
   const match = SET_ASIDE_FILE_PATTERN.exec(fileName);
@@ -71,10 +99,11 @@ async function deleteOldFiles(folder: string, maxAgeDays: number, now: number): 
   }
 }
 
-async function readHash(path: string): Promise<{ content: Buffer; hash: string }> {
-  const content = await readFile(path);
-  return { content, hash: computeHash(content) };
-}
+const exists = (path: string) =>
+  lstat(path).then(
+    () => true,
+    () => false
+  );
 
 /** Written and synced to the disk, readable by the owner only */
 async function writeDurably(path: string, content: Buffer): Promise<void> {
@@ -94,26 +123,87 @@ async function writeDurably(path: string, content: Buffer): Promise<void> {
  * a look.
  * @returns the path
  */
-async function storeUnderFreeName(temporaryPath: string, folder: string, base: string) {
+async function storeUnderFreeName(
+  temporaryPath: string,
+  folder: string,
+  base: string,
+  fs: SetAsideFileSystem
+): Promise<string> {
   for (let number = 1; ; number++) {
     const path = join(folder, number === 1 ? `${base}.gz` : `${base}.${number}.gz`);
     try {
-      await link(temporaryPath, path);
+      await fs.link(temporaryPath, path);
       await rm(temporaryPath, { force: true });
       return path;
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "EEXIST") continue;
-      if (
-        await stat(path).then(
-          () => true,
-          () => false
-        )
-      )
-        continue;
-      await rename(temporaryPath, path);
+      if ((error as NodeJS.ErrnoException).code === "EEXIST" || (await exists(path))) continue;
+      await fs.rename(temporaryPath, path);
       return path;
     }
+  }
+}
+
+/**
+ * Compress the content into a new file of the folder, synced to the disk and read back.
+ * @returns its path
+ * @throws if it cannot be stored; nothing is left then
+ */
+async function storeCompressed(
+  content: Buffer,
+  folder: string,
+  base: string,
+  fs: SetAsideFileSystem
+): Promise<string> {
+  const temporaryPath = join(folder, `${base}.gz.${process.pid}.tmp`);
+  try {
+    await writeDurably(temporaryPath, gzipSync(content));
+    const path = await storeUnderFreeName(temporaryPath, folder, base, fs);
+    try {
+      if (!gunzipSync(await fs.readFile(path)).equals(content)) throw new Error();
+    } catch {
+      await rm(path, { force: true }).catch(() => {});
+      throw new Error("the stored file did not read back the same");
+    }
+    return path;
+  } finally {
+    await rm(temporaryPath, { force: true }).catch(() => {});
+  }
+}
+
+/**
+ * The name under which the copy is held while it is set aside. A conflict copy's name still, so that
+ * a copy left there by a process that stopped is found again.
+ */
+function getHeldPath(copy: ConflictCopy, now: number): string {
+  const extension = extname(copy.name);
+  const stem = copy.name.slice(0, copy.name.length - extension.length);
+  return join(dirname(copy.path), `${stem}.set-aside-${process.pid}-${now}${extension}`);
+}
+
+/**
+ * Give the held copy its name back, without replacing a file that a sync client put there meanwhile.
+ * @returns where the copy is
+ */
+async function putBack(heldPath: string, copy: ConflictCopy, fs: SetAsideFileSystem) {
+  try {
+    await fs.link(heldPath, copy.path);
+    await rm(heldPath, { force: true }).catch(() => {});
+    return copy.path;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST" || (await exists(copy.path))) {
+      return heldPath;
+    }
+  }
+  await fs.rename(heldPath, copy.path).catch(() => {});
+  return (await exists(copy.path)) ? copy.path : heldPath;
+}
+
+/** The held copy is gone, also if deleting it reported an error */
+async function deleteHeld(heldPath: string, fs: SetAsideFileSystem): Promise<void> {
+  try {
+    await fs.rm(heldPath);
+  } catch (error) {
+    if (await exists(heldPath)) throw error;
   }
 }
 
@@ -121,7 +211,10 @@ async function storeUnderFreeName(temporaryPath: string, folder: string, base: s
  * Compress the copy into `conflict-copies/` of the library's backup directory, then delete it. The
  * sync client passes the deletion on, so other computers no longer see the copy.
  *
- * The copy is deleted only after the stored file has been synced to the disk and read back.
+ * The copy is first renamed in its folder, so that a file that a sync client puts at its name
+ * meanwhile is neither checked, nor stored, nor deleted in its place. Under that name it is checked
+ * against the copy that was listed, stored, synced to the disk and read back, and only then deleted.
+ * If anything fails, it gets its name back, unless a new file has taken it.
  *
  * @returns where the copy is now
  * @throws ConflictCopyChangedError if the file is no longer the copy that was listed; it is kept
@@ -131,35 +224,34 @@ export async function setAsideConflictCopy(
   copy: ConflictCopy,
   options: SetAsideOptions
 ): Promise<{ path: string }> {
+  const fs = { ...defaultFileSystem, ...options.fs };
   const now = options.now ?? Date.now();
-  const changed = () =>
-    new ConflictCopyChangedError(
-      `${copy.name} has changed since it was listed. It was kept; run the command again.`
-    );
-
-  const { content, hash } = await readHash(copy.path);
-  if (hash !== copy.hash) throw changed();
-
   const folder = join(
     getLibraryBackupDirectory(options.libraryPath, options.backupDirectory),
     SET_ASIDE_FOLDER
   );
   await mkdir(folder, { recursive: true });
   const base = `${new Date(now).toISOString().replace(/[-:.]/g, "")}-${copy.name}`;
-  const temporaryPath = join(folder, `${base}.gz.${process.pid}.tmp`);
+
+  const heldPath = getHeldPath(copy, now);
+  if (await exists(heldPath)) throw new Error(`${basename(heldPath)} exists already`);
+  await fs.rename(copy.path, heldPath);
   let path: string | undefined;
   try {
-    await writeDurably(temporaryPath, gzipSync(content));
-    path = await storeUnderFreeName(temporaryPath, folder, base);
-    if (!gunzipSync(await readFile(path)).equals(content)) {
-      throw new Error(`the stored file ${path} does not hold the copy. The copy was kept`);
+    const content = await fs.readFile(heldPath);
+    if (computeHash(content) !== copy.hash) {
+      throw new ConflictCopyChangedError(
+        `${copy.name} has changed since it was listed. It was kept; run the command again.`
+      );
     }
-    // Deleted only if still the content stored. Meanwhile a sync client could have replaced it
-    if ((await readHash(copy.path)).hash !== hash) throw changed();
-    await rm(copy.path);
+    path = await storeCompressed(content, folder, base, fs);
+    await deleteHeld(heldPath, fs);
   } catch (error) {
-    await rm(temporaryPath, { force: true }).catch(() => {});
     if (path) await rm(path, { force: true }).catch(() => {});
+    const keptAt = await putBack(heldPath, copy, fs);
+    if (keptAt !== copy.path && error instanceof Error) {
+      error.message += ` The copy is kept as ${basename(keptAt)} beside the library.`;
+    }
     throw error;
   }
 
