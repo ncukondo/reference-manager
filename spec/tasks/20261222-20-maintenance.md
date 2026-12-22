@@ -59,6 +59,16 @@ Small maintenance items found in PR reviews and releases (#161):
 - [x] Breaking changes first in `[Unreleased]`
 - [x] Release procedure in `spec/meta/development-process.md`
 
+### Step 6: Review of PR #193
+
+- [x] Texts to edit in a folder of each account (`reference-manager-<uid>/edit`), 0700, files 0600; a folder that
+  is not the account's own, is a link or that others can write to is refused (tests in `edit-session.test.ts`)
+- [x] Release procedure as releases are made (`--no-git-tag-version`, own commit, annotated tag, fix releases
+  from a branch); what `release-binary.yml` checks
+- [x] Dependency check counts `require.resolve` / `import.meta.resolve`
+- [x] Exit-code changes and `AmbiguousReferenceError` in the list of breaking changes
+- [x] Entries for developers only removed from CHANGELOG
+
 ## Completion Checklist
 
 - [x] All tests pass (`npm run test`)

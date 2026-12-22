@@ -18,6 +18,13 @@ Breaking changes, each described below:
 - The contact address is read from `REFERENCE_MANAGER_EMAIL`, not `EMAIL` (Changed)
 - `ref attach add --role fulltext` and `ref fulltext attach` refuse a file of another format (Fixed: "One
   fulltext limit for `ref attach add`, `ref fulltext attach` and `ref attach sync`")
+- A lookup by id or uuid that matches several references fails with exit code 1; in the library API, `find()`,
+  `update()` and `remove()` throw `AmbiguousReferenceError` (Fixed: "References with the same id or uuid are no
+  longer confused")
+- `ref add` exits with 1 when nothing was added and an input failed (Fixed: "`ref add` fails on inputs with
+  nothing to import")
+- `ref edit` aborted after a validation error exits with 2 instead of 1 (Fixed: "`ref edit` says
+  `Edit aborted.`")
 
 ### Changed
 
@@ -360,14 +367,6 @@ Breaking changes, each described below:
   whose `whatwg-url` 5 and `tr46` 0.0.3 require the module of Node.js; `ref` now gives them the `punycode`
   package instead, which has the same API. Programs that use the library API (`dist/index.js`) can still get the
   warning
-
-- **The package is checked as npm installs it** (#161): CI installs the packed package without
-  devDependencies and runs `ref` with it (`test-fixtures/test-packed-install.sh`), and an e2e test checks that
-  every package the build loads is in `dependencies`. A package that is only in devDependencies is missing
-  where `ref` is installed from npm
-
-- **The lock-time test of `add` allows the Windows runner twice the time** (#161): it failed now and then
-  there, because the runner is slower, not the code
 
 - **Verification scripts no longer touch your config, library or cache** (#155): eight scripts in
   `test-fixtures/` used your HOME and XDG directories, and three read your config. Every script now
