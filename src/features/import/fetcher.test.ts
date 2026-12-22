@@ -28,6 +28,13 @@ function logCitationRequest(url: string): void {
 
 import { util } from "@citation-js/core";
 import {
+  CROSSREF_API_URL,
+  DOI_RA_URL,
+  type MockResponse,
+  doiRaResponse,
+  routeFetch,
+} from "../../../test-fixtures/jalc-doi.js";
+import {
   type FetchResult,
   type FetchResults,
   type PubmedConfig,
@@ -38,6 +45,26 @@ import {
   fetchPmids,
 } from "./fetcher.js";
 import { getRateLimiter, resetRateLimiters } from "./rate-limiter.js";
+
+/**
+ * doi.org says the DOI is Crossref's, and the Crossref REST API answers with the response (the
+ * fallback when content negotiation fails, #118)
+ */
+function crossrefFallback(response: Partial<MockResponse> | Error): void {
+  mockFetch.mockImplementation(
+    routeFetch({
+      [DOI_RA_URL]: {
+        ok: true,
+        status: 200,
+        json: async () => doiRaResponse("10.1000/xyz", "Crossref"),
+      },
+      [CROSSREF_API_URL]:
+        response instanceof Error
+          ? response
+          : { ok: true, status: 200, json: async () => ({}), ...response },
+    })
+  );
+}
 
 // The contact address is the user's (#162): the source holds none, and without one the requests
 // carry none.
@@ -56,8 +83,12 @@ describe("contact address", () => {
     return last ? (setUserAgent.mock.calls[last.index]?.[0] as string) : undefined;
   }
 
+  function crossrefRequest(): unknown[] | undefined {
+    return mockFetch.mock.calls.find(([url]) => String(url).startsWith(CROSSREF_API_URL));
+  }
+
   function crossrefRequestHeaders(): Record<string, string> {
-    const init = mockFetch.mock.calls[0]?.[1] as { headers?: Record<string, string> } | undefined;
+    const init = crossrefRequest()?.[1] as { headers?: Record<string, string> } | undefined;
     return init?.headers ?? {};
   }
 
@@ -117,9 +148,7 @@ describe("contact address", () => {
 
     it("sends the user's address to the Crossref REST API fallback", async () => {
       mockCiteAsync.mockRejectedValueOnce(new Error("Server responded with status code 500"));
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
+      crossrefFallback({
         json: async () => ({
           message: { DOI: "10.1000/xyz", type: "article-journal", title: ["T"] },
         }),
@@ -128,17 +157,13 @@ describe("contact address", () => {
       const result = await fetchDoi("10.1000/xyz", { email });
 
       expect(result.success).toBe(true);
-      expect(String(mockFetch.mock.calls[0]?.[0])).toBe(
-        "https://api.crossref.org/works/10.1000%2Fxyz"
-      );
+      expect(String(crossrefRequest()?.[0])).toBe("https://api.crossref.org/works/10.1000%2Fxyz");
       expect(crossrefRequestHeaders()["User-Agent"]).toBe(buildUserAgent(email));
     });
 
     it("sends no address to the Crossref REST API fallback when none is set", async () => {
       mockCiteAsync.mockRejectedValueOnce(new Error("Server responded with status code 500"));
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
+      crossrefFallback({
         json: async () => ({
           message: { DOI: "10.1000/xyz", type: "article-journal", title: ["T"] },
         }),
@@ -146,7 +171,7 @@ describe("contact address", () => {
 
       await fetchDoi("10.1000/xyz");
 
-      const url = String(mockFetch.mock.calls[0]?.[0]);
+      const url = String(crossrefRequest()?.[0]);
       expect(url).not.toContain("mailto");
       expect(crossrefRequestHeaders()["User-Agent"]).toBe(buildUserAgent());
     });
@@ -157,7 +182,7 @@ describe("contact address", () => {
         mockCiteAsync.mockRejectedValueOnce(
           new Error(`Server responded with status code ${status}`)
         );
-        mockFetch.mockResolvedValueOnce({ ok: false, status });
+        crossrefFallback({ ok: false, status });
 
         const result = await fetchDoi("10.1000/xyz");
 
@@ -172,7 +197,7 @@ describe("contact address", () => {
 
     it("gives no hint when an address is set", async () => {
       mockCiteAsync.mockRejectedValueOnce(new Error("Server responded with status code 429"));
-      mockFetch.mockResolvedValueOnce({ ok: false, status: 429 });
+      crossrefFallback({ ok: false, status: 429 });
 
       const result = await fetchDoi("10.1000/xyz", { email });
 
@@ -182,9 +207,9 @@ describe("contact address", () => {
 
     it("gives no hint for other failures", async () => {
       mockCiteAsync.mockRejectedValueOnce(new Error("Server responded with status code 404"));
-      mockFetch.mockResolvedValueOnce({ ok: false, status: 404 });
+      crossrefFallback({ ok: false, status: 404 });
 
-      const result = await fetchDoi("10.9999/missing");
+      const result = await fetchDoi("10.1000/xyz");
 
       expect(result.success).toBe(false);
       expect(result.error).not.toContain("REFERENCE_MANAGER_EMAIL");
@@ -533,10 +558,7 @@ describe("fetchDoi", () => {
       // citation-js throws error for not found DOI
       mockCiteAsync.mockRejectedValueOnce(new Error("DOI not found"));
       // Crossref REST API fallback also returns not found
-      mockFetch.mockResolvedValueOnce({
-        ok: false,
-        status: 404,
-      });
+      crossrefFallback({ ok: false, status: 404 });
 
       const result = await fetchDoi("10.9999/notfound");
 
@@ -546,7 +568,7 @@ describe("fetchDoi", () => {
     it("should return error for network failure", async () => {
       mockCiteAsync.mockRejectedValueOnce(new Error("Network error"));
       // Crossref REST API fallback also fails
-      mockFetch.mockRejectedValueOnce(new Error("Network error"));
+      crossrefFallback(new Error("Network error"));
 
       const result = await fetchDoi("10.1000/xyz");
 
@@ -616,7 +638,7 @@ describe("service-specific keys of names and dates", () => {
 
   it("are left out of Crossref REST API results", async () => {
     mockCiteAsync.mockRejectedValueOnce(new Error("doi.org is down"));
-    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ message: rawItem }) });
+    crossrefFallback({ json: async () => ({ message: rawItem }) });
     expect((await fetchDoi("10.1000/xyz")).item).toEqual(expected);
   });
 

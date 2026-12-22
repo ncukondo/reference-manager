@@ -9,6 +9,7 @@ import { util, Cite, logger } from "@citation-js/core";
 import "@citation-js/plugin-doi";
 import "@citation-js/plugin-isbn";
 import { type CslItem, FetchedCslItemSchema } from "../../core/csl-json/types.js";
+import { toCslItemError } from "../../core/csl-json/validator.js";
 import {
   type ContactOptions,
   type ContactService,
@@ -151,7 +152,8 @@ function parseRawItems(rawItems: unknown[]): {
       const maybeId = (rawItem as { id?: string })?.id;
       const pmid = extractPmidFromId(maybeId);
       if (pmid) {
-        validationErrors.set(pmid, parseResult.error.message);
+        const heading = `Invalid CSL-JSON data for PMID ${pmid}`;
+        validationErrors.set(pmid, toCslItemError(rawItem, parseResult.error, { heading }).message);
       }
     }
   }
@@ -176,7 +178,7 @@ function buildPmidResult(
     return {
       pmid,
       success: false as const,
-      error: `Invalid CSL-JSON data: ${validationError}`,
+      error: validationError,
       reason: "validation_error",
     };
   }
@@ -242,38 +244,151 @@ export async function fetchPmids(pmids: string[], config: PubmedConfig): Promise
 /** Crossref REST API base URL */
 const CROSSREF_API_BASE = "https://api.crossref.org/works/";
 
-/**
- * Normalize Crossref REST API response to CSL-JSON format.
- *
- * Crossref returns arrays for title, container-title, ISSN etc.
- * where CSL-JSON expects strings. Also adds an `id` field from DOI.
- */
-function normalizeCrossrefToCsl(message: Record<string, unknown>): Record<string, unknown> {
-  const result = { ...message };
+/** doi.org's lookup of the registration agency (RA) that holds a DOI */
+const DOI_RA_BASE = "https://doi.org/doiRA/";
 
-  // Crossref uses arrays for these fields; CSL-JSON expects strings
-  for (const key of ["title", "container-title", "container-title-short", "ISSN"]) {
-    if (Array.isArray(result[key])) {
-      result[key] = (result[key] as unknown[])[0] ?? undefined;
-    }
+/** JaLC (Japan Link Center) REST API, one DOI's record */
+const JALC_API_BASE = "https://api.japanlinkcenter.org/dois/";
+
+/** A DOI as a URL path: its `/` kept, anything else that is not safe in a path escaped */
+function doiPath(doi: string): string {
+  return doi.split("/").map(encodeURIComponent).join("/");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+/** Fields that services send as lists, where CSL-JSON holds one string: the first is kept */
+const LIST_FIELDS = ["title", "container-title", "container-title-short", "ISSN", "ISBN"];
+
+/** Types whose `number` is the issue number */
+const PERIODICAL_ARTICLE_TYPES = new Set([
+  "article-journal",
+  "article-magazine",
+  "article-newspaper",
+]);
+
+/** Fields that only an article in a periodical has */
+const CONTAINER_FIELDS = ["container-title", "volume", "issue", "number", "page"];
+
+/**
+ * The type of a record that has none (JaLC's records at doi.org, #118): an article when it names where
+ * it appeared, a book when it has an ISBN, else a generic document.
+ */
+function inferDoiType(record: Record<string, unknown>): string {
+  if (CONTAINER_FIELDS.some((key) => record[key] !== undefined && record[key] !== "")) {
+    return "article-journal";
+  }
+  if (record.ISBN !== undefined) return "book";
+  return "document";
+}
+
+/**
+ * Bring a DOI record from any source (doi.org, Crossref REST API, JaLC REST API) to what the schema
+ * accepts, before it is validated. See spec/features/add.md "DOI Records".
+ */
+function normalizeDoiRecord(record: Record<string, unknown>, doi: string): Record<string, unknown> {
+  const result = { ...record };
+
+  for (const key of LIST_FIELDS) {
+    const value = result[key];
+    if (!Array.isArray(value)) continue;
+    if (value[0] === undefined) delete result[key];
+    else result[key] = value[0];
   }
 
-  // Ensure id field exists (Crossref REST API doesn't include it)
-  if (!result.id && result.DOI) {
-    result.id = result.DOI;
+  if (!nonEmptyString(result.id)) {
+    result.id = nonEmptyString(result.DOI) ?? doi;
+  }
+
+  if (!nonEmptyString(result.type)) {
+    result.type = inferDoiType(result);
+  }
+
+  // JaLC (and older Crossref records) name the issue `number`
+  const number = result.number;
+  if (
+    PERIODICAL_ARTICLE_TYPES.has(result.type as string) &&
+    result.issue === undefined &&
+    (typeof number === "string" || typeof number === "number")
+  ) {
+    const { number: _number, ...withoutNumber } = result;
+    return { ...withoutNumber, issue: String(number) };
   }
 
   return result;
 }
 
+/** Validate a normalized record; the error lists each problem with its field */
+function validateFetchedItem(raw: unknown, heading: string, id?: string): FetchResult {
+  const parseResult = FetchedCslItemSchema.safeParse(raw);
+  if (!parseResult.success) {
+    return {
+      success: false,
+      error: toCslItemError(raw, parseResult.error, { heading, ...(id !== undefined && { id }) })
+        .message,
+      reason: "validation_error",
+    };
+  }
+  return { success: true, item: parseResult.data };
+}
+
+function validateDoiRecord(record: Record<string, unknown>, doi: string): FetchResult {
+  return validateFetchedItem(
+    normalizeDoiRecord(record, doi),
+    `Invalid CSL-JSON data for DOI ${doi}`,
+    doi
+  );
+}
+
+/**
+ * Crossref's work types, named as CSL names them (citation-js does the same for doi.org's records).
+ */
+const CROSSREF_TYPES: Record<string, string> = {
+  "journal-article": "article-journal",
+  "book-chapter": "chapter",
+  "book-part": "chapter",
+  "book-section": "chapter",
+  monograph: "book",
+  "edited-book": "book",
+  "reference-book": "book",
+  "reference-entry": "entry",
+  "posted-content": "manuscript",
+  "proceedings-article": "paper-conference",
+  dissertation: "thesis",
+};
+
+/**
+ * Turn a Crossref REST API record into CSL-JSON: Crossref's type names become CSL's; the rest is the
+ * normalization of every DOI record.
+ */
+function crossrefToCsl(message: Record<string, unknown>): Record<string, unknown> {
+  const type = message.type;
+  if (typeof type !== "string") return message;
+  const mapped =
+    type === "posted-content" && message.subtype === "preprint" ? "article" : CROSSREF_TYPES[type];
+  return mapped ? { ...message, type: mapped } : message;
+}
+
+/** The Crossref limiter, which DOI lookups at doi.org and the Crossref REST API wait for */
+function crossrefLimiter(contact: ContactOptions) {
+  return getRateLimiter("crossref", contactAddress(contact) ? { crossrefContact: true } : {});
+}
+
 /**
  * Fetch DOI metadata via Crossref REST API (fallback)
  *
- * Used when citation-js content negotiation fails (e.g. doi.org returns 500).
+ * Used when doi.org content negotiation fails for a Crossref DOI (e.g. doi.org returns 500).
  * The REST API returns Crossref JSON which is close to CSL-JSON.
  */
 async function fetchDoiViaCrossrefApi(doi: string, contact: ContactOptions): Promise<FetchResult> {
   try {
+    await crossrefLimiter(contact).acquire();
     const url = `${CROSSREF_API_BASE}${encodeURIComponent(doi)}`;
     const response = await fetch(url, {
       headers: {
@@ -304,17 +419,7 @@ async function fetchDoiViaCrossrefApi(doi: string, contact: ContactOptions): Pro
       };
     }
 
-    const normalized = normalizeCrossrefToCsl(data.message);
-    const parseResult = FetchedCslItemSchema.safeParse(normalized);
-    if (!parseResult.success) {
-      return {
-        success: false,
-        error: `Invalid CSL-JSON data for DOI ${doi}: ${parseResult.error.message}`,
-        reason: "validation_error",
-      };
-    }
-
-    return { success: true, item: parseResult.data };
+    return validateDoiRecord(crossrefToCsl(data.message), doi);
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
     return {
@@ -325,11 +430,194 @@ async function fetchDoiViaCrossrefApi(doi: string, contact: ContactOptions): Pro
   }
 }
 
+/** One element of a JaLC list, in the record's language when there is one */
+function pickByLanguage(
+  list: unknown,
+  language: string | undefined
+): Record<string, unknown> | undefined {
+  const entries = Array.isArray(list) ? list.filter(isRecord) : [];
+  return entries.find((entry) => entry.lang === language) ?? entries[0];
+}
+
+/** JaLC's content types, named as CSL names them */
+const JALC_TYPES: Record<string, string> = {
+  JA: "article-journal",
+  BK: "book",
+  RD: "dataset",
+};
+
+function jalcAuthors(creators: unknown, language: string | undefined): CslItem["author"] {
+  if (!Array.isArray(creators)) return undefined;
+  const authors = creators.filter(isRecord).flatMap((creator) => {
+    const name = pickByLanguage(creator.names, language);
+    const family = nonEmptyString(name?.last_name);
+    if (!family) return [];
+    const given = nonEmptyString(name?.first_name);
+    return [given ? { family, given } : { family }];
+  });
+  return authors.length > 0 ? authors : undefined;
+}
+
+function jalcIssued(date: unknown): CslItem["issued"] {
+  if (!isRecord(date)) return undefined;
+  const parts = [date.publication_year, date.publication_month, date.publication_day]
+    .map((part) => Number.parseInt(String(part ?? ""), 10))
+    .filter((_part, index, all) => all.slice(0, index + 1).every((p) => Number.isFinite(p)));
+  return parts.length > 0 ? { "date-parts": [parts] } : undefined;
+}
+
 /**
- * Fetch metadata for a DOI using citation-js
+ * Turn a JaLC REST API record into CSL-JSON. Titles, names, journal and publisher are taken in the
+ * record's language (`content_language`), else the first given.
+ */
+function jalcToCsl(data: Record<string, unknown>, doi: string): Record<string, unknown> {
+  const language = nonEmptyString(data.content_language);
+  const titleEntry = pickByLanguage(data.title_list, language);
+  const title = nonEmptyString(titleEntry?.title);
+  const subtitle = nonEmptyString(titleEntry?.subtitle);
+  const journals = Array.isArray(data.journal_title_name_list)
+    ? data.journal_title_name_list.filter((entry) => isRecord(entry) && entry.type === "full")
+    : [];
+  const issn = Array.isArray(data.journal_id_list)
+    ? data.journal_id_list.find((entry) => isRecord(entry) && entry.type === "ISSN")
+    : undefined;
+  const firstPage = nonEmptyString(data.first_page);
+  const lastPage = nonEmptyString(data.last_page);
+  const recordDoi = nonEmptyString(data.doi) ?? doi;
+
+  const record: Record<string, unknown> = {
+    id: recordDoi,
+    type: JALC_TYPES[String(data.content_type)],
+    title: title && subtitle ? `${title} : ${subtitle}` : title,
+    author: jalcAuthors(data.creator_list, language),
+    "container-title": nonEmptyString(pickByLanguage(journals, language)?.journal_title_name),
+    publisher: nonEmptyString(pickByLanguage(data.publisher_list, language)?.publisher_name),
+    issued: jalcIssued(data.publication_date),
+    volume: nonEmptyString(data.volume),
+    issue: nonEmptyString(data.issue),
+    page: firstPage && lastPage && lastPage !== firstPage ? `${firstPage}-${lastPage}` : firstPage,
+    ISSN: isRecord(issn) ? nonEmptyString(issn.journal_id) : undefined,
+    DOI: recordDoi,
+    URL: `https://doi.org/${recordDoi}`,
+    language,
+  };
+  for (const key of Object.keys(record)) {
+    if (record[key] === undefined) delete record[key];
+  }
+  return record;
+}
+
+/**
+ * Fetch DOI metadata via the JaLC REST API (fallback for DOIs registered with JaLC, which Crossref
+ * does not hold). JaLC asks for no contact address: none is sent.
+ */
+async function fetchDoiViaJalcApi(doi: string): Promise<FetchResult> {
+  try {
+    await getRateLimiter("jalc", {}).acquire();
+    const response = await fetch(`${JALC_API_BASE}${doiPath(doi)}`, {
+      headers: { "User-Agent": buildUserAgent() },
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      return {
+        success: false,
+        error: `JaLC API responded with status ${response.status} for DOI ${doi}`,
+        reason: response.status === 404 ? "not_found" : "fetch_error",
+      };
+    }
+
+    const body = (await response.json()) as { data?: unknown } | null;
+    if (!isRecord(body?.data)) {
+      return {
+        success: false,
+        error: `No data returned from JaLC API for DOI ${doi}`,
+        reason: "not_found",
+      };
+    }
+
+    return validateDoiRecord(jalcToCsl(body.data, doi), doi);
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    return { success: false, error: errorMsg, reason: "fetch_error" };
+  }
+}
+
+/** What doi.org says of a DOI's registration agency: its name, why it has none, or nothing */
+type DoiRaAnswer = { ra: string } | { status: string } | Record<string, never>;
+
+/**
+ * Ask doi.org which registration agency holds a DOI. It asks for no contact address: none is sent.
+ * Any failure is no answer.
+ */
+async function fetchDoiRa(doi: string): Promise<DoiRaAnswer> {
+  try {
+    await getRateLimiter("doiorg", {}).acquire();
+    const response = await fetch(`${DOI_RA_BASE}${doiPath(doi)}`, {
+      headers: { "User-Agent": buildUserAgent() },
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+    if (!response.ok) return {};
+    const data = (await response.json()) as unknown;
+    const entry = Array.isArray(data) ? data[0] : undefined;
+    if (!isRecord(entry)) return {};
+    const ra = nonEmptyString(entry.RA);
+    if (ra) return { ra };
+    const status = nonEmptyString(entry.status);
+    return status ? { status } : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * When doi.org's record could not be had or used: ask the DOI's registration agency's own API.
+ * Crossref when doi.org does not tell the agency, as before.
+ */
+async function fetchDoiFromAgency(
+  doi: string,
+  contact: ContactOptions,
+  contentNegotiationError: unknown
+): Promise<FetchResult> {
+  const answer = await fetchDoiRa(doi);
+
+  if ("status" in answer) {
+    return {
+      success: false,
+      error: `DOI ${doi} is not registered (doi.org: ${answer.status})`,
+      reason: "not_found",
+    };
+  }
+
+  const ra = "ra" in answer ? answer.ra : undefined;
+  switch (ra?.toLowerCase()) {
+    case undefined:
+    case "crossref":
+      return fetchDoiViaCrossrefApi(doi, contact);
+    case "jalc":
+      return fetchDoiViaJalcApi(doi);
+    default: {
+      const cause =
+        contentNegotiationError === undefined
+          ? "invalid record"
+          : contentNegotiationError instanceof Error
+            ? contentNegotiationError.message
+            : String(contentNegotiationError);
+      return {
+        success: false,
+        error: `doi.org could not return metadata for DOI ${doi} (registered with ${ra}): ${cause}`,
+        reason: "fetch_error",
+      };
+    }
+  }
+}
+
+/**
+ * Fetch metadata for a DOI
  *
- * Uses @citation-js/plugin-doi for content negotiation,
- * with Crossref REST API as fallback.
+ * Asks doi.org by content negotiation (citation-js plugin-doi). When that fails, or its record is
+ * invalid even once normalized, asks the API of the DOI's registration agency: Crossref REST API or
+ * JaLC REST API. See spec/features/add.md "DOI Records".
  */
 export async function fetchDoi(doi: string, contact: ContactOptions = {}): Promise<FetchResult> {
   // Validate DOI format
@@ -341,17 +629,13 @@ export async function fetchDoi(doi: string, contact: ContactOptions = {}): Promi
     };
   }
 
-  // Apply rate limiting (crossref)
-  const rateLimiter = getRateLimiter(
-    "crossref",
-    contactAddress(contact) ? { crossrefContact: true } : {}
-  );
-  await rateLimiter.acquire();
-
+  let invalidRecord: FetchResult | undefined;
+  let contentNegotiationError: unknown;
   try {
+    // doi.org hands a Crossref DOI's request on to Crossref
+    await crossrefLimiter(contact).acquire();
     // citation-js keeps one User-Agent for all its requests: set it for this one
     util.setUserAgent(buildUserAgent(contact.email));
-    // Use citation-js Cite.async for DOI resolution
     const cite = await Cite.async(doi);
     const rawItems = cite.get({ format: "real", type: "json" });
 
@@ -363,21 +647,19 @@ export async function fetchDoi(doi: string, contact: ContactOptions = {}): Promi
       };
     }
 
-    // Validate using zod schema
-    const parseResult = FetchedCslItemSchema.safeParse(rawItems[0]);
-    if (!parseResult.success) {
-      return {
-        success: false,
-        error: `Invalid CSL-JSON data for DOI ${doi}: ${parseResult.error.message}`,
-        reason: "validation_error",
-      };
-    }
-
-    return { success: true, item: parseResult.data };
-  } catch {
-    // Fallback to Crossref REST API (e.g. when doi.org content negotiation is down)
-    return fetchDoiViaCrossrefApi(doi, contact);
+    const result = isRecord(rawItems[0])
+      ? validateDoiRecord(rawItems[0], doi)
+      : validateFetchedItem(rawItems[0], `Invalid CSL-JSON data for DOI ${doi}`, doi);
+    if (result.success) return result;
+    invalidRecord = result;
+  } catch (error) {
+    contentNegotiationError = error;
   }
+
+  const fallback = await fetchDoiFromAgency(doi, contact, contentNegotiationError);
+  // doi.org did answer: its record's problems say more than the fallback's failure
+  if (!fallback.success && invalidRecord) return invalidRecord;
+  return fallback;
 }
 
 /** ISBN-10 pattern: 9 digits + (digit or X) */
@@ -421,17 +703,7 @@ export async function fetchIsbn(isbn: string, contact: ContactOptions = {}): Pro
       };
     }
 
-    // Validate using zod schema
-    const parseResult = FetchedCslItemSchema.safeParse(rawItems[0]);
-    if (!parseResult.success) {
-      return {
-        success: false,
-        error: `Invalid CSL-JSON data for ISBN ${isbn}: ${parseResult.error.message}`,
-        reason: "validation_error",
-      };
-    }
-
-    return { success: true, item: parseResult.data };
+    return validateFetchedItem(rawItems[0], `Invalid CSL-JSON data for ISBN ${isbn}`);
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
     const status = (error as { status?: unknown } | null)?.status;
@@ -565,17 +837,7 @@ export async function fetchArxiv(arxivId: string): Promise<FetchResult> {
       },
     };
 
-    // Validate using zod schema
-    const parseResult = FetchedCslItemSchema.safeParse(item);
-    if (!parseResult.success) {
-      return {
-        success: false,
-        error: `Invalid CSL-JSON data for arXiv ${arxivId}: ${parseResult.error.message}`,
-        reason: "validation_error",
-      };
-    }
-
-    return { success: true, item: parseResult.data };
+    return validateFetchedItem(item, `Invalid CSL-JSON data for arXiv ${arxivId}`);
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
     return {

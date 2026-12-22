@@ -228,6 +228,18 @@ describe("RateLimiter", () => {
         expectedRate: 10,
         description: "Crossref with a contact address",
       },
+      {
+        api: "doiorg",
+        config: {},
+        expectedRate: 5,
+        description: "doi.org's registration agency lookup",
+      },
+      {
+        api: "jalc",
+        config: {},
+        expectedRate: 1,
+        description: "the JaLC REST API",
+      },
     ];
 
     for (const { api, config, expectedRate, description } of testCases) {
