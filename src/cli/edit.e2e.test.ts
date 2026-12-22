@@ -162,6 +162,23 @@ describe("edit command E2E", () => {
       expect(library[0].title).toBe("Updated Title");
     });
 
+    // #157
+    it("should remove a field whose line was deleted", async () => {
+      const mockEditor = await createMockEditor(testDir, [
+        { pattern: "  title: Test Article by Smith\n", replacement: "" },
+      ]);
+
+      const result = await runCli(["edit", "smith-2024", "--editor", mockEditor], {
+        REF_SKIP_TTY_CHECK: "1",
+      });
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toContain('title: "Test Article by Smith" → (removed)');
+      const [item] = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
+      expect(item).not.toHaveProperty("title");
+      expect(item.author).toEqual([{ family: "Smith", given: "John" }]);
+    });
+
     it("should preserve protected fields after edit", async () => {
       // Create mock editor that modifies content
       const mockEditor = await createMockEditor(testDir, [

@@ -325,11 +325,12 @@ ref update smith2024 --set "title=New Title"   # Inline update
 ref update smith2024 --set "title=New Title" --set "DOI=10.1234/example"
 
 # Array operations (tags, keywords)
-ref update smith2024 --set "custom.tags+=urgent"       # Add to array
+ref update smith2024 --set "custom.tags+=urgent"       # Add to array ("a,b" adds two tags)
 ref update smith2024 --set "custom.tags-=done"         # Remove from array
 ref update smith2024 --set "custom.tags=a,b,c"         # Replace array
 ref update smith2024 --set "keyword=AI; Diabetes Mellitus, Type 2"  # Keywords are separated by ";"
 ref update smith2024 --set "keyword+=deep learning"   # Add one or more keywords ("a; b")
+ref update smith2024 --set "custom.tags-=draft" --set "custom.tags+=final"  # Applied in this order
 
 # Set authors
 ref update smith2024 --set "author=Smith, John"                    # Single author
@@ -341,8 +342,9 @@ ref update smith2024 --set "issued.raw=2024-03-15"
 # Change citation key
 ref update smith2024 --set "id=smith2024-revised"
 
-# Clear a field
+# Clear a field (an empty value removes any field, lists included)
 ref update smith2024 --set "abstract="
+ref update smith2024 --set "custom.tags="
 echo '{"abstract": null}' | ref update smith2024   # Same, from JSON
 
 # Generate citations
@@ -359,6 +361,10 @@ ref cite smith2024 --in-text                 # In-text citation: (Smith, 2024)
 ref cite smith2024 --csl-file ./custom.csl   # Use custom CSL file
 ref cite smith2024 --locale ja-JP            # Japanese locale
 ```
+
+`add`, `update` and `edit` refuse a `type` that is not a CSL type (such as `article-journal`, `book`,
+`chapter`), an empty `id` and dates that do not exist (`2021-13-45`), and change nothing. Values already in
+the library are not checked again, so a library written by another tool stays readable.
 
 Files may use LF, CRLF or CR line endings. An input from which no reference can be read (an empty file,
 or only entries without fields) is reported as failed, and `ref add` exits with 1 when nothing was added
@@ -603,9 +609,10 @@ ref edit
 **Features:**
 - Opens references in YAML or JSON format
 - Protected fields (uuid, timestamps, fulltext) shown as comments
-- Validation with re-edit option on errors
+- Validation with re-edit option on errors, including a `type` that is not a CSL type, an empty `id` and dates that do not exist
 - Only the fields you changed are saved. A field that another command has changed while the editor was open is not overwritten: the command names it, and keeps your text (see [Simultaneous Commands](#simultaneous-commands))
-- Date fields simplified to ISO format (`"2024-03-15"`)
+- To remove a field, delete its line or leave its value empty (`volume:`, or `null` in JSON). `id` and `type` cannot be removed
+- Date fields simplified to ISO format (`"2024-03-15"`). A date that holds more (a season, a range) is shown as it is stored, so each part can be changed or deleted
 
 ### Output Formats
 

@@ -263,11 +263,12 @@ ref update smith2024 --set "title=New Title"   # インライン更新
 ref update smith2024 --set "title=New Title" --set "DOI=10.1234/example"
 
 # 配列操作（タグ、キーワード）
-ref update smith2024 --set "custom.tags+=urgent"       # 配列に追加
+ref update smith2024 --set "custom.tags+=urgent"       # 配列に追加（"a,b" で 2 つ）
 ref update smith2024 --set "custom.tags-=done"         # 配列から削除
 ref update smith2024 --set "custom.tags=a,b,c"         # 配列を置換
 ref update smith2024 --set "keyword=AI; Diabetes Mellitus, Type 2"  # キーワードは ";" で区切る
 ref update smith2024 --set "keyword+=deep learning"   # キーワードを追加（"a; b" で複数）
+ref update smith2024 --set "custom.tags-=draft" --set "custom.tags+=final"  # 書いた順に適用
 
 # 著者を設定
 ref update smith2024 --set "author=Smith, John"                    # 単一著者
@@ -279,8 +280,9 @@ ref update smith2024 --set "issued.raw=2024-03-15"
 # 引用キーを変更
 ref update smith2024 --set "id=smith2024-revised"
 
-# フィールドをクリア
+# フィールドをクリア（空の値はどのフィールドも削除する。配列も同じ）
 ref update smith2024 --set "abstract="
+ref update smith2024 --set "custom.tags="
 echo '{"abstract": null}' | ref update smith2024   # JSONで同じ操作
 
 # 引用を生成
@@ -297,6 +299,8 @@ ref cite smith2024 --in-text                 # 文中引用: (Smith, 2024)
 ref cite smith2024 --csl-file ./custom.csl   # カスタムCSLファイルを使用
 ref cite smith2024 --locale ja-JP            # 日本語ロケール
 ```
+
+`add`・`update`・`edit` は、CSL の型でない `type`（正しい例: `article-journal`、`book`、`chapter`）、空の `id`、存在しない日付（`2021-13-45`）を受け付けず、何も変えません。ライブラリにすでにある値は検査し直さないので、ほかのツールが書いたライブラリも読めます。
 
 ファイルの改行は LF・CRLF・CR のどれでも読み込めます。文献を1件も読み取れない入力（空のファイルや、中身のない項目だけのファイル）は失敗として報告されます。1件も追加されず、失敗した入力があるとき、`ref add` は終了コード 1 で終わります。`[]` だけの CSL-JSON ファイルは、何も追加せず、失敗にもなりません。
 
@@ -448,9 +452,10 @@ ref edit
 **機能：**
 - YAMLまたはJSON形式で文献を開く
 - 保護フィールド（uuid、タイムスタンプ、fulltext）はコメントとして表示
-- エラー時に再編集オプションで検証
+- エラー時に再編集オプションで検証（CSL の型でない `type`、空の `id`、存在しない日付もエラー）
 - 変更した項目だけを保存。エディタを開いている間にほかのコマンドが変更した項目は上書きせず、その名前を表示して、編集した文章を残す（[同時に実行するコマンド](#同時に実行するコマンド)を参照）
-- 日付フィールドはISO形式（`"2024-03-15"`）に簡略化
+- 項目を消すには、その行を消すか値を空にする（`volume:`、JSON では `null`）。`id` と `type` は消せない
+- 日付フィールドはISO形式（`"2024-03-15"`）に簡略化。それ以上の情報（季節、範囲など）を持つ日付は保存された形のまま表示するので、部分ごとに変更・削除できる
 
 ### 出力フォーマット
 

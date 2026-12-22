@@ -91,6 +91,47 @@ describe("addReferences", () => {
       }
     });
 
+    // #157
+    it("should report an unknown type and an impossible date as failed", async () => {
+      mockedImportFromInputs.mockResolvedValue({
+        results: [
+          { success: true, item: { ...createItem("T-2020"), type: "nonsense" }, source: "a.json" },
+          {
+            success: true,
+            item: { ...createItem("D-2020"), issued: { "date-parts": [[2021, 13, 45]] } },
+            source: "a.json",
+          },
+          { success: true, item: createItem("Good-2020"), source: "a.json" },
+        ],
+      });
+
+      const result = await addReferences(["a.json"], library, { force: true });
+
+      expect(result.added.map((i) => i.id)).toEqual(["Good-2020"]);
+      expect(result.failed.map(({ reason, error }) => [reason, error])).toEqual([
+        [
+          "validation_error",
+          expect.stringContaining('[T-2020] type: "nonsense" is not a CSL type'),
+        ],
+        ["validation_error", expect.stringContaining("[D-2020] issued: month 13")],
+      ]);
+    });
+
+    it("should not name an item without id by an id that it was not given", async () => {
+      const { id: _id, ...noId } = createItem("x");
+      mockedImportFromInputs.mockResolvedValue({
+        results: [
+          { success: true, item: { ...noId, type: "nonsense" } as CslItem, source: "a.json" },
+        ],
+      });
+
+      const result = await addReferences(["a.json"], library, { force: true });
+
+      const [failure] = result.failed;
+      expect(failure?.error).toContain('(no id, title "Test Article") type');
+      expect(failure?.error).not.toMatch(/\[[^\]]*\] type/);
+    });
+
     it("should still propagate other errors from the library", async () => {
       library.saveError = new Error("disk on fire");
       mockedImportFromInputs.mockResolvedValue({
