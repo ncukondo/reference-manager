@@ -287,24 +287,29 @@ describe.each(["yaml", "json"] as const)("edit (%s) while the library changes", 
 
   it("keeps the other fields after invalid text was edited again", async () => {
     changeElsewhere = (draft) => draft.update("a", { issued: { "date-parts": [[1999]] } });
+    const type = (value: string) => (format === "yaml" ? `type: ${value}` : `"type": "${value}"`);
     vi.mocked(runValidationPrompt).mockImplementationOnce(async () => {
       changeElsewhere = () => {};
-      edits = [["nonsense", "2022-05"]];
+      edits = [[type("nonsense"), type("book")]];
       return "re-edit";
     });
-    edits = [["2021", "nonsense"]];
+    edits = [[type("article-journal"), type("nonsense")]];
 
     await editAll("a");
 
+    expect(find("a").type).toBe("book");
     expect(find("a").issued).toEqual({ "date-parts": [[1999]] });
-    expect(find("a").accessed).toEqual({ "date-parts": [[2022, 5]] });
+    expect(find("a").accessed).toEqual(createItem("a").accessed);
     expect(find("a").abstract).toBe(createItem("a").abstract);
   });
 
   it.runIf(format === "yaml")("reads unquoted dates like quoted ones (#142)", async () => {
     changeElsewhere = (draft) => draft.update("a", { title: "Changed elsewhere" });
     edits = [
-      ['accessed: "2021"', "accessed: 2021-01-02"],
+      [
+        "  accessed:\n    date-parts:\n      - - 2021\n      - - 2022\n",
+        "  accessed: 2021-01-02\n",
+      ],
       // The same value as before, so not a change
       ['note: "2024-01-01"', "note: 2024-01-01"],
     ];

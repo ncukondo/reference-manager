@@ -6,19 +6,31 @@ import { deserialize, serialize } from "./serializer.js";
 
 type Fields = Record<string, unknown>;
 
-/** The fields of `edited` that are new or have another value. One that is absent does not count. */
+/**
+ * The fields of `edited` that are new or have another value, and those it no longer has. A field that
+ * was shown but whose line was deleted, or whose value was left empty (`null`), is removed: its value
+ * is `undefined`. A `null` that the field already had is not a change (#157).
+ */
 function pickChanged(before: Fields, edited: Fields): Fields {
-  return Object.fromEntries(
-    Object.entries(edited).filter(([key, value]) => !(key in before && isEqual(before[key], value)))
-  );
+  const changed: Fields = {};
+  for (const [key, value] of Object.entries(edited)) {
+    if (value === null) {
+      if (key in before && before[key] !== null) changed[key] = undefined;
+    } else if (!(key in before && isEqual(before[key], value))) {
+      changed[key] = value;
+    }
+  }
+  for (const key of Object.keys(before)) {
+    if (!(key in edited)) changed[key] = undefined;
+  }
+  return changed;
 }
 
 function pickChangedCustom(before: unknown, edited: unknown): unknown {
-  if (!isPlainObject(edited)) {
-    // `custom:` with all its lines deleted reads as null
-    return edited ?? undefined;
-  }
-  const changed = Object.entries(pickChanged(isPlainObject(before) ? before : {}, edited));
+  // `custom:` deleted, or with all its lines deleted (null): each of its fields is removed
+  const fields = edited ?? {};
+  if (!isPlainObject(fields)) return fields; // refused by validation
+  const changed = Object.entries(pickChanged(isPlainObject(before) ? before : {}, fields));
   const own = changed.filter(([key]) => !MANAGED_CUSTOM_FIELDS.has(key));
   return own.length > 0 ? Object.fromEntries(own) : undefined;
 }
@@ -33,7 +45,7 @@ function pickChangedCustom(before: unknown, edited: unknown): unknown {
  *
  * @param original - The reference that the editor showed
  * @param edited - The same reference as read back from the text
- * @returns undefined if nothing was changed. A deleted line is not a change
+ * @returns undefined if nothing was changed. A removed field has the value `undefined`
  */
 export function getUserChanges(
   original: CslItem,
@@ -41,8 +53,8 @@ export function getUserChanges(
   format: EditFormat
 ): Partial<CslItem> | undefined {
   const [before = {}] = deserialize(serialize([original], format), format);
-  const { _extractedUuid, custom, ...changes } = pickChanged(before, edited);
-  const changedCustom = pickChangedCustom(before.custom, custom);
+  const { _extractedUuid, custom: _custom, ...changes } = pickChanged(before, edited);
+  const changedCustom = pickChangedCustom(before.custom, edited.custom);
   if (changedCustom !== undefined) changes.custom = changedCustom;
   return Object.keys(changes).length > 0 ? changes : undefined;
 }

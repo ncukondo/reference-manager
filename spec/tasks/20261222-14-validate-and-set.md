@@ -55,9 +55,9 @@ Fix #157 and #176.
 
 ### Step 3: `edit`: checks before saving, removing fields, dates as objects
 
-- [ ] Write test: `src/cli/commands/edit.validate-and-remove.test.ts`, edit feature tests
-- [ ] Implement: `src/features/edit/`
-- [ ] Verify Green, lint, typecheck
+- [x] Write test: `src/cli/commands/edit.validate-and-remove.test.ts`, edit feature tests
+- [x] Implement: `src/features/edit/`
+- [x] Verify Green, lint, typecheck
 
 ### Step 4: `check --fix` goes on after a rejected value
 

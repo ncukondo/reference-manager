@@ -246,6 +246,7 @@ export async function executeEditCommand(
     error,
     ...(textFile && { keptText: textFile }),
   });
+  if (editResult.aborted) return { ...failure("Edit aborted"), aborted: true };
   if (!editResult.success) return failure(editResult.error ?? "Edit failed");
 
   // 4. Update the references in one write, if there is anything to write

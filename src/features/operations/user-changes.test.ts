@@ -135,6 +135,26 @@ describe("applyUserChanges", () => {
     });
   });
 
+  // #157: `edit` removes a field whose line was deleted
+  it("removes a field, and removes the tags that were shown but keeps those added meanwhile", () => {
+    const draft = libraryWith({ custom: { tags: ["x", "y", "z"] } } as Partial<CslItem>);
+
+    const changes = { title: undefined, custom: { tags: undefined } } as Partial<CslItem>;
+    const result = applyUserChanges(draft, shown, changes);
+
+    expect(result.updated).toBe(true);
+    expect(reference(draft)).not.toHaveProperty("title");
+    expect(reference(draft).custom?.tags).toEqual(["z"]);
+  });
+
+  it("removes the tags field if no tag is left", () => {
+    const draft = libraryWith();
+
+    applyUserChanges(draft, shown, { custom: { tags: undefined } } as Partial<CslItem>);
+
+    expect(reference(draft).custom).not.toHaveProperty("tags");
+  });
+
   it("passes the options on", () => {
     const draft = new ReferenceCollection([shown, { id: "b", type: "book" }]);
 

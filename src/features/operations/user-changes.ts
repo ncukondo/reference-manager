@@ -70,7 +70,9 @@ function resolveField(
 ): { value: unknown } | undefined {
   if (isEqual(current, shown) || isEqual(current, ours)) return { value: ours };
   if (field === "custom.tags") {
-    const tags = mergeTags(shown, ours, current);
+    // Removing the field removes the tags that were shown; those added meanwhile stay
+    const tags = mergeTags(shown, ours === undefined ? [] : ours, current);
+    if (ours === undefined && tags?.length === 0) return { value: undefined };
     return tags ? { value: tags } : undefined;
   }
   if (field === "note") {
@@ -88,8 +90,8 @@ function resolveField(
  * added to instead, as with `tags+=`.
  *
  * @param shown - The reference as the user was shown it
- * @param changes - The fields that the user changed, with their new values. Fields directly under
- *   `custom` count one by one
+ * @param changes - The fields that the user changed, with their new values; `undefined` removes a
+ *   field. Fields directly under `custom` count one by one
  */
 export function applyUserChanges(
   draft: LibraryDraft,
