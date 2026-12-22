@@ -18,11 +18,11 @@ test and of PowerShell use up the rest.
 
 ## Steps
 
-- [ ] Change the test; the next test ("fails after 2 seconds") stays as strict as before
-- [ ] CI passes on Windows; run the Windows job more than once if it can be done without extra commits
+- [x] Change the test; the next test ("fails after 2 seconds") stays as strict as before
+- [x] CI passes on Windows; run the Windows job more than once if it can be done without extra commits
 
 ## Completion Checklist
 
-- [ ] Lint, typecheck pass; CI passes on all systems
-- [ ] No CHANGELOG entry (tests only)
-- [ ] PR created
+- [x] Lint, typecheck pass; CI passes on all systems
+- [x] No CHANGELOG entry (tests only)
+- [x] PR created
