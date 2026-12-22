@@ -90,6 +90,21 @@ set aside and ignore copies with `ref conflicts`. Merging (ADR-019 steps 2 and 3
 - [x] Verify Green, Lint/Type check
 - [x] Spec, ADR-019, READMEs, CHANGELOG
 
+### Step 9: Second review of #191
+
+- [x] Write tests: another library sharing one reference is not a copy; a copy with far more or fewer
+      references than the library is; `ignore --by-name` whatever the content; `ignore` keeps no verdict that
+      must be found again; marks saved at the same time; advice without `set-aside --force` for another
+      library and while the library cannot be loaded; the copies named when a name is ambiguous
+- [x] Write tests for set-aside: a new file at the copy's name meanwhile is kept; a stored file that does not
+      read back the same; no hard links (store and put back by rename); a deletion that reports an error;
+      the clock test named for what it checks
+- [x] Verify Red against the previous code
+- [x] Implement: the rule for a version of the library, `--by-name`, the cache under the library's lock,
+      set-aside under a name of its own
+- [x] Verify Green, Lint/Type check
+- [x] Spec, ADR-019 (rule, acceptance row), READMEs (`--by-name`, `max_age_days`), CHANGELOG
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-conflict-copies.sh`
@@ -99,6 +114,7 @@ Non-TTY tests (automated):
 - [x] `ref conflicts` lists it; `-o json` too
 - [x] `ref conflicts set-aside` refuses it without `--force`; with `--force` the file moves to the cache
 - [x] `ref conflicts ignore` silences it until it changes
+- [x] Another library beside it is ignored by name, also after it changes
 
 ## Completion Checklist
 

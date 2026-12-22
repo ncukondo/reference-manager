@@ -40,12 +40,20 @@ See: `src/features/conflict-copies/names.ts`
 |---|---|---|
 | `known-state` | Its SHA-256 is the library's, or the hash in the name of one of this computer's backups. Nothing in it can be missing | No |
 | `unreadable` | Not JSON: damaged, cut off, empty, or still being written by the client | Yes, unless ignored |
-| `not-a-library` | JSON but not an array, or none of its references is in the library | No |
+| `not-a-library` | JSON but not an array, or too few of its references are in the library (below): another library kept beside it | No |
 | `has-changes` | Anything else | Yes, unless ignored |
 
-A reference of the copy is in the library if its `custom.uuid` **or** its `id` is. Both count, because two
-computers give a library without uuids different ones: each write saves a new uuid for every reference that
-has none in the file. Erring towards `has-changes` costs at most one `ignore`.
+A reference of the copy is **shared** if its `custom.uuid` **or** its `id` is in the library. Both count,
+because two computers give a library without uuids different ones: each write saves a new uuid for every
+reference that has none in the file.
+
+A JSON array is a version of the library if the shared references are at least half of the smaller of the
+two (the copy or the library) and at least 2 (1 if the smaller has 1). So `library-thesis.json` with one
+reference copied from the library is `not-a-library`. The smaller of the two, because a real copy can have far
+more references than the library (the other computer imported many) or far fewer (it deleted many), and a
+missed copy loses changes. A file that passes but is another library, such as one made from some of the
+library's references, is ignored once by name (`ignore --by-name`). One shared uuid is not enough either: a
+reference copied into another library keeps its uuid.
 
 If the library cannot be loaded (`ref conflicts` with a damaged library), a JSON array that is not a known
 state counts as `has-changes`, and this verdict is not kept.
@@ -56,17 +64,20 @@ command.
 ### Cache
 
 `conflict-copies.json` in the library's backup directory (`backup.directory`, also with `--no-backup`) keeps for
-each candidate its size, mtime, hash, verdict and the mark of `ignore`. A candidate whose size and mtime are
+each candidate its size, mtime, hash, verdict and the marks of `ignore` (by content or by name). A candidate whose size and mtime are
 unchanged is not read again; one whose content is unchanged is not judged again, except that its hash is
 compared with the library's and the backups' each time: a copy whose content the library has taken over
 becomes `known-state`. A verdict made while the library has no references is not kept: a library not yet
 synced to this computer can still get them. Entries of files that are gone are dropped, except marks to
 ignore. A cache that cannot be read is empty; one that cannot be written is not an error.
 
-The marks to ignore belong to `ref conflicts ignore`. A search that writes the cache reads it again first and
-takes the marks from it as they are then, so an `ignore` or `--undo` made meanwhile stays. The cache is
-written through a temporary file; such files older than an hour, left by processes that died, are deleted
-after each write.
+The marks to ignore belong to `ref conflicts ignore`. The cache is changed under the library's lock
+(ADR-018), on the cache as it is then: a search takes the marks from it, and `ignore` changes only the mark of
+its file, keeping the verdict that the search saved (or none, such as one made while the library was empty).
+So a search, an `ignore` or an `--undo` running at the same time lose nothing of each other. The notice waits
+at most 2 seconds for the lock and otherwise leaves the verdicts to the next command. The cache is written
+through a temporary file; such files older than an hour, left by processes that died, are deleted after each
+write.
 
 See: `src/features/conflict-copies/find.ts`
 
@@ -86,7 +97,8 @@ fails a command: a folder that cannot be listed is looked at again by the next o
 
 **Cost**: one `realpath` of the library and one `readdir` of its folder, without file types. Only candidates
 are `lstat`ed, and only then the backup directory is found (another `realpath` of the library) and the cache
-is read. On a cloud or network drive each of these is a round trip. With 5,000 references (4.5 MB) and five candidates, `ref list --limit 1` took 749 ms
+is read; the library's lock is taken only when the cache changes. On a cloud or network drive each of these
+is a round trip. With 5,000 references (4.5 MB) and five candidates, `ref list --limit 1` took 749 ms
 against 736 ms without them (median of 7, Linux); the first run, which judges the copies, 799 ms.
 
 See: `src/features/conflict-copies/notice.ts`, `src/cli/execution-context.ts`
@@ -96,33 +108,36 @@ See: `src/features/conflict-copies/notice.ts`, `src/cli/execution-context.ts`
 ```
 ref conflicts [-o text|json]
 ref conflicts set-aside [files...] [--force]
-ref conflicts ignore <files...> [--undo]
+ref conflicts ignore <files...> [--by-name] [--undo]
 ```
 
 A file is a name in the library's folder, or a path (it contains `/` or `\`). It is matched exactly (in NFC),
-and otherwise without case, as on the file systems of Windows and macOS, if that leaves exactly one
-candidate. One that is not a candidate is an error, and nothing is done.
+and otherwise without case, as on the file systems of Windows and macOS. One that is not a candidate, or that
+matches more than one without case (the error names them), is an error, and nothing is done.
 
 If the library cannot be loaded, `set-aside` and `ignore` change nothing, give its error and exit with 4.
 
 ### `ref conflicts`
 
-Lists the candidates, oldest first, with verdict, `ignored`, local modification time and size, and what can
-be done. `-o json`:
+Lists the candidates, oldest first, with verdict, `ignored` or `ignored by name`, local modification time and
+size, and what can be done. For a copy with changes that is: compare it, add what is missing, then
+`set-aside --force`; and for a file that is another library kept there on purpose, not that, but
+`ignore --by-name`. `-o json`:
 
 ```json
 {
   "library": "/path/library.json",
   "copies": [
     { "name": "library-PC.json", "path": "/path/library-PC.json", "verdict": "has-changes",
-      "ignored": false, "size": 4523011, "modified": "2026-12-22T01:31:00.000Z" }
+      "ignored": false, "ignoredByName": false, "size": 4523011, "modified": "2026-12-22T01:31:00.000Z" }
   ]
 }
 ```
 
 Without candidates: `No conflict copies beside <library>.` Exit 0; 1 for an unknown format. If the library
-cannot be loaded, the copies are still listed (one may be its good version), and then its error is given and
-the exit code is 4, as with `ref list`.
+cannot be loaded, the copies are still listed (one may be its good version), with advice to restore the library
+from a backup rather than to set aside or ignore, which cannot be done then; its error is given and the exit
+code is 4, as with `ref list`.
 
 ### `ref conflicts set-aside`
 
@@ -131,15 +146,22 @@ none, exit 0). Other copies only with `--force`; without it, each is named on st
 
 For each copy:
 
-1. Read it; if its hash is no longer the one listed, keep it and report it.
-2. Write it gzip-compressed, owner only, to a temporary file in `<backup dir of the library>/conflict-copies/`,
+1. Rename it in its folder to `<stem>.set-aside-<pid>-<ms><extension>`, such as
+   `library-PC.set-aside-4242-1766395000000.json`. From here on only this file is checked, stored and deleted:
+   a file that a sync client puts at the copy's name meanwhile is left alone. The name is still a candidate's,
+   so a copy left under it by a process that stopped is found and listed again.
+2. Read it; if its hash is no longer the one listed, give it its name back and report it.
+3. Write it gzip-compressed, owner only, to a temporary file in `<backup dir of the library>/conflict-copies/`,
    and sync it to the disk.
-3. Give it the first free name of `<UTC time>-<name>.gz`, `<UTC time>-<name>.2.gz`, ...: through a hard link,
-   which fails if the name is taken, so no stored file is ever replaced.
-4. Read the stored file back and decompress it; it must be the copy byte for byte.
-5. Read the copy again; delete it only if unchanged. If any step fails, remove the stored file and keep the
-   copy.
-6. Delete files set aside longer ago than `backup.max_age_days`, as with backups except thinning: the newest
+4. Give it the first free name of `<UTC time>-<name>.gz`, `<UTC time>-<name>.2.gz`, ...: through a hard link,
+   which fails if the name is taken, so no stored file is ever replaced (where there are no hard links: a
+   rename after a look).
+5. Read the stored file back and decompress it; it must be the copy byte for byte.
+6. Delete the renamed copy. If that reports an error but the file is gone, the stored file stays.
+7. If any step fails, the stored file is removed and the copy gets its name back, through a hard link (or a
+   rename after a look), so that a new file at that name is not replaced; if one is there, the copy stays
+   under the name of step 1 and the error says so.
+8. Delete files set aside longer ago than `backup.max_age_days`, as with backups except thinning: the newest
    10 stay whatever their age, and files dated in the future (set aside while the clock was wrong) are left
    alone and not counted. Temporary files older than an hour are deleted.
 
@@ -151,7 +173,9 @@ See: `src/features/conflict-copies/set-aside.ts`
 ### `ref conflicts ignore`
 
 Marks each copy in the cache, with its hash: it is no longer named until its content changes, also while the
-file is away for a while. `--undo` takes the mark back. stdout: `Ignoring <name> until it changes.` /
-`No longer ignoring <name>.`
+file is away for a while. With `--by-name`, it is no longer named whatever its content, until `--undo`: for a
+file kept there on purpose, such as another library. `--undo` takes both marks back. The marks are kept on
+this computer only. stdout: `Ignoring <name> until it changes.` / `Ignoring <name> by name, whatever its
+content.` / `No longer ignoring <name>.`
 
 See: `src/cli/commands/conflicts.ts`

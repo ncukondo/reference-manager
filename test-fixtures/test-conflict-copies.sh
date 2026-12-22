@@ -121,6 +121,21 @@ expect_not_contains "nothing is named afterwards" "$ERR" "$NOTICE"
 OUT="$(cli conflicts 2>&1)"
 expect_contains "the list is empty" "$OUT" "No conflict copies beside"
 
+echo "Another library kept beside it, ignored by name"
+THESIS="$TEST_DIR/cloud/library-thesis.json"
+# Made from the library's only reference: it looks like a copy
+sed -E 's/"title": ?"[^"]*"/"title": "Thesis title"/' "$LIB" > "$THESIS"
+ERR="$(cli show Smith2020 2>&1 >/dev/null)"
+expect_contains "it is named at first" "$ERR" "library-thesis.json beside the library $NOTICE"
+OUT="$(cli conflicts 2>&1)"
+expect_contains "the list tells how to ignore it by name" "$OUT" "ref conflicts ignore --by-name"
+cli conflicts ignore --by-name library-thesis.json >/dev/null
+sed -E 's/"title": ?"[^"]*"/"title": "Thesis title, changed"/' "$LIB" > "$THESIS"
+ERR="$(cli show Smith2020 2>&1 >/dev/null)"
+expect_not_contains "it is not named after it changes" "$ERR" "$NOTICE"
+OUT="$(cli conflicts 2>&1)"
+expect_contains "the list shows it as ignored by name" "$OUT" "ignored by name"
+
 echo
 echo "PASS: $PASS  FAIL: $FAIL"
 [[ "$FAIL" -eq 0 ]]

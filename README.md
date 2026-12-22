@@ -892,8 +892,8 @@ ref conflicts set-aside   # move copies that hold nothing new out of the folder
 
 - A copy whose content the library has already had on this computer (a backup) is a *known state*: nothing in it is missing, and it is not named on every command.
 - Merging copies is not available yet. Until it is, compare the copy with your library, add what is missing with `ref update` or `ref edit`, and then set the copy aside with `--force`, for example `ref conflicts set-aside --force library-DESKTOP-1AB2C3D.json`.
-- `set-aside` compresses the copy into the backup directory (`conflict-copies/` beside the backups) and deletes it from the folder, so the other computers stop seeing it too.
-- For a file that you keep there on purpose, `ref conflicts ignore library-2024.json` stops the warning until the file changes (`--undo` takes this back).
+- `set-aside` compresses the copy into the backup directory (`conflict-copies/` beside the backups) and deletes it from the folder, so the other computers stop seeing it too. Copies set aside are deleted after `max_age_days` (see Backups), except the newest 10.
+- A file is taken for a copy only if at least half of its references (or of the library's, if the library has fewer) are in the library. Another library that you keep there on purpose, such as `library-thesis.json` made from some of your references, can still look like one: do not set it aside, but stop the warning for good with `ref conflicts ignore --by-name library-thesis.json`. Without `--by-name`, `ignore` stops it until the file changes. `--undo` takes either back.
 - A copy that cannot be read (damaged, or not completely synced yet) is named too. If it stays unreadable once the sync has finished, open it in an editor to see what it holds.
 - Copies that a client keeps elsewhere, such as Google Drive's `Lost & Found` folder or a version history, are not found, and neither is a copy that iCloud has not downloaded yet (a placeholder such as `.library 2.json.icloud`).
 
