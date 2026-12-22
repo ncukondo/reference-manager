@@ -6,11 +6,14 @@
  * and existing type definitions to avoid duplication.
  */
 
-import { basename, isAbsolute } from "node:path";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join } from "node:path";
+import { format } from "node:util";
 import type { Command, Option } from "commander";
 import type { CompletionItem, TabtabEnv } from "tabtab";
 import { BUILTIN_STYLES } from "../config/csl-styles.js";
-import { getAllConfigKeys } from "../config/key-parser.js";
+import { getAllConfigKeys, getConfigSections } from "../config/key-parser.js";
 import { expandTilde, loadConfig } from "../config/loader.js";
 import type { LibraryAccess } from "../core/library-interface.js";
 import { Library } from "../core/library.js";
@@ -44,7 +47,7 @@ const ADD_INPUT_FORMATS = [
 ] as const;
 
 // Config section names for --section option
-const CONFIG_SECTIONS = ["backup", "citation", "cli", "fulltext", "pubmed"] as const;
+const CONFIG_SECTIONS = getConfigSections();
 
 // Attachment role values for --role/-r option
 const ATTACHMENT_ROLES = ["fulltext", "supplement", "notes", "draft"] as const;
@@ -447,8 +450,8 @@ async function askShell(): Promise<Shell | undefined> {
   );
 }
 
-/** The file to add completion to: that of the shell, or another one */
-async function askLocation(): Promise<string | undefined> {
+/** The shell, and the file to add completion to: that of the shell, or another one */
+async function askLocation(): Promise<{ shell: Shell; location: string } | undefined> {
   const shell = await askShell();
   if (!shell) return undefined;
   const location = SHELL_LOCATIONS[shell];
@@ -462,13 +465,39 @@ async function askLocation(): Promise<string | undefined> {
     },
     "Answer y or n, or Ctrl+D to cancel."
   );
-  if (accepted !== false) return accepted && location;
+  if (accepted !== false) return accepted ? { shell, location } : undefined;
   const other = await askUntil<string>(
     "Which file then? (absolute path, empty to cancel) ",
     (answer) => (answer === "" || isAbsolute(expandTilde(answer)) ? answer : undefined),
     "The path must be absolute."
   );
-  return other || undefined;
+  return other ? { shell, location: other } : undefined;
+}
+
+/** The shell that $SHELL names, such as "bash"; empty if it is not set */
+function shellOfEnv(): string {
+  return basename(process.env.SHELL ?? "");
+}
+
+/**
+ * Run tabtab's installer for this shell. It picks the script and its file name by $SHELL, not by
+ * the shell asked for (#178), so $SHELL names this shell while it runs.
+ */
+async function withShell<T>(shell: Shell, run: () => Promise<T>): Promise<T> {
+  const original = process.env.SHELL;
+  process.env.SHELL = shell;
+  try {
+    return await run();
+  } finally {
+    if (original === undefined) Reflect.deleteProperty(process.env, "SHELL");
+    else process.env.SHELL = original;
+  }
+}
+
+/** The completion scripts of ref that tabtab wrote, by shell */
+function installedShells(): Shell[] {
+  const directory = join(homedir(), ".config", "tabtab");
+  return SHELLS.filter((shell) => existsSync(join(directory, `ref.${shell}`)));
 }
 
 /**
@@ -486,24 +515,85 @@ export async function installCompletion(commandName = "completion install"): Pro
     setExitCode(ExitCode.ERROR);
     return;
   }
-  const location = await askLocation();
-  if (!location) {
+  const answer = await askLocation();
+  if (!answer) {
     process.stderr.write("Cancelled.\n");
     setExitCode(ExitCode.CANCELLED);
     return;
   }
+  const { shell, location } = answer;
+  const shellOfEnvironment = shellOfEnv();
+  if (shellOfEnvironment !== "" && shellOfEnvironment !== shell) {
+    process.stderr.write(
+      `Installing completion for ${shell}, while $SHELL is ${shellOfEnvironment}.\n`
+    );
+  }
   const installer = await import("tabtab/lib/installer.js");
-  await installer.install({ name: "ref", completer: "ref", location });
+  await withShell(shell, () => installer.install({ name: "ref", completer: "ref", location }));
 }
 
 /**
- * Uninstall shell completion
+ * Uninstall shell completion: for every shell that has it, not only that of $SHELL (#178).
+ *
+ * tabtab removes the line that loads it from the default file of each shell (~/.bashrc, ...); a
+ * line added to another file stays, and then loads nothing.
  */
 export async function uninstallCompletion(): Promise<void> {
-  const tabtab = await import("tabtab");
-  await tabtab.uninstall({
-    name: "ref",
-  });
+  const shells = installedShells();
+  if (shells.length === 0) {
+    process.stderr.write("Shell completion for ref is not installed.\n");
+    return;
+  }
+  const installer = await import("tabtab/lib/installer.js");
+  for (const shell of shells) {
+    try {
+      await withShell(shell, () => namingShell(shell, () => installer.uninstall({ name: "ref" })));
+    } catch (error) {
+      process.stderr.write(
+        `Error: could not uninstall completion for ${shell}: ${describeFileError(error)}\n`
+      );
+      setExitCode(ExitCode.ERROR);
+    }
+  }
+}
+
+/**
+ * Run tabtab's uninstall with its closing line naming the shell: for several shells it printed
+ * "=> Uninstalled completion for ref package" once for each, without saying which.
+ */
+async function namingShell<T>(shell: Shell, run: () => Promise<T>): Promise<T> {
+  const log = console.log;
+  console.log = (...args: unknown[]) => {
+    const line = format(...args);
+    log(
+      /^=> Uninstalled completion for /.test(line)
+        ? `=> Uninstalled completion for ref in ${shell}`
+        : line
+    );
+  };
+  try {
+    return await run();
+  } finally {
+    console.log = log;
+  }
+}
+
+/** Problems of the file system in words: Node's messages name the system call and the code */
+const FILE_PROBLEMS: Record<string, string> = {
+  ENOENT: "does not exist",
+  ENOTDIR: "is inside something that is not a folder",
+  EISDIR: "is a folder, not a file",
+  EACCES: "cannot be changed: permission denied",
+  EPERM: "cannot be changed: permission denied",
+  EROFS: "is on a read-only drive",
+};
+
+function describeFileError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const { code, path } = error as NodeJS.ErrnoException;
+  if (code === undefined) return error.message;
+  const problem = FILE_PROBLEMS[code] ?? `could not be used (system error ${code})`;
+  return path ? `${path} ${problem}` : `a file ${problem}`;
 }
 
 /**

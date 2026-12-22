@@ -21,6 +21,8 @@ export interface ConfigKeyInfo {
   enumValues?: string[];
   /** Whether the value is optional (can be unset) */
   optional?: boolean;
+  /** A secret, such as an API key: `config show` hides it, `config get` gives it when asked by name */
+  secret?: boolean;
 }
 
 /**
@@ -66,7 +68,13 @@ const CONFIG_KEY_REGISTRY: ConfigKeyInfo[] = [
 
   // pubmed section
   { key: "pubmed.email", type: "string", description: "Email for PubMed API", optional: true },
-  { key: "pubmed.api_key", type: "string", description: "API key for PubMed", optional: true },
+  {
+    key: "pubmed.api_key",
+    type: "string",
+    description: "API key for PubMed",
+    optional: true,
+    secret: true,
+  },
 
   // fulltext section
   {
@@ -112,6 +120,7 @@ const CONFIG_KEY_REGISTRY: ConfigKeyInfo[] = [
     type: "string",
     description: "API key for CORE",
     optional: true,
+    secret: true,
   },
   {
     key: "fulltext.sources.ncbi_email",
@@ -325,6 +334,30 @@ export function getAllConfigKeys(section?: string): string[] {
 
   const prefix = `${section}.`;
   return allKeysCache.filter((key) => key.startsWith(prefix));
+}
+
+/**
+ * The static keys in the order of the registry: by section, the main ones first. `config show` uses
+ * it; `getAllConfigKeys()` sorts them.
+ */
+export function getConfigKeysInOrder(): string[] {
+  return CONFIG_KEY_REGISTRY.map((info) => info.key);
+}
+
+/** Whether the value of the key is a secret, such as an API key. */
+export function isSecretConfigKey(key: string): boolean {
+  return getConfigKeyInfo(key)?.secret === true;
+}
+
+/**
+ * The sections of the settings, such as "citation": those that `config show --section` and
+ * `config keys --section` accept.
+ */
+export function getConfigSections(): string[] {
+  const sections = getAllConfigKeys()
+    .filter((key) => key.includes("."))
+    .map((key) => parseConfigKey(key)[0] as string);
+  return [...new Set(sections)].sort();
 }
 
 /**

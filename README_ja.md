@@ -167,9 +167,11 @@ ref completion
 # または明示的に
 ref completion install
 
-# 補完を削除
+# 補完を削除（入っているすべてのシェルから）
 ref completion uninstall
 ```
+
+補完のスクリプトは、`$SHELL` が別のシェルでも、選んだシェルのものが書かれます。
 
 インストール後、シェルを再起動するか設定ファイルをsourceしてください：
 
@@ -568,6 +570,13 @@ ref list --limit 20                    # 最初の20件を表示
 ref list -n 20 --offset 40             # 41-60件目を表示
 ```
 
+結果の一部だけを表示するときは、出力の先頭に `# Showing 41-60 of 150 references` のような行が付きます。
+`--ids-only`、`--uuid-only`、キーの形式、BibTeX では、この行は stderr に出るので、パイプの先にはデータだけが渡ります：
+
+```bash
+ref search "author:smith" --limit 5 --ids-only | xargs ref cite
+```
+
 ソートフィールドのエイリアス: `pub`→`published`, `mod`→`updated`, `add`→`created`, `rel`→`relevance`
 
 ## 設定
@@ -638,6 +647,10 @@ ref config set email user@example.com
 | Crossref | `ref add <DOI>`、`ref check` | 毎秒5件ではなく10件まで問い合わせられる（polite pool）。遮断の前にCrossrefから連絡を受けられる |
 | Google Books、Open Library | `ref add <ISBN>` | Open Libraryは毎秒1件ではなく3件まで（アドレスは両方に送られる） |
 | PubMed、Unpaywall、NCBI | `ref add <PMID>`、`ref check`、`ref fulltext` | `pubmed.email`・`fulltext.sources.unpaywall_email`・`fulltext.sources.ncbi_email`が未設定のときに使う |
+
+`ref add <DOI>`は、JaLCに登録されたDOI（J-STAGEなど国内の雑誌）も、日本語の題名・著者名のまま追加します。
+doi.orgから書誌を得られないときは、DOIを登録した機関をdoi.orgに問い合わせ、その機関（Crossref REST APIまたは
+JaLC REST API）から取得します。登録機関の問い合わせとJaLCには連絡先を送りません。
 
 指定しなければ連絡先は送りません。その場合、連絡先が必須のUnpaywallは使いません。空白だけのアドレスは指定なしと
 同じです。`REFERENCE_MANAGER_EMAIL=`（空で設定）は、設定ファイルにかかわらず連絡先を送りません。`ref add`で

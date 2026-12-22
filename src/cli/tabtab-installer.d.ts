@@ -9,4 +9,6 @@ declare module "tabtab/lib/installer.js" {
     /** The shell configuration file, such as ~/.bashrc */
     location: string;
   }): Promise<void>;
+  /** Removes the completion of the shell that $SHELL names */
+  export function uninstall(options: { name: string }): Promise<void>;
 }

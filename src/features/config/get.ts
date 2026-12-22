@@ -2,7 +2,7 @@
  * Config get subcommand - retrieves a specific configuration value
  */
 
-import { isValidConfigKey, toInternalPath } from "../../config/key-parser.js";
+import { isRemovedConfigKey, isValidConfigKey, toInternalPath } from "../../config/key-parser.js";
 import type { Config } from "../../config/schema.js";
 
 /**
@@ -27,6 +27,8 @@ export interface GetConfigResult {
   fromEnv?: boolean;
   /** Error message (if not found) */
   error?: string;
+  /** Why it was not found: a key that is not set is not an error */
+  reason?: "unknown_key" | "removed_key" | "not_set";
 }
 
 /**
@@ -37,9 +39,17 @@ export function getConfigValue(
   key: string,
   options: GetConfigOptions
 ): GetConfigResult {
+  if (isRemovedConfigKey(key)) {
+    return {
+      found: false,
+      reason: "removed_key",
+      error: `Configuration key '${key}' was removed and has no effect`,
+    };
+  }
+
   // Validate key
   if (!isValidConfigKey(key)) {
-    return { found: false, error: `Unknown configuration key: '${key}'` };
+    return { found: false, reason: "unknown_key", error: `Unknown configuration key: '${key}'` };
   }
 
   // Check environment override
@@ -57,7 +67,7 @@ export function getConfigValue(
 
   // Check for unset values
   if (value === undefined || value === null) {
-    return { found: false, error: `Value for '${key}' is not set` };
+    return { found: false, reason: "not_set", error: `Value for '${key}' is not set` };
   }
 
   return { found: true, value };

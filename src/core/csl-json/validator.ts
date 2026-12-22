@@ -84,14 +84,15 @@ function toIssue(
   item: unknown,
   path: PropertyKey[],
   issue: ZodIssue,
-  location: { id?: string | undefined; index?: number }
+  location: { id?: string | undefined; index?: number },
+  withFix = true
 ): { issue: CslValidationIssue; line: string } {
   const itemId = getAtPath(item, ["id"]);
   const id = location.id ?? (typeof itemId === "string" && itemId !== "" ? itemId : undefined);
   const { index } = location;
   const field = formatFieldPath(path);
   const message = issue.message.replace(/^Invalid input: /, "");
-  const fix = suggestFix(item, path, issue);
+  const fix = withFix ? suggestFix(item, path, issue) : undefined;
 
   const label = describeItem(item, id);
   const position = index === undefined ? "" : ` (item ${index + 1})`;
@@ -152,6 +153,11 @@ export function validateCslJson(data: unknown, options: ValidateCslJsonOptions =
 interface ValidateCslItemOptions extends ValidateCslJsonOptions {
   /** Names the item when its own `id` may be missing or be the invalid value */
   id?: string;
+  /**
+   * Suggest how to repair each value (default). Off for a record fetched from a service, which the
+   * user cannot repair before it is added
+   */
+  fixes?: boolean;
 }
 
 /** Turn the schema's complaints about a single item into a readable error. */
@@ -161,7 +167,9 @@ export function toCslItemError(
   options: ValidateCslItemOptions = {}
 ): CslValidationError {
   return buildError(
-    error.issues.map((issue) => toIssue(item, issue.path, issue, { id: options.id })),
+    error.issues.map((issue) =>
+      toIssue(item, issue.path, issue, { id: options.id }, options.fixes !== false)
+    ),
     options
   );
 }

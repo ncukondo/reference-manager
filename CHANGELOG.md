@@ -251,6 +251,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`ref add <DOI>` adds DOIs registered with JaLC** (#118): J-STAGE journals such as 医学教育 failed with
+  `Invalid CSL-JSON data for DOI …: [`, because doi.org's record for them has no `type`
+  - Every DOI record (doi.org, Crossref REST API, JaLC REST API) is normalized before it is checked, so a
+    DOI gives the same record whichever service answers: a missing `type` becomes `article-journal` when
+    the record names a journal, volume or pages, else `book` with an ISBN, else `document`; an article's
+    `number` becomes its `issue`; a list of ISSNs or ISBNs keeps the first, and an ISSN is written
+    `NNNN-NNNN`; a subtitle is joined to the title; Crossref's type names (`journal-article`,
+    `monograph`, …) become CSL's on every path
+  - The Crossref REST API fallback used to save Crossref's own type names, such as `journal-article`
+    instead of `article-journal`: references added that way while doi.org was failing keep them until
+    you change their `type` (`ref update <id> --set "type=article-journal"`)
+  - When doi.org fails, or its record is still invalid, `ref add` asks doi.org which agency registered
+    the DOI and then that agency's API: Crossref REST API (as before) or the JaLC REST API, whose records
+    keep their ISBN, article number (as pages) and kind of book (report, thesis). DOIs of other agencies
+    (DataCite, …) get no second request, and a DOI doi.org does not know is reported as not registered.
+    When doi.org cannot tell the agency, Crossref is asked, as before. The agency lookup (5
+    requests/second) and JaLC (1 request/second) receive no contact address
+  - A timeout names the service and the DOI
+  - A record that is still invalid is reported as the service's, naming the field and the problem
+    (`title: expected string, received number`) in text output too, with no fix to apply; the same for
+    records fetched by PMID, ISBN and arXiv ID
+  - Japanese titles and names (`family`/`given`) are saved as fetched
+
+- **Pagination header out of pipes** (#177): with `--limit` or `--offset`, `list` and `search` printed
+  `# Showing 1-5 of 20 references` as the first line of stdout in every format, so
+  `ref search … --limit 5 --ids-only | xargs …` got `#` as an id. The formats that programs read
+  (`--ids-only`, `--uuid-only`, the key formats, BibTeX) now write it to stderr (left out with `--quiet`);
+  pretty output keeps it. When all results are shown (`--limit 10` with 5 results), there is no header,
+  as `spec/features/pagination.md` says
+- **Shell completion for the chosen shell** (#178): `ref completion install` wrote the script of `$SHELL`,
+  so choosing fish in bash put a bash script into `config.fish`. It now writes that of the chosen shell, and
+  says when `$SHELL` is another. `ref completion uninstall` removes the completion of every shell that has
+  it, not only that of `$SHELL`, names the shell of each, and says when none is installed or why one failed
+- **Messages that told something else than what happened** (#160)
+  - `ref update <id> --set id=<new id>` and `ref edit` reported `ID collision resolved` for a free id. The
+    change is now shown as `id: "old" → "new"`; a collision names the requested and the given id
+  - `ref add --verbose` kept errors short: the global `--verbose` took the flag, before and after `add`
+  - `ref config get` of an unknown key, or of a removed one (`mcp.*`, `server.*`, `watch.*`), says so on
+    stderr instead of only exiting with 1. A key that is not set still exits with 1 without a word
+  - `ref config show` lists every setting: `email`, `fulltext.*`, `url.*`, `citation.default_key_format`
+    and `cli.tui.clipboard_auto_copy` were missing. `--section` of `show` and `keys` refuses a section that
+    does not exist instead of printing nothing, and its shell completion offers `attachments` and `url`
+  - `ref config show` hides API keys (`pubmed.api_key`, `fulltext.sources.core_api_key`): `****abcd`, only
+    the last 4 characters, or `****` for a short one. `ref config get <key>` still gives the whole value
+  - A library path that is a folder, or cannot be read, is named with the reason in words instead of
+    Node's `EISDIR: illegal operation on a directory, read`
+
 - **Several `--set` on one field are all applied, in the order given** (#176): only the last one took effect.
   `ref update <id> --set "custom.tags-=a" --set "custom.tags+=z"` on `[a, b]` now gives `[b, z]`, not
   `[a, b, z]`. `+=` and `-=` without an `=` are applied to the list as it is when the change is written, so a
