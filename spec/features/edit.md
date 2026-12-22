@@ -257,6 +257,15 @@ printed (`The edited text is kept in <path>`), if a reference was not saved (con
 collision), if the library could not be written (for example, the lock was not free), and if the text could not
 be parsed. It is deleted when the editor exits with an error or the user aborts after a validation error.
 
+Kept texts are not left for ever (#161): they are in the folder of the texts (see Temporary File), and before
+it makes a new text, `ref edit` deletes those there that were last changed more than 7 days ago. The message says so
+(`ref edit deletes it after 7 days.`), so the user knows to save or copy the text before. A text that cannot be
+deleted (an editor on Windows still has it open) is tried again by the next `ref edit`. Only files named
+`ref-edit-*.yaml` or `ref-edit-*.json` in that folder are deleted. Versions before 0.39.0 kept texts in the temp
+directory itself; those are not deleted, as other programs' files are there too. The age is that of the last
+change, so the text of an editor left open for more than 7 days without saving can be deleted by another
+`ref edit`.
+
 ### References That Share a UUID
 
 A hand-edited or merged library can have one uuid several times. The text is still matched with the opened
@@ -391,10 +400,20 @@ When editing multiple references:
 
 ### Temporary File
 
-- Location: System temp directory (`os.tmpdir()`)
+- Location: `edit/` in the cache folder of the account (`src/config/paths.ts`): `$XDG_CACHE_HOME/reference-manager/edit`
+  (`~/.cache/reference-manager/edit`) on Linux, `~/Library/Caches/reference-manager/edit` on macOS,
+  `%LOCALAPPDATA%\reference-manager\Cache\edit` on Windows. A folder of its own, so that removing old kept
+  texts touches no other file
+- Access: for the account only. The folder is created with mode 0700 (a folder that is there is set to 0700)
+  and the text with 0600; Windows has no such modes
+- If the folder cannot be created or used (a file is in the way, permission denied, read-only or full drive),
+  `ref edit` opens no editor, says why in words (`Cannot keep the text to edit in <folder>: <problem>`) and exits
+  with 1
+  (See: `src/features/edit/edit-session.ts`)
 - Naming: `ref-edit-{timestamp}-{random}.{yaml|json}`, created only if absent, so edits started at the same moment never share a file
 - Encoding: UTF-8
-- Deleted when everything in it was saved or the edit was aborted; otherwise kept (see Keeping the Edited Text)
+- Deleted when everything in it was saved or the edit was aborted; otherwise kept for 7 days (see Keeping the
+  Edited Text)
 
 ### TTY Requirement
 

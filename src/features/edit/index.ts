@@ -12,10 +12,13 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import {
   type EditFormat,
+  EditTextError,
   createTempFile,
   deleteTempFile,
   openEditor,
+  prepareEditTextDirectory,
   readTempFile,
+  removeOldEditTexts,
   writeTempFile,
 } from "./edit-session.js";
 import type { EditValidationError } from "./edit-validator.js";
@@ -63,6 +66,18 @@ function serializeWithErrors(
     : serializeToJsonWithErrors(editedItems, errors, originalItems);
 }
 
+/** Makes the text to edit, after deleting the texts kept by earlier edits long ago */
+function createEditText(serialized: string, format: EditFormat): string | EditTextError {
+  try {
+    const directory = prepareEditTextDirectory();
+    removeOldEditTexts(directory);
+    return createTempFile(serialized, format, directory);
+  } catch (error) {
+    if (error instanceof EditTextError) return error;
+    throw error;
+  }
+}
+
 /**
  * Executes the edit workflow with validation retry loop.
  *
@@ -71,18 +86,24 @@ function serializeWithErrors(
  * @returns The edit result containing edited items or error
  */
 export async function executeEdit(items: CslItem[], options: EditOptions): Promise<EditResult> {
-  const { format, editor } = options;
-  let tempFilePath: string | undefined;
+  // 1. Serialize items, 2. Create temp file
+  const created = createEditText(serialize(items, options.format), options.format);
+  if (created instanceof EditTextError) {
+    return { success: false, editedItems: [], error: created.message };
+  }
+  return editText(items, options, created);
+}
+
+/** The edit-validate loop on the text in `tempFilePath` */
+async function editText(
+  items: CslItem[],
+  { format, editor }: EditOptions,
+  tempFilePath: string
+): Promise<EditResult> {
   // Unless the user has edited text that is not saved yet
   let deleteText = true;
 
   try {
-    // 1. Serialize items
-    const serialized = serialize(items, format);
-
-    // 2. Create temp file
-    tempFilePath = createTempFile(serialized, format);
-
     // Edit-validate loop
     while (true) {
       // 3. Open editor and wait
@@ -160,14 +181,14 @@ export async function executeEdit(items: CslItem[], options: EditOptions): Promi
     }
   } finally {
     // Cleanup
-    if (tempFilePath && deleteText) {
+    if (deleteText) {
       deleteTempFile(tempFilePath);
     }
   }
 }
 
 // Re-export utilities for CLI use
-export { deleteTempFile } from "./edit-session.js";
+export { deleteTempFile, KEEP_EDIT_TEXT_DAYS } from "./edit-session.js";
 export { resolveEditor } from "./editor-resolver.js";
 export { deserializeFromJson, serializeToJson } from "./json-serializer.js";
 export { deserializeFromYaml } from "./yaml-deserializer.js";

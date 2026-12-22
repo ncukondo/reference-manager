@@ -254,6 +254,35 @@ describe("edit command E2E", () => {
     });
   });
 
+  describe("folder of the texts", () => {
+    it("should say why and exit with 1 if a file is where the folder belongs", async () => {
+      // A file in the path of the cache folder: XDG_CACHE_HOME on Linux, ~/Library on macOS,
+      // LOCALAPPDATA on Windows
+      const file = path.join(testDir, "a-file");
+      await fs.writeFile(file, "");
+      const home = path.join(testDir, "home");
+      await fs.mkdir(home);
+      await fs.writeFile(path.join(home, "Library"), "");
+      const mockEditor = await createMockEditor(testDir, [
+        { pattern: "Test Article by Smith", replacement: "Not saved" },
+      ]);
+
+      const result = await runCli(["edit", "smith-2024", "--editor", mockEditor], {
+        REF_SKIP_TTY_CHECK: "1",
+        XDG_CACHE_HOME: file,
+        HOME: home,
+        LOCALAPPDATA: file,
+      });
+
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toMatch(
+        /Cannot keep the text to edit in .+: a part of its path is a file, not a folder/
+      );
+      const items = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
+      expect(items[0].title).toBe("Test Article by Smith");
+    });
+  });
+
   describe("multiple references", () => {
     beforeEach(async () => {
       // Add second reference

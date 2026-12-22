@@ -222,7 +222,9 @@ describe.each(["yaml", "json"] as const)("edit (%s) while the library changes", 
 
       expect(result.keptText).toBeDefined();
       expect(readFileSync(result.keptText as string, "utf-8")).toContain("Edited");
-      expect(formatEditOutput(result)).toContain(`The edited text is kept in ${result.keptText}`);
+      expect(formatEditOutput(result)).toContain(
+        `The edited text is kept in ${result.keptText}\nref edit deletes it after 7 days.`
+      );
       rmSync(result.keptText as string);
     });
   });
@@ -236,7 +238,7 @@ describe.each(["yaml", "json"] as const)("edit (%s) while the library changes", 
     expect(result).toMatchObject({ success: false, error: "disk full" });
     expect(readFileSync(result.keptText as string, "utf-8")).toContain("Edited");
     expect(formatEditOutput(result)).toBe(
-      `Error: disk full\nThe edited text is kept in ${result.keptText}`
+      `Error: disk full\nThe edited text is kept in ${result.keptText}\nref edit deletes it after 7 days.`
     );
     rmSync(result.keptText as string);
   });

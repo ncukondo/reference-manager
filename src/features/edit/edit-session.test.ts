@@ -2,7 +2,20 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createTempFile, deleteTempFile, openEditor, readTempFile } from "./edit-session.js";
+import { getPaths } from "../../config/paths.js";
+import {
+  EditTextError,
+  KEEP_EDIT_TEXT_DAYS,
+  createTempFile,
+  deleteTempFile,
+  getEditTextDirectory,
+  openEditor,
+  prepareEditTextDirectory,
+  readTempFile,
+  removeOldEditTexts,
+} from "./edit-session.js";
+
+const isWindows = process.platform === "win32";
 
 // Mock child_process
 vi.mock("node:child_process", () => ({
@@ -48,12 +61,18 @@ describe("edit-session", () => {
       expect(fs.readFileSync(filePath, "utf-8")).toBe(content);
     });
 
-    it("creates file in system temp directory", () => {
+    it("creates the file in the folder of the account", () => {
       const filePath = createTempFile("test", "yaml");
       tempFiles.push(filePath);
 
-      const tmpDir = os.tmpdir();
-      expect(filePath.startsWith(tmpDir)).toBe(true);
+      expect(path.dirname(filePath)).toBe(getEditTextDirectory());
+    });
+
+    it.skipIf(isWindows)("creates the file for the account only (0600)", () => {
+      const filePath = createTempFile("test", "yaml");
+      tempFiles.push(filePath);
+
+      expect(fs.statSync(filePath).mode & 0o777).toBe(0o600);
     });
 
     it("creates file with ref-edit prefix", () => {
@@ -139,6 +158,128 @@ describe("edit-session", () => {
     it("does not throw if file does not exist", () => {
       const filePath = "/tmp/nonexistent-file.yaml";
       expect(() => deleteTempFile(filePath)).not.toThrow();
+    });
+  });
+
+  describe("removeOldEditTexts", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const now = new Date("2026-12-22T12:00:00Z").getTime();
+    let directory: string;
+
+    /** A file in the folder, last changed `days` days before `now` */
+    function file(name: string, days: number): string {
+      const filePath = path.join(directory, name);
+      fs.writeFileSync(filePath, "text");
+      const time = new Date(now - days * DAY);
+      fs.utimesSync(filePath, time, time);
+      return filePath;
+    }
+
+    beforeEach(() => {
+      directory = fs.mkdtempSync(path.join(os.tmpdir(), "edit-texts-"));
+    });
+
+    afterEach(() => {
+      fs.rmSync(directory, { recursive: true, force: true });
+    });
+
+    it("keeps texts for 7 days", () => {
+      expect(KEEP_EDIT_TEXT_DAYS).toBe(7);
+    });
+
+    it("deletes the texts that were last changed more than 7 days ago", () => {
+      const old = file("ref-edit-1700000000000-0a1b2c3d.yaml", 8);
+      const oldJson = file("ref-edit-1700000000001-0a1b2c3d.json", 30);
+      const recent = file("ref-edit-1800000000000-0a1b2c3d.yaml", 6);
+
+      expect(removeOldEditTexts(directory, now).sort()).toEqual([old, oldJson].sort());
+      expect(fs.existsSync(old)).toBe(false);
+      expect(fs.existsSync(oldJson)).toBe(false);
+      expect(fs.existsSync(recent)).toBe(true);
+    });
+
+    it("leaves other files and folders alone, however old", () => {
+      const other = file("notes.yaml", 100);
+      const otherExtension = file("ref-edit-1700000000000-0a1b2c3d.txt", 100);
+      const folder = path.join(directory, "ref-edit-folder.yaml");
+      fs.mkdirSync(folder);
+      const time = new Date(now - 100 * DAY);
+      fs.utimesSync(folder, time, time);
+
+      expect(removeOldEditTexts(directory, now)).toEqual([]);
+      expect(fs.existsSync(other)).toBe(true);
+      expect(fs.existsSync(otherExtension)).toBe(true);
+      expect(fs.existsSync(folder)).toBe(true);
+    });
+
+    it("does nothing if the folder does not exist", () => {
+      expect(removeOldEditTexts(path.join(directory, "missing"), now)).toEqual([]);
+    });
+  });
+
+  describe("getEditTextDirectory", () => {
+    it("is the folder edit/ in the cache folder of the account", () => {
+      expect(getEditTextDirectory()).toBe(path.join(getPaths().cache, "edit"));
+    });
+  });
+
+  describe("prepareEditTextDirectory", () => {
+    let base: string;
+    let directory: string;
+
+    beforeEach(() => {
+      base = fs.mkdtempSync(path.join(os.tmpdir(), "edit-dir-"));
+      directory = path.join(base, "cache", "edit");
+    });
+
+    afterEach(() => {
+      fs.chmodSync(base, 0o700);
+      fs.rmSync(base, { recursive: true, force: true });
+    });
+
+    it("creates the folder and its parents if they do not exist", () => {
+      expect(prepareEditTextDirectory(directory)).toBe(directory);
+      expect(fs.statSync(directory).isDirectory()).toBe(true);
+      expect(prepareEditTextDirectory(directory)).toBe(directory);
+    });
+
+    it.skipIf(isWindows)("creates the folder for the account only (0700)", () => {
+      prepareEditTextDirectory(directory);
+
+      expect(fs.statSync(directory).mode & 0o777).toBe(0o700);
+    });
+
+    it.skipIf(isWindows)("makes a folder that is there for the account only", () => {
+      fs.mkdirSync(directory, { recursive: true });
+      fs.chmodSync(directory, 0o755);
+
+      prepareEditTextDirectory(directory);
+
+      expect(fs.statSync(directory).mode & 0o777).toBe(0o700);
+    });
+
+    it("says in words that a file is in the way", () => {
+      fs.writeFileSync(path.join(base, "cache"), "a file");
+
+      const error = (() => {
+        try {
+          prepareEditTextDirectory(directory);
+        } catch (error) {
+          return error;
+        }
+      })();
+      expect(error).toBeInstanceOf(EditTextError);
+      expect((error as Error).message).toBe(
+        `Cannot keep the text to edit in ${directory}: a part of its path is a file, not a folder`
+      );
+    });
+
+    it.skipIf(isWindows || process.getuid?.() === 0)("says in words that it may not", () => {
+      fs.chmodSync(base, 0o500);
+
+      expect(() => prepareEditTextDirectory(directory)).toThrow(
+        `Cannot keep the text to edit in ${directory}: permission denied`
+      );
     });
   });
 });

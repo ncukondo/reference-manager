@@ -9,11 +9,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { parse as parseTOML } from "@iarna/toml";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ENV_OVERRIDE_MAP } from "./config/env-override.js";
+import { getPaths } from "./config/paths.js";
 
 const isInside = (directory: string, path: string) =>
   path !== directory && !relative(directory, path).startsWith("..");
@@ -24,6 +25,27 @@ describe("isolation from the user's lock directory", () => {
     const directory = process.env.REFERENCE_MANAGER_LOCK_DIR ?? "";
     expect(directory).not.toBe("");
     expect(relative(tmpdir(), directory)).not.toMatch(/^\.\./);
+  });
+});
+
+/**
+ * env-paths reads the XDG variables on Linux only; macOS and Windows take the folders from the home
+ * folder and APPDATA / LOCALAPPDATA. So the tests point those into the temp directory too, and the
+ * config, data and cache folders (backups, texts of `ref edit`) are never the developer's (#161).
+ */
+describe("isolation from the user's folders", () => {
+  const isTemporary = (path: string) =>
+    /^reference-manager-vitest-\d+$/.test(relative(tmpdir(), path).split(/[\\/]/)[0] ?? "");
+
+  it.each(["config", "data", "cache"] as const)("should give a temporary %s folder", (name) => {
+    expect(isTemporary(getPaths()[name])).toBe(true);
+  });
+
+  it("should give a temporary home folder, also to the processes that tests start", () => {
+    expect(isTemporary(homedir())).toBe(true);
+    for (const name of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]) {
+      expect(isTemporary(process.env[name] ?? "")).toBe(true);
+    }
   });
 });
 

@@ -29,9 +29,14 @@ afterAll(() => {
 
 /**
  * The goal is 1 s on an ordinary computer (it takes 0.5-0.8 s). CI can be slower, and other test files
- * run at the same time, hence more here. The search without an index takes at least 20 s.
+ * run at the same time, hence more here. The search without an index takes at least 20 s (about 50 ms
+ * for each of the 1,000 references), so a limit far below that still fails if the index is not used.
+ *
+ * The Windows runner of GitHub Actions takes 1.5-3 times as long as Linux with the same commit: 1.5-3 s,
+ * and in one run 7.1, 3.7 and 3.3 s, where Linux took 1-1.8 s (#161). The runner is slower, not the
+ * code: the time is measured inside the lock, so the limit there is twice as high.
  */
-const MAX_LOCK_MS = 3000;
+const MAX_LOCK_MS = process.platform === "win32" ? 6000 : 3000;
 const MAX_ATTEMPTS = 3;
 
 /** How long each call has held the lock */
