@@ -285,8 +285,9 @@ function parseJsonContent(content: string): ImportResult {
     const parsed = JSON.parse(content);
     const items: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
 
+    // `[]` is a well-formed document with no references, such as an export of an empty library
     if (items.length === 0) {
-      return noEntriesFound("CSL-JSON", "json");
+      return { results: [] };
     }
 
     const results: ImportItemResult[] = [];

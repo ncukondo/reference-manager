@@ -237,6 +237,28 @@ ER  - `;
       expect(result.stderr).toContain("Added 0 reference");
     });
 
+    it("should return exit code 0 for the export of an empty library", async () => {
+      const exported = await runCli(["export", "--all", "--library", libraryPath]);
+      expect(exported.exitCode).toBe(0);
+      expect(JSON.parse(exported.stdout)).toEqual([]);
+
+      const result = await runCli(["add", "--library", libraryPath], exported.stdout);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toContain("Added 0 reference");
+      expect(result.stderr).not.toContain("Failed");
+    });
+
+    it("should return exit code 0 for a JSON file with an empty array", async () => {
+      const jsonPath = path.join(testDir, "empty.json");
+      await fs.writeFile(jsonPath, "[]", "utf-8");
+
+      const result = await runCli(["add", "--library", libraryPath, jsonPath]);
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toContain("Added 0 reference");
+    });
+
     it("should return exit code 0 for partial success", async () => {
       const validFile = path.join(testDir, "valid.json");
       await fs.writeFile(

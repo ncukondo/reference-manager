@@ -63,12 +63,20 @@ An input from which no reference can be read is a failure (`parse_error`), never
 
 | Input | Result |
 |-------|--------|
-| File or stdin content without entries (empty, whitespace or comments only, `[]` in CSL-JSON) | One failure: `No <format> entries found` |
+| File without entries: empty, whitespace only, or BibTeX with only `%` comments | One failure: `No <format> entries found` |
+| Stdin of that kind with `-i <format>`, when it is not only whitespace | One failure: `No <format> entries found` |
+| BibTeX file with only `@comment{...}` (or `@string{...}`) | One failure: `Failed to parse BIBTEX: This format is not supported or recognized` |
 | BibTeX, RIS or NBIB entry with no field besides `id`, `type`, `citation-key` and `custom` | A failure for that entry: `<format> entry <n> has no fields that could be read`; the other entries are added |
 
+These are no failure, and `ref add` exits with 0 after adding nothing:
+
+| Input | Why |
+|-------|-----|
+| CSL-JSON `[]` | A well-formed document with no references, such as `ref export --all` of an empty library |
+| Empty or whitespace-only stdin | No input: the CLI drops it before importing |
+
 A CSL-JSON item is kept as written, even with only `id` and `type`: nothing was converted, so nothing was
-lost. Empty stdin is no input: `ref add` without arguments and with nothing on stdin adds nothing and exits
-with 0. See: `src/features/import/importer.ts`.
+lost. See: `src/features/import/importer.ts`.
 
 ### Keywords (BibTeX, RIS, NBIB)
 

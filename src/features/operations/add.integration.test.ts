@@ -549,19 +549,17 @@ ER  - `,
       expect(result.failed[0].error).toBe("DOI not found");
     });
 
-    it("should fail on an empty JSON file", async () => {
+    it("should add nothing, without failure, from a JSON file with an empty array", async () => {
       const jsonPath = path.join(testDir, "empty.json");
       await fs.writeFile(jsonPath, "[]", "utf-8");
 
       const result = await addReferences([jsonPath], library, {});
 
       expect(result.added).toHaveLength(0);
-      expect(result.failed).toEqual([
-        expect.objectContaining({ source: jsonPath, error: "No CSL-JSON entries found" }),
-      ]);
+      expect(result.failed).toHaveLength(0);
     });
 
-    it.each(["empty.bib", "empty.ris", "empty.nbib"])(
+    it.each(["empty.json", "empty.bib", "empty.ris", "empty.nbib"])(
       "should fail on an empty file (%s)",
       async (name) => {
         const filePath = path.join(testDir, name);

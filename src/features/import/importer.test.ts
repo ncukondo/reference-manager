@@ -70,7 +70,6 @@ describe("importer", () => {
       };
 
       it.each([
-        ["json", "[]"],
         ["json", "  \n"],
         ["bibtex", ""],
         ["bibtex", "% only a comment\n"],
@@ -83,6 +82,8 @@ describe("importer", () => {
       it.each([
         ["ris", "TY  - JOUR\nER  - "],
         ["ris", "TY  - JOUR\rER  - "],
+        // Relies on the NBIB import losing the PMID (citation-js drops the RIS `AN` it becomes).
+        // Once the PMID is kept, this entry has a readable field: use one without a PMID here.
         ["nbib", "PMID- 12345678\nOWN - NLM\nSTAT- MEDLINE"],
         ["bibtex", "@article{key2024,\n}"],
       ] as const)(
@@ -203,13 +204,12 @@ describe("importer", () => {
         }
       });
 
-      it("should fail on empty JSON array", async () => {
+      it("should import nothing, without failure, from an empty JSON array", async () => {
         const content = "[]";
 
         const result = await importFromContent(content, "json", {});
 
-        expect(result.results).toHaveLength(1);
-        expect(result.results[0]).toMatchObject({ success: false, reason: "parse_error" });
+        expect(result.results).toHaveLength(0);
       });
     });
 
