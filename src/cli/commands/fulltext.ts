@@ -332,6 +332,12 @@ export function formatFulltextDetachOutput(result: FulltextDetachResult): string
     return `Error: ${result.error}`;
   }
 
+  if (result.files) {
+    return result.files
+      .map((f) => `Detached${f.deleted ? " and deleted" : ""} ${f.type}: ${f.filename}`)
+      .join("\n");
+  }
+
   const lines: string[] = [];
   for (const type of result.detached ?? []) {
     if (result.deleted?.includes(type)) {

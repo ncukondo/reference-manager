@@ -13,6 +13,9 @@ import { AmbiguousReferenceError } from "../core/ambiguous-reference-error.js";
 import { TimeLimit } from "../features/attachments/file-steps.js";
 import {
   ExitCode,
+  PromptCancelledError,
+  askChoice,
+  askConfirmation,
   endIfFilesDoNotAnswer,
   exitCodeOf,
   getOutputFormat,
@@ -293,6 +296,47 @@ describe("prompts with REF_SKIP_TTY_CHECK and a stdin without ref()", () => {
       { label: "second", value: "b" },
     ];
     await expect(readChoice("Which?", choices, 1)).resolves.toBe("b");
+  });
+
+  it("askConfirmation and askChoice should read the answers", async () => {
+    useStdin("n\n");
+    await expect(askConfirmation("Apply?")).resolves.toBe(false);
+    useStdin("\n");
+    const choices = [
+      { label: "first", value: "a" },
+      { label: "second", value: "b" },
+    ];
+    await expect(askChoice("Which?", choices, 1)).resolves.toBe("b");
+  });
+
+  it("askConfirmation and askChoice should throw PromptCancelledError without an answer", async () => {
+    await useEndedStdin();
+    await expect(askConfirmation("Apply?")).rejects.toBeInstanceOf(PromptCancelledError);
+    await expect(askChoice("Which?", [{ label: "first", value: "a" }])).rejects.toBeInstanceOf(
+      PromptCancelledError
+    );
+  });
+});
+
+describe("askConfirmation and askChoice without a terminal", () => {
+  const stdin = Object.getOwnPropertyDescriptor(process, "stdin");
+  const originalEnv = process.env;
+
+  beforeEach(() => {
+    const { REF_SKIP_TTY_CHECK: _, ...env } = originalEnv;
+    process.env = env;
+  });
+
+  afterEach(() => {
+    process.env = originalEnv;
+    if (stdin) Object.defineProperty(process, "stdin", stdin);
+  });
+
+  it("should answer yes and the default, as readConfirmation and readChoice", async () => {
+    const stream = Readable.from([]);
+    Object.defineProperty(process, "stdin", { value: stream, configurable: true });
+    await expect(askConfirmation("Apply?")).resolves.toBe(true);
+    await expect(askChoice("Which?", [{ label: "first", value: "a" }])).resolves.toBe("a");
   });
 });
 

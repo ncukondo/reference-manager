@@ -213,9 +213,15 @@ describe("attachment operations after another command has changed the list", () 
     await createFiles("notes-old.md", "notes-new.md");
     library.changeAfterFind(setList(listOf(file("notes-old.md"), file("notes-new.md"))));
 
-    await syncAttachments(library, { identifier: "a", yes: true, attachmentsDirectory: base });
+    const result = await syncAttachments(library, {
+      identifier: "a",
+      yes: true,
+      attachmentsDirectory: base,
+    });
 
     expect(filenames()).toEqual(["notes-old.md", "notes-new.md"]);
+    // Recorded by the other command, not by sync
+    expect(result.addedFiles).toEqual([]);
   });
 
   it("sync --fix removes only the missing files from the current list", async () => {
@@ -242,6 +248,27 @@ describe("attachment operations after another command has changed the list", () 
       "notes-old.md",
       "notes-paper.md",
     ]);
+  });
+
+  it("sync records no second fulltext of a format that was recorded meanwhile (#154)", async () => {
+    await createFiles("notes-old.md", "mmc1.pdf");
+    library.changeAfterFind(
+      setList(listOf(file("notes-old.md"), file("fulltext-theirs.pdf", "fulltext")))
+    );
+
+    const result = await syncAttachments(library, {
+      identifier: "a",
+      yes: true,
+      attachmentsDirectory: base,
+      roleOverrides: { "mmc1.pdf": { role: "fulltext" } },
+      renames: { "mmc1.pdf": "fulltext-mmc1.pdf" },
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("fulltext-theirs.pdf was changed meanwhile");
+    expect(result.error).toContain("Nothing was changed");
+    expect(filenames()).toEqual(["notes-old.md", "fulltext-theirs.pdf"]);
+    expect((await readdir(join(base, DIRECTORY))).sort()).toEqual(["mmc1.pdf", "notes-old.md"]);
   });
 
   it("open keeps a list that was created meanwhile", async () => {

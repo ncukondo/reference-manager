@@ -83,6 +83,18 @@ describe("fulltext-adapter", () => {
       expect(findFulltextFile(noMd, "markdown")).toBeUndefined();
     });
 
+    it("should find the first recorded of two fulltext files of a format", () => {
+      // Lists written by earlier versions of `attach sync` (#154)
+      const two: Attachments = {
+        directory: "Smith-2024-123e4567",
+        files: [
+          { filename: "fulltext-mmc1.pdf", role: "fulltext" },
+          { filename: "fulltext.pdf", role: "fulltext" },
+        ],
+      };
+      expect(findFulltextFile(two, "pdf")?.filename).toBe("fulltext-mmc1.pdf");
+    });
+
     it("should return undefined when attachments is undefined", () => {
       expect(findFulltextFile(undefined, "pdf")).toBeUndefined();
     });

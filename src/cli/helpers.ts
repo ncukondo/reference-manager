@@ -264,6 +264,31 @@ export async function readConfirmation(prompt: string): Promise<boolean> {
 }
 
 /**
+ * A prompt ended without an answer (Ctrl+D, Ctrl+C, or a stdin that has ended). The command stops,
+ * prints `Cancelled.` and exits with `ExitCode.CANCELLED`.
+ */
+export class PromptCancelledError extends Error {
+  constructor() {
+    super("Cancelled");
+    this.name = "PromptCancelledError";
+  }
+}
+
+/**
+ * Like readConfirmation, for a command that stops when the user cancels.
+ * @throws PromptCancelledError if no answer comes
+ */
+export async function askConfirmation(prompt: string): Promise<boolean> {
+  if (!isTTY()) {
+    return true;
+  }
+  const answer = await readAnswer(`${prompt} (y/N) `);
+  if (answer === undefined) throw new PromptCancelledError();
+  const normalized = answer.trim().toLowerCase();
+  return normalized === "y" || normalized === "yes";
+}
+
+/**
  * Choice option for readChoice prompt
  */
 export interface Choice {
@@ -285,6 +310,28 @@ export async function readChoice(
   prompt: string,
   choices: Choice[],
   defaultIndex?: number
+): Promise<string> {
+  return chooseOne(prompt, choices, defaultIndex, false);
+}
+
+/**
+ * Like readChoice, for a command that stops when the user cancels.
+ * @throws PromptCancelledError if no answer comes
+ */
+export async function askChoice(
+  prompt: string,
+  choices: Choice[],
+  defaultIndex?: number
+): Promise<string> {
+  return chooseOne(prompt, choices, defaultIndex, true);
+}
+
+/** readChoice and askChoice: without an answer, the default, or PromptCancelledError */
+async function chooseOne(
+  prompt: string,
+  choices: Choice[],
+  defaultIndex: number | undefined,
+  cancels: boolean
 ): Promise<string> {
   if (choices.length === 0) {
     throw new Error("readChoice requires at least one choice");
@@ -311,7 +358,11 @@ export async function readChoice(
   };
 
   // If not TTY, or if no answer will come (stdin has ended), return default choice
-  if (!isTTY() || process.stdin.readableEnded) {
+  if (!isTTY()) {
+    return getDefault();
+  }
+  if (process.stdin.readableEnded) {
+    if (cancels) throw new PromptCancelledError();
     return getDefault();
   }
 
@@ -325,6 +376,7 @@ export async function readChoice(
   }
 
   const answer = await readAnswer("Enter number: ");
+  if (answer === undefined && cancels) throw new PromptCancelledError();
   return answer === undefined ? getDefault() : parseAnswer(answer);
 }
 

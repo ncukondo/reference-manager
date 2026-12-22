@@ -7,7 +7,13 @@ import type { Config } from "../../config/schema.js";
 import type { IdentifierType } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
 import { generateFilename } from "../../features/attachments/filename.js";
-import { type AttachmentFile, RESERVED_ROLES } from "../../features/attachments/types.js";
+import {
+  type AttachmentFile,
+  RESERVED_ROLES,
+  findFulltextOfFormat,
+  getExtension,
+  isFulltextName,
+} from "../../features/attachments/types.js";
 import {
   type AddAttachmentResult,
   type DetachAttachmentResult,
@@ -29,19 +35,21 @@ import {
   syncAttachments,
 } from "../../features/operations/attachments/index.js";
 import {
+  type AddedFile,
   type InferredFile,
   suggestRoleFromContext,
 } from "../../features/operations/attachments/sync.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
+  PromptCancelledError,
   asArgument,
+  askChoice,
+  askConfirmation,
   describeUnrecordedFile,
   exitCodeOf,
   isTTY,
   loadConfigWithOverrides,
-  readChoice,
-  readConfirmation,
   readIdentifierFromStdin,
   setExitCode,
   setExitCodeAfterSave,
@@ -393,9 +401,30 @@ function pluralize(count: number, singular: string): string {
 }
 
 /**
+ * Format the new files as they were recorded: under their new names, with the roles applied
+ */
+function formatAddedFilesSection(addedFiles: AddedFile[], lines: string[]): void {
+  const count = addedFiles.length;
+  if (count === 0) return;
+
+  lines.push(`Added ${count} ${pluralize(count, "file")}:`);
+  for (const file of addedFiles) {
+    const renamedPart = file.renamedFrom ? ` (renamed from ${file.renamedFrom})` : "";
+    const labelPart = file.label ? `, label: "${file.label}"` : "";
+    lines.push(`  ${file.filename}${renamedPart} → role: ${file.role}${labelPart}`);
+  }
+  lines.push("");
+}
+
+/**
  * Format new files section
  */
 function formatNewFilesSection(result: SyncAttachmentResult, lines: string[]): void {
+  if (result.applied && result.addedFiles) {
+    formatAddedFilesSection(result.addedFiles, lines);
+    return;
+  }
+
   const count = result.newFiles.length;
   if (count === 0) return;
 
@@ -414,15 +443,18 @@ function formatNewFilesSection(result: SyncAttachmentResult, lines: string[]): v
  * Format missing files section
  */
 function formatMissingFilesSection(result: SyncAttachmentResult, lines: string[]): void {
-  const count = result.missingFiles.length;
+  // After --fix: the entries that were removed. Otherwise the entries are kept
+  const isRemoved = result.applied && result.removedFiles !== undefined;
+  const files = isRemoved ? (result.removedFiles ?? []) : result.missingFiles;
+  const count = files.length;
   if (count === 0) return;
 
-  const header = result.applied
+  const header = isRemoved
     ? `Removed ${count} missing ${pluralize(count, "file")} from metadata:`
     : `Missing ${count} ${pluralize(count, "file")} (in metadata but not on disk):`;
   lines.push(header);
 
-  for (const filename of result.missingFiles) {
+  for (const filename of files) {
     lines.push(`  ${filename}`);
   }
   lines.push("");
@@ -432,22 +464,73 @@ function formatMissingFilesSection(result: SyncAttachmentResult, lines: string[]
 // Role suggestion and rename helpers
 // ============================================================================
 
+/** The role suggested for a file named as the fulltext of a format that has one */
+const ROLE_FOR_TAKEN_FULLTEXT = "supplement";
+
 /**
- * Build role overrides from context-based suggestions for files inferred as "other".
- * Pure function: uses suggestRoleFromContext to suggest roles.
+ * The files whose roles are known before any suggestion: those recorded, and the new files named by
+ * the convention. A list records one fulltext file of each format, so a new file named as the
+ * fulltext of a format that has one (recorded, or an earlier new file) is "taken": it gets another
+ * role.
+ */
+function knownRoles(
+  newFiles: InferredFile[],
+  existingFiles: AttachmentFile[]
+): { context: InferredFile[]; taken: Set<string> } {
+  const context: InferredFile[] = existingFiles.map(({ filename, role }) => ({ filename, role }));
+  const taken = new Set<string>();
+  // `fulltext.<ext>` first: of two new fulltext files of a format, it is the fulltext
+  const isNamedFulltext = (f: InferredFile) => f.role === "fulltext" && isFulltextName(f.filename);
+  const named = newFiles.filter((f) => f.role !== "other");
+  for (const file of [
+    ...named.filter(isNamedFulltext),
+    ...named.filter((f) => !isNamedFulltext(f)),
+  ]) {
+    if (file.role === "fulltext" && findFulltextOfFormat(context, file.filename)) {
+      taken.add(file.filename);
+      continue;
+    }
+    context.push(file);
+  }
+  return { context, taken };
+}
+
+/**
+ * Build role overrides from context-based suggestions for files inferred as "other", and for files
+ * named as the fulltext of a format that has one.
+ * Pure function: uses suggestRoleFromContext to suggest roles. The context is the recorded files,
+ * the new files named by the convention, and the roles suggested before.
+ *
+ * @param existingFiles - The files that the list records (and keeps)
  */
 export function buildRoleOverridesFromSuggestions(
-  newFiles: InferredFile[]
+  newFiles: InferredFile[],
+  existingFiles: AttachmentFile[] = []
 ): Record<string, { role: string; label?: string }> {
   const overrides: Record<string, { role: string; label?: string }> = {};
+  const { context, taken } = knownRoles(newFiles, existingFiles);
   for (const file of newFiles) {
+    if (taken.has(file.filename)) {
+      overrides[file.filename] = {
+        role: ROLE_FOR_TAKEN_FULLTEXT,
+        ...(file.label && { label: file.label }),
+      };
+      continue;
+    }
     if (file.role !== "other") continue;
-    const suggested = suggestRoleFromContext(file.filename, newFiles);
+    const suggested = suggestRoleFromContext(file.filename, [...context]);
     if (suggested) {
       overrides[file.filename] = { role: suggested };
+      context.push({ filename: file.filename, role: suggested });
     }
   }
   return overrides;
+}
+
+/** The files that the list keeps: those recorded, without the missing ones that `--fix` removes */
+function keptFiles(result: SyncAttachmentResult, fix: boolean | undefined): AttachmentFile[] {
+  const existing = result.existingFiles ?? [];
+  return fix ? existing.filter((f) => !result.missingFiles.includes(f.filename)) : existing;
 }
 
 /**
@@ -564,6 +647,9 @@ export function formatAttachSyncOutput(result: SyncAttachmentResult): string {
 
   if (result.applied) {
     lines.push("Changes applied.");
+    if (hasMissingFiles && result.removedFiles === undefined) {
+      lines.push("Run with --fix to remove missing files from metadata");
+    }
   } else {
     // Show clear dry-run message for non-TTY mode
     lines.push("");
@@ -725,7 +811,7 @@ async function promptForRenames(
 ): Promise<Record<string, string>> {
   const accepted: Record<string, string> = {};
   for (const [oldName, newName] of Object.entries(renameMap)) {
-    const shouldRename = await readConfirmation(`Rename ${oldName} \u2192 ${newName}?`);
+    const shouldRename = await askConfirmation(`Rename ${oldName} \u2192 ${newName}?`);
     if (shouldRename) {
       accepted[oldName] = newName;
     }
@@ -804,7 +890,10 @@ export async function syncNewFilesWithRolePrompt(
   }
 
   // Prompt for role assignment on unknown files
-  const roleOverrides = await promptForUnknownRoles(dryRunResult.newFiles);
+  const roleOverrides = await promptForUnknownRoles(
+    dryRunResult.newFiles,
+    dryRunResult.existingFiles
+  );
 
   // Compute potential renames and prompt for each
   const renameMap = generateRenameMap(dryRunResult.newFiles, roleOverrides);
@@ -815,7 +904,7 @@ export async function syncNewFilesWithRolePrompt(
   showFilePreview(previewFiles, acceptedRenames);
 
   // Confirm
-  const shouldApply = await readConfirmation("\nAdd new files to metadata?");
+  const shouldApply = await askConfirmation("\nAdd new files to metadata?");
   if (!shouldApply) {
     process.stderr.write("No changes applied.\n");
     return;
@@ -928,6 +1017,7 @@ export async function handleAttachOpenAction(
 
     setExitCode(ExitCode.SUCCESS);
   } catch (error) {
+    if (isCancelled(error)) return;
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
     setExitCode(exitCodeOf(error));
   }
@@ -1131,42 +1221,90 @@ export interface AttachSyncActionOptions {
 }
 
 /**
- * Prompt for role assignment on files with role "other" (TTY only).
+ * Ask for the role of a new file, with the suggested role as the default.
+ * `fulltext` is not offered if its format has one in `context`.
+ */
+async function askRole(file: InferredFile, isTaken: boolean, context: InferredFile[]) {
+  const fulltext = findFulltextOfFormat(context, file.filename);
+  if (isTaken && fulltext) {
+    const format = getExtension(file.filename).toUpperCase();
+    process.stderr.write(
+      `\n${file.filename} is named as fulltext, but the fulltext ${format} is ${fulltext.filename}.\n`
+    );
+  }
+  const roleChoices = [
+    ...RESERVED_ROLES.filter((r) => !(r === "fulltext" && fulltext)).map((r) => ({
+      label: r,
+      value: r,
+    })),
+    { label: isTaken ? "other" : "other (keep as-is)", value: "other" },
+  ];
+  const suggested = isTaken
+    ? ROLE_FOR_TAKEN_FULLTEXT
+    : suggestRoleFromContext(file.filename, [...context]);
+  const defaultIndex = suggested ? roleChoices.findIndex((c) => c.value === suggested) : -1;
+
+  return askChoice(
+    `\nRole for "${file.filename}"?`,
+    roleChoices,
+    defaultIndex >= 0 ? defaultIndex : undefined
+  );
+}
+
+/**
+ * Prompt for role assignment (TTY only) on files with role "other", and on files named as the
+ * fulltext of a format that has one. `fulltext` is not offered for a format that has one.
  * Returns a roleOverrides record for files the user chose to reclassify.
+ *
+ * @param existingFiles - The files that the list records
  */
 async function promptForUnknownRoles(
-  newFiles: InferredFile[]
+  newFiles: InferredFile[],
+  existingFiles: AttachmentFile[] = []
 ): Promise<Record<string, { role: string; label?: string }>> {
   const overrides: Record<string, { role: string; label?: string }> = {};
-  const unknownFiles = newFiles.filter((f) => f.role === "other");
+  const { context, taken } = knownRoles(newFiles, existingFiles);
+  const filesToAsk = newFiles.filter((f) => f.role === "other" || taken.has(f.filename));
 
-  if (unknownFiles.length === 0) return overrides;
+  let isUnclassifiedSaid = false;
+  for (const file of filesToAsk) {
+    const isTaken = taken.has(file.filename);
+    if (!isTaken && !isUnclassifiedSaid) {
+      process.stderr.write("\nSome files could not be classified by filename:\n");
+      isUnclassifiedSaid = true;
+    }
+    const selectedRole = await askRole(file, isTaken, context);
 
-  process.stderr.write("\nSome files could not be classified by filename:\n");
-
-  const roleChoices = [
-    ...RESERVED_ROLES.map((r) => ({ label: r, value: r })),
-    { label: "other (keep as-is)", value: "other" },
-  ];
-
-  for (const file of unknownFiles) {
-    const suggested = suggestRoleFromContext(file.filename, newFiles);
-    const defaultIndex = suggested
-      ? roleChoices.findIndex((c) => c.value === suggested)
-      : undefined;
-
-    const selectedRole = await readChoice(
-      `\nRole for "${file.filename}"?`,
-      roleChoices,
-      defaultIndex !== undefined && defaultIndex >= 0 ? defaultIndex : undefined
-    );
-
-    if (selectedRole !== "other") {
+    if (isTaken) {
+      overrides[file.filename] = { role: selectedRole, ...(file.label && { label: file.label }) };
+    } else if (selectedRole !== "other") {
       overrides[file.filename] = { role: selectedRole };
+    }
+    if (selectedRole !== "other") {
+      context.push({ filename: file.filename, role: selectedRole });
     }
   }
 
   return overrides;
+}
+
+/** Show the missing files and ask whether to remove their entries (TTY). */
+async function askToRemoveMissing(dryRunResult: SyncAttachmentResult): Promise<boolean> {
+  const lines: string[] = [];
+  formatMissingFilesSection({ ...dryRunResult, applied: false }, lines);
+  process.stderr.write(`${lines.join("\n").trimEnd()}\n`);
+  return askConfirmation("Remove missing files from metadata?");
+}
+
+/**
+ * A question of the sync steps ended without an answer (Ctrl+D, Ctrl+C): nothing was changed, and the
+ * command ends as `remove` does.
+ */
+function isCancelled(error: unknown): boolean {
+  if (!(error instanceof PromptCancelledError)) return false;
+  process.stderr.write("\nCancelled.\n");
+  setExitCode(ExitCode.CANCELLED);
+  return true;
 }
 
 /**
@@ -1196,8 +1334,14 @@ async function runInteractiveSyncMode(
     return;
   }
 
+  // First whether to remove the missing files: a missing fulltext that is removed leaves its role free
+  const shouldApplyFix = hasMissingFiles && (await askToRemoveMissing(dryRunResult));
+
   // Prompt for role assignment on unknown files (TTY)
-  const roleOverrides = await promptForUnknownRoles(dryRunResult.newFiles);
+  const roleOverrides = await promptForUnknownRoles(
+    dryRunResult.newFiles,
+    keptFiles(dryRunResult, shouldApplyFix)
+  );
 
   // Compute potential renames and prompt for each
   const renameMap = generateRenameMap(dryRunResult.newFiles, roleOverrides);
@@ -1205,14 +1349,12 @@ async function runInteractiveSyncMode(
 
   // Build preview with overrides applied
   const previewFiles = buildPreviewFiles(dryRunResult.newFiles, roleOverrides);
-  const previewResult = { ...dryRunResult, newFiles: previewFiles };
+  if (hasNewFiles) {
+    const previewResult = { ...dryRunResult, newFiles: previewFiles, missingFiles: [] };
+    process.stderr.write(`${formatSyncPreview(previewResult)}\n`);
+  }
 
-  // Show preview
-  process.stderr.write(`${formatSyncPreview(previewResult)}\n`);
-
-  const shouldApplyNew = hasNewFiles && (await readConfirmation("Add new files to metadata?"));
-  const shouldApplyFix =
-    hasMissingFiles && (await readConfirmation("Remove missing files from metadata?"));
+  const shouldApplyNew = hasNewFiles && (await askConfirmation("Add new files to metadata?"));
 
   if (!shouldApplyNew && !shouldApplyFix) {
     process.stderr.write("No changes applied.\n");
@@ -1258,7 +1400,10 @@ async function handleSyncApplyWithSuggestions(
     return;
   }
 
-  const suggestions = buildRoleOverridesFromSuggestions(dryRunResult.newFiles);
+  const suggestions = buildRoleOverridesFromSuggestions(
+    dryRunResult.newFiles,
+    keptFiles(dryRunResult, fix)
+  );
   const renames = noRename ? {} : generateRenameMap(dryRunResult.newFiles, suggestions);
   const hasRenames = Object.keys(renames).length > 0;
 
@@ -1298,7 +1443,10 @@ async function handleSyncDryRunPreview(
     return;
   }
 
-  const suggestions = buildRoleOverridesFromSuggestions(dryRunResult.newFiles);
+  const suggestions = buildRoleOverridesFromSuggestions(
+    dryRunResult.newFiles,
+    keptFiles(dryRunResult, false)
+  );
   const renames = generateRenameMap(dryRunResult.newFiles, suggestions);
 
   process.stderr.write(
@@ -1361,6 +1509,7 @@ export async function handleAttachSyncAction(
     process.stderr.write(`${formatAttachSyncOutput(result)}\n`);
     setExitCode(getAttachExitCode(result));
   } catch (error) {
+    if (isCancelled(error)) return;
     process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
     setExitCode(exitCodeOf(error));
   }
