@@ -154,6 +154,74 @@ describe("showConfig", () => {
     });
   });
 
+  describe("order", () => {
+    it("lists the sections and keys in the order of the key registry, as before (#160)", () => {
+      const result = showConfig(defaultConfig, {});
+      const at = (text: string) => result.indexOf(text);
+
+      const sections = [
+        "[backup]",
+        "[citation]",
+        "[pubmed]",
+        "[fulltext]",
+        "[attachments]",
+        "[url]",
+        "[cli]",
+      ];
+      const positions = sections.map(at);
+      expect(positions.every((p) => p >= 0)).toBe(true);
+      expect(positions).toEqual([...positions].sort((a, b) => a - b));
+      expect(at("library =")).toBeLessThan(at("log_level ="));
+      expect(at("max_generations =")).toBeLessThan(at("max_age_days ="));
+      expect(at("max_age_days =")).toBeLessThan(at("[citation]"));
+      expect(at("default_style =")).toBeLessThan(at("csl_directory ="));
+    });
+  });
+
+  describe("secret values", () => {
+    const withSecrets = (pubmedKey: string | undefined, coreKey: string | undefined): Config => ({
+      ...defaultConfig,
+      pubmed: { ...defaultConfig.pubmed, apiKey: pubmedKey },
+      fulltext: {
+        ...defaultConfig.fulltext,
+        sources: { ...defaultConfig.fulltext.sources, coreApiKey: coreKey },
+      },
+    });
+
+    it("shows only the last 4 characters of a long API key", () => {
+      const result = showConfig(withSecrets("pubmed-secret-1234", "core-secret-value-abcd"), {});
+
+      expect(result).toContain('api_key = "****1234"');
+      expect(result).toContain('core_api_key = "****abcd"');
+      expect(result).not.toContain("pubmed-secret");
+      expect(result).not.toContain("core-secret");
+    });
+
+    it("shows no character of a short API key", () => {
+      const result = showConfig(withSecrets("short", undefined), { json: true });
+
+      expect(JSON.parse(result).pubmed.api_key).toBe("****");
+      expect(result).not.toContain("short");
+    });
+
+    it("hides API keys in JSON output and in one section", () => {
+      const result = showConfig(withSecrets("pubmed-secret-1234", "core-secret-value-abcd"), {
+        json: true,
+        section: "fulltext",
+      });
+
+      expect(JSON.parse(result).fulltext.sources.core_api_key).toBe("****abcd");
+      expect(result).not.toContain("core-secret");
+    });
+
+    it("still says when an API key is not set", () => {
+      const result = showConfig(withSecrets(undefined, undefined), {});
+
+      expect(result).toContain("# api_key = (not set)");
+      expect(result).toContain("# core_api_key = (not set)");
+    });
+  });
+
   describe("source annotation", () => {
     it("adds source comments when sources option is true", () => {
       const result = showConfig(mockConfig, { sources: true });

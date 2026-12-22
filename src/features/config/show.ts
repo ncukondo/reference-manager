@@ -2,7 +2,12 @@
  * Config show subcommand - displays effective configuration
  */
 
-import { getAllConfigKeys, parseConfigKey, toInternalPath } from "../../config/key-parser.js";
+import {
+  getConfigKeysInOrder,
+  isSecretConfigKey,
+  parseConfigKey,
+  toInternalPath,
+} from "../../config/key-parser.js";
 import type { Config } from "../../config/schema.js";
 
 /**
@@ -19,12 +24,14 @@ export interface ShowConfigOptions {
 
 /**
  * Convert Config object to snake_case keys for TOML/JSON output: every key that `config keys`
- * lists, also those not set, and the custom converters. A list of its own left some out (#160).
+ * lists, also those not set, in the order of the registry, and the custom converters. A list of its
+ * own left some out (#160). Secrets are hidden.
  */
 function toSnakeCaseConfig(config: Config): Record<string, unknown> {
   const result: Record<string, unknown> = {};
-  for (const key of getAllConfigKeys()) {
-    setPath(result, parseConfigKey(key), getPath(config, toInternalPath(key)));
+  for (const key of getConfigKeysInOrder()) {
+    const value = getPath(config, toInternalPath(key));
+    setPath(result, parseConfigKey(key), isSecretConfigKey(key) ? maskSecret(value) : value);
   }
   const converters = config.fulltext?.converters ?? {};
   for (const [name, converter] of Object.entries(converters)) {
@@ -33,6 +40,15 @@ function toSnakeCaseConfig(config: Config): Record<string, unknown> {
     }
   }
   return result;
+}
+
+/**
+ * A secret, such as an API key, as `config show` prints it: whether it is set, and its last 4
+ * characters if it is long enough to keep them from telling much. `config get <key>` gives it whole.
+ */
+function maskSecret(value: unknown): unknown {
+  if (typeof value !== "string" || value === "") return value;
+  return value.length >= 12 ? `****${value.slice(-4)}` : "****";
 }
 
 function getPath(obj: unknown, path: string[]): unknown {

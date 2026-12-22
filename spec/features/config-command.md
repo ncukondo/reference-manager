@@ -35,6 +35,14 @@ ref config <subcommand> [options]
 Display the effective (merged) configuration: every key that `ref config keys` lists (a key that is not set
 as `# key = (not set)` in TOML; left out of JSON), and the custom converters.
 
+- **Order**: that of the key registry (`src/config/key-parser.ts`): top-level keys first, then the sections
+  with their main keys first, as before the output listed every key. Not alphabetical: `library` and
+  `citation.default_style` should be near the top, and the keys of a section together
+- **Secrets** (`pubmed.api_key`, `fulltext.sources.core_api_key`; `secret` in the registry) are hidden, as
+  the output is often pasted into issues and chats: `"****abcd"` (the last 4 characters) for a value of 12
+  characters or more, `"****"` for a shorter one, so that it shows whether a key is set and which one.
+  `ref config get <key>` gives the whole value, as it is asked for by name
+
 **Options:**
 
 | Flag | Short | Description |

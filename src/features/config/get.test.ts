@@ -125,6 +125,19 @@ describe("getConfigValue", () => {
     });
   });
 
+  describe("secret values", () => {
+    it("returns an API key in full when it is asked for by name", () => {
+      const config = {
+        ...mockConfig,
+        pubmed: { ...mockConfig.pubmed, apiKey: "pubmed-secret-1234" },
+      };
+      expect(getConfigValue(config, "pubmed.api_key", {})).toEqual({
+        found: true,
+        value: "pubmed-secret-1234",
+      });
+    });
+  });
+
   describe("environment override", () => {
     it("returns env value when override is active", () => {
       const result = getConfigValue(mockConfig, "library", {

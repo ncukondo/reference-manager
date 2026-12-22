@@ -4,6 +4,7 @@ import {
   getConfigKeyInfo,
   getConfigSections,
   isRemovedConfigKey,
+  isSecretConfigKey,
   isValidConfigKey,
   parseConfigKey,
 } from "./key-parser.js";
@@ -181,6 +182,25 @@ describe("key-parser", () => {
       expect(citationKeys).toContain("citation.default_key_format");
       expect(citationKeys).not.toContain("library");
       expect(citationKeys).not.toContain("cli.tui.limit");
+    });
+  });
+
+  describe("isSecretConfigKey", () => {
+    it.each(["pubmed.api_key", "fulltext.sources.core_api_key"])("treats %s as secret", (key) => {
+      expect(isSecretConfigKey(key)).toBe(true);
+    });
+
+    it.each(["pubmed.email", "library", "fulltext.sources.ncbi_email", "nope.key"])(
+      "does not treat %s as secret",
+      (key) => {
+        expect(isSecretConfigKey(key)).toBe(false);
+      }
+    );
+
+    it("treats every key whose name says key, token or password as secret", () => {
+      const named = getAllConfigKeys().filter((key) => /(_key|token|password|secret)$/.test(key));
+      expect(named.length).toBeGreaterThan(0);
+      for (const key of named) expect(isSecretConfigKey(key)).toBe(true);
     });
   });
 
