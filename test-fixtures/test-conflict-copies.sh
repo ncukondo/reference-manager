@@ -135,6 +135,11 @@ ERR="$(cli show Smith2020 2>&1 >/dev/null)"
 expect_not_contains "it is not named after it changes" "$ERR" "$NOTICE"
 OUT="$(cli conflicts 2>&1)"
 expect_contains "the list shows it as ignored by name" "$OUT" "ignored by name"
+cli conflicts set-aside --force library-thesis.json >/dev/null
+# A sync client reuses the name for a new copy
+sed -E 's/"title": ?"[^"]*"/"title": "A new copy"/' "$LIB" > "$THESIS"
+ERR="$(cli show Smith2020 2>&1 >/dev/null)"
+expect_contains "after set-aside a new file of that name is named" "$ERR" "library-thesis.json beside the library $NOTICE"
 
 echo
 echo "PASS: $PASS  FAIL: $FAIL"

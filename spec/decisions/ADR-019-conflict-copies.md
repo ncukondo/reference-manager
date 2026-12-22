@@ -88,16 +88,44 @@ On each command that loads the library (section 2), `ref`:
 |---|---|---|
 | `known-state` | Its SHA-256 matches the library or the hash in a backup's file name: a state this PC had, so everything in it was seen here and nothing can be lost | None; `ref conflicts` lists it, and `set-aside` clears it |
 | `unreadable` | Not JSON: damaged, cut off, or still being written | Yes, until it becomes readable, is set aside or ignored |
-| `not-a-library` | JSON but not an array, or too few of its references are in the library (below): another library kept beside it | None |
+| `not-a-library` | JSON but not an array, or a name not marked by a client and too few of its references in the library (below): another library kept beside it | None |
 | `has-changes` | Anything else | Yes, until merged, set aside or ignored |
 
 Either the uuid or the id is enough to count a reference as shared: two PCs that write a library without uuids
-give its references different ones (review of #191). A JSON array is a version of the library if the shared
-references are at least half of the smaller of the two, and at least 2 (1 if the smaller has 1): another
-library in the same folder (`library-thesis.json`) that shares a reference or two is `not-a-library` (second
-review of #191). The smaller, not the larger, because a copy from a PC that imported or deleted many
-references must still be found: a missed copy loses changes, while a false one costs one `ignore --by-name`.
-One shared uuid is not enough either, since a reference copied into another library keeps its uuid. A cached verdict is compared with the library's and the
+give its references different ones (review of #191). A JSON array is a version of the library if:
+
+- its name is **marked by a client**: between the stem and the extension, `conflict` or `競合` (Dropbox,
+  Google's `[Conflict]`, Nextcloud, Syncthing), ` <n>` (iCloud on a Mac) or `(<n>)` (iCloud for Windows,
+  Google), with n of 1 to 3 digits. Users rarely name files so, and such a copy is found whatever it shares,
+  also when all its references were replaced; or
+- at least half of the smaller of the two is shared; if the smaller has fewer than 5 references, one shared
+  reference is enough (third review of #191: in a small library a few replaced references are already half).
+
+Another library in the same folder (`library-thesis.json`) that shares a reference or two with a library of
+some size is `not-a-library` (second review of #191). The smaller, not the larger, because a copy from a PC
+that imported or deleted many references must still be found: a missed copy loses changes, while a false one
+costs one `ignore --by-name`. One shared uuid is not enough, since a reference copied into another library keeps
+its uuid.
+
+**Missed**: a copy whose name a client does not mark (OneDrive's `-<computer name>`, Box's `(<address>)`, which
+look like names that users give) in which the other PC replaced more than half of the references that both
+had, such as 11 of 20 deleted and 10 added, or the only reference replaced. Such a copy is `not-a-library`:
+listed by `ref conflicts`, but not named on every command. Weighed and rejected:
+
+- *Counting the references of this PC's backups too.* A reference that the copy shares with an earlier state
+  of the library is missing from the current one only if **this** PC deleted it; the missed copies above are
+  those in which the **other** PC replaced references, which no state of this PC holds. Where this PC deleted
+  many, the smaller-side rule already finds the copy. It would cost decompressing backups for every new file
+  that is not a copy, and nothing with backups off.
+- *A lower share, such as a third.* It moves the miss from more than half replaced to more than two thirds
+  but names more files kept on purpose, for every user; a clearer cut is the client's mark above.
+
+A JSON array is **like the library** if at least half of the **larger** of the two is shared: a copy of the
+whole library rather than a library made from part of it. A mark to ignore by name (`ignore --by-name`, for a
+file that the user named and keeps there) stops holding once the file becomes like the library while it was
+not when ignored, so a client that reuses the name for a copy (OneDrive's `library-<computer>.json`) cannot hide
+it; ignoring it by name again renews the mark. `--by-name` is refused for names marked by a client, and
+`set-aside` forgets the name and its marks, since clients reuse names. A cached verdict is compared with the library's and the
 backups' hashes again on every search, so a copy whose content the library has taken over becomes
 `known-state`.
 
@@ -135,7 +163,7 @@ ref conflicts merge [<file>...]       # all copies with changes, oldest first, o
     -o json                           # plan and result as JSON
 ref conflicts set-aside [<file>...]   # move copies out of the folder without merging (known-state, or forced)
 ref conflicts ignore <file>           # stop noticing this file until its content changes
-    --by-name                         # whatever its content: another library kept there on purpose
+    --by-name                         # whatever its content: a file the user named and keeps there
 ```
 
 #### Common ancestor (base)
@@ -210,15 +238,17 @@ The copy is **moved out of the synced folder**: compressed into `<backup dir>/co
 and then deleted from the folder, which the sync client passes on to the other PCs, so they stop seeing it.
 The path is printed. The copy is first renamed in its folder, and only that file is checked, stored and
 deleted, so a new copy that a sync client puts at its name meanwhile is left alone; if anything fails, it gets
-its name back without replacing such a file. The stored file is synced to the disk, never replaces another,
+its name back through a hard link, which never replaces such a file; where there are no hard links, it stays
+under the name it was held by. The stored file is synced to the disk, never replaces another,
 and is read back and compared before the copy is deleted. Those older than `max_age_days` go, but as with backups the newest 10
 stay and files dated in the future are left alone, so a clock that jumps ahead loses none.
 `--keep` leaves the copy. Its hash is not a backup's, so it would not become `known-state`: it is recorded as
 merged in the verdict cache instead, and not noticed again until it changes. The same record covers a copy
 that could not be moved, so a second run does not ask the same questions again.
 
-`set-aside` does the same without merging. `ignore` writes `(name, SHA-256)` to the verdict cache, and
-`ignore --by-name` the name alone. The cache is changed under the library's lock, on its state at that time,
+`set-aside` does the same without merging, and forgets the name in the verdict cache, marks included.
+`ignore` writes `(name, SHA-256)` to the verdict cache, and `ignore --by-name` the name, with whether the file
+was like the library then. The cache is changed under the library's lock, on its state at that time,
 so a notice and an `ignore` at the same time lose nothing.
 
 ### 5. `three-way.ts` and `write-safety.md`
@@ -239,7 +269,7 @@ One PR each, with specs, README and shell completion.
 
 | # | Step | Delivers | Accepted when |
 |---|---|---|---|
-| 1 | Finding and notice; `ref conflicts` (list), `set-aside`, `ignore`; `features/conflict-copies.md` | The user learns about copies on the next command, and can clear `known-state` ones | All names of the table detected; `library.jsonl`, `library.json.broken`, `.tmp` not. A copy whose references the PCs gave different uuids is `has-changes`; `library-thesis.json` sharing one reference is `not-a-library`, and a file ignored by name is not noticed whatever its content. One `readdir` per command (counted in a test); no parse on the second run |
+| 1 | Finding and notice; `ref conflicts` (list), `set-aside`, `ignore`; `features/conflict-copies.md` | The user learns about copies on the next command, and can clear `known-state` ones | All names of the table detected; `library.jsonl`, `library.json.broken`, `.tmp` not. A copy whose references the PCs gave different uuids is `has-changes`, so are copies of small libraries sharing one reference and client-marked copies sharing none; `library-thesis.json` sharing 2 of 6 references with a library of 12 is `not-a-library`; a file ignored by name is not noticed whatever its content until it becomes like the library, and not after `set-aside`. One `readdir` per command (counted in a test); no parse on the second run |
 | 2 | Merge engine (replaces `three-way.ts`), base choice, `merge --dry-run`, `merge --prefer` (non-interactive), exit 2 | Copies can be merged in scripts and by agents | Table tests; random-history property test; base choice picks the split, not a later state |
 | 3 | Prompts in a terminal, setting aside after the merge, two-way merge | The full flow for people | Cancelled prompt: nothing written. Concurrent `ref update` during a merge: kept or merge refused, 20 of 20 |
 | 4 | README for researchers (what a conflict copy is; clients' own folders such as `Lost & Found`) | | |

@@ -105,6 +105,20 @@ set aside and ignore copies with `ref conflicts`. Merging (ADR-019 steps 2 and 3
 - [x] Verify Green, Lint/Type check
 - [x] Spec, ADR-019 (rule, acceptance row), READMEs (`--by-name`, `max_age_days`), CHANGELOG
 
+### Step 10: Third review of #191
+
+- [x] Write tests: one shared reference makes a copy of a small library (2, 3, 4 references); a name marked
+      by a client is a copy whatever it shares; a name mark lapses once the file is like the library, and is
+      renewed by ignoring again; it holds for a file that was like the library when ignored; set-aside
+      forgets the name; `--by-name` refused for client names; waiting for the lock is told (and not by the
+      notice, which gives up soon while another command holds the lock)
+- [x] Write tests for set-aside: no hard links leaves the held name; a copy that is gone is said in words
+- [x] Verify Red against the previous code
+- [x] Implement in `names.ts`, `find.ts`, `notice.ts`, `set-aside.ts`, `conflicts.ts`
+- [x] Verify Green, Lint/Type check
+- [x] Spec, ADR-019 (rule, misses, rejected options, acceptance row), READMEs (held name, rule, misses,
+      `--by-name` for own files), CHANGELOG
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-conflict-copies.sh`
@@ -114,7 +128,8 @@ Non-TTY tests (automated):
 - [x] `ref conflicts` lists it; `-o json` too
 - [x] `ref conflicts set-aside` refuses it without `--force`; with `--force` the file moves to the cache
 - [x] `ref conflicts ignore` silences it until it changes
-- [x] Another library beside it is ignored by name, also after it changes
+- [x] Another library beside it is ignored by name, also after it changes; after set-aside a new file of
+      that name is named
 
 ## Completion Checklist
 
