@@ -299,14 +299,16 @@ reference-manager add 12345678 -o json --full
 registered the DOI: JaLC's (J-STAGE) has no `type`, names the issue `number` and lists ISSNs (#118).
 
 **Normalization**, applied to every DOI record (doi.org, Crossref REST API, JaLC REST API) before it is
-validated:
+validated, so that a DOI gives the same record whichever path answers:
 
 | Field | Rule |
 |-------|------|
-| `type` missing | `article-journal` if any of `container-title`, `volume`, `issue`, `number`, `page` is present; else `book` if `ISBN` is present; else `document` |
-| `type` of the Crossref REST API | Crossref's names become CSL's (`journal-article` → `article-journal`, `book-chapter` → `chapter`, `proceedings-article` → `paper-conference`, ...), as citation-js does for doi.org |
+| `type` of Crossref | Crossref's names that are not CSL types become CSL's on every path: `journal-article` → `article-journal`; `book-chapter`, `book-part`, `book-section` → `chapter`; `monograph`, `edited-book`, `reference-book`, `book-set`, `book-series`, `book-track`, `proceedings`, `proceedings-series` → `book`; `proceedings-article` → `paper-conference`; `reference-entry` → `entry`; `report-component`, `report-series` → `report`; `posted-content` → `manuscript` (`article` for a preprint, `post-weblog` for member 31795, as citation-js); `dissertation` → `thesis`; `peer-review` → `review`; `journal`, `journal-volume`, `journal-issue` → `periodical`; `database` → `dataset`; `component`, `grant`, `other` → `document`. citation-js maps a part of these for doi.org's records; the rest is done here |
+| `type` missing | `article-journal` if any of `container-title`, `volume`, `page` is present; else `book` if `ISBN` is present; else `document`. An `issue` or `number` alone does not make an article (a report has a number) |
 | `number` | Becomes `issue` for `article-journal`, `article-magazine`, `article-newspaper` without `issue`; other types keep it (a report number) |
-| `title`, `container-title`, `container-title-short`, `ISSN`, `ISBN` as lists | The first element |
+| `title`, `subtitle`, `original-title`, `container-title`, `container-title-short`, `ISSN`, `ISBN` as lists | The first element. CSL holds one ISSN: the first is kept, which is the print ISSN at doi.org and is taken first from JaLC's records; the second (online) is dropped |
+| `subtitle` | CSL has none: joined to the title with `: `, or ` : ` for JaLC's records (the separator JaLC uses in its records at doi.org, so a JaLC DOI gets the same title on both paths). Not joined when the title already holds it; then dropped |
+| `ISSN` | Written `NNNN-NNNN` (doi.org's JaLC records omit the hyphen) |
 | `id` missing | The DOI |
 
 Values are kept as fetched otherwise: Japanese titles and names (`family`/`given`) are saved unchanged.
@@ -314,22 +316,46 @@ Values are kept as fetched otherwise: Japanese titles and names (`family`/`given
 **Fallback**, when content negotiation fails or its record is invalid even once normalized: doi.org's
 `/doiRA/<DOI>` tells the registration agency, and its API is asked.
 
-| Agency (doiRA) | Next request |
-|----------------|--------------|
-| Crossref | Crossref REST API (`api.crossref.org/works/<DOI>`) |
-| JaLC | JaLC REST API (`api.japanlinkcenter.org/dois/<DOI>`): titles, names, journal and publisher in the record's `content_language`; `content_type` JA → `article-journal`, BK → `book`, RD → `dataset` |
-| Other (DataCite, mEDRA, ...) | None: the content negotiation error is reported |
-| `status` instead (DOI does not exist) | None: reported as `not_found` |
-| No answer (doi.org down, ...) | Crossref REST API, as before |
+| doiRA answer | Next request |
+|--------------|--------------|
+| `RA: Crossref` | Crossref REST API (`api.crossref.org/works/<DOI>`) |
+| `RA: JaLC` | JaLC REST API (`api.japanlinkcenter.org/dois/<DOI>`) |
+| Another RA (DataCite, mEDRA, ...) | None: `doi.org failed for <RA> DOI <DOI>: <error>` |
+| `status: DOI does not exist` or `Invalid DOI` | None: `DOI <DOI> is not registered (doi.org: <status>)`, `not_found` |
+| `status: Unknown`, an error status, a timeout, no answer | Crossref REST API, as before; if it fails too, its error ends with `; doi.org could not tell its registration agency (<why>)` |
+
+JaLC REST API records are mapped as follows; titles, names, journal and publisher are taken in the
+record's `content_language`, else the first given:
+
+| JaLC | CSL |
+|------|-----|
+| `content_type` JA / BK / RD | `article-journal` / `book` / `dataset`; others: inferred as above |
+| `book_classification` of BK: 02 / 03 / 01, 04, other | `report` / `thesis` / `book` (04 is conference proceedings: CSL has no such type) |
+| `title_list[].title`, `subtitle` | `title` (subtitle joined as above) |
+| `creator_list[].names[]` `last_name`, `first_name` | `author[]` `family`, `given` |
+| `journal_title_name_list[]` of type `full` | `container-title` |
+| `publisher_list[].publisher_name` | `publisher` |
+| `publication_date` | `issued` |
+| `volume`, `issue` | `volume`, `issue` |
+| `first_page`-`last_page` | `page` |
+| `article_number` | `page` when there are no pages: the article number stands in for pages (e-locator), which every style prints; CSL's `number` would become the issue of an article |
+| `journal_id_list[]` of type ISSN (print first) | `ISSN` |
+| `isbn` (a string, a list, or entries with `isbn`), else `journal_id_list[]` of type ISBN | `ISBN` (the first) |
+| `content_language` | `language` |
 
 - At most 3 requests per DOI; a DOI doi.org answers for validly takes 1
+- Every fallback request has a 10-second limit; a timeout or a failed request names the service and the
+  DOI (`JaLC REST API did not answer within 10 seconds for DOI <DOI>`). Content negotiation through
+  citation-js has no limit of its own (to do)
 - When doi.org returned a record and the fallback fails, the record's validation error is reported: it
   says more than the fallback's failure
-- Validation errors name each problem (`Invalid CSL-JSON data for DOI <DOI>:` then `  - [<DOI>] title:
-  expected string, received number → ...`), for PMID, ISBN and arXiv too. Text output lists the lines,
+- A fetched record that is still invalid is the service's: the error says so and lists each problem,
+  without a fix, which the user could not apply before the record is added (`The record of DOI <DOI>
+  from doi.org is not valid CSL-JSON:` then `  - [<DOI>] title: expected string, received number`). The
+  same for PMID (PubMed), ISBN (Google Books or Open Library) and arXiv. Text output lists the lines,
   where it cut the zod dump at `[` before
 
-See: `src/features/import/fetcher.ts`
+See: `src/features/import/fetcher.ts`, `src/features/import/doi-records.ts`
 
 ## Dependencies
 

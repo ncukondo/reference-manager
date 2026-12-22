@@ -78,7 +78,8 @@ describe("normalization of DOI records", () => {
       volume: "57",
       issue: "4",
       page: "318-319",
-      ISSN: "03869644",
+      // doi.org's JaLC records write the ISSN without its hyphen
+      ISSN: "0386-9644",
       language: "ja",
       issued: { "date-parts": [[2026, 8, 25]] },
     });
@@ -90,8 +91,9 @@ describe("normalization of DOI records", () => {
   it.each([
     ["a journal", { "container-title": "J" }, "article-journal"],
     ["a volume", { volume: "3" }, "article-journal"],
-    ["an issue number", { number: "2" }, "article-journal"],
     ["pages", { page: "1-2" }, "article-journal"],
+    ["only a number", { number: "2" }, "document"],
+    ["only an issue", { issue: "2" }, "document"],
     ["an ISBN", { ISBN: "9784000000000" }, "book"],
     ["nothing else", {}, "document"],
   ])("gives a record with %s and no type the type %s", async (_label, fields, type) => {
@@ -126,7 +128,84 @@ describe("normalization of DOI records", () => {
 
     const result = await fetchDoi(JALC_DOI);
 
-    expect(result.item?.ISSN).toBe("03869644");
+    expect(result.item?.ISSN).toBe("0386-9644");
+  });
+
+  it("keeps the number of a record without type that has only a number", async () => {
+    citationJsReturns({ id: "x", DOI: "10.1000/xyz", title: "T", number: "TR-7" });
+
+    const result = await fetchDoi("10.1000/xyz");
+
+    expect(result.item?.number).toBe("TR-7");
+    expect(result.item).not.toHaveProperty("issue");
+  });
+
+  it.each([
+    ["journal-article", {}, "article-journal"],
+    ["monograph", {}, "book"],
+    ["edited-book", {}, "book"],
+    ["book-part", {}, "chapter"],
+    ["reference-entry", {}, "entry"],
+    ["proceedings-article", {}, "paper-conference"],
+    ["dissertation", {}, "thesis"],
+    ["posted-content", { subtype: "preprint" }, "article"],
+    ["posted-content", {}, "manuscript"],
+    ["peer-review", {}, "review"],
+    ["other", {}, "document"],
+    ["report", {}, "report"],
+  ])("names Crossref's type %s %o as CSL's %s on both paths", async (type, extra, expected) => {
+    const message = { DOI: "10.1000/xyz", title: ["T"], type, ...extra };
+    citationJsReturns({ ...message, id: "x", title: "T" });
+    const fromDoiOrg = await fetchDoi("10.1000/xyz");
+
+    citationJsFails();
+    mockFetch.mockImplementation(
+      routeFetch({
+        [DOI_RA_URL]: jsonResponse(doiRaResponse("10.1000/xyz", "Crossref")),
+        [CROSSREF_API_URL]: jsonResponse({ message }),
+      })
+    );
+    const fromCrossref = await fetchDoi("10.1000/xyz");
+
+    expect(fromDoiOrg.item?.type).toBe(expected);
+    expect(fromCrossref.item?.type).toBe(expected);
+  });
+
+  it("joins a subtitle to the title, the same on both paths", async () => {
+    const message = { DOI: "10.1000/xyz", type: "journal-article", title: ["T"], subtitle: ["S"] };
+    citationJsReturns({ ...message, id: "x", title: "T", subtitle: ["S"] });
+    const fromDoiOrg = await fetchDoi("10.1000/xyz");
+
+    citationJsFails();
+    mockFetch.mockImplementation(
+      routeFetch({
+        [DOI_RA_URL]: jsonResponse(doiRaResponse("10.1000/xyz", "Crossref")),
+        [CROSSREF_API_URL]: jsonResponse({ message }),
+      })
+    );
+    const fromCrossref = await fetchDoi("10.1000/xyz");
+
+    expect(fromDoiOrg.item?.title).toBe("T: S");
+    expect(fromCrossref.item?.title).toBe("T: S");
+    expect(fromCrossref.item).not.toHaveProperty("subtitle");
+  });
+
+  it("gives a JaLC DOI the same title, journal and ISSN from doi.org and from JaLC", async () => {
+    citationJsReturns(CITATION_JS_ITEM);
+    const fromDoiOrg = await fetchDoi(JALC_DOI);
+
+    citationJsFails();
+    mockFetch.mockImplementation(
+      routeFetch({
+        [DOI_RA_URL]: jsonResponse(doiRaResponse(JALC_DOI, "JaLC")),
+        [JALC_API_URL]: jsonResponse(JALC_API_RESPONSE),
+      })
+    );
+    const fromJalc = await fetchDoi(JALC_DOI);
+
+    for (const key of ["type", "title", "author", "container-title", "ISSN", "issue", "page"]) {
+      expect(fromJalc.item?.[key], key).toEqual(fromDoiOrg.item?.[key]);
+    }
   });
 
   it("normalizes the Crossref REST API's record the same way", async () => {
@@ -174,8 +253,8 @@ describe("validation errors of DOI records", () => {
     expect(result.success).toBe(false);
     expect(result.reason).toBe("validation_error");
     const [heading, ...problems] = (result.error ?? "").split("\n");
-    expect(heading).toBe("Invalid CSL-JSON data for DOI 10.1000/xyz:");
-    expect(problems).toEqual([expect.stringMatching(/^ {2}- .*title: expected string/)]);
+    expect(heading).toBe("The record of DOI 10.1000/xyz from doi.org is not valid CSL-JSON:");
+    expect(problems).toEqual(["  - [10.1000/xyz] title: expected string, received number"]);
   });
 
   it("are shown whole by ref add's text output", async () => {
@@ -194,7 +273,9 @@ describe("validation errors of DOI records", () => {
       false
     );
 
-    expect(output).toContain("10.1000/xyz: Invalid CSL-JSON data for DOI 10.1000/xyz:");
+    expect(output).toContain(
+      "10.1000/xyz: The record of DOI 10.1000/xyz from doi.org is not valid CSL-JSON:"
+    );
     expect(output).toMatch(/title: expected string/);
     expect(output).not.toMatch(/: \[$/m);
   });
@@ -423,5 +504,109 @@ describe("fallback by registration agency", () => {
     expect(requestHeaders(DOI_RA_URL)["User-Agent"]).not.toContain("mailto");
     expect(requestHeaders(JALC_API_URL)["User-Agent"]).not.toContain("mailto");
     expect(requestHeaders(JALC_API_URL)["User-Agent"]).toMatch(/^reference-manager\//);
+  });
+});
+
+describe("doi.org's registration agency statuses", () => {
+  it.each(["DOI does not exist", "Invalid DOI"])(
+    "reports a DOI doi.org answers %s for as not registered, asking nothing else",
+    async (status) => {
+      citationJsFails("Server responded with status code 404");
+      mockFetch.mockImplementation(
+        routeFetch({ [DOI_RA_URL]: jsonResponse([{ DOI: "10.9999/x", status }]) })
+      );
+
+      const result = await fetchDoi("10.9999/x");
+
+      expect(result.reason).toBe("not_found");
+      expect(result.error).toBe(`DOI 10.9999/x is not registered (doi.org: ${status})`);
+      expect(requestedUrls()).toHaveLength(1);
+    }
+  );
+
+  it("asks Crossref when doi.org answers Unknown, and says so if Crossref fails", async () => {
+    citationJsFails();
+    mockFetch.mockImplementation(
+      routeFetch({
+        [DOI_RA_URL]: jsonResponse([{ DOI: "10.1000/xyz", status: "Unknown" }]),
+        [CROSSREF_API_URL]: jsonResponse({}, 404),
+      })
+    );
+
+    const result = await fetchDoi("10.1000/xyz");
+
+    expect(requestedUrls()).toEqual([
+      `${DOI_RA_URL}10.1000/xyz`,
+      `${CROSSREF_API_URL}10.1000%2Fxyz`,
+    ]);
+    expect(result.reason).toBe("not_found");
+    expect(result.error).toBe(
+      'Crossref API responded with status 404 for DOI 10.1000/xyz; doi.org could not tell its registration agency ("Unknown")'
+    );
+  });
+});
+
+describe("timeouts", () => {
+  const timeout = () =>
+    new DOMException("The operation was aborted due to timeout", "TimeoutError");
+
+  it("gives every fallback request a time limit", async () => {
+    citationJsFails();
+    mockFetch.mockImplementation(
+      routeFetch({
+        [DOI_RA_URL]: jsonResponse(doiRaResponse(JALC_DOI, "JaLC")),
+        [JALC_API_URL]: jsonResponse(JALC_API_RESPONSE),
+      })
+    );
+
+    await fetchDoi(JALC_DOI);
+
+    for (const [, init] of mockFetch.mock.calls) {
+      expect((init as { signal?: unknown }).signal).toBeInstanceOf(AbortSignal);
+    }
+  });
+
+  it("names the JaLC REST API and the DOI", async () => {
+    citationJsFails();
+    mockFetch.mockImplementation(
+      routeFetch({
+        [DOI_RA_URL]: jsonResponse(doiRaResponse(JALC_DOI, "JaLC")),
+        [JALC_API_URL]: timeout(),
+      })
+    );
+
+    const result = await fetchDoi(JALC_DOI);
+
+    expect(result.reason).toBe("fetch_error");
+    expect(result.error).toBe(`JaLC REST API did not answer within 10 seconds for DOI ${JALC_DOI}`);
+  });
+
+  it("names the Crossref REST API and the DOI", async () => {
+    citationJsFails();
+    mockFetch.mockImplementation(
+      routeFetch({
+        [DOI_RA_URL]: jsonResponse(doiRaResponse("10.1000/xyz", "Crossref")),
+        [CROSSREF_API_URL]: timeout(),
+      })
+    );
+
+    const result = await fetchDoi("10.1000/xyz");
+
+    expect(result.error).toBe(
+      "Crossref REST API did not answer within 10 seconds for DOI 10.1000/xyz"
+    );
+  });
+
+  it("says that doi.org did not answer when Crossref then fails", async () => {
+    citationJsFails();
+    mockFetch.mockImplementation(
+      routeFetch({ [DOI_RA_URL]: timeout(), [CROSSREF_API_URL]: jsonResponse({}, 404) })
+    );
+
+    const result = await fetchDoi(JALC_DOI);
+
+    expect(result.error).toBe(
+      `Crossref API responded with status 404 for DOI ${JALC_DOI}; doi.org could not tell its registration agency (no answer within 10 seconds)`
+    );
   });
 });

@@ -80,6 +80,7 @@ describe("ref add with a JaLC DOI", () => {
     volume: "57",
     issue: "4",
     page: "318-319",
+    ISSN: "0386-9644",
     language: "ja",
     issued: { "date-parts": [[2026, 8, 25]] },
   };
@@ -94,7 +95,7 @@ describe("ref add with a JaLC DOI", () => {
     expect(result.added).toHaveLength(1);
     expect(result.added[0]?.title).toBe(JALC_TITLE);
     const [saved] = await savedItems();
-    expect(saved).toMatchObject({ ...expected, ISSN: "03869644" });
+    expect(saved).toMatchObject(expected);
     expect(saved).not.toHaveProperty("number");
     const [reloaded] = await (await Library.load(libraryPath)).getAll();
     expect(reloaded).toMatchObject(expected);
@@ -115,6 +116,7 @@ describe("ref add with a JaLC DOI", () => {
 
     expect(result.failed).toEqual([]);
     const [saved] = await savedItems();
-    expect(saved).toMatchObject({ ...expected, ISSN: "0386-9644" });
+    // The same record as from doi.org
+    expect(saved).toMatchObject(expected);
   });
 });

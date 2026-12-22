@@ -1034,3 +1034,46 @@ describe("fetchArxiv", () => {
     });
   });
 });
+
+// A record a service returns that is not valid CSL-JSON is the service's: the error says where it came
+// from and lists each problem, without a fix the user could not apply (#118)
+describe("validation errors of fetched records", () => {
+  beforeEach(() => {
+    resetRateLimiters();
+    mockFetch.mockReset();
+    mockCiteAsync.mockReset();
+  });
+
+  it("name the PMID, PubMed and each field", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => [{ id: "pmid:12345678", type: "article-journal", title: 42 }],
+    });
+
+    const [result] = await fetchPmids(["12345678"], {});
+
+    expect(result.reason).toBe("validation_error");
+    expect(result.error).toBe(
+      [
+        "The record of PMID 12345678 from PubMed is not valid CSL-JSON:",
+        "  - [pmid:12345678] title: expected string, received number",
+      ].join("\n")
+    );
+  });
+
+  it("name the ISBN, its services and each field", async () => {
+    mockCiteAsync.mockResolvedValueOnce({
+      get: () => [{ id: "x", type: "book", title: "T", volume: 3 }],
+    });
+
+    const result = await fetchIsbn("9784000000000");
+
+    expect(result.reason).toBe("validation_error");
+    expect(result.error).toBe(
+      [
+        "The record of ISBN 9784000000000 from Google Books or Open Library is not valid CSL-JSON:",
+        "  - [x] volume: expected string, received number",
+      ].join("\n")
+    );
+  });
+});
