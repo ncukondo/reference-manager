@@ -87,7 +87,7 @@ describe("selection screen", () => {
     expect(selected[0]).toBe(second);
   });
 
-  it("gives the uuids to commands, as another reference may have the id (#156)", async () => {
+  it("gives the uuids to commands if another reference has one of the ids (#156)", async () => {
     const withUuid = (item: CslItem, n: number) => ({ ...item, custom: { uuid: `uuid-${n}` } });
     const own = items.map(withUuid);
     const selection = selectReferencesOrExit(own, { multiSelect: true }, config);
@@ -95,7 +95,15 @@ describe("selection screen", () => {
     await terminal.toggle("Gamma");
     terminal.press("enter");
 
-    expect(await selection).toEqual(["uuid-1", "uuid-2"]);
+    expect(await selection).toEqual({ identifiers: ["uuid-1", "uuid-2"], byUuid: true });
+  });
+
+  it("gives the ids to commands if no other reference has them", async () => {
+    const selection = selectReferencesOrExit(items, { multiSelect: true }, config);
+    await terminal.toggle("Gamma");
+    terminal.press("enter");
+
+    expect(await selection).toEqual({ identifiers: [gamma.id], byUuid: false });
   });
 
   it.each([alpha, beta])("ref search -t acts on the marked reference: $title", async (item) => {

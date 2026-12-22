@@ -401,10 +401,17 @@ describe("search command", () => {
       ...overrides,
     });
 
-    const createContext = (): ExecutionContext =>
+    /** A library where another reference has the id ref1, so it is named by its uuid (#156) */
+    const createContext = (
+      references: CslItem[] = [
+        createItem("ref1"),
+        createItem("ref1", { custom: { uuid: "uuid-twin", created_at: "", timestamp: "" } }),
+        createItem("ref2"),
+      ]
+    ): ExecutionContext =>
       ({
         type: "local",
-        library: {},
+        library: { getAll: async () => references },
       }) as unknown as ExecutionContext;
 
     const createConfig = (overrides?: Partial<Config>): Config =>
@@ -546,6 +553,36 @@ describe("search command", () => {
       expect(mockRunInteractiveMode).not.toHaveBeenCalled();
 
       vi.doUnmock("./attach.js");
+    });
+
+    it("should name a selected reference by its id if no other has it", async () => {
+      const mockExecuteFulltextOpen = vi.fn().mockResolvedValue({ success: true });
+      vi.doMock("./fulltext.js", () => ({ executeFulltextOpen: mockExecuteFulltextOpen }));
+      const mockExecuteEditCommand = vi.fn().mockResolvedValue({ success: true });
+      vi.doMock("./edit.js", () => ({
+        executeEditCommand: mockExecuteEditCommand,
+        getEditExitCode: () => 0,
+        formatEditOutput: () => "",
+      }));
+
+      const { executeSideEffectAction: fn } = await import("./search.js");
+
+      const items = [createItem("ref1"), createItem("ref2")];
+      const context = createContext(items);
+      await fn("open-fulltext", [createItem("ref2")], context, createConfig());
+      await fn("edit", items, context, createConfig());
+
+      expect(mockExecuteFulltextOpen).toHaveBeenCalledWith(
+        { identifier: "ref2", idType: "id", fulltextDirectory: "/tmp/test-attachments" },
+        context
+      );
+      expect(mockExecuteEditCommand).toHaveBeenCalledWith(
+        { identifiers: ["ref1", "ref2"], useUuid: false, format: "yaml" },
+        context
+      );
+
+      vi.doUnmock("./fulltext.js");
+      vi.doUnmock("./edit.js");
     });
 
     it("should call executeEditCommand for edit action", async () => {

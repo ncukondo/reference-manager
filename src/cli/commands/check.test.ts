@@ -271,6 +271,35 @@ describe("check command", () => {
       expect(output).toContain("ref update smith-2024");
     });
 
+    it("should suggest `ref update` with --uuid for a reference whose id another has", () => {
+      const result = (id: string, uuid: string) => ({
+        id,
+        uuid,
+        status: "warning" as const,
+        findings: [{ type: "metadata_mismatch" as const, message: "Mismatch" }],
+        checkedAt: "2026-02-15T10:00:00.000Z",
+        checkedSources: ["crossref"],
+      });
+
+      const output = formatCheckTextOutput({
+        results: [result("same", "u-1"), result("same", "made-up"), result("solo", "u-3")],
+        repeated: [
+          {
+            key: "id",
+            value: "same",
+            references: [{ id: "same", uuid: "u-1" }, { id: "same" }],
+            message: "2 references have the id ...",
+          },
+        ],
+        summary: { total: 3, ok: 0, warnings: 3, skipped: 0 },
+      });
+
+      expect(output).toContain("Run: ref update u-1 --uuid");
+      // Without a uuid in the file, there is nothing to name it by
+      expect(output).toContain("Run: ref update same\n");
+      expect(output).toContain("Run: ref update solo");
+    });
+
     it("should format metadata outdated with field diffs", () => {
       const result: CheckOperationResult = {
         results: [

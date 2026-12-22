@@ -4,7 +4,7 @@ import { toSerializableCslLibrary } from "../../core/csl-json/serializer.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { type ItemFormat, formatItems } from "../../features/format/index.js";
 import type { ActionType } from "../../features/interactive/action-menu.js";
-import { uuidOfSelected } from "../../features/interactive/selection-target.js";
+import { identifiersOfSelected } from "../../features/interactive/selection-target.js";
 import type { SearchResult } from "../../features/operations/search.js";
 import {
   type SearchSortField,
@@ -321,11 +321,25 @@ export async function executeShowAction(items: CslItem[], config: Config): Promi
 }
 
 /**
- * Names exactly the reference that was selected: another one may have its id. Every reference in
- * memory has a uuid, also if the library file has none for it.
+ * Names exactly the references that were selected: by their ids, or by their uuids if another
+ * reference has one of the ids (#156). Every reference in memory has a uuid, also if the library
+ * file has none for it.
  */
-function targetOf(item: CslItem): { identifier: string; idType: "uuid" } {
-  return { identifier: uuidOfSelected(item), idType: "uuid" };
+async function targetsOf(
+  items: CslItem[],
+  context: ExecutionContext
+): Promise<{ identifiers: string[]; idType: "id" | "uuid" }> {
+  const { identifiers, byUuid } = identifiersOfSelected(items, await context.library.getAll());
+  return { identifiers, idType: byUuid ? "uuid" : "id" };
+}
+
+/** The one reference selected for an action, named as by `targetsOf()`. */
+async function targetOf(
+  item: CslItem,
+  context: ExecutionContext
+): Promise<{ identifier: string; idType: "id" | "uuid" }> {
+  const { identifiers, idType } = await targetsOf([item], context);
+  return { identifier: identifiers[0] ?? "", idType };
 }
 
 /**
@@ -359,7 +373,7 @@ export async function executeSideEffectAction(
       if (!item) return;
       const result = await executeFulltextOpen(
         {
-          ...targetOf(item),
+          ...(await targetOf(item, context)),
           fulltextDirectory: config.attachments.directory,
         },
         context
@@ -373,7 +387,7 @@ export async function executeSideEffectAction(
       const { executeAttachOpen, runInteractiveMode } = await import("./attach.js");
       const item = items[0];
       if (!item) return;
-      const target = targetOf(item);
+      const target = await targetOf(item, context);
       const result = await executeAttachOpen(
         {
           ...target,
@@ -389,17 +403,18 @@ export async function executeSideEffectAction(
         target.identifier,
         result.path ?? "",
         config.attachments.directory,
-        target.idType,
+        target.idType === "uuid" ? "uuid" : undefined,
         context
       );
       break;
     }
     case "edit": {
       const { executeEditCommand, formatEditOutput, getEditExitCode } = await import("./edit.js");
+      const { identifiers, idType } = await targetsOf(items, context);
       const result = await executeEditCommand(
         {
-          identifiers: items.map((item) => targetOf(item).identifier),
-          useUuid: true,
+          identifiers,
+          useUuid: idType === "uuid",
           format: config.cli.edit.defaultFormat,
         },
         context

@@ -139,8 +139,9 @@ async function executeInteractiveCite(
   options: Omit<CiteCommandOptions, "identifiers">,
   context: ExecutionContext,
   config: Config
-): Promise<CiteCommandResult> {
+): Promise<{ result: CiteCommandResult; byUuid: boolean }> {
   const { withAlternateScreen } = await import("../../features/interactive/alternate-screen.js");
+  const { identifiersOfSelected } = await import("../../features/interactive/selection-target.js");
   const { runCiteFlow } = await import("../../features/interactive/apps/index.js");
   const { buildStyleChoices, listCustomStyles } = await import(
     "../../features/interactive/style-select.js"
@@ -157,7 +158,7 @@ async function executeInteractiveCite(
   if (allReferences.length === 0) {
     process.stderr.write("No references in library.\n");
     setExitCode(ExitCode.SUCCESS);
-    return { results: [] };
+    return { result: { results: [] }, byUuid: false };
   }
 
   // Create search function
@@ -184,14 +185,22 @@ async function executeInteractiveCite(
 
   if (result.cancelled || result.identifiers.length === 0) {
     setExitCode(ExitCode.SUCCESS);
-    return { results: [] };
+    return { result: { results: [] }, byUuid: false };
   }
 
-  const style = result.style ?? options.style;
-  return executeCite(
-    { ...options, ...(style && { style }), identifiers: result.identifiers },
-    context
+  // The flow gives uuids; ids name the references, unless another reference has one of them
+  const selected = result.identifiers.flatMap(
+    (uuid) => allReferences.find((item) => item.custom?.uuid === uuid) ?? []
   );
+  const { identifiers, byUuid } = identifiersOfSelected(selected, allReferences);
+  const style = result.style ?? options.style;
+  return {
+    result: await executeCite(
+      { ...options, ...(style && { style }), identifiers, uuid: byUuid },
+      context
+    ),
+    byUuid,
+  };
 }
 
 /**
@@ -235,10 +244,9 @@ export async function handleCiteAction(
 
     if (identifiers.length === 0) {
       if (isTTY()) {
-        // TTY mode: interactive selection, which gives the uuids
+        // TTY mode: interactive selection
         isTuiMode = true;
-        useUuid = true;
-        result = await executeInteractiveCite({ ...options, uuid: true }, context, config);
+        ({ result, byUuid: useUuid } = await executeInteractiveCite(options, context, config));
       } else {
         // Non-TTY mode: read from stdin (pipeline support)
         const stdinIds = await readIdentifiersFromStdin();

@@ -60,10 +60,14 @@ command guesses which one is meant (#156):
   twice (`spec/features/write-safety.md`)
 - `ref check` lists every id and uuid of the library that several references have (`spec/features/check.md`)
 - The selection screens of every command (`show`, `edit`, `update`, `cite`, `url`, `attach`, `fulltext`,
-  `check`, `remove`, `search -t`) give the chosen reference by its uuid, so one of two references with the
-  same id can be chosen there (`spec/features/interactive-id-selection.md`)
+  `check`, `remove`, `search -t`) give the chosen reference by its uuid if another reference has its id, so
+  one of two references with the same id can be chosen there; otherwise by its id
+  (`spec/features/interactive-id-selection.md`)
+- A command given a reference by its uuid suggests further commands with `--uuid` (as in the preview of
+  `ref attach sync`); `ref check` does so for an id that several references have
 - A new id or uuid is compared with every reference that still has it, also after another reference with
-  it was renamed or removed in the same change
+  it was renamed or removed in the same change. The same holds for lookups by DOI, PMID and ISBN; a DOI is
+  found whatever its case
 
 ## Custom Metadata
 

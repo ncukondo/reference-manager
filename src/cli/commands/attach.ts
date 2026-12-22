@@ -14,6 +14,7 @@ import {
   getExtension,
   isFulltextName,
 } from "../../features/attachments/types.js";
+import type { Selection } from "../../features/interactive/selection-target.js";
 import {
   type AddAttachmentResult,
   type DetachAttachmentResult,
@@ -586,12 +587,15 @@ function formatSuggestedFileEntry(
 
 /**
  * Format sync preview with role suggestions and rename previews for non-TTY output.
+ *
+ * @param isUuid - The identifier is a uuid: the commands it suggests take `--uuid`
  */
 export function formatSyncPreviewWithSuggestions(
   result: SyncAttachmentResult,
   suggestions: Record<string, { role: string; label?: string }>,
   renames: Record<string, string>,
-  identifier: string
+  identifier: string,
+  isUuid?: boolean
 ): string {
   if (!result.success) {
     return `Error: ${result.error}`;
@@ -618,9 +622,10 @@ export function formatSyncPreviewWithSuggestions(
 
   formatMissingFilesSection(result, lines);
 
-  lines.push(`To apply: ref attach sync ${identifier} --yes`);
+  const argument = asArgument(identifier, isUuid);
+  lines.push(`To apply: ref attach sync ${argument} --yes`);
   if (hasRenames) {
-    lines.push(`To apply without renaming: ref attach sync ${identifier} --yes --no-rename`);
+    lines.push(`To apply without renaming: ref attach sync ${argument} --yes --no-rename`);
   }
 
   return lines.join("\n").trimEnd();
@@ -705,24 +710,21 @@ export function getAttachExitCode(
 async function executeInteractiveSelect(
   context: ExecutionContext,
   config: Config
-): Promise<string> {
+): Promise<Selection> {
   const { withAlternateScreen } = await import("../../features/interactive/alternate-screen.js");
   const { selectReferencesOrExit } = await import("../../features/interactive/reference-select.js");
 
   const allReferences = await context.library.getAll();
 
   // Run TUI session in alternate screen to preserve terminal scrollback
-  const identifiers = await withAlternateScreen(() =>
+  return withAlternateScreen(() =>
     selectReferencesOrExit(allReferences, { multiSelect: false }, config.cli.tui)
   );
-
-  // Type assertion is safe: selectReferencesOrExit guarantees non-empty array
-  return identifiers[0] as string;
 }
 
 /**
  * Resolve identifier from argument, stdin, or interactive selection. The selection screen gives the
- * uuid, so then it sets `options.uuid`: another reference may have the id (#156).
+ * uuid if another reference has the id (#156), and then sets `options.uuid`.
  */
 async function resolveIdentifier(
   identifierArg: string | undefined,
@@ -735,9 +737,9 @@ async function resolveIdentifier(
   }
 
   if (isTTY()) {
-    const uuid = await executeInteractiveSelect(context, config);
-    options.uuid = true;
-    return uuid;
+    const { identifiers, byUuid } = await executeInteractiveSelect(context, config);
+    options.uuid = byUuid;
+    return identifiers[0] ?? "";
   }
 
   const stdinId = await readIdentifierFromStdin();
@@ -1454,7 +1456,7 @@ async function handleSyncDryRunPreview(
   const renames = generateRenameMap(dryRunResult.newFiles, suggestions);
 
   process.stderr.write(
-    `${formatSyncPreviewWithSuggestions(dryRunResult, suggestions, renames, identifier)}\n`
+    `${formatSyncPreviewWithSuggestions(dryRunResult, suggestions, renames, identifier, idType === "uuid")}\n`
   );
   setExitCode(getAttachExitCode(dryRunResult));
 }

@@ -181,19 +181,33 @@ describe("selectReferencesOrExit", () => {
     mockStderr.mockRestore();
   });
 
-  it("returns the uuids of the selected items: another may have the id", async () => {
+  it("returns the uuids of the selected items if another has one of the ids", async () => {
     const item1 = createMockItem({ id: "ref-001", custom: { uuid: "uuid-001" } });
     const item2 = createMockItem({ id: "ref-001", custom: { uuid: "uuid-002" } });
-    const allRefs = [item1, item2];
+    const item3 = createMockItem({ id: "ref-003", custom: { uuid: "uuid-003" } });
+    const allRefs = [item1, item2, item3];
 
-    mockRunSearchPrompt.mockResolvedValueOnce({
-      selected: [item1, item2],
-      cancelled: false,
-    });
+    mockRunSearchPrompt.mockResolvedValueOnce({ selected: [item3, item2], cancelled: false });
 
     const result = await selectReferencesOrExit(allRefs, { multiSelect: true }, defaultConfig);
 
-    expect(result).toEqual(["uuid-001", "uuid-002"]);
+    expect(result).toEqual({ identifiers: ["uuid-003", "uuid-002"], byUuid: true });
+  });
+
+  it("returns the ids of the selected items if no other has them", async () => {
+    const item1 = createMockItem({ id: "ref-001", custom: { uuid: "uuid-001" } });
+    const item2 = createMockItem({ id: "ref-001", custom: { uuid: "uuid-002" } });
+    const item3 = createMockItem({ id: "ref-003", custom: { uuid: "uuid-003" } });
+
+    mockRunSearchPrompt.mockResolvedValueOnce({ selected: [item3], cancelled: false });
+
+    const result = await selectReferencesOrExit(
+      [item1, item2, item3],
+      { multiSelect: false },
+      defaultConfig
+    );
+
+    expect(result).toEqual({ identifiers: ["ref-003"], byUuid: false });
   });
 
   it("exits with code 0 when library is empty", async () => {

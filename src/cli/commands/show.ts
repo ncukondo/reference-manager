@@ -11,6 +11,7 @@ import { Library } from "../../core/library.js";
 import { formatBibtex } from "../../features/format/bibtex.js";
 import { normalizeReference } from "../../features/format/show-normalizer.js";
 import { formatShowPretty } from "../../features/format/show-pretty.js";
+import type { Selection } from "../../features/interactive/selection-target.js";
 import { isSuperseded } from "../../features/superseded/index.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
@@ -77,17 +78,15 @@ export function formatShowOutput(
 async function executeInteractiveSelect(
   context: ExecutionContext,
   config: Config
-): Promise<string> {
+): Promise<Selection> {
   const { withAlternateScreen } = await import("../../features/interactive/alternate-screen.js");
   const { selectReferencesOrExit } = await import("../../features/interactive/reference-select.js");
 
   const allReferences = await context.library.getAll();
 
-  const identifiers = await withAlternateScreen(() =>
+  return withAlternateScreen(() =>
     selectReferencesOrExit(allReferences, { multiSelect: false }, config.cli.tui)
   );
-
-  return identifiers[0] ?? "";
 }
 
 export async function handleShowAction(
@@ -105,9 +104,9 @@ export async function handleShowAction(
     if (identifier) {
       resolvedIdentifier = identifier;
     } else if (isTTY()) {
-      // The screen gives the uuid
-      resolvedIdentifier = await executeInteractiveSelect(context, config);
-      lookup = { ...options, uuid: true };
+      const selection = await executeInteractiveSelect(context, config);
+      resolvedIdentifier = selection.identifiers[0] ?? "";
+      lookup = { ...options, uuid: selection.byUuid };
     } else {
       const stdinId = await readIdentifierFromStdin();
       if (!stdinId) {

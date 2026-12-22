@@ -7,6 +7,7 @@
 import type { Config } from "../../config/schema.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
+import type { Selection } from "../../features/interactive/selection-target.js";
 import {
   type UrlType,
   resolveAllUrls,
@@ -236,18 +237,15 @@ export function getUrlExitCode(result: UrlCommandResult): number {
 async function executeInteractiveSelect(
   context: ExecutionContext,
   config: Config
-): Promise<string> {
+): Promise<Selection> {
   const { withAlternateScreen } = await import("../../features/interactive/alternate-screen.js");
   const { selectReferencesOrExit } = await import("../../features/interactive/reference-select.js");
 
   const allReferences = await context.library.getAll();
 
-  const identifiers = await withAlternateScreen(() =>
+  return withAlternateScreen(() =>
     selectReferencesOrExit(allReferences, { multiSelect: false }, config.cli.tui)
   );
-
-  // selectReferencesOrExit guarantees at least one result
-  return identifiers[0] ?? "";
 }
 
 /**
@@ -271,10 +269,9 @@ export async function handleUrlAction(
     } else if (isTTY()) {
       // TTY mode: interactive selection
       isTuiMode = true;
-      const selected = await executeInteractiveSelect(context, config);
-      resolvedIdentifiers = [selected];
-      // The screen gives the uuid
-      lookup = { ...options, uuid: true };
+      const selection = await executeInteractiveSelect(context, config);
+      resolvedIdentifiers = selection.identifiers;
+      lookup = { ...options, uuid: selection.byUuid };
     } else {
       // Non-TTY mode: read from stdin
       const stdinId = await readIdentifierFromStdin();

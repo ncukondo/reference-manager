@@ -1,7 +1,8 @@
 /**
  * The selection screen of each command chooses one of two references with the same id: it names the
  * chosen one by its uuid, as `ref search -t` does (#156). The library file has no uuids for them, so
- * the uuids are made up when it is read, and still choose within the command.
+ * the uuids are made up when it is read, and still choose within the command. A reference whose id
+ * no other has is named by its id, also in the messages.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
@@ -60,8 +61,8 @@ describe("selection screens with two references of one id", () => {
   let stderr: string;
   let terminal: FakeTerminal;
 
-  /** Start a command, choose "Second" on its screen, and wait for the command. */
-  const runChoosingSecond = async (command: () => Promise<void>) => {
+  /** Start a command, choose a reference on its screen, and wait for the command. */
+  const runChoosing = async (title: string, command: () => Promise<void>) => {
     const library = await Library.load(libraryPath);
     mocks.config = {
       library: libraryPath,
@@ -75,10 +76,11 @@ describe("selection screens with two references of one id", () => {
     } as unknown as Config;
     mocks.context = { library: new OperationsLibrary(library) };
     const running = command();
-    await terminal.toggle("Second");
+    await terminal.toggle(title);
     terminal.press("enter");
     await running;
   };
+  const runChoosingSecond = (command: () => Promise<void>) => runChoosing("Second", command);
   const inFile = (): CslItem[] => JSON.parse(readFileSync(libraryPath, "utf-8"));
   const second = () => inFile().find((item) => item.title === "Second");
   const first = () => inFile().find((item) => item.title === "First");
@@ -86,7 +88,14 @@ describe("selection screens with two references of one id", () => {
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pickers-duplicate-ids-"));
     libraryPath = path.join(tempDir, "library.json");
-    writeFileSync(libraryPath, JSON.stringify([reference("First"), reference("Second")]));
+    writeFileSync(
+      libraryPath,
+      JSON.stringify([
+        reference("First"),
+        reference("Second"),
+        { ...reference("Solo"), id: "solo" },
+      ])
+    );
     mocks.output = "";
     stderr = "";
     vi.spyOn(process.stderr, "write").mockImplementation((text) => {
@@ -132,7 +141,7 @@ describe("selection screens with two references of one id", () => {
     });
     const { handleEditAction } = await import("./edit.js");
     await runChoosingSecond(() => handleEditAction([], { editor: "editor" }, {}));
-    expect(inFile().map((item) => item.title)).toEqual(["First", "Edited"]);
+    expect(inFile().map((item) => item.title)).toEqual(["First", "Edited", "Solo"]);
     expectNoAmbiguity();
   });
 
@@ -170,6 +179,31 @@ describe("selection screens with two references of one id", () => {
     expect(second()?.custom?.attachments?.files).toHaveLength(1);
     expect(first()?.custom?.attachments).toBeUndefined();
     expectNoAmbiguity();
+  });
+
+  const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-/;
+
+  it("update names a reference whose id no other has by its id", async () => {
+    const { handleUpdateAction } = await import("./update.js");
+    await runChoosing("Solo", () =>
+      handleUpdateAction(undefined, undefined, { set: ["note=chosen"] }, {})
+    );
+    expect(inFile().find((item) => item.id === "solo")?.note).toBe("chosen");
+    expect(stderr).toContain("solo");
+    expect(stderr).not.toMatch(UUID_PATTERN);
+    expectNoAmbiguity();
+  });
+
+  it("fulltext get names the chosen reference by its id, or by its uuid if another has the id", async () => {
+    const { handleFulltextGetAction } = await import("./fulltext.js");
+    await runChoosing("Solo", () => handleFulltextGetAction([], {}, {}));
+    expect(stderr).toContain("No fulltext attached to 'solo'");
+
+    stderr = "";
+    process.exitCode = undefined;
+    await runChoosingSecond(() => handleFulltextGetAction([], {}, {}));
+    expect(stderr).toMatch(/No fulltext attached to '[0-9a-f]{8}-[0-9a-f]{4}-/);
+    expect(stderr).not.toContain("2 references have the id");
   });
 
   it("check", async () => {

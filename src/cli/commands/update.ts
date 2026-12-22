@@ -5,6 +5,7 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import { CslValidationError } from "../../core/csl-json/validator.js";
 import { type IdentifierType, MANAGED_CUSTOM_FIELDS } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
+import type { Selection } from "../../features/interactive/selection-target.js";
 import {
   type ArrayOperation,
   applyArrayOperation,
@@ -382,32 +383,30 @@ export interface UpdateActionOptions {
 async function executeInteractiveUpdate(
   context: ExecutionContext,
   config: Config
-): Promise<string> {
+): Promise<Selection> {
   const { withAlternateScreen } = await import("../../features/interactive/alternate-screen.js");
   const { selectReferencesOrExit } = await import("../../features/interactive/reference-select.js");
 
   const allReferences = await context.library.getAll();
 
   // Run TUI session in alternate screen to preserve terminal scrollback
-  const identifiers = await withAlternateScreen(() =>
+  return withAlternateScreen(() =>
     selectReferencesOrExit(allReferences, { multiSelect: false }, config.cli.tui)
   );
-
-  // Type assertion is safe: selectReferencesOrExit guarantees non-empty array
-  return identifiers[0] as string;
 }
 
 /**
- * Resolve identifier from argument, stdin, or interactive selection.
+ * Resolve identifier from argument, stdin, or interactive selection; `byUuid` if the selection
+ * screen gave a uuid. Empty if there is none.
  */
 async function resolveUpdateIdentifier(
   identifierArg: string | undefined,
   hasSetOptions: boolean,
   context: ExecutionContext,
   config: Config
-): Promise<string> {
+): Promise<{ identifier: string; byUuid?: boolean }> {
   if (identifierArg) {
-    return identifierArg;
+    return { identifier: identifierArg };
   }
 
   if (isTTY()) {
@@ -418,10 +417,11 @@ async function resolveUpdateIdentifier(
           "For interactive editing, use: ref edit [id]\n"
       );
       setExitCode(ExitCode.ERROR);
-      return "";
+      return { identifier: "" };
     }
     // TTY mode with --set: use interactive selection
-    return executeInteractiveUpdate(context, config);
+    const { identifiers, byUuid } = await executeInteractiveUpdate(context, config);
+    return { identifier: identifiers[0] ?? "", byUuid };
   }
 
   if (hasSetOptions) {
@@ -432,9 +432,9 @@ async function resolveUpdateIdentifier(
         "Error: No identifier provided. Provide an ID, pipe one via stdin, or run interactively in a TTY.\n"
       );
       setExitCode(ExitCode.ERROR);
-      return "";
+      return { identifier: "" };
     }
-    return stdinId;
+    return { identifier: stdinId };
   }
 
   // Non-TTY mode without --set: stdin is used for JSON, so identifier is required
@@ -442,7 +442,7 @@ async function resolveUpdateIdentifier(
     "Error: No identifier provided. When using stdin for JSON input, identifier must be provided as argument.\n"
   );
   setExitCode(ExitCode.ERROR);
-  return "";
+  return { identifier: "" };
 }
 
 /**
@@ -510,14 +510,18 @@ export async function handleUpdateAction(
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
 
-    const identifier = await resolveUpdateIdentifier(identifierArg, hasSetOptions, context, config);
+    const { identifier, byUuid } = await resolveUpdateIdentifier(
+      identifierArg,
+      hasSetOptions,
+      context,
+      config
+    );
     const validatedUpdates = await parseUpdateInput(options.set, file);
 
     const updateOptions: UpdateCommandOptions = {
       identifier,
       updates: validatedUpdates,
-      // The selection screen, used without an identifier in a terminal, gives the uuid
-      ...((options.uuid || (!identifierArg && isTTY())) && { idType: "uuid" }),
+      ...((byUuid ?? options.uuid) && { idType: "uuid" }),
     };
 
     const result = await executeUpdate(updateOptions, context);

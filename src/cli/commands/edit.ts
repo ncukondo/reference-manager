@@ -410,7 +410,7 @@ async function executeInteractiveEdit(
   const allReferences = await context.library.getAll();
 
   // Run TUI session in alternate screen to preserve terminal scrollback
-  const identifiers = await withAlternateScreen(() =>
+  const { identifiers, byUuid } = await withAlternateScreen(() =>
     selectReferencesOrExit(allReferences, { multiSelect: true }, config.cli.tui)
   );
 
@@ -420,8 +420,7 @@ async function executeInteractiveEdit(
     {
       identifiers,
       format,
-      // The screen gives the uuids
-      useUuid: true,
+      useUuid: byUuid,
       ...(options.editor && { editor: options.editor }),
     },
     context

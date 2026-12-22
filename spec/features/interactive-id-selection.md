@@ -94,10 +94,12 @@ Reuses existing TTY detection:
 
 A row stands for one reference, identified by its position in the list: ids, and even uuids, can occur
 twice in a library that was edited or merged by hand. With `multiSelect: false`, a new mark replaces
-the previous one. Every command goes on with the uuid of the selected reference (#156), also one that
-the library file lacks and that was made up when the command read it: it chooses within the command.
-Only references that share the uuid too cannot be told apart; the command then refuses, as for a typed
-id (`spec/core/data-model.md`). Messages may name the reference by that uuid.
+the previous one. A command goes on with the ids of the selected references, as the user knows them,
+and names them so in its messages. If another reference has one of those ids, it goes on with the uuids
+of all of them instead (#156), as with `--uuid`, also a uuid that the library file lacks and that was made
+up when the command read it: it chooses within the command (`identifiersOfSelected()`). Only references
+that share the uuid too cannot be told apart; the command then refuses, as for a typed id
+(`spec/core/data-model.md`). `remove` and `search -t` act on the selected item itself.
 
 See: `src/features/interactive/selection-target.ts`
 

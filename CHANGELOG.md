@@ -242,8 +242,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     uuid another reference has stopped the whole command with exit code 4; it is now reported, the other
     selected references are removed, and the command ends with exit code 1. `check --fix` also finds the
     reference of a result by its uuid
-  - The selection screens of `show`, `edit`, `update`, `cite`, `url`, `attach`, `fulltext` and `check` give
-    the chosen reference by its uuid, so either of two references with one id can be chosen there
+  - The selection screens of `show`, `edit`, `update`, `cite`, `url`, `attach`, `fulltext`, `check` and
+    `ref search -t` give the chosen reference by its uuid if another reference has its id, so either of two
+    references with one id can be chosen there; otherwise by its id, which the messages then show
+  - Commands given a reference by its uuid suggest further commands with `--uuid`: the preview of
+    `ref attach sync` and the hints of `ref fulltext convert`. `ref check` suggests `ref update <uuid> --uuid`
+    for a reference whose id another has
   - `check -o json --full` gave a result the item of another reference with the same id; it now finds it by
     its uuid
   - `ref attach <subcommand> --uuid` (as in `ref attach add --uuid <uuid> file.pdf`) treated the uuid as an
@@ -256,7 +260,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     input (the same DOI twice, for example) is skipped like a duplicate in the library, unless `--force`.
     The output says "added from the same input" (`inSameInput: true` in JSON)
   - DOIs are compared without regard to case (`10.1038/ABC` and `10.1038/abc` are the same) when `add` looks
-    for duplicates, in the library and among its items, and in `ref duplicates`
+    for duplicates, in the library and among its items, in `ref duplicates`, and when `check --fix` looks
+    for a published version already in the library. A lookup by DOI, PMID or ISBN still finds a reference
+    after another one with the same value was changed or removed
   - Library API: `AmbiguousReferenceError` (`find()`, `update()` and `remove()` by id or uuid throw it), and
     `runFixInteraction()` passes the check result, not its id, to `findItem`
 

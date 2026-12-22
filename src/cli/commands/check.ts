@@ -5,7 +5,10 @@ import { Library } from "../../core/library.js";
 import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
 import type { FixInteractionResult } from "../../features/check/fix-interaction.js";
 import type { CheckFinding, CheckResult } from "../../features/check/types.js";
-import { uuidOfSelected } from "../../features/interactive/selection-target.js";
+import {
+  type Selection,
+  identifiersOfSelected,
+} from "../../features/interactive/selection-target.js";
 import type {
   CheckOperationOptions,
   CheckOperationResult,
@@ -147,7 +150,7 @@ function formatFieldDiff(diff: {
 /**
  * Format a single finding's details.
  */
-function formatFindingDetails(finding: CheckFinding, refId: string): string[] {
+function formatFindingDetails(finding: CheckFinding, refArgument: string): string[] {
   const lines: string[] = [];
 
   // Show field diffs for metadata findings
@@ -161,7 +164,7 @@ function formatFindingDetails(finding: CheckFinding, refId: string): string[] {
   if (finding.type === "metadata_mismatch" || finding.type === "metadata_outdated") {
     const icon = finding.type === "metadata_mismatch" ? "\u26A0" : "\u2139";
     lines.push(`  ${icon} ${finding.message}`);
-    lines.push(`  \u2192 Run: ref update ${refId}`);
+    lines.push(`  \u2192 Run: ref update ${refArgument}`);
   } else {
     lines.push(`  ${finding.message}`);
     if (finding.details?.retractionDoi) {
@@ -199,16 +202,7 @@ function countFindingTypes(result: CheckOperationResult): Record<string, number>
  * Format check result as text output.
  */
 export function formatCheckTextOutput(result: CheckOperationResult): string {
-  const lines: string[] = [];
-
-  for (const r of result.results) {
-    const label = getStatusLabel(r);
-    lines.push(`${label} ${r.id}`);
-    for (const finding of r.findings) {
-      lines.push(...formatFindingDetails(finding, r.id));
-    }
-    lines.push("");
-  }
+  const lines = formatResults(result);
 
   const { summary } = result;
   const parts: string[] = [`${summary.total} checked`];
@@ -238,6 +232,35 @@ export function formatCheckTextOutput(result: CheckOperationResult): string {
   lines.push(...formatRepeated(result.repeated ?? []));
 
   return lines.join("\n");
+}
+
+/** Each result with its findings, followed by an empty line. */
+function formatResults(result: CheckOperationResult): string[] {
+  const lines: string[] = [];
+  const argumentOf = commandArgumentOf(result.repeated ?? []);
+  for (const r of result.results) {
+    lines.push(`${getStatusLabel(r)} ${r.id}`);
+    for (const finding of r.findings) {
+      lines.push(...formatFindingDetails(finding, argumentOf(r)));
+    }
+    lines.push("");
+  }
+  return lines;
+}
+
+/**
+ * How a suggested command names a reference: by its id, or by its uuid with `--uuid` if another
+ * reference has the id and the library file has the uuid (#156).
+ */
+function commandArgumentOf(
+  repeated: NonNullable<CheckOperationResult["repeated"]>
+): (result: CheckResult) => string {
+  const fileUuids = new Map<string, Set<string>>();
+  for (const { key, value, references } of repeated) {
+    if (key !== "id") continue;
+    fileUuids.set(value, new Set(references.flatMap(({ uuid }) => (uuid ? [uuid] : []))));
+  }
+  return ({ id, uuid }) => (fileUuids.get(id)?.has(uuid) ? `${uuid} --uuid` : id);
 }
 
 /** Ids and uuids that several references have, with how to correct each. */
@@ -401,7 +424,8 @@ function buildJsonOptionsFromRefs(
 }
 
 /**
- * Resolve identifiers from args, stdin, or interactive selection, which gives uuids (`uuid: true`).
+ * Resolve identifiers from args, stdin, or interactive selection, which gives uuids (`uuid: true`) if
+ * another reference has one of the ids.
  * Returns null if the caller should return early (e.g. cancelled selection).
  */
 async function resolveIdentifiers(
@@ -415,12 +439,12 @@ async function resolveIdentifiers(
   }
 
   if (isTTY()) {
-    const ids = await selectReferencesInteractively(context, config);
+    const { identifiers: ids, byUuid } = await selectReferencesInteractively(context, config);
     if (ids.length === 0) {
       setExitCode(ExitCode.SUCCESS);
       return null;
     }
-    return { ids, uuid: true };
+    return { ids, ...(byUuid && { uuid: true as const }) };
   }
 
   const stdinIds = await readIdentifiersFromStdin();
@@ -467,7 +491,7 @@ function outputCheckError(error: unknown, format: string): void {
 async function selectReferencesInteractively(
   context: ExecutionContext,
   config: Config
-): Promise<string[]> {
+): Promise<Selection> {
   const { withAlternateScreen } = await import("../../features/interactive/alternate-screen.js");
   const { selectReferenceItemsOrExit } = await import(
     "../../features/interactive/reference-select.js"
@@ -477,12 +501,12 @@ async function selectReferencesInteractively(
 
   if (allReferences.length === 0) {
     process.stderr.write("No references in library.\n");
-    return [];
+    return { identifiers: [], byUuid: false };
   }
 
   const selectedItems = await withAlternateScreen(() =>
     selectReferenceItemsOrExit(allReferences, { multiSelect: true }, config.cli.tui)
   );
 
-  return selectedItems.map(uuidOfSelected);
+  return identifiersOfSelected(selectedItems, allReferences);
 }

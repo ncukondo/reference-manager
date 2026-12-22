@@ -77,6 +77,14 @@ Done: `spec/core/data-model.md`, `spec/features/{add,duplicate-detection,check}.
 - [x] `check` reports repeated ids without "so nothing was done"; JSON `repeated[].references`;
       `add` says when a duplicate came from the same input; README and data-model wording
 
+### Step 7: Second review of PR #183
+
+- [x] Selection screens give ids, and uuids only when another reference has one of the ids
+- [x] Suggested commands take `--uuid` for a reference given by its uuid (`attach sync` preview,
+      `fulltext convert` hints, `check`'s `ref update` for a repeated id)
+- [x] DOI lookups ignore case (`check --fix` published version); DOI, PMID and ISBN stay in their
+      indices while another reference has the value
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-duplicate-ids.sh`
