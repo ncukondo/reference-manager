@@ -1,6 +1,7 @@
 import { render } from "ink";
 import { createElement } from "react";
 import type { CslItem } from "../../core/csl-json/types.js";
+import { CslValidationError } from "../../core/csl-json/validator.js";
 import type { LibraryAccess } from "../../core/library-interface.js";
 import type { AttachmentLocations } from "../attachments/cleanup.js";
 import type { ContactOptions } from "../import/fetcher.js";
@@ -104,14 +105,15 @@ async function processFinding(
     return item;
   }
 
-  const actionResult = await applyFixAction(
-    library,
-    item,
-    finding,
-    selectedAction,
-    locations,
-    contact
-  );
+  let actionResult: Awaited<ReturnType<typeof applyFixAction>>;
+  try {
+    actionResult = await applyFixAction(library, item, finding, selectedAction, locations, contact);
+  } catch (error) {
+    // The value of this fix cannot be saved (#157); the other findings can still be fixed
+    if (!(error instanceof CslValidationError)) throw error;
+    process.stderr.write(`  Not applied: ${error.message.replaceAll("\n", "\n  ")}\n`);
+    return item;
+  }
 
   if (!actionResult.applied) {
     process.stderr.write(`  Error: ${actionResult.message}\n`);

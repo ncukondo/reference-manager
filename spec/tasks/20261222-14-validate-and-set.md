@@ -61,9 +61,9 @@ Fix #157 and #176.
 
 ### Step 4: `check --fix` goes on after a rejected value
 
-- [ ] Write test: `src/features/check/fix-interaction.test.ts`
-- [ ] Implement: `src/features/check/fix-interaction.ts`
-- [ ] Verify Green, lint, typecheck
+- [x] Write test: `src/features/check/fix-interaction.test.ts`
+- [x] Implement: `src/features/check/fix-interaction.ts`
+- [x] Verify Green, lint, typecheck
 
 ### Step 5: e2e, specs, README (en/ja), CHANGELOG
 
