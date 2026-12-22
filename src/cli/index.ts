@@ -30,6 +30,7 @@ import {
 import { handleCheckAction } from "./commands/check.js";
 import { handleCiteAction } from "./commands/cite.js";
 import { registerConfigCommand } from "./commands/config.js";
+import { handleConflictsMergeAction } from "./commands/conflicts-merge.js";
 import {
   handleConflictsIgnoreAction,
   handleConflictsListAction,
@@ -695,6 +696,30 @@ function registerConflictsCommand(program: Command): void {
     .option("-o, --output <format>", "Output format: text|json", "text")
     .action(async (options) => {
       await handleConflictsListAction(options, program.opts());
+    });
+
+  conflictsCmd
+    .command("merge")
+    .description(
+      "Merge copies with changes into the library, from the common ancestor among the backups. " +
+        "Without files: all copies with changes. A field that both sides changed needs --prefer; " +
+        "without it, nothing is written and the exit code is 2"
+    )
+    .argument("[files...]", "File names in the library's folder, or paths")
+    .option("--dry-run", "Show what would be done; change nothing")
+    .addOption(
+      new Option("--prefer <side>", "Whose value to take for every conflict").choices([
+        "library",
+        "copy",
+      ])
+    )
+    .option("--base <file>", "Backup to use as the common ancestor (file name or path)")
+    .option("--no-base", "Merge without a common ancestor: every differing field is a conflict")
+    .option("-o, --output <format>", "Output format: text|json")
+    .action(async (files: string[], options) => {
+      // Commander gives -o to the parent command, which has it too, also after the subcommand
+      const { output } = conflictsCmd.opts();
+      await handleConflictsMergeAction(files, { ...options, output }, program.opts());
     });
 
   conflictsCmd

@@ -25,15 +25,17 @@ const VERDICT_LABELS: Record<ConflictCopy["verdict"], string> = {
   "not-a-library": "not a library",
 };
 
-interface Context {
+export interface ConflictsContext {
   config: Config;
+  /** Absent if it cannot be loaded */
+  library?: Library;
   findOptions: FindConflictCopiesOptions;
   copies: ConflictCopy[];
   /** Why the library could not be loaded. The copies are still found: one may be its good version */
   libraryError?: Error;
 }
 
-async function loadContext(globalOpts: Record<string, unknown>): Promise<Context> {
+export async function loadContext(globalOpts: Record<string, unknown>): Promise<ConflictsContext> {
   const config = await loadConfigWithOverrides(globalOpts);
   let library: Library | undefined;
   let libraryError: Error | undefined;
@@ -55,6 +57,7 @@ async function loadContext(globalOpts: Record<string, unknown>): Promise<Context
     config,
     findOptions,
     copies: await findConflictCopies(findOptions),
+    ...(library && { library }),
     ...(libraryError && { libraryError }),
   };
 }
@@ -75,7 +78,7 @@ function matchCopies(copies: ConflictCopy[], file: string, path: string | undefi
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
-function formatTime(mtimeMs: number): string {
+export function formatTime(mtimeMs: number): string {
   const date = new Date(mtimeMs);
   const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -88,7 +91,9 @@ function formatSize(size: number): string {
 }
 
 function describeVerdict(copy: ConflictCopy): string {
-  const label = VERDICT_LABELS[copy.verdict];
+  const label = copy.merged
+    ? `${VERDICT_LABELS[copy.verdict]}, merged`
+    : VERDICT_LABELS[copy.verdict];
   if (copy.ignoredByName) return `${label}, ignored by name`;
   if (copy.nameMarkLapsed) return `${label}, no longer ignored by name`;
   return copy.ignored ? `${label}, ignored` : label;
@@ -116,7 +121,7 @@ export function formatFileArgument(name: string): string | undefined {
 }
 
 /** A command with a file name, or with `<file>` and the name after it if it cannot be given safely */
-function suggestCommand(command: string, name: string): string {
+export function suggestCommand(command: string, name: string): string {
   const argument = formatFileArgument(name);
   return argument === undefined
     ? `${command} <file> (<file>: ${name}, quoted for your shell)`
@@ -126,19 +131,23 @@ function suggestCommand(command: string, name: string): string {
 /** What the user can do about the copies listed */
 function formatAdvice(copies: ConflictCopy[]): string[] {
   const lines: string[] = [];
-  const withChanges = copies.filter((copy) => copy.verdict === "has-changes" && !copy.ignored);
+  const withChanges = copies.filter(
+    (copy) => copy.verdict === "has-changes" && !copy.ignored && !copy.merged
+  );
   if (withChanges.length > 0) {
     lines.push(
       "",
       "A copy with changes may hold what another computer saved while this one saved too, which",
-      "is not in the library. Merging copies is not available yet. Until then, compare the copy",
-      "with the library, add what is missing with 'ref update' or 'ref edit', and then run:",
-      "  ref conflicts set-aside --force <file>"
+      "is not in the library. See what a merge would change, and then merge it:",
+      "  ref conflicts merge --dry-run <file>",
+      "  ref conflicts merge <file>",
+      "To discard the changes instead: ref conflicts set-aside --force <file>"
     );
     if (withChanges.some((copy) => !copy.clientMarked)) {
       lines.push(
-        "Do not set aside a file that you named yourself and keep there on purpose, such as another",
-        "library: ignore it by name (below)."
+        "Do not merge or set aside a file that you named yourself and keep there on purpose, such as",
+        "another library: references that it does not have could be removed from this one. Ignore it",
+        "by name (below)."
       );
     }
     if (withChanges.some((copy) => copy.clientMarked)) {
@@ -148,6 +157,15 @@ function formatAdvice(copies: ConflictCopy[]): string[] {
         "it a name of your own, or set it aside."
       );
     }
+  }
+  if (copies.some((copy) => copy.merged)) {
+    lines.push(
+      "",
+      "A merged copy is not named again until it changes. Move it out of the folder with:",
+      "  ref conflicts set-aside <file>",
+      "If you have restored the library from a backup since, 'ref conflicts ignore --undo <file>'",
+      "makes it possible to merge it again."
+    );
   }
   if (copies.some((copy) => copy.nameMarkLapsed && !copy.ignored)) {
     lines.push(
@@ -224,6 +242,7 @@ function toJson(libraryPath: string, copies: ConflictCopy[]) {
       ignored: copy.ignored,
       ignoredByName: copy.ignoredByName,
       nameMarkLapsed: copy.nameMarkLapsed,
+      merged: copy.merged,
       size: copy.size,
       modified: new Date(copy.mtimeMs).toISOString(),
     })),
@@ -234,9 +253,9 @@ function toJson(libraryPath: string, copies: ConflictCopy[]) {
  * The copies that the arguments name: a file name in the library's folder, or a path.
  * @returns undefined after reporting the arguments that name no copy
  */
-async function selectCopies(
+export async function selectCopies(
   files: string[],
-  context: Context
+  context: ConflictsContext
 ): Promise<ConflictCopy[] | undefined> {
   const selected: ConflictCopy[] = [];
   const errors: string[] = [];
@@ -289,13 +308,14 @@ export async function handleConflictsListAction(
 }
 
 /**
- * Without arguments, the copies in a known state. Copies of another state only with `--force`.
+ * Without arguments, the copies in a known state. Copies of another state only with `--force`, unless
+ * they were merged.
  * @returns undefined after reporting why there is nothing to do
  */
 async function chooseCopiesToSetAside(
   files: string[],
   force: boolean,
-  context: Context
+  context: ConflictsContext
 ): Promise<ConflictCopy[] | undefined> {
   if (files.length === 0) {
     const copies = context.copies.filter((copy) => copy.verdict === "known-state");
@@ -306,7 +326,9 @@ async function chooseCopiesToSetAside(
   }
   const copies = await selectCopies(files, context);
   if (!copies) return undefined;
-  const refused = force ? [] : copies.filter((copy) => copy.verdict !== "known-state");
+  const refused = force
+    ? []
+    : copies.filter((copy) => copy.verdict !== "known-state" && !copy.merged);
   if (refused.length === 0) return copies;
   for (const copy of refused) {
     const reason = {
@@ -325,7 +347,7 @@ async function chooseCopiesToSetAside(
  * Without the library, which copies hold nothing new cannot be told: only `ref conflicts` lists them.
  * @returns whether the command must stop
  */
-function refuseWithoutLibrary(context: Context): boolean {
+export function refuseWithoutLibrary(context: ConflictsContext): boolean {
   if (!context.libraryError) return false;
   exitWithError(
     `${context.libraryError.message}\nRun 'ref conflicts' to list the copies beside the library.`,
@@ -335,7 +357,7 @@ function refuseWithoutLibrary(context: Context): boolean {
 }
 
 /** @returns whether all were set aside */
-async function setAsideAll(copies: ConflictCopy[], context: Context): Promise<boolean> {
+async function setAsideAll(copies: ConflictCopy[], context: ConflictsContext): Promise<boolean> {
   const { config } = context;
   let isComplete = true;
   for (const copy of copies) {

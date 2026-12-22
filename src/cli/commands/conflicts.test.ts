@@ -108,8 +108,9 @@ describe("ref conflicts", () => {
       expect(text).toMatch(/library-DESKTOP-1AB2C3D\.json +has changes +2026-12-20 10:31/);
       expect(text).toMatch(/library 2\.json +known state +2026-12-21 10:31/);
       expect(text).toMatch(/library-2024\.json +not a library +2026-12-22 10:31/);
+      expect(text).toContain("ref conflicts merge --dry-run <file>");
       expect(text).toContain("ref conflicts set-aside --force <file>");
-      expect(text).toContain("Do not set aside a file that you named yourself");
+      expect(text).toContain("Do not merge or set aside a file that you named yourself");
       expect(text).toContain("ref conflicts ignore --by-name <file>");
       expect(text.indexOf("DESKTOP")).toBeLessThan(text.indexOf("library 2.json"));
       expect(err()).toBe("");
@@ -131,6 +132,7 @@ describe("ref conflicts", () => {
             ignored: false,
             ignoredByName: false,
             nameMarkLapsed: false,
+            merged: false,
             size: expect.any(Number),
             modified: new Date(2026, 11, 20, 10, 31).toISOString(),
           },

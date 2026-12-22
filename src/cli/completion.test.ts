@@ -184,6 +184,21 @@ describe("completion", () => {
       expect(names.some((n) => n.startsWith("--"))).toBe(true);
     });
 
+    it("returns the options and values of a subcommand", () => {
+      const complete = (line: string, prev: string, last = "") =>
+        getCompletions(createEnv({ line, prev, last }), program).map((c) => c.name);
+
+      expect(complete("ref conflicts ", "conflicts")).toContain("merge");
+      const options = complete("ref conflicts merge --", "merge", "--");
+      expect(options).toEqual(
+        expect.arrayContaining(["--dry-run", "--prefer", "--base", "--no-base", "--output"])
+      );
+      expect(complete("ref conflicts set-aside --", "set-aside", "--")).toContain("--force");
+      expect(complete("ref conflicts merge --prefer ", "--prefer")).toEqual(["library", "copy"]);
+      expect(complete("ref conflicts merge -o ", "-o")).toEqual(["text", "json"]);
+      expect(complete("ref fulltext open --prefer ", "--prefer")).toEqual(["pdf", "markdown"]);
+    });
+
     it("returns option values for --sort", () => {
       const env = createEnv({ line: "ref list --sort ", prev: "--sort", last: "" });
       const completions = getCompletions(env, program);

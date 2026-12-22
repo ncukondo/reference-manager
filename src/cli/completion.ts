@@ -79,6 +79,11 @@ const OUTPUT_VALUES_BY_COMMAND: Record<string, readonly string[]> = {
   // config show uses CONFIG_OUTPUT_FORMATS, handled specially
 };
 
+const PREFER_VALUES_BY_COMMAND: Record<string, readonly string[]> = {
+  conflicts: ["library", "copy"],
+  fulltext: ["pdf", "markdown"],
+};
+
 /**
  * Get option values considering command context
  */
@@ -99,6 +104,9 @@ function getOptionValuesForCommand(
     // Fallback to citation formats if command unknown
     return CITATION_OUTPUT_FORMATS;
   }
+
+  // The same option names a type of file in `fulltext`
+  if (option === "--prefer") return PREFER_VALUES_BY_COMMAND[command ?? ""];
 
   // Other options use command-independent values
   return OPTION_VALUES[option];
@@ -186,6 +194,13 @@ function parseCommandContext(env: TabtabEnv): {
   return { command, subcommand };
 }
 
+/** The options of the command being typed, or of its subcommand */
+function getCommandOptions(program: Command, args: string[]): CompletionItem[] {
+  const command = findSubcommand(program, args[0] ?? "");
+  const nested = command && args.length > 2 && findSubcommand(command, args[1] ?? "");
+  return command ? extractOptions(nested || command) : [];
+}
+
 /**
  * Get completions based on the current completion environment
  */
@@ -217,9 +232,7 @@ export function getCompletions(env: TabtabEnv, program: Command): CompletionItem
 
   // Check if current word is starting an option
   if (last.startsWith("-")) {
-    const subCmd = findSubcommand(program, firstArg);
-    const commandOptions = subCmd ? extractOptions(subCmd) : [];
-    return [...commandOptions, ...globalOptions];
+    return [...getCommandOptions(program, args), ...globalOptions];
   }
 
   // Check for subcommand completion (nested commands like fulltext, completion)
