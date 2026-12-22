@@ -558,6 +558,7 @@ export async function handleFulltextAttachAction(
       }
       // Safe: selectReferencesOrExit guarantees a non-empty array
       identifier = (await executeInteractiveSelect(context, config))[0] as string;
+      options.uuid = true; // the screen gives the uuid
     }
 
     const { type, filePath } = parseFulltextAttachTypeAndPath(filePathArg, options);
@@ -677,6 +678,7 @@ function outputFulltextGetResult(result: FulltextGetResult, useStdout: boolean):
  */
 async function resolveGetIdentifiers(
   identifierArgs: string[],
+  options: FulltextGetActionOptions,
   context: ExecutionContext,
   config: Config
 ): Promise<string[] | null> {
@@ -684,7 +686,9 @@ async function resolveGetIdentifiers(
     return identifierArgs;
   }
   if (isTTY()) {
-    return executeInteractiveSelect(context, config, true);
+    const uuids = await executeInteractiveSelect(context, config, true);
+    options.uuid = true; // the screen gives the uuids
+    return uuids;
   }
   // Non-TTY mode: read from stdin (pipeline support)
   const stdinIds = await readIdentifiersFromStdin();
@@ -756,7 +760,7 @@ export async function handleFulltextGetAction(
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
 
-    const identifiers = await resolveGetIdentifiers(identifierArgs, context, config);
+    const identifiers = await resolveGetIdentifiers(identifierArgs, options, context, config);
     if (!identifiers) {
       setExitCode(ExitCode.ERROR);
       return;
@@ -810,6 +814,7 @@ export async function handleFulltextDetachAction(
       // TTY mode: interactive selection
       // Safe: selectReferencesOrExit guarantees a non-empty array
       identifier = (await executeInteractiveSelect(context, config))[0] as string;
+      options.uuid = true; // the screen gives the uuid
     } else {
       // Non-TTY mode: read from stdin (pipeline support)
       const stdinId = await readIdentifierFromStdin();
@@ -873,6 +878,7 @@ export async function handleFulltextOpenAction(
       // TTY mode: interactive selection
       // Safe: selectReferencesOrExit guarantees a non-empty array
       identifier = (await executeInteractiveSelect(context, config))[0] as string;
+      options.uuid = true; // the screen gives the uuid
     } else {
       // Non-TTY mode: read from stdin (pipeline support)
       const stdinId = await readIdentifierFromStdin();
@@ -933,6 +939,7 @@ export async function handleFulltextDiscoverAction(
     } else if (isTTY()) {
       // Safe: selectReferencesOrExit guarantees a non-empty array
       identifier = (await executeInteractiveSelect(context, config))[0] as string;
+      options.uuid = true; // the screen gives the uuid
     } else {
       const stdinId = await readIdentifierFromStdin();
       if (!stdinId) {
@@ -991,6 +998,7 @@ export async function handleFulltextFetchAction(
     } else if (isTTY()) {
       // Safe: selectReferencesOrExit guarantees a non-empty array
       identifier = (await executeInteractiveSelect(context, config))[0] as string;
+      options.uuid = true; // the screen gives the uuid
     } else {
       const stdinId = await readIdentifierFromStdin();
       if (!stdinId) {
@@ -1051,6 +1059,7 @@ export async function handleFulltextConvertAction(
     } else if (isTTY()) {
       // Safe: selectReferencesOrExit guarantees a non-empty array
       identifier = (await executeInteractiveSelect(context, config))[0] as string;
+      options.uuid = true; // the screen gives the uuid
     } else {
       const stdinId = await readIdentifierFromStdin();
       if (!stdinId) {

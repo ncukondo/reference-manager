@@ -721,10 +721,12 @@ async function executeInteractiveSelect(
 }
 
 /**
- * Resolve identifier from argument, stdin, or interactive selection
+ * Resolve identifier from argument, stdin, or interactive selection. The selection screen gives the
+ * uuid, so then it sets `options.uuid`: another reference may have the id (#156).
  */
 async function resolveIdentifier(
   identifierArg: string | undefined,
+  options: { uuid?: boolean },
   context: ExecutionContext,
   config: Config
 ): Promise<string> {
@@ -733,7 +735,9 @@ async function resolveIdentifier(
   }
 
   if (isTTY()) {
-    return executeInteractiveSelect(context, config);
+    const uuid = await executeInteractiveSelect(context, config);
+    options.uuid = true;
+    return uuid;
   }
 
   const stdinId = await readIdentifierFromStdin();
@@ -978,7 +982,7 @@ export async function handleAttachOpenAction(
   try {
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
-    const identifier = await resolveIdentifier(identifierArg, context, config);
+    const identifier = await resolveIdentifier(identifierArg, options, context, config);
 
     const isDirectoryMode = !filenameArg && !options.role;
     const shouldUseInteractive =
@@ -1047,7 +1051,7 @@ export async function handleAttachAddAction(
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
 
-    const identifier = await resolveIdentifier(identifierArg, context, config);
+    const identifier = await resolveIdentifier(identifierArg, options, context, config);
 
     const addOptions: AttachAddOptions = {
       identifier,
@@ -1090,7 +1094,7 @@ export async function handleAttachListAction(
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
 
-    const identifier = await resolveIdentifier(identifierArg, context, config);
+    const identifier = await resolveIdentifier(identifierArg, options, context, config);
 
     const listOptions: AttachListOptions = {
       identifier,
@@ -1131,7 +1135,7 @@ export async function handleAttachGetAction(
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
 
-    const identifier = await resolveIdentifier(identifierArg, context, config);
+    const identifier = await resolveIdentifier(identifierArg, options, context, config);
 
     const getOptions: AttachGetOptions = {
       identifier,
@@ -1182,7 +1186,7 @@ export async function handleAttachDetachAction(
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
 
-    const identifier = await resolveIdentifier(identifierArg, context, config);
+    const identifier = await resolveIdentifier(identifierArg, options, context, config);
 
     const detachOptions: AttachDetachOptions = {
       identifier,
@@ -1466,7 +1470,7 @@ export async function handleAttachSyncAction(
   try {
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
-    const identifier = await resolveIdentifier(identifierArg, context, config);
+    const identifier = await resolveIdentifier(identifierArg, options, context, config);
     const attachmentsDirectory = config.attachments.directory;
     const idType = options.uuid ? ("uuid" as const) : undefined;
 

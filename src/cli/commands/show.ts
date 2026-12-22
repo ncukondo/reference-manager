@@ -100,11 +100,14 @@ export async function handleShowAction(
     const context = await createExecutionContext(config, Library.load);
 
     let resolvedIdentifier: string;
+    let lookup = options;
 
     if (identifier) {
       resolvedIdentifier = identifier;
     } else if (isTTY()) {
+      // The screen gives the uuid
       resolvedIdentifier = await executeInteractiveSelect(context, config);
+      lookup = { ...options, uuid: true };
     } else {
       const stdinId = await readIdentifierFromStdin();
       if (!stdinId) {
@@ -114,7 +117,7 @@ export async function handleShowAction(
       resolvedIdentifier = stdinId;
     }
 
-    const item = await executeShow(resolvedIdentifier, options, context);
+    const item = await executeShow(resolvedIdentifier, lookup, context);
 
     if (!item) {
       exitWithError(`Reference not found: ${resolvedIdentifier}`);

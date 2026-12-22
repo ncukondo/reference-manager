@@ -264,6 +264,7 @@ export async function handleUrlAction(
 
     let resolvedIdentifiers: string[];
     let isTuiMode = false;
+    let lookup = options;
 
     if (identifiers && identifiers.length > 0) {
       resolvedIdentifiers = identifiers;
@@ -272,6 +273,8 @@ export async function handleUrlAction(
       isTuiMode = true;
       const selected = await executeInteractiveSelect(context, config);
       resolvedIdentifiers = [selected];
+      // The screen gives the uuid
+      lookup = { ...options, uuid: true };
     } else {
       // Non-TTY mode: read from stdin
       const stdinId = await readIdentifierFromStdin();
@@ -282,7 +285,7 @@ export async function handleUrlAction(
       resolvedIdentifiers = [stdinId];
     }
 
-    const result = await executeUrlCommand(resolvedIdentifiers, options, context);
+    const result = await executeUrlCommand(resolvedIdentifiers, lookup, context);
 
     // Output URLs to stdout
     const output = formatUrlOutput(result, options);

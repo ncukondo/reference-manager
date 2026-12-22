@@ -450,7 +450,8 @@ export async function handleUpdateAction(
     const updateOptions: UpdateCommandOptions = {
       identifier,
       updates: validatedUpdates,
-      ...(options.uuid && { idType: "uuid" }),
+      // The selection screen, used without an identifier in a terminal, gives the uuid
+      ...((options.uuid || (!identifierArg && isTTY())) && { idType: "uuid" }),
     };
 
     const result = await executeUpdate(updateOptions, context);

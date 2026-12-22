@@ -4,6 +4,7 @@ import { toSerializableCslLibrary } from "../../core/csl-json/serializer.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { type ItemFormat, formatItems } from "../../features/format/index.js";
 import type { ActionType } from "../../features/interactive/action-menu.js";
+import { uuidOfSelected } from "../../features/interactive/selection-target.js";
 import type { SearchResult } from "../../features/operations/search.js";
 import {
   type SearchSortField,
@@ -324,7 +325,7 @@ export async function executeShowAction(items: CslItem[], config: Config): Promi
  * memory has a uuid, also if the library file has none for it.
  */
 function targetOf(item: CslItem): { identifier: string; idType: "uuid" } {
-  return { identifier: item.custom?.uuid ?? "", idType: "uuid" };
+  return { identifier: uuidOfSelected(item), idType: "uuid" };
 }
 
 /**

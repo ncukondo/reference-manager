@@ -231,12 +231,14 @@ export async function handleCiteAction(
 
     let result: CiteCommandResult;
     let isTuiMode = false;
+    let useUuid = options.uuid ?? false;
 
     if (identifiers.length === 0) {
       if (isTTY()) {
-        // TTY mode: interactive selection
+        // TTY mode: interactive selection, which gives the uuids
         isTuiMode = true;
-        result = await executeInteractiveCite(options, context, config);
+        useUuid = true;
+        result = await executeInteractiveCite({ ...options, uuid: true }, context, config);
       } else {
         // Non-TTY mode: read from stdin (pipeline support)
         const stdinIds = await readIdentifiersFromStdin();
@@ -264,13 +266,9 @@ export async function handleCiteAction(
       process.stderr.write(`${errors}\n`);
     }
 
-    await reportSuperseded(
-      await resolveCitedItems(result, context, options.uuid ?? false),
-      context,
-      {
-        silent: config.logLevel === "silent",
-      }
-    );
+    await reportSuperseded(await resolveCitedItems(result, context, useUuid), context, {
+      silent: config.logLevel === "silent",
+    });
 
     setExitCode(getCiteExitCode(result));
   } catch (error) {

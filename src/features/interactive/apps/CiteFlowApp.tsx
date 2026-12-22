@@ -12,6 +12,7 @@ import type { CslItem } from "../../../core/csl-json/types.js";
 import { SearchableMultiSelect } from "../components/SearchableMultiSelect.js";
 import { Select, type SelectOption } from "../components/Select.js";
 import type { Choice, SortOption } from "../components/index.js";
+import { uuidOfSelected } from "../selection-target.js";
 
 // Flow states
 type FlowState = "search" | "style" | "exiting";
@@ -20,7 +21,7 @@ type FlowState = "search" | "style" | "exiting";
  * Result from the cite flow
  */
 export interface CiteFlowResult {
-  /** Selected reference IDs */
+  /** The uuids of the selected references: another may have the id (#156) */
   identifiers: string[];
   /** Selected style (if style selection was shown) */
   style?: string;
@@ -105,7 +106,7 @@ export function CiteFlowApp({
     } else {
       // No style selection needed, complete immediately
       exitWith({
-        identifiers: items.map((item) => item.id),
+        identifiers: items.map(uuidOfSelected),
         cancelled: false,
       });
     }
@@ -119,7 +120,7 @@ export function CiteFlowApp({
   // Handle style selection
   const handleStyleSelect = (style: string) => {
     exitWith({
-      identifiers: selectedItems.map((item) => item.id),
+      identifiers: selectedItems.map(uuidOfSelected),
       style,
       cancelled: false,
     });

@@ -5,6 +5,7 @@ import { Library } from "../../core/library.js";
 import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
 import type { FixInteractionResult } from "../../features/check/fix-interaction.js";
 import type { CheckFinding, CheckResult } from "../../features/check/types.js";
+import { uuidOfSelected } from "../../features/interactive/selection-target.js";
 import type {
   CheckOperationOptions,
   CheckOperationResult,
@@ -322,10 +323,14 @@ export async function handleCheckAction(
     const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
     const context = await createExecutionContext(config, Library.load);
 
-    const ids = await resolveIdentifiers(identifiers, options, context, config);
-    if (ids === null) return;
+    const resolved = await resolveIdentifiers(identifiers, options, context, config);
+    if (resolved === null) return;
 
-    const result = await executeCheck({ ...options, identifiers: ids }, context, config);
+    const result = await executeCheck(
+      { ...options, identifiers: resolved.ids, ...(resolved.uuid && { uuid: true }) },
+      context,
+      config
+    );
 
     // Fetch all refs once for --full JSON and --fix (avoids redundant getAll calls)
     const needAllRefs = (options.full && outputFormat === "json") || options.fix;
@@ -396,7 +401,7 @@ function buildJsonOptionsFromRefs(
 }
 
 /**
- * Resolve identifiers from args, stdin, or interactive selection.
+ * Resolve identifiers from args, stdin, or interactive selection, which gives uuids (`uuid: true`).
  * Returns null if the caller should return early (e.g. cancelled selection).
  */
 async function resolveIdentifiers(
@@ -404,9 +409,9 @@ async function resolveIdentifiers(
   options: Omit<CheckCommandOptions, "identifiers">,
   context: ExecutionContext,
   config: Config
-): Promise<string[] | null> {
+): Promise<{ ids: string[]; uuid?: true } | null> {
   if (identifiers.length > 0 || options.all || options.search) {
-    return identifiers;
+    return { ids: identifiers };
   }
 
   if (isTTY()) {
@@ -415,7 +420,7 @@ async function resolveIdentifiers(
       setExitCode(ExitCode.SUCCESS);
       return null;
     }
-    return ids;
+    return { ids, uuid: true };
   }
 
   const stdinIds = await readIdentifiersFromStdin();
@@ -426,7 +431,7 @@ async function resolveIdentifiers(
     setExitCode(ExitCode.ERROR);
     return null;
   }
-  return stdinIds;
+  return { ids: stdinIds };
 }
 
 /**
@@ -479,5 +484,5 @@ async function selectReferencesInteractively(
     selectReferenceItemsOrExit(allReferences, { multiSelect: true }, config.cli.tui)
   );
 
-  return selectedItems.map((item) => item.id);
+  return selectedItems.map(uuidOfSelected);
 }

@@ -418,7 +418,8 @@ async function executeInteractiveEdit(
     {
       identifiers,
       format,
-      ...(options.uuid && { useUuid: true }),
+      // The screen gives the uuids
+      useUuid: true,
       ...(options.editor && { editor: options.editor }),
     },
     context

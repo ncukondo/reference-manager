@@ -87,13 +87,15 @@ describe("selection screen", () => {
     expect(selected[0]).toBe(second);
   });
 
-  it("gives the citation keys to commands that work with them", async () => {
-    const selection = selectReferencesOrExit(items, { multiSelect: true }, config);
+  it("gives the uuids to commands, as another reference may have the id (#156)", async () => {
+    const withUuid = (item: CslItem, n: number) => ({ ...item, custom: { uuid: `uuid-${n}` } });
+    const own = items.map(withUuid);
+    const selection = selectReferencesOrExit(own, { multiSelect: true }, config);
     await terminal.toggle("Beta twin");
     await terminal.toggle("Gamma");
     terminal.press("enter");
 
-    expect(await selection).toEqual(["a", "g"]);
+    expect(await selection).toEqual(["uuid-1", "uuid-2"]);
   });
 
   it.each([alpha, beta])("ref search -t acts on the marked reference: $title", async (item) => {
@@ -122,6 +124,7 @@ describe("selection screen", () => {
     await terminal.toggle(item.title as string);
     terminal.press("enter");
 
-    expect(await flow).toEqual({ identifiers: ["a"], cancelled: false });
+    // The uuid, which these share; commands refuse it then
+    expect(await flow).toEqual({ identifiers: [UUID], cancelled: false });
   });
 });

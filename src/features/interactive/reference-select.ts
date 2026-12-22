@@ -9,6 +9,7 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import { search } from "../search/matcher.js";
 import { tokenize } from "../search/tokenizer.js";
 import { type SearchPromptConfig, runSearchPrompt } from "./search-prompt.js";
+import { uuidOfSelected } from "./selection-target.js";
 import { checkTTY } from "./tty.js";
 
 /**
@@ -97,12 +98,13 @@ export interface SelectReferencesOrExitOptions {
  * common patterns:
  * - Exits with code 0 if library is empty
  * - Exits with code 0 if selection is cancelled
- * - Returns selected identifiers
+ * - Returns the uuids of the selected references: another reference may have the id (#156). Look
+ *   them up with `idType: "uuid"`
  *
  * @param allReferences - All references available for selection
  * @param options - Selection options
  * @param config - Interactive prompt configuration
- * @returns Array of selected reference IDs (never empty)
+ * @returns The uuids of the selected references (never empty)
  */
 export async function selectReferencesOrExit(
   allReferences: CslItem[],
@@ -120,7 +122,7 @@ export async function selectReferencesOrExit(
     process.exit(0);
   }
 
-  return selectResult.selected.map((item) => item.id);
+  return selectResult.selected.map(uuidOfSelected);
 }
 
 /**
