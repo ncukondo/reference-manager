@@ -17,6 +17,7 @@ import {
   type AttachListOptions,
   type AttachOpenOptions,
   type AttachSyncOptions,
+  NAMING_CONVENTION,
   buildRoleOverridesFromSuggestions,
   executeAttachAdd,
   executeAttachDetach,
@@ -756,6 +757,14 @@ describe("attach command", () => {
     });
   });
 
+  describe("NAMING_CONVENTION (#180)", () => {
+    it("should not promise a custom role for {custom}-{label}.ext: sync infers other", () => {
+      expect(NAMING_CONVENTION).not.toContain("{custom}");
+      expect(NAMING_CONVENTION).toContain("other names");
+      expect(NAMING_CONVENTION).toContain("fulltext.pdf / fulltext.md");
+    });
+  });
+
   describe("formatAttachSyncOutput", () => {
     it("should format new files found", () => {
       const result: SyncAttachmentResult = {
@@ -793,6 +802,105 @@ describe("attach command", () => {
       };
       const output = formatAttachSyncOutput(result);
       expect(output).toContain("Added 1 file");
+    });
+
+    it("should not print two blank lines in a row (#180)", () => {
+      const missingOnly: SyncAttachmentResult = {
+        success: true,
+        newFiles: [],
+        missingFiles: ["old-file.pdf"],
+        applied: false,
+      };
+      const newOnly: SyncAttachmentResult = {
+        success: true,
+        newFiles: [{ filename: "notes.md", role: "notes" }],
+        missingFiles: [],
+        applied: false,
+      };
+      expect(formatAttachSyncOutput(missingOnly)).toBe(
+        [
+          "Missing 1 file (in metadata but not on disk):",
+          "  old-file.pdf",
+          "",
+          "(dry-run: no changes made)",
+          "Run with --fix to remove missing files from metadata",
+        ].join("\n")
+      );
+      expect(formatAttachSyncOutput(newOnly)).not.toContain("\n\n\n");
+    });
+
+    it("should say that nothing was changed, not dry-run, after --yes (#180)", () => {
+      const result: SyncAttachmentResult = {
+        success: true,
+        newFiles: [],
+        missingFiles: ["old-file.pdf"],
+        applied: false,
+      };
+      expect(formatAttachSyncOutput(result, { yes: true, fix: false })).toBe(
+        [
+          "Missing 1 file (in metadata but not on disk):",
+          "  old-file.pdf",
+          "",
+          "No changes made.",
+          "Run with --fix to remove missing files from metadata",
+        ].join("\n")
+      );
+    });
+
+    it("should say that nothing was changed after --fix with only new files (#180)", () => {
+      const result: SyncAttachmentResult = {
+        success: true,
+        newFiles: [{ filename: "notes.md", role: "notes" }],
+        missingFiles: [],
+        applied: false,
+      };
+      expect(formatAttachSyncOutput(result, { yes: false, fix: true })).toBe(
+        [
+          "Found 1 new file:",
+          "  notes.md → role: notes",
+          "",
+          "No changes made.",
+          "Run with --yes to add new files",
+        ].join("\n")
+      );
+    });
+
+    it("should list the new files that --fix did not add (#180)", () => {
+      const result: SyncAttachmentResult = {
+        success: true,
+        newFiles: [{ filename: "notes.md", role: "notes" }],
+        missingFiles: ["old-file.pdf"],
+        applied: true,
+        addedFiles: [],
+        removedFiles: ["old-file.pdf"],
+      };
+      expect(formatAttachSyncOutput(result, { yes: false, fix: true })).toBe(
+        [
+          "Found 1 new file:",
+          "  notes.md → role: notes",
+          "",
+          "Removed 1 missing file from metadata:",
+          "  old-file.pdf",
+          "",
+          "Changes applied.",
+          "Run with --yes to add new files",
+        ].join("\n")
+      );
+    });
+
+    it("should list what --yes --fix recorded and removed, without hints (#180)", () => {
+      const result: SyncAttachmentResult = {
+        success: true,
+        newFiles: [{ filename: "notes.md", role: "notes" }],
+        missingFiles: ["old-file.pdf"],
+        applied: true,
+        addedFiles: [{ filename: "notes.md", role: "notes" }],
+        removedFiles: ["old-file.pdf"],
+      };
+      const output = formatAttachSyncOutput(result, { yes: true, fix: true });
+      expect(output).toContain("Added 1 file:\n  notes.md → role: notes");
+      expect(output).toContain("Removed 1 missing file from metadata:");
+      expect(output).toMatch(/Changes applied\.$/);
     });
 
     it("should format already in sync", () => {
@@ -1247,7 +1355,7 @@ describe("attach command", () => {
 
       await handleAttachSyncAction("Smith-2024", {}, {});
 
-      expect(write.mock.calls.map((c) => String(c[0])).join("")).toContain("No changes applied.");
+      expect(write.mock.calls.map((c) => String(c[0])).join("")).toContain("No changes made.");
       expect(mockSetExitCode).toHaveBeenCalledWith(0);
     });
 
@@ -1272,6 +1380,216 @@ describe("attach command", () => {
         (mockReadChoice.mock.calls[call][1] as { value: string }[]).map((c) => c.value);
       expect(values(0)).toContain("fulltext");
       expect(values(1)).not.toContain("fulltext");
+    });
+
+    it("should not call --yes or --fix a dry run when they changed nothing (#180)", async () => {
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      mockSyncAttachments.mockResolvedValueOnce(
+        dryRun([{ filename: "notes.md", role: "notes" }], [])
+      );
+      await handleAttachSyncAction("Smith-2024", { fix: true }, {});
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun([], [{ filename: "gone.pdf", role: "supplement" }], ["gone.pdf"])
+        )
+        .mockResolvedValueOnce(
+          dryRun([], [{ filename: "gone.pdf", role: "supplement" }], ["gone.pdf"])
+        );
+      await handleAttachSyncAction("Smith-2024", { yes: true }, {});
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      expect(output).not.toContain("dry-run");
+      expect(output).toContain("No changes made.\nRun with --yes to add new files");
+      expect(output).toContain("No changes made.\nRun with --fix to remove missing files");
+    });
+
+    it("should not offer fulltext for a file that is not PDF or Markdown (TTY) (#180)", async () => {
+      mockSyncAttachments
+        .mockResolvedValueOnce(dryRun([{ filename: "memo.txt", role: "other", label: "memo" }], []))
+        .mockResolvedValueOnce(applied);
+      mockReadChoice.mockImplementation(async (_q, choices, index) => choices[index].value);
+      mockReadConfirmation.mockResolvedValue(true);
+
+      await syncNewFilesWithRolePrompt("Smith-2024", attachmentsDirectory, undefined, localContext);
+
+      const values = (mockReadChoice.mock.calls[0][1] as { value: string }[]).map((c) => c.value);
+      expect(values).not.toContain("fulltext");
+      expect(mockSyncAttachments.mock.calls[1][1]).toEqual(
+        expect.objectContaining({ roleOverrides: { "memo.txt": { role: "notes" } } })
+      );
+    });
+
+    it("should rename with the extension in lower case, as attach add does (#180)", () => {
+      const newFiles: InferredFile[] = [
+        { filename: "README.MD", role: "other", label: "README" },
+        { filename: "Paper.PDF", role: "other", label: "Paper" },
+      ];
+      const overrides = buildRoleOverridesFromSuggestions(newFiles, []);
+      expect(generateRenameMap(newFiles, overrides)).toEqual({
+        "README.MD": "notes-README.md",
+        "Paper.PDF": "fulltext-Paper.pdf",
+      });
+    });
+
+    it("should take FULLTEXT.pdf as the name of the convention (#180)", () => {
+      const overrides = buildRoleOverridesFromSuggestions(
+        [
+          { filename: "fulltext-v2.pdf", role: "fulltext", label: "v2" },
+          { filename: "FULLTEXT.pdf", role: "fulltext" },
+        ],
+        []
+      );
+      expect(overrides).toEqual({ "fulltext-v2.pdf": { role: "supplement", label: "v2" } });
+    });
+
+    it("should hint at --fix in the preview when files are missing (#180)", async () => {
+      mockSyncAttachments.mockResolvedValueOnce(
+        dryRun([], [{ filename: "gone.pdf", role: "supplement" }], ["gone.pdf"])
+      );
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await handleAttachSyncAction("Smith-2024", {}, {});
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      expect(output).toContain("To remove missing files: ref attach sync Smith-2024 --fix");
+    });
+
+    it("should print no flag hints in the questions of a terminal (#180)", async () => {
+      mockIsTTY.mockReturnValue(true);
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun(
+            [{ filename: "notes.md", role: "notes" }],
+            [{ filename: "gone.pdf", role: "supplement" }],
+            ["gone.pdf"]
+          )
+        )
+        .mockResolvedValueOnce({
+          success: true,
+          newFiles: [{ filename: "notes.md", role: "notes" }],
+          missingFiles: ["gone.pdf"],
+          applied: true,
+          addedFiles: [],
+          removedFiles: ["gone.pdf"],
+        });
+      // Remove the missing entry, do not add the new file
+      mockReadConfirmation.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await handleAttachSyncAction("Smith-2024", {}, {});
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      expect(output).toContain("Removed 1 missing file from metadata");
+      expect(output).toContain("Changes applied.");
+      expect(output).not.toContain("Run with");
+    });
+
+    it("should say No changes made. when every question is declined (attach open) (#180)", async () => {
+      mockSyncAttachments.mockResolvedValueOnce(
+        dryRun([{ filename: "notes.md", role: "notes" }], [])
+      );
+      mockReadConfirmation.mockResolvedValue(false);
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await syncNewFilesWithRolePrompt("Smith-2024", attachmentsDirectory, undefined, localContext);
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      expect(output).toContain("No changes made.");
+      expect(output).not.toContain("No changes applied.");
+    });
+
+    it("should suggest notes for .md and .txt files with unknown names (#179)", () => {
+      const newFiles: InferredFile[] = [
+        { filename: "fulltext.md", role: "fulltext" },
+        { filename: "memo.txt", role: "other", label: "memo" },
+        { filename: "readme.md", role: "other", label: "readme" },
+      ];
+      const overrides = buildRoleOverridesFromSuggestions(newFiles, []);
+      expect(overrides).toEqual({
+        "memo.txt": { role: "notes" },
+        "readme.md": { role: "notes" },
+      });
+      expect(generateRenameMap(newFiles, overrides)).toEqual({
+        "memo.txt": "notes-memo.txt",
+        "readme.md": "notes-readme.md",
+      });
+    });
+
+    it("should suggest notes, not fulltext, for an unknown .md beside a fulltext PDF (#179)", () => {
+      const overrides = buildRoleOverridesFromSuggestions(
+        [{ filename: "summary.md", role: "other", label: "summary" }],
+        [{ filename: "fulltext.pdf", role: "fulltext" }]
+      );
+      expect(overrides).toEqual({ "summary.md": { role: "notes" } });
+    });
+
+    it("should default to notes for an unknown .md (TTY) (#179)", async () => {
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun([{ filename: "readme.md", role: "other", label: "readme" }], [])
+        )
+        .mockResolvedValueOnce(applied);
+      mockReadChoice.mockImplementation(async (_q, choices, index) => choices[index].value);
+      mockReadConfirmation.mockResolvedValue(true);
+
+      await syncNewFilesWithRolePrompt("Smith-2024", attachmentsDirectory, undefined, localContext);
+
+      const values = (mockReadChoice.mock.calls[0][1] as { value: string }[]).map((c) => c.value);
+      expect(values).toContain("fulltext");
+      expect(mockSyncAttachments.mock.calls[1][1]).toEqual(
+        expect.objectContaining({ roleOverrides: { "readme.md": { role: "notes" } } })
+      );
+    });
+
+    it("should preview the role without the label inferred from the old name (TTY sync) (#180)", async () => {
+      mockIsTTY.mockReturnValue(true);
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun([{ filename: "paper.pdf", role: "other", label: "paper" }], [])
+        )
+        .mockResolvedValueOnce(applied);
+      mockReadChoice.mockImplementation(async (_q, choices, index) => choices[index].value);
+      // Decline the rename, then add
+      mockReadConfirmation.mockResolvedValueOnce(false).mockResolvedValue(true);
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await handleAttachSyncAction("Smith-2024", {}, {});
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      expect(output).toContain("paper.pdf → role: fulltext\n");
+      expect(output).not.toContain('label: "paper"');
+      expect(mockSyncAttachments.mock.calls[1][1]).toEqual(
+        expect.objectContaining({ roleOverrides: { "paper.pdf": { role: "fulltext" } } })
+      );
+    });
+
+    it("should preview the label that is recorded (attach open) (#180)", async () => {
+      mockSyncAttachments
+        .mockResolvedValueOnce(
+          dryRun(
+            [
+              { filename: "paper.pdf", role: "other", label: "paper" },
+              { filename: "fulltext-v2.pdf", role: "fulltext", label: "v2" },
+              { filename: "slides-talk.pdf", role: "other", label: "slides-talk" },
+            ],
+            [{ filename: "fulltext.pdf", role: "fulltext" }]
+          )
+        )
+        .mockResolvedValueOnce(applied);
+      // paper.pdf: supplement; fulltext-v2.pdf: supplement (keeps "v2"); slides-talk.pdf: other
+      mockReadChoice
+        .mockResolvedValueOnce("supplement")
+        .mockResolvedValueOnce("supplement")
+        .mockResolvedValueOnce("other");
+      mockReadConfirmation.mockResolvedValue(false);
+      const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+      await syncNewFilesWithRolePrompt("Smith-2024", attachmentsDirectory, undefined, localContext);
+
+      const output = write.mock.calls.map((c) => String(c[0])).join("");
+      expect(output).toContain("paper.pdf → role: supplement\n");
+      expect(output).toContain('fulltext-v2.pdf → role: supplement, label: "v2"\n');
+      expect(output).toContain('slides-talk.pdf → role: other, label: "slides-talk"\n');
     });
   });
 
@@ -1467,7 +1785,7 @@ describe("attach command", () => {
       const result: SyncAttachmentResult = {
         success: true,
         newFiles: [{ filename: "mmc1.pdf", role: "other" }],
-        missingFiles: [],
+        missingFiles: ["old.pdf"],
         applied: false,
       };
       const renames: Record<string, string> = { "mmc1.pdf": "fulltext-mmc1.pdf" };
@@ -1484,6 +1802,7 @@ describe("attach command", () => {
       expect(output).toContain(`Sync preview for ${uuid}:`);
       expect(output).toContain(`To apply: ref attach sync ${uuid} --uuid --yes`);
       expect(output).toContain(`ref attach sync ${uuid} --uuid --yes --no-rename`);
+      expect(output).toContain(`ref attach sync ${uuid} --uuid --fix`);
     });
 
     it("should not show rename line when no renames", () => {

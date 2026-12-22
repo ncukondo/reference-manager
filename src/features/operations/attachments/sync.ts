@@ -24,8 +24,10 @@ import {
 } from "../../attachments/file-steps.js";
 import { parseFilename } from "../../attachments/filename.js";
 import {
+  checkFulltext,
   findFulltextOfFormat,
   getExtension,
+  isFulltextFormat,
   isFulltextName,
   isReservedRole,
 } from "../../attachments/types.js";
@@ -121,20 +123,25 @@ export function suggestRoleFromContext(
     return "supplement";
   }
 
-  // PDF or Markdown: suggest fulltext if there is none of its format, otherwise supplement
-  const isDocumentLike = ext.endsWith(".pdf") || ext.endsWith(".md");
-  if (isDocumentLike) {
+  // PDF: suggest fulltext if there is no fulltext PDF, otherwise supplement
+  if (ext.endsWith(".pdf")) {
     return findFulltextOfFormat(existingFiles, filename) ? "supplement" : "fulltext";
+  }
+
+  // Markdown or text with an unknown name: the user's notes. This tool writes a fulltext
+  // Markdown as `fulltext.md`, which is named by the convention and gets no suggestion.
+  if (ext.endsWith(".md") || ext.endsWith(".txt")) {
+    return "notes";
   }
 
   return null;
 }
 
 /**
- * Infer role and label from filename
+ * Infer role and label from filename. The role is matched in any case (`FULLTEXT.pdf`).
  *
  * Pattern matching:
- *   fulltext.{pdf,md} → fulltext
+ *   fulltext.{pdf,md} → fulltext (a file of another format is not a fulltext: other)
  *   supplement-{label}.ext → supplement, {label}
  *   notes-{label}.ext → notes, {label}
  *   draft-{label}.ext → draft, {label}
@@ -147,15 +154,17 @@ function inferFromFilename(filename: string): InferredFile {
     return { filename, role: "other", label: filename };
   }
 
-  const { role, label } = parsed;
+  const { label } = parsed;
+  const role = parsed.role.toLowerCase();
 
   // Check if role is reserved
-  if (isReservedRole(role)) {
+  if (isReservedRole(role) && (role !== "fulltext" || isFulltextFormat(filename))) {
     return label ? { filename, role, label } : { filename, role };
   }
 
-  // Unknown role pattern - use "other" role with full basename as label
-  const basename = label ? `${role}-${label}` : role;
+  // Unknown role pattern, or the name of a fulltext of another format - use "other" role with
+  // full basename as label
+  const basename = label ? `${parsed.role}-${label}` : parsed.role;
   return { filename, role: "other", label: basename };
 }
 
@@ -272,9 +281,10 @@ interface SyncPlan {
 }
 
 /**
- * A list records one fulltext file of each format (PDF, Markdown). A new file is not recorded as the
- * second: if the first was recorded after sync read the list, the roles were chosen without it. Of
- * two new ones, the one named `fulltext.<ext>` is the fulltext, else the first.
+ * A list records one fulltext file of each format (PDF, Markdown; `checkFulltext`). A new file is not
+ * recorded as the second, nor as a fulltext of another format: if the first was recorded after sync
+ * read the list, the roles were chosen without it. Of two new ones, the one named `fulltext.<ext>` is
+ * the fulltext, else the first.
  * Runs in the change of the list, so again whenever the change runs again under the lock.
  *
  * @param kept - The entries of the list that are kept
@@ -290,8 +300,12 @@ function checkFulltexts(
   const cannot = (f: AddedFile) => `Cannot record ${f.renamedFrom ?? f.filename} as fulltext`;
   const fulltexts = addedFiles.filter((f) => f.role === "fulltext");
   for (const added of fulltexts) {
-    const other = findFulltextOfFormat(kept, added.filename);
-    if (!other) continue;
+    const problem = checkFulltext(kept, added.filename);
+    if (!problem) continue;
+    if (problem.kind === "format") {
+      throw new NothingChangedError(`${cannot(added)}: a fulltext is a PDF or Markdown file`);
+    }
+    const other = problem.fulltext;
     if (!readNames.has(other.filename)) throw new ChangedMeanwhileError(other.filename);
     throw new NothingChangedError(
       `${cannot(added)}: a fulltext ${format(added.filename)} is already recorded (${other.filename})`

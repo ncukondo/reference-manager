@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Manual testing script for sync interactive role assignment (Step 33.7), one fulltext of each
-# format (#154) and the report of what was recorded (#169)
+# format (#154), the report of what was recorded (#169), notes for unknown .md/.txt (#179) and
+# a fulltext Markdown on a list with two fulltext PDFs (#180)
 #
 # Non-TTY tests (automated). TTY tests require a real terminal — see task file.
 #
@@ -51,6 +52,18 @@ cat > "$LIBRARY_FILE" <<'JSONEOF'
     "issued": {"date-parts": [[2025]]},
     "custom": {
       "uuid": "987e6543-e21b-42d3-a456-426614174000",
+      "created_at": "2024-01-01T00:00:00.000Z",
+      "timestamp": "2024-01-01T00:00:00.000Z"
+    }
+  },
+  {
+    "id": "Lee-2023",
+    "type": "article-journal",
+    "title": "Third Article",
+    "author": [{"family": "Lee", "given": "Kim"}],
+    "issued": {"date-parts": [[2023]]},
+    "custom": {
+      "uuid": "5f2b8c1e-3d4a-4b6c-9e8f-0a1b2c3d4e5f",
       "created_at": "2024-01-01T00:00:00.000Z",
       "timestamp": "2024-01-01T00:00:00.000Z"
     }
@@ -278,6 +291,80 @@ if echo "$OUTPUT" | grep -qF "fulltext-paper.pdf (renamed from paper.pdf) → ro
   pass "paper.pdf recorded as the fulltext PDF"
 else
   fail "paper.pdf should become the fulltext PDF" "$OUTPUT"
+fi
+echo ""
+
+# --- Test 11: unknown .md / .txt get notes; fulltext.md keeps its role (#179) ---
+echo "=== Test 11: readme.md, memo.txt and fulltext.md ==="
+
+LEE_DIR=$(ref attach open Lee-2023 --print --no-sync 2>/dev/null)
+echo "# readme" > "$LEE_DIR/readme.md"
+echo "memo" > "$LEE_DIR/memo.txt"
+echo "# paper" > "$LEE_DIR/fulltext.md"
+OUTPUT=$(ref attach sync Lee-2023 2>&1 || true)
+if echo "$OUTPUT" | grep -qF "role: notes (suggested, inferred: other)" &&
+  echo "$OUTPUT" | grep -qF "rename: notes-readme.md" &&
+  echo "$OUTPUT" | grep -qF "rename: notes-memo.txt"; then
+  pass "dry-run suggests notes for readme.md and memo.txt"
+else
+  fail "dry-run should suggest notes for readme.md and memo.txt" "$OUTPUT"
+fi
+OUTPUT=$(ref attach sync Lee-2023 --yes 2>&1 || true)
+if echo "$OUTPUT" | grep -qF "notes-readme.md (renamed from readme.md) → role: notes" &&
+  echo "$OUTPUT" | grep -qF "notes-memo.txt (renamed from memo.txt) → role: notes" &&
+  echo "$OUTPUT" | grep -qF "  fulltext.md → role: fulltext"; then
+  pass "readme.md and memo.txt recorded as notes, fulltext.md as fulltext"
+else
+  fail "readme.md and memo.txt should become notes" "$OUTPUT"
+fi
+echo ""
+
+# --- Test 12: --yes with only missing files prints no two blank lines in a row (#180) ---
+echo "=== Test 12: --yes with only missing files ==="
+
+rm -f "$LEE_DIR/notes-memo.txt"
+OUTPUT=$(ref attach sync Lee-2023 --yes 2>&1 || true)
+# Two empty lines in a row
+twoBlank() { awk 'NR > 1 && $0 == "" && prev == "" { found = 1 } { prev = $0 } END { exit !found }'; }
+if echo "$OUTPUT" | grep -qF "notes-memo.txt" && ! echo "$OUTPUT" | twoBlank; then
+  pass "no two blank lines in a row"
+else
+  fail "the report should have no two blank lines in a row" "$OUTPUT"
+fi
+if echo "$OUTPUT" | grep -qF "No changes made." && ! echo "$OUTPUT" | grep -qF "dry-run"; then
+  pass "--yes that changed nothing says No changes made."
+else
+  fail "--yes that changed nothing should say No changes made., not dry-run" "$OUTPUT"
+fi
+ref attach sync Lee-2023 --fix > /dev/null 2>&1 || true
+echo ""
+
+# --- Test 13: fulltext attach of Markdown on a list with two fulltext PDFs (#180) ---
+echo "=== Test 13: fulltext.md on a list of an earlier version with two fulltext PDFs ==="
+
+ref attach detach Lee-2023 --role fulltext --all --remove-files > /dev/null 2>&1 || true
+echo "pdf" > "$LEE_DIR/fulltext.pdf"
+echo "pdf alt" > "$LEE_DIR/fulltext-alt.pdf"
+# As attach sync of earlier versions recorded them
+node -e '
+  const fs = require("node:fs");
+  const [file, dir] = process.argv.slice(1);
+  const items = JSON.parse(fs.readFileSync(file, "utf-8"));
+  const item = items.find((i) => i.id === "Lee-2023");
+  const kept = item.custom.attachments.files.filter((f) => f.role !== "fulltext");
+  item.custom.attachments.files = [
+    ...kept,
+    { filename: "fulltext.pdf", role: "fulltext" },
+    { filename: "fulltext-alt.pdf", role: "fulltext" },
+  ];
+  fs.writeFileSync(file, JSON.stringify(items, null, 2));
+' "$LIBRARY_FILE"
+echo "# paper" > "$TEST_DIR/paper2.md"
+OUTPUT=$(ref fulltext attach Lee-2023 "$TEST_DIR/paper2.md" 2>&1) && STATUS=0 || STATUS=$?
+if [ "$STATUS" -eq 0 ] && ref fulltext get Lee-2023 2>&1 | grep -q "fulltext.md"; then
+  pass "fulltext attach records fulltext.md beside two fulltext PDFs"
+else
+  fail "fulltext attach should record fulltext.md (exit $STATUS)" "$OUTPUT"
 fi
 echo ""
 
