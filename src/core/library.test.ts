@@ -686,6 +686,35 @@ describe("Library", () => {
         expect(cleared.item).not.toHaveProperty("keyword");
       });
 
+      it("should take keyword as an array the same way as the string form (#153)", async () => {
+        const library = await Library.load(testFilePath);
+
+        const set = await library.write((draft) =>
+          draft.update("smith-2023", { keyword: [" a ", "b; Diabetes Mellitus, Type 2", ""] })
+        );
+        expect(set.item?.keyword).toEqual(["a", "b", "Diabetes Mellitus, Type 2"]);
+
+        const same = await library.write((draft) =>
+          draft.update("smith-2023", untyped({ keyword: "a; b; Diabetes Mellitus, Type 2" }))
+        );
+        expect(same.updated).toBe(false);
+
+        const cleared = await library.write((draft) => draft.update("smith-2023", { keyword: [] }));
+        expect(cleared.updated).toBe(true);
+        expect(cleared.item).not.toHaveProperty("keyword");
+      });
+
+      it.each([
+        ["a number", 5],
+        ["an array with a non-string", ["a", 3]],
+      ])("should refuse keyword as %s (#153)", async (_name, keyword) => {
+        const library = await Library.load(testFilePath);
+
+        await expect(
+          library.write((draft) => draft.update("smith-2023", untyped({ keyword })))
+        ).rejects.toThrow(/\[smith-2023\] keyword/);
+      });
+
       it("should report no change when the field is already absent", async () => {
         const library = await Library.load(testFilePath);
 

@@ -54,11 +54,11 @@ Library file, `add` JSON, fetched records, `edit` validation (`CslItemSchema`).
 
 ### Step 3: Same rules in `update` (JSON, `--set`, `+=`/`-=`) and `edit`
 
-- [ ] Write test: `reference-collection.test.ts`, `update.test.ts`, `array-operations.test.ts`
-- [ ] Verify Red
-- [ ] Implement
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Write test: `reference-collection.test.ts`, `update.test.ts`, `edit.keyword.test.ts`
+- [x] Verify Red
+- [x] Implement
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 4: Emit the CSL-JSON string in every JSON output
 

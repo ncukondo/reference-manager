@@ -1,10 +1,13 @@
 /**
  * `+=` and `-=` of `ref update --set`: `{ $add: value }` or `{ $remove: value }` in place of the new
- * value of a list. They are resolved against the reference as it is when the change is written, so
+ * value of a list, where the value is one element or several. They are resolved against the reference as it is when the change is written, so
  * that simultaneous commands add to the same list (ADR-018, section 3).
  */
 
 import type { CslItem } from "../../core/csl-json/types.js";
+
+/** Elements to add to or remove from a list */
+type ArrayOperation = { $add?: string | string[]; $remove?: string | string[] };
 
 /**
  * Check if updates contain $add or $remove operations that need resolution.
@@ -40,7 +43,7 @@ export function resolveArrayOperations(
       );
     } else if (isArrayOperation(value)) {
       result[key] = resolveTopLevelArrayOperation(
-        value as { $add?: string; $remove?: string },
+        value as ArrayOperation,
         (existingItem as Record<string, unknown>)[key] as string[] | undefined
       );
     } else {
@@ -65,7 +68,7 @@ function resolveCustomArrayOperations(
 
   for (const [customKey, customValue] of Object.entries(customUpdates)) {
     if (isArrayOperation(customValue)) {
-      const op = customValue as { $add?: string; $remove?: string };
+      const op = customValue as ArrayOperation;
       const existingArray = (existingCustom?.[customKey] as string[] | undefined) ?? [];
       result[customKey] = applyArrayOperation(existingArray, op);
     } else {
@@ -77,25 +80,27 @@ function resolveCustomArrayOperations(
 }
 
 function resolveTopLevelArrayOperation(
-  op: { $add?: string; $remove?: string },
+  op: ArrayOperation,
   existingArray: string[] | undefined
 ): string[] {
   return applyArrayOperation(existingArray ?? [], op);
 }
 
-function applyArrayOperation(
-  existingArray: string[],
-  op: { $add?: string; $remove?: string }
-): string[] {
+function applyArrayOperation(existingArray: string[], op: ArrayOperation): string[] {
   const newArray = [...existingArray];
 
-  if ("$add" in op && op.$add && !newArray.includes(op.$add)) {
-    newArray.push(op.$add);
+  for (const value of toList(op.$add)) {
+    if (!newArray.includes(value)) newArray.push(value);
   }
-  if ("$remove" in op && op.$remove) {
-    const idx = newArray.indexOf(op.$remove);
+  for (const value of toList(op.$remove)) {
+    const idx = newArray.indexOf(value);
     if (idx >= 0) newArray.splice(idx, 1);
   }
 
   return newArray;
+}
+
+function toList(value: string | string[] | undefined): string[] {
+  if (value === undefined) return [];
+  return (Array.isArray(value) ? value : [value]).filter((v) => v !== "");
 }
