@@ -3,23 +3,26 @@
  */
 
 import { reportWarning } from "../../utils/warnings";
-import { type FindConflictCopiesOptions, findConflictCopies } from "./find";
+import { type ConflictCopy, type FindConflictCopiesOptions, findConflictCopies } from "./find";
 
-export function formatConflictCopyNotice(name: string): string {
-  const what = "may be a sync conflict copy with changes that are not in the library";
-  return `${name} beside the library ${what}. Run 'ref conflicts' to see what to do.`;
+const WHAT: Partial<Record<ConflictCopy["verdict"], string>> = {
+  "has-changes": "may be a sync conflict copy with changes that are not in the library",
+  unreadable:
+    "may be a sync conflict copy, but it cannot be read: it may be damaged or not yet synced completely",
+};
+
+export function formatConflictCopyNotice(copy: Pick<ConflictCopy, "name" | "verdict">): string {
+  return `${copy.name} beside the library ${WHAT[copy.verdict]}. Run 'ref conflicts' to see what to do.`;
 }
 
 /**
- * Warn on stderr about each copy with changes that is not ignored. Never fails: the command goes on
+ * Warn on stderr about each copy with changes, or that cannot be read, that is not ignored. Never fails: the command goes on
  * whatever happens here.
  */
 export async function noticeConflictCopies(options: FindConflictCopiesOptions): Promise<void> {
   try {
     for (const copy of await findConflictCopies(options)) {
-      if (copy.verdict === "has-changes" && !copy.ignored) {
-        reportWarning(formatConflictCopyNotice(copy.name));
-      }
+      if (WHAT[copy.verdict] && !copy.ignored) reportWarning(formatConflictCopyNotice(copy));
     }
   } catch {
     // The folder cannot be listed now; the next command looks again

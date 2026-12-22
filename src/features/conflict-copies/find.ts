@@ -14,17 +14,17 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { CslItem } from "../../core/csl-json/types";
-import { isValidUuid } from "../../core/identifier/uuid";
 import { getLibraryBackupDirectory, listBackups } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
 import { isConflictCopyName } from "./names";
 
 /**
  * - `known-state`: the library has had this content on this computer, so nothing in it can be missing
- * - `not-a-library`: not a CSL-JSON array, or no reference in it is in the library
+ * - `unreadable`: not JSON, such as a damaged copy or one that the client has not finished writing
+ * - `not-a-library`: JSON but not an array, or no reference in it is in the library
  * - `has-changes`: anything else; its changes may be missing from the library
  */
-export type ConflictCopyVerdict = "known-state" | "not-a-library" | "has-changes";
+export type ConflictCopyVerdict = "known-state" | "unreadable" | "not-a-library" | "has-changes";
 
 export interface ConflictCopy {
   name: string;
@@ -49,7 +49,8 @@ export interface FindConflictCopiesOptions {
   libraryPath: string;
   /** The backup directory of all libraries (`backup.directory`); the verdicts are kept in the library's */
   backupDirectory: string;
-  library: { getCurrentHash(): string | null; getAll(): Promise<CslItem[]> };
+  /** Absent if the library cannot be loaded: copies that may share references then count as changed */
+  library?: { getCurrentHash(): string | null; getAll(): Promise<CslItem[]> } | undefined;
   fs?: ConflictCopyFileSystem;
 }
 
@@ -63,6 +64,9 @@ const CACHE_FILE_NAME = "conflict-copies.json";
 const CACHE_VERSION = 1;
 /** Length of the hash in the name of a backup */
 const BACKUP_HASH_LENGTH = 12;
+/** A temporary file of the cache older than this was left by a process that died */
+const STALE_TEMPORARY_FILE_MS = 60 * 60 * 1000;
+const TEMPORARY_FILE_PATTERN = /^conflict-copies\.json\.\d+\.\d+\.tmp$/;
 
 interface CacheEntry {
   size: number;
@@ -75,7 +79,7 @@ interface CacheEntry {
 
 type Cache = Record<string, CacheEntry>;
 
-const VERDICTS = new Set<string>(["known-state", "not-a-library", "has-changes"]);
+const VERDICTS = new Set<string>(["known-state", "unreadable", "not-a-library", "has-changes"]);
 
 /** The library's real path: copies lie beside the real file, also of a missing one. */
 async function resolveRealPath(path: string): Promise<string> {
@@ -142,15 +146,42 @@ async function writeCache(path: string, cache: Cache): Promise<void> {
     await rm(temporary, { force: true }).catch(() => {});
     throw error;
   }
+  await deleteStaleTemporaryFiles(dirname(path));
 }
 
-function parseItems(content: Buffer): unknown[] | undefined {
+/** Temporary files of the cache left by processes that died */
+async function deleteStaleTemporaryFiles(directory: string): Promise<void> {
   try {
-    const parsed = JSON.parse(content.toString("utf-8").replace(/^\uFEFF/, ""));
-    return Array.isArray(parsed) ? parsed : undefined;
+    for (const name of await readdir(directory)) {
+      if (!TEMPORARY_FILE_PATTERN.test(name)) continue;
+      const path = join(directory, name);
+      const stats = await readStats(path).catch(() => undefined);
+      if (stats && Date.now() - stats.mtimeMs > STALE_TEMPORARY_FILE_MS) {
+        await rm(path, { force: true });
+      }
+    }
+  } catch {
+    // Tried again after the next change of the cache
+  }
+}
+
+/** @returns undefined if the content is not JSON */
+function parseJson(content: Buffer): { value: unknown } | undefined {
+  try {
+    return { value: JSON.parse(content.toString("utf-8").replace(/^\uFEFF/, "")) };
   } catch {
     return undefined;
   }
+}
+
+/** Whether a reference of the copy is in the library: by uuid or by id, either is enough */
+function isShared(item: unknown, keys: { uuids: Set<string>; ids: Set<string> }): boolean {
+  if (typeof item !== "object" || item === null) return false;
+  const { id, custom } = item as { id?: unknown; custom?: { uuid?: unknown } };
+  // Two computers can give one reference different uuids: each writes new ones for references
+  // that had none in the file. So the id counts too
+  if (typeof custom?.uuid === "string" && keys.uuids.has(custom.uuid)) return true;
+  return typeof id === "string" && keys.ids.has(id);
 }
 
 /** Judges copies against the library, reading what it needs once. */
@@ -160,32 +191,31 @@ class Judge {
 
   constructor(private readonly options: FindConflictCopiesOptions) {}
 
+  /** Whether the library has had this content on this computer: then nothing in it can be missing */
+  isKnownState(hash: string): boolean {
+    if (hash === this.options.library?.getCurrentHash()) return true;
+    return this.getBackupHashes().has(hash.slice(0, BACKUP_HASH_LENGTH));
+  }
+
   /** @returns `cacheable: false` if the verdict can change with the library */
   async judge(
     content: Buffer,
     hash: string
   ): Promise<{ verdict: ConflictCopyVerdict; cacheable: boolean }> {
-    if (hash === this.options.library.getCurrentHash()) {
-      return { verdict: "known-state", cacheable: true };
-    }
-    if (this.getBackupHashes().has(hash.slice(0, BACKUP_HASH_LENGTH))) {
-      return { verdict: "known-state", cacheable: true };
-    }
-    const items = parseItems(content);
-    if (!items) return { verdict: "not-a-library", cacheable: true };
+    if (this.isKnownState(hash)) return { verdict: "known-state", cacheable: true };
+    const parsed = parseJson(content);
+    if (!parsed) return { verdict: "unreadable", cacheable: true };
+    if (!Array.isArray(parsed.value)) return { verdict: "not-a-library", cacheable: true };
 
-    const { uuids, ids } = await this.getLibraryKeys();
+    const keys = await this.getLibraryKeys();
+    // Without a library to compare with, a copy may hold anything
+    if (!keys) return { verdict: "has-changes", cacheable: false };
     // A library that is empty here, such as one not yet synced to this computer, can still get them
-    if (uuids.size === 0 && ids.size === 0) return { verdict: "not-a-library", cacheable: false };
-    const isShared = items.some((item) => {
-      if (typeof item !== "object" || item === null) return false;
-      const { id, custom } = item as { id?: unknown; custom?: { uuid?: unknown } };
-      const uuid = custom?.uuid;
-      // Reading gives a reference without a valid uuid a new one, which is not in the file
-      if (typeof uuid === "string" && isValidUuid(uuid)) return uuids.has(uuid);
-      return typeof id === "string" && ids.has(id);
-    });
-    return { verdict: isShared ? "has-changes" : "not-a-library", cacheable: true };
+    if (keys.uuids.size === 0 && keys.ids.size === 0) {
+      return { verdict: "not-a-library", cacheable: false };
+    }
+    const shared = parsed.value.some((item) => isShared(item, keys));
+    return { verdict: shared ? "has-changes" : "not-a-library", cacheable: true };
   }
 
   private getBackupHashes(): Set<string> {
@@ -203,7 +233,8 @@ class Judge {
     return this.backupHashes;
   }
 
-  private async getLibraryKeys(): Promise<{ uuids: Set<string>; ids: Set<string> }> {
+  private async getLibraryKeys(): Promise<{ uuids: Set<string>; ids: Set<string> } | undefined> {
+    if (!this.options.library) return undefined;
     if (!this.libraryKeys) {
       const items = await this.options.library.getAll();
       this.libraryKeys = {
@@ -263,7 +294,9 @@ async function judgeCandidate(
   judge: Judge
 ): Promise<{ hash: string; verdict: ConflictCopyVerdict; cacheable: boolean } | undefined> {
   if (known?.verdict && known.size === candidate.size && known.mtimeMs === candidate.mtimeMs) {
-    return { hash: known.hash, verdict: known.verdict, cacheable: true };
+    // The library can have taken this content meanwhile, for example from the copy itself
+    const verdict = judge.isKnownState(known.hash) ? "known-state" : known.verdict;
+    return { hash: known.hash, verdict, cacheable: true };
   }
   let content: Buffer;
   try {
@@ -273,7 +306,8 @@ async function judgeCandidate(
   }
   const hash = computeHash(content);
   if (known?.verdict && known.hash === hash) {
-    return { hash, verdict: known.verdict, cacheable: true };
+    const verdict = judge.isKnownState(hash) ? "known-state" : known.verdict;
+    return { hash, verdict, cacheable: true };
   }
   return { hash, ...(await judge.judge(content, hash)) };
 }
@@ -328,14 +362,18 @@ export async function findConflictCopies(
   return copies.sort((a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name));
 }
 
-/** Keeps the marks to ignore that another command has written since the cache was read. */
+/**
+ * Marks to ignore belong to `ref conflicts ignore`: they are taken from the cache as it is now, so that
+ * one set or taken back (`--undo`) since this search read the cache is neither lost nor restored.
+ */
 async function saveVerdicts(cachePath: string, next: Cache): Promise<void> {
   const current = await readCache(cachePath, defaultFileSystem);
+  for (const [name, { ignoredHash: _, ...entry }] of Object.entries(next)) {
+    const now = current[name];
+    if (now) next[name] = { ...entry, ...(now.ignoredHash && { ignoredHash: now.ignoredHash }) };
+  }
   for (const [name, entry] of Object.entries(current)) {
-    if (!entry.ignoredHash) continue;
-    const ours = next[name];
-    if (!ours) next[name] = entry;
-    else if (!ours.ignoredHash) ours.ignoredHash = entry.ignoredHash;
+    if (!next[name] && entry.ignoredHash) next[name] = entry;
   }
   await writeCache(cachePath, next);
 }

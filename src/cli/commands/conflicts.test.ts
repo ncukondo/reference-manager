@@ -114,6 +114,26 @@ describe("ref conflicts", () => {
       });
     });
 
+    it("lists an unreadable copy", async () => {
+      writeCopy("library-PC.json", '[{"id": "a", "ti', 20);
+
+      await handleConflictsListAction({}, globalOpts());
+
+      expect(out()).toMatch(/library-PC\.json +unreadable/);
+      expect(out()).toContain("may still be writing");
+    });
+
+    it("lists the copies of a library that cannot be loaded, and exits like ref list", async () => {
+      writeFileSync(libraryPath, "[{ damaged");
+      writeCopy("library-PC.json", JSON.stringify([reference("Good version")]), 20);
+
+      await handleConflictsListAction({}, globalOpts());
+
+      expect(out()).toMatch(/library-PC\.json +has changes/);
+      expect(err()).toContain("Error: ");
+      expect(process.exitCode).toBe(4);
+    });
+
     it("rejects an unknown output format", async () => {
       await handleConflictsListAction({ output: "yaml" }, globalOpts());
 
@@ -186,6 +206,38 @@ describe("ref conflicts", () => {
       expect(existsSync(join(elsewhere, "library-PC.json"))).toBe(true);
       expect(process.exitCode).toBe(1);
     });
+  });
+
+  it("finds a copy named in another case", async () => {
+    const changed = writeCopy("library-PC.json", JSON.stringify([reference("Changed")]), 20);
+
+    await handleConflictsSetAsideAction(["LIBRARY-pc.json"], { force: true }, globalOpts());
+
+    expect(existsSync(changed)).toBe(false);
+    expect(process.exitCode).toBe(0);
+  });
+
+  it("does not guess between copies that differ only in case", async () => {
+    writeCopy("library-PC.json", JSON.stringify([reference("A")]), 20);
+    writeCopy("library-pc.json", JSON.stringify([reference("B")]), 21);
+    // Case-insensitive file systems cannot hold both
+    if (readdirSync(testDir).filter((name) => name.startsWith("library-")).length < 2) return;
+
+    await handleConflictsSetAsideAction(["LIBRARY-PC.json"], { force: true }, globalOpts());
+
+    expect(err()).toContain("LIBRARY-PC.json is not a conflict copy beside");
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("refuses to set aside or ignore while the library cannot be loaded", async () => {
+    writeFileSync(libraryPath, "[{ damaged");
+    const known = writeCopy("library 2.json", JSON.stringify([reference("Library")]), 21);
+
+    await handleConflictsSetAsideAction([], { force: true }, globalOpts());
+
+    expect(existsSync(known)).toBe(true);
+    expect(err()).toContain("Run 'ref conflicts' to list the copies");
+    expect(process.exitCode).toBe(4);
   });
 
   describe("ignore", () => {

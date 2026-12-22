@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -138,13 +139,53 @@ describe("findConflictCopies", () => {
   });
 
   it.each([
-    ["not JSON", "{ not json"],
+    ["damaged", "{ not json"],
+    ["cut off while it was written", `${serialize([item("a", "uuid-a", "Changed")]).slice(0, 40)}`],
+    ["empty", ""],
+  ])("calls a file that is %s unreadable", async (_case, content) => {
+    writeFileSync(join(folder, "library-PC.json"), content);
+
+    expect(await findConflictCopies(options())).toMatchObject([{ verdict: "unreadable" }]);
+  });
+
+  it.each([
     ["not an array", '{"id": "a"}'],
     ["no reference in common", serialize([item("x", "uuid-x")])],
   ])("calls a file that is %s not-a-library", async (_case, content) => {
     writeFileSync(join(folder, "library-2024.json"), content);
 
     expect(await findConflictCopies(options())).toMatchObject([{ verdict: "not-a-library" }]);
+  });
+
+  it("finds a shared reference by id when the two computers gave it different uuids", async () => {
+    // Both wrote uuids for a library that had none: each its own
+    writeLibrary([item("a", "0a1b2c3d-1111-4222-8333-444455556666")]);
+    writeFileSync(
+      join(folder, "library-PC.json"),
+      serialize([item("a", "99999999-1111-4222-8333-444455556666", "Changed")])
+    );
+
+    expect(await findConflictCopies(options())).toMatchObject([{ verdict: "has-changes" }]);
+  });
+
+  it("calls a copy has-changes if the library cannot be loaded, and keeps no such verdict", async () => {
+    writeFileSync(join(folder, "library-PC.json"), serialize([item("x", "uuid-x")]));
+    const withoutLibrary = options({ library: undefined });
+
+    expect(await findConflictCopies(withoutLibrary)).toMatchObject([{ verdict: "has-changes" }]);
+    expect(await findConflictCopies(options())).toMatchObject([{ verdict: "not-a-library" }]);
+  });
+
+  it("calls a copy with changes known-state once the library has its content", async () => {
+    const copyPath = join(folder, "library-PC.json");
+    writeFileSync(copyPath, serialize([item("a", "uuid-a", "Changed")]));
+    expect(await findConflictCopies(options())).toMatchObject([{ verdict: "has-changes" }]);
+    // The user takes the copy over as the library
+    writeLibrary(JSON.parse(readFileSync(copyPath, "utf-8")));
+    const { fs, calls } = countingFileSystem();
+
+    expect(await findConflictCopies(options({ fs }))).toMatchObject([{ verdict: "known-state" }]);
+    expect(calls.readFile).toEqual([cachePath()]);
   });
 
   it("matches references without a uuid by id", async () => {
@@ -265,6 +306,23 @@ describe("findConflictCopies", () => {
     }
   );
 
+  it("deletes temporary files of the cache left by a process that died", async () => {
+    const backupDir = getLibraryBackupDirectory(libraryPath, backupDirectory);
+    mkdirSync(backupDir, { recursive: true });
+    const stale = join(backupDir, "conflict-copies.json.123.1700000000000.tmp");
+    const recent = join(backupDir, "conflict-copies.json.456.1800000000000.tmp");
+    writeFileSync(stale, "{");
+    writeFileSync(recent, "{");
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    utimesSync(stale, old, old);
+    writeFileSync(join(folder, "library-PC.json"), serialize([item("a", "uuid-a", "Changed")]));
+
+    await findConflictCopies(options());
+
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(recent)).toBe(true);
+  });
+
   it("ignores a damaged cache", async () => {
     const backupDir = getLibraryBackupDirectory(libraryPath, backupDirectory);
     mkdirSync(backupDir, { recursive: true });
@@ -313,6 +371,29 @@ describe("findConflictCopies", () => {
       writeFileSync(copyPath, content);
 
       expect(await findConflictCopies(options())).toMatchObject([{ ignored: true }]);
+    });
+
+    it("does not bring back a mark taken back while another command was searching", async () => {
+      writeFileSync(join(folder, "library-old.json"), serialize([item("a", "uuid-a", "Old")]));
+      const [copy] = await findConflictCopies(options());
+      if (!copy) throw new Error("no copy");
+      await ignoreConflictCopy(copy, options());
+      // A new copy makes the search write the cache; `--undo` runs after it has read the cache
+      writeFileSync(join(folder, "library-PC.json"), serialize([item("a", "uuid-a", "New")]));
+      const { fs } = countingFileSystem();
+      const racing: ConflictCopyFileSystem = {
+        ...fs,
+        readFile: async (path) => {
+          const content = await fs.readFile(path);
+          if (path === cachePath()) await ignoreConflictCopy(copy, options(), { undo: true });
+          return content;
+        },
+      };
+
+      await findConflictCopies(options({ fs: racing }));
+
+      const copies = await findConflictCopies(options());
+      expect(copies.find((found) => found.name === "library-old.json")?.ignored).toBe(false);
     });
 
     it("takes the mark back with undo", async () => {

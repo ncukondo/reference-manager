@@ -19,6 +19,7 @@ import { interruptionSignal } from "../interruption.js";
 const VERDICT_LABELS: Record<ConflictCopy["verdict"], string> = {
   "has-changes": "has changes",
   "known-state": "known state",
+  unreadable: "unreadable",
   "not-a-library": "not a library",
 };
 
@@ -26,20 +27,48 @@ interface Context {
   config: Config;
   findOptions: FindConflictCopiesOptions;
   copies: ConflictCopy[];
+  /** Why the library could not be loaded. The copies are still found: one may be its good version */
+  libraryError?: Error;
 }
 
 async function loadContext(globalOpts: Record<string, unknown>): Promise<Context> {
   const config = await loadConfigWithOverrides(globalOpts);
-  const library = await Library.load(config.library, {
-    backup: config.backup,
-    signal: interruptionSignal,
-  });
+  let library: Library | undefined;
+  let libraryError: Error | undefined;
+  try {
+    library = await Library.load(config.library, {
+      backup: config.backup,
+      signal: interruptionSignal,
+    });
+  } catch (error) {
+    libraryError = error instanceof Error ? error : new Error(String(error));
+  }
   const findOptions = {
     libraryPath: config.library,
     backupDirectory: config.backup.directory,
     library,
   };
-  return { config, findOptions, copies: await findConflictCopies(findOptions) };
+  return {
+    config,
+    findOptions,
+    copies: await findConflictCopies(findOptions),
+    ...(libraryError && { libraryError }),
+  };
+}
+
+const fold = (text: string) => text.normalize("NFC").toLowerCase();
+
+/**
+ * The copy that a name or path means. Matched exactly first, then without case, as on the file
+ * systems of Windows and macOS, if that leaves exactly one.
+ */
+function findCopy(copies: ConflictCopy[], file: string, path: string | undefined) {
+  const key = (copy: ConflictCopy) => (path === undefined ? copy.name : copy.path);
+  const wanted = path ?? file;
+  const exact = copies.find((copy) => key(copy).normalize("NFC") === wanted.normalize("NFC"));
+  if (exact) return exact;
+  const folded = copies.filter((copy) => fold(key(copy)) === fold(wanted));
+  return folded.length === 1 ? folded[0] : undefined;
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");
@@ -71,6 +100,14 @@ function formatAdvice(copies: ConflictCopy[]): string[] {
       "not in the library. Merging copies is not available yet. Until then, compare the copy with",
       "the library, add what is missing with 'ref update' or 'ref edit', and then run:",
       "  ref conflicts set-aside --force <file>"
+    );
+  }
+  if (copies.some((copy) => copy.verdict === "unreadable" && !copy.ignored)) {
+    lines.push(
+      "",
+      "An unreadable copy is not JSON: it may be damaged, or the sync client may still be writing",
+      "it. Wait for the sync to finish; if it stays unreadable, open it in an editor to see what it",
+      "holds, and set it aside with --force when you no longer need it."
     );
   }
   if (copies.some((copy) => copy.verdict === "known-state")) {
@@ -134,10 +171,7 @@ async function selectCopies(
     const isPath = /[\\/]/.test(file);
     let path: string | undefined;
     if (isPath) path = await realpath(resolve(file)).catch(() => resolve(file));
-    const name = file.normalize("NFC");
-    const copy = context.copies.find((candidate) =>
-      isPath ? candidate.path === path : candidate.name.normalize("NFC") === name
-    );
+    const copy = findCopy(context.copies, file, path);
     if (copy) {
       if (!selected.includes(copy)) selected.push(copy);
     } else {
@@ -171,9 +205,11 @@ export async function handleConflictsListAction(
         ? `${JSON.stringify(toJson(libraryPath, context.copies), null, 2)}\n`
         : `${formatConflictsList(libraryPath, context.copies)}\n`
     );
-    setExitCode(ExitCode.SUCCESS);
+    // As `ref list` does with a library that cannot be loaded
+    if (context.libraryError) exitWithError(context.libraryError.message, ExitCode.INTERNAL_ERROR);
+    else setExitCode(ExitCode.SUCCESS);
   } catch (error) {
-    exitWithError(error instanceof Error ? error.message : String(error));
+    exitWithError(error instanceof Error ? error.message : String(error), ExitCode.INTERNAL_ERROR);
   }
 }
 
@@ -198,14 +234,29 @@ async function chooseCopiesToSetAside(
   const refused = force ? [] : copies.filter((copy) => copy.verdict !== "known-state");
   if (refused.length === 0) return copies;
   for (const copy of refused) {
-    const reason =
-      copy.verdict === "has-changes"
-        ? "has changes that may not be in the library"
-        : "is not a state of the library";
+    const reason = {
+      "has-changes": "has changes that may not be in the library",
+      unreadable: "cannot be read",
+      "not-a-library": "is not a state of the library",
+      "known-state": "",
+    }[copy.verdict];
     process.stderr.write(`Error: ${copy.name} ${reason}. Use --force to set it aside anyway.\n`);
   }
   setExitCode(ExitCode.ERROR);
   return undefined;
+}
+
+/**
+ * Without the library, which copies hold nothing new cannot be told: only `ref conflicts` lists them.
+ * @returns whether the command must stop
+ */
+function refuseWithoutLibrary(context: Context): boolean {
+  if (!context.libraryError) return false;
+  exitWithError(
+    `${context.libraryError.message}\nRun 'ref conflicts' to list the copies beside the library.`,
+    ExitCode.INTERNAL_ERROR
+  );
+  return true;
 }
 
 /** @returns whether all were set aside */
@@ -235,6 +286,7 @@ export async function handleConflictsSetAsideAction(
 ): Promise<void> {
   try {
     const context = await loadContext(globalOpts);
+    if (refuseWithoutLibrary(context)) return;
     const copies = await chooseCopiesToSetAside(files, options.force === true, context);
     if (!copies) return;
     const isComplete = await setAsideAll(copies, context.config);
@@ -251,6 +303,7 @@ export async function handleConflictsIgnoreAction(
 ): Promise<void> {
   try {
     const context = await loadContext(globalOpts);
+    if (refuseWithoutLibrary(context)) return;
     const copies = await selectCopies(files, context);
     if (!copies) return;
     for (const copy of copies) {

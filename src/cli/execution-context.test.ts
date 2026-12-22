@@ -78,16 +78,25 @@ describe("createExecutionContext", () => {
       );
     });
 
-    it("says nothing about files that are not a library or hold a known state", async () => {
+    it("says nothing about files that are not a library", async () => {
       writeFileSync(
         join(testDir, "library-2024.json"),
         JSON.stringify([{ id: "x", type: "book" }])
       );
-      writeFileSync(join(testDir, "library-notes.json"), "{ not json");
 
       await createExecutionContext(config, load);
 
       expect(stderrText()).toBe("");
+    });
+
+    it("warns about a copy that cannot be read", async () => {
+      writeFileSync(join(testDir, "library-PC.json"), '[{"id": "a", "ti');
+
+      await createExecutionContext(config, load);
+
+      expect(stderrText()).toBe(
+        "Warning: library-PC.json beside the library may be a sync conflict copy, but it cannot be read: it may be damaged or not yet synced completely. Run 'ref conflicts' to see what to do.\n"
+      );
     });
 
     it("never fails the command", async () => {

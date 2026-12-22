@@ -138,3 +138,41 @@ describe("conflict copies", () => {
     expect((await ref(pcA, "show", "a")).stderr).not.toContain(NOTICE);
   });
 });
+
+describe("conflict copies of a library without uuids", () => {
+  it("are found although each computer gave the references its own uuids", async () => {
+    const cloud = path.join(directory, "OneDrive", "no-uuids");
+    fs.mkdirSync(cloud, { recursive: true });
+    fs.mkdirSync(path.join(directory, "pcB-no-uuids"));
+    const a = {
+      library: path.join(cloud, "library.json"),
+      backups: path.join(directory, "cacheA2"),
+    };
+    const b = {
+      library: path.join(directory, "pcB-no-uuids", "library.json"),
+      backups: path.join(directory, "cacheB2"),
+    };
+    // As exported by another program, or written by an older version
+    const plain = (id: string) => ({ id, type: "book", title: `Title ${id}` });
+    fs.writeFileSync(
+      a.library,
+      `${JSON.stringify([plain("Smith2020"), plain("Doe2021")], null, 2)}\n`
+    );
+    fs.copyFileSync(a.library, b.library);
+    // Each write saves new uuids for all references, different on each computer
+    expect((await ref(a, "update", "Smith2020", "--set", "title=From A")).code).toBe(0);
+    expect((await ref(b, "update", "Doe2021", "--set", "title=From B")).code).toBe(0);
+    const uuidsOf = (file: string) =>
+      JSON.parse(fs.readFileSync(file, "utf-8")).map(
+        (item: { custom: { uuid: string } }) => item.custom.uuid
+      );
+    expect(uuidsOf(a.library)).not.toEqual(expect.arrayContaining(uuidsOf(b.library)));
+    fs.copyFileSync(b.library, path.join(cloud, "library-PCB.json"));
+
+    const result = await ref(a, "list");
+
+    expect(warnings(result.stderr)).toBe(
+      "Warning: library-PCB.json beside the library may be a sync conflict copy with changes that are not in the library. Run 'ref conflicts' to see what to do.\n"
+    );
+  });
+});

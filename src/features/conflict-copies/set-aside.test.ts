@@ -7,6 +7,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -78,21 +79,78 @@ describe("setAsideConflictCopy", () => {
     expect(existsSync(setAsideDir())).toBe(false);
   });
 
-  it("deletes copies set aside longer ago than max_age_days, and nothing else", async () => {
+  it("deletes copies set aside longer ago than max_age_days, but keeps the newest 10", async () => {
     mkdirSync(setAsideDir(), { recursive: true });
-    const old = join(setAsideDir(), "20251201T000000000Z-library-old.json.gz");
-    const recent = join(setAsideDir(), "20261201T000000000Z-library-recent.json.gz");
-    const other = join(setAsideDir(), "notes.txt");
-    for (const path of [old, recent, other]) writeFileSync(path, "x");
+    // 11 old ones: with the new one, the 10 newest are the new one and 9 old ones
+    const old = Array.from({ length: 11 }, (_, i) => {
+      const day = String(i + 1).padStart(2, "0");
+      return `202501${day}T000000000Z-library-old${i}.json.gz`;
+    });
+    for (const name of [...old, "notes.txt"]) writeFileSync(join(setAsideDir(), name), "x");
 
     await setAsideConflictCopy(copy, options(NOW));
 
-    expect(readdirSync(setAsideDir()).sort()).toEqual([
-      "20261201T000000000Z-library-recent.json.gz",
-      "20261222T093612345Z-library-PC.json.gz",
-      "notes.txt",
-    ]);
-    expect(NOW - Date.UTC(2025, 11, 1)).toBeGreaterThan(365 * DAY);
+    const left = readdirSync(setAsideDir());
+    expect(left).toContain("20261222T093612345Z-library-PC.json.gz");
+    expect(left).toContain("notes.txt");
+    expect(left.filter((name) => name.includes("library-old"))).toHaveLength(9);
+    // The two oldest go
+    expect(left).not.toContain(old[0]);
+    expect(left).not.toContain(old[1]);
+    expect(NOW - Date.UTC(2025, 0, 11)).toBeGreaterThan(365 * DAY);
+  });
+
+  it("deletes nothing when the clock has jumped ahead", async () => {
+    mkdirSync(setAsideDir(), { recursive: true });
+    const recent = Array.from(
+      { length: 5 },
+      (_, i) => `2026120${i + 1}T000000000Z-library-${i}.json.gz`
+    );
+    for (const name of recent) writeFileSync(join(setAsideDir(), name), "x");
+
+    await setAsideConflictCopy(copy, options(Date.UTC(2040, 0, 1)));
+
+    expect(readdirSync(setAsideDir())).toEqual(expect.arrayContaining(recent));
+  });
+
+  it("leaves files dated in the future alone and does not count them", async () => {
+    mkdirSync(setAsideDir(), { recursive: true });
+    const future = Array.from(
+      { length: 12 },
+      (_, i) => `2030010${(i % 9) + 1}T00000000${i % 10}Z-library-future${i}.json.gz`
+    );
+    for (const name of future) writeFileSync(join(setAsideDir(), name), "x");
+
+    await setAsideConflictCopy(copy, options());
+
+    expect(readdirSync(setAsideDir())).toEqual(expect.arrayContaining(future));
+  });
+
+  it("never replaces a stored copy of the same name", async () => {
+    mkdirSync(setAsideDir(), { recursive: true });
+    const taken = join(setAsideDir(), "20261222T093612345Z-library-PC.json.gz");
+    writeFileSync(taken, "earlier");
+
+    const result = await setAsideConflictCopy(copy, options());
+
+    expect(result.path).toBe(join(setAsideDir(), "20261222T093612345Z-library-PC.json.2.gz"));
+    expect(readFileSync(taken, "utf-8")).toBe("earlier");
+    expect(gunzipSync(readFileSync(result.path)).toString("utf-8")).toBe(content);
+  });
+
+  it("deletes temporary files left by a process that died", async () => {
+    mkdirSync(setAsideDir(), { recursive: true });
+    const stale = join(setAsideDir(), "20261201T000000000Z-library-X.json.gz.123.tmp");
+    const fresh = join(setAsideDir(), "20261222T000000000Z-library-Y.json.gz.456.tmp");
+    writeFileSync(stale, "x");
+    writeFileSync(fresh, "x");
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    utimesSync(stale, old, old);
+
+    await setAsideConflictCopy(copy, options());
+
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
   });
 
   it("keeps the copy if it cannot be stored", async () => {
