@@ -51,7 +51,8 @@ Limits of finding copies by name:
 2. **A broad rule matches files the user keeps on purpose**, such as `library-2024.json` or
    `library (old).json`. They are told apart by content (below) and can be ignored.
 3. **Copies that are not in the folder are not found**: Google's `Lost & Found`, a client's own conflict
-   folder, a copy that a client keeps only in its cloud version history. The notice text (README) names these.
+   folder, a copy that a client keeps only in its cloud version history, and a copy that iCloud has not
+   downloaded yet (`.library 2.json.icloud`). The README names these.
 4. A client that renames the copy with a mark **before** the stem (unknown today) is missed.
 
 ## Decision
@@ -86,14 +87,20 @@ On each command that loads the library (section 2), `ref`:
 | Verdict | Test | Notice |
 |---|---|---|
 | `known-state` | Its SHA-256 matches the library or the hash in a backup's file name: a state this PC had, so everything in it was seen here and nothing can be lost | None; `ref conflicts` lists it, and `set-aside` clears it |
-| `not-a-library` | Not a readable CSL-JSON array, or no reference in it shares a uuid with the library | None |
+| `unreadable` | Not JSON: damaged, cut off, or still being written | Yes, until it becomes readable, is set aside or ignored |
+| `not-a-library` | JSON but not an array, or no reference in it is in the library, by uuid **or** id | None |
 | `has-changes` | Anything else | Yes, until merged, set aside or ignored |
+
+Either the uuid or the id is enough to count a reference as shared: two PCs that write a library without uuids
+give its references different ones (review of #191). A cached verdict is compared with the library's and the
+backups' hashes again on every search, so a copy whose content the library has taken over becomes
+`known-state`.
 
 The hash test needs no parsing; parsing (the second test) happens only for a new candidate whose hash is
 unknown.
 
-**Cost**: one extra `readdir` of the library's folder per command, plus a `stat` per candidate and one read
-of the local cache. On a cloud mount the `readdir` is the only network round trip (step 1 measures it; the
+**Cost**: one `realpath` of the library and one `readdir` of its folder per command, plus, with candidates, a
+`stat` per candidate, another `realpath` and one read of the local cache. On a cloud mount the `readdir` is the only network round trip (step 1 measures it; the
 folder is listed, not searched). A new candidate costs one read and hash (about 0.05 s for 23 MB) and at most
 one parse (about 0.3 s), once.
 
@@ -101,8 +108,8 @@ one parse (about 0.3 s), once.
 
 - **When**: every command that loads the library, reading or writing, until the copy is dealt with. Not
   `completion`, `config`, `--help`, nor `conflicts` itself, which shows the list.
-- **How**: one warning per copy on stderr, through `reportWarning()`, before any TUI starts. stdout, `-o json`
-  and the exit code stay unchanged:
+- **How**: one warning per copy with changes or unreadable, on stderr, through `reportWarning()`, before any
+  TUI starts. stdout, `-o json` and the exit code stay unchanged:
 
   ```
   Warning: library-DESKTOP-1AB2C3D.json beside the library may be a sync conflict copy with changes that are not in the library. Run 'ref conflicts' to review and merge it.
@@ -195,7 +202,9 @@ with the usual restore.
 
 The copy is **moved out of the synced folder**: compressed into `<backup dir>/conflict-copies/<UTC time>-<file name>.gz`
 and then deleted from the folder, which the sync client passes on to the other PCs, so they stop seeing it.
-The path is printed. These files are not pruned with the backups; those older than `max_age_days` go.
+The path is printed. The stored file is synced to the disk, never replaces another, and is read back and
+compared before the copy is deleted. Those older than `max_age_days` go, but as with backups the newest 10
+stay and files dated in the future are left alone, so a clock that jumps ahead loses none.
 `--keep` leaves the copy. Its hash is not a backup's, so it would not become `known-state`: it is recorded as
 merged in the verdict cache instead, and not noticed again until it changes. The same record covers a copy
 that could not be moved, so a second run does not ask the same questions again.

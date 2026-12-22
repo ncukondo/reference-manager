@@ -78,6 +78,18 @@ set aside and ignore copies with `ref conflicts`. Merging (ADR-019 steps 2 and 3
       ADR-018 section 7 pointer
 - [x] README.md, README_ja.md, CHANGELOG.md
 
+### Step 8: Review of #191
+
+- [x] Write tests: a reference shared by id with different uuids (unit, and e2e with two computers and a
+      library without uuids); cached verdict becomes known-state; unreadable copies (damaged, cut off,
+      empty) named and listed; `--undo` during a search; stale temporary files of the cache and of
+      set-aside; stored names never replaced; newest 10 and future-dated files kept; names in another
+      case; a library that cannot be loaded (list with exit 4, set-aside and ignore refused)
+- [x] Verify Red against the previous code
+- [x] Implement in `find.ts`, `set-aside.ts` (fsync, read back), `notice.ts`, `conflicts.ts`
+- [x] Verify Green, Lint/Type check
+- [x] Spec, ADR-019, READMEs, CHANGELOG
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-conflict-copies.sh`

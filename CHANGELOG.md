@@ -51,8 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     library's folder; a copy is read only when it is new or has changed
   - A file counts as a candidate if its name starts with the library's name and a separator and
     ends with its extension, whatever the client and the language. Its content decides: a state
-    that the library has had on this computer (the library or a backup) holds nothing new, and a
-    file without references of the library is not a copy
+    that the library has had on this computer (the library or a backup) holds nothing new, a file
+    without references of the library (by uuid or id) is not a copy, and a file that is not JSON
+    (damaged, or not completely synced) is named as unreadable
   - `ref conflicts` lists the copies (`-o json` too); `ref conflicts set-aside` moves copies that
     hold nothing new into the backup directory, compressed, and others with `--force`;
     `ref conflicts ignore <file>` silences a file kept on purpose until it changes

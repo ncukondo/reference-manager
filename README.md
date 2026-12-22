@@ -879,7 +879,8 @@ ref conflicts set-aside   # move copies that hold nothing new out of the folder
 - Merging copies is not available yet. Until it is, compare the copy with your library, add what is missing with `ref update` or `ref edit`, and then set the copy aside with `--force`, for example `ref conflicts set-aside --force library-DESKTOP-1AB2C3D.json`.
 - `set-aside` compresses the copy into the backup directory (`conflict-copies/` beside the backups) and deletes it from the folder, so the other computers stop seeing it too.
 - For a file that you keep there on purpose, `ref conflicts ignore library-2024.json` stops the warning until the file changes (`--undo` takes this back).
-- Copies that a client keeps elsewhere, such as Google Drive's `Lost & Found` folder or a version history, are not found.
+- A copy that cannot be read (damaged, or not completely synced yet) is named too. If it stays unreadable once the sync has finished, open it in an editor to see what it holds.
+- Copies that a client keeps elsewhere, such as Google Drive's `Lost & Found` folder or a version history, are not found, and neither is a copy that iCloud has not downloaded yet (a placeholder such as `.library 2.json.icloud`).
 
 ### Backups
 
