@@ -11,13 +11,14 @@ import "@citation-js/plugin-bibtex";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { cleanBibtexField } from "./bibtex-fields.js";
 import {
+  NAME_FIELDS,
   chooseStandIn,
   protectFieldSpaces,
   protectKeySpaces,
   restoreSpaces,
-  trimNames,
 } from "./bibtex-spaces.js";
 import { prepareBibtexKeywords, splitImportedKeywords } from "./keywords.js";
+import { prepareBibtexNames, readMarkedNames, readRisNames } from "./names.js";
 import { type RisRecord, countTags, formatRisRecord, splitRisRecords } from "./ris-records.js";
 import {
   DEFAULT_RIS_TYPE,
@@ -72,11 +73,14 @@ export function parseBibtex(content: string): ParseResult {
   }
 
   const standIn = chooseStandIn(trimmed);
+  const organizationMark = chooseStandIn(trimmed, standIn);
   const restore = <T>(value: T): T => (standIn ? restoreSpaces(value, standIn) : value);
   try {
-    const entries = prepareBibtex(trimmed, standIn);
+    const entries = prepareBibtex(trimmed, standIn, organizationMark);
     const cite = new Cite(entries, { forceType: BIBTEX_ENTRIES_TYPE });
-    const items = restore(cite.get({ format: "real", type: "json" }) as CslItem[]).map(trimNames);
+    const items = restore(cite.get({ format: "real", type: "json" }) as CslItem[]).map((item) =>
+      readMarkedNames(item, organizationMark)
+    );
     if (items.length === 0) {
       return { success: false, items: [], error: "No valid BIBTEX entries found" };
     }
@@ -169,7 +173,7 @@ function parseRisRecord(record: RisRecord): ParsedRecord {
     if (!item || items.length !== 1) {
       return { error: `was read as ${items.length} references` };
     }
-    return { item: normalizeItem(item), warnings };
+    return { item: normalizeItem(readRisNames(item)), warnings };
   } catch (error) {
     return { error: describeRisError(error, record) };
   }
@@ -180,7 +184,7 @@ function parseRisRecord(record: RisRecord): ParsedRecord {
  *
  * Maps PubMed MEDLINE tags to RIS equivalents. Tags converted on their own are not listed:
  * `PMID` and `PMC` (set on the CSL-JSON item, because citation-js drops the RIS tags they could
- * become), `FAU` and `AU` (see `collectNbibAuthors`), `PT` (see `nbibRisType`) and `AID`/`LID`.
+ * become), `FAU`, `AU` and `CN` (see `collectNbibAuthors`), `PT` (see `nbibRisType`) and `AID`/`LID`.
  */
 const NBIB_TO_RIS_TAG_MAP: Record<string, string> = {
   TI: "TI", // Title -> Title
@@ -248,6 +252,20 @@ function parseNbibTags(entry: string): NbibTag[] {
   return result;
 }
 
+/** Split tags that hold several entries without a blank line between: a second `PMID` starts one */
+function splitAtPmids(tags: NbibTag[]): NbibTag[][] {
+  const entries: NbibTag[][] = [[]];
+  let hasPmid = false;
+  for (const tag of tags) {
+    if (tag.tag === "PMID") {
+      if (hasPmid) entries.push([]);
+      hasPmid = true;
+    }
+    entries.at(-1)?.push(tag);
+  }
+  return entries;
+}
+
 /**
  * Split NBIB content into its entries, leaving out blocks without a tag
  */
@@ -257,10 +275,10 @@ export function splitNbibEntries(content: string): NbibTag[][] {
     return [];
   }
 
-  // Entries are separated by blank lines (PMID- starts each entry)
+  // Entries are separated by blank lines, and each has one PMID
   return trimmed
     .split(/\n\s*\n/)
-    .map(parseNbibTags)
+    .flatMap((block) => splitAtPmids(parseNbibTags(block)))
     .filter((tags) => tags.length > 0);
 }
 
@@ -298,15 +316,19 @@ function isShortFormOf(short: string, full: string): boolean {
   return family !== "" && (name === family || name.startsWith(`${family} `));
 }
 
+/** An author of an NBIB entry: a person, or an organization (`CN`, "corporate name") */
+type NbibAuthor = { name: string; isOrganization: boolean };
+
 /**
  * Collect the authors of an entry, one name per author
  *
  * PubMed writes each author as `FAU` (full name) and `AU` (short form), and older records only `AU`.
  * An `AU` belongs to the first earlier `FAU` that has no `AU` yet and whose family name it starts
- * with; that author is named by the `FAU`. Any other `AU` is an author of its own, in its place.
+ * with; that author is named by the `FAU`. Any other `AU` is an author of its own, in its place, and
+ * so is every `CN`.
  */
-function collectNbibAuthors(tags: NbibTag[]): string[] {
-  const authors: Array<{ full?: string; short?: string }> = [];
+function collectNbibAuthors(tags: NbibTag[]): NbibAuthor[] {
+  const authors: Array<{ full?: string; short?: string; organization?: string }> = [];
 
   for (const { tag, value } of tags) {
     if (value === "") {
@@ -314,6 +336,8 @@ function collectNbibAuthors(tags: NbibTag[]): string[] {
     }
     if (tag === "FAU") {
       authors.push({ full: value });
+    } else if (tag === "CN") {
+      authors.push({ organization: value });
     } else if (tag === "AU") {
       const owner = authors.find(
         (author) =>
@@ -329,7 +353,10 @@ function collectNbibAuthors(tags: NbibTag[]): string[] {
     }
   }
 
-  return authors.map((author) => author.full ?? author.short ?? "");
+  return authors.map(({ organization, full, short }) => ({
+    name: organization ?? full ?? short ?? "",
+    isOrganization: organization !== undefined,
+  }));
 }
 
 /**
@@ -388,8 +415,8 @@ export function convertNbibEntryToRis(tags: NbibTag[]): string {
     }
   }
 
-  for (const author of collectNbibAuthors(tags)) {
-    risLines.push(`AU  - ${author}`);
+  for (const { name } of collectNbibAuthors(tags)) {
+    risLines.push(`AU  - ${name}`);
   }
 
   // DOI from AID, else from LID (the location ID, which is the DOI of articles published ahead)
@@ -455,6 +482,22 @@ export function parseNbib(content: string): ParseResult {
 }
 
 /**
+ * Write the organizations among the authors of an NBIB entry as literals. RIS cannot tell them from
+ * persons; the item has one author per name, in the same order.
+ */
+function setNbibOrganizations(item: CslItem, tags: NbibTag[]): CslItem {
+  const names = collectNbibAuthors(tags);
+  if (!item.author || !names.some(({ isOrganization }) => isOrganization)) {
+    return item;
+  }
+  const author = item.author.map((read, index) => {
+    const name = names[index];
+    return name?.isOrganization ? { literal: name.name } : read;
+  });
+  return { ...item, author };
+}
+
+/**
  * Convert one NBIB entry and set its identifiers on the item read from it
  *
  * Each entry is converted on its own, so the identifiers cannot end up on another one.
@@ -467,22 +510,26 @@ function parseNbibEntry(tags: NbibTag[]): ParsedRecord {
   }
   const parsed = parseRisRecord(record);
   return "item" in parsed
-    ? { ...parsed, item: { ...parsed.item, ...nbibIdentifiers(tags) } }
+    ? { ...parsed, item: { ...setNbibOrganizations(parsed.item, tags), ...nbibIdentifiers(tags) } }
     : parsed;
 }
 
 /**
  * Build the citation-js input: clean the raw BibTeX values (see `cleanBibtexField`), prepare the
- * keywords (see `keywords.ts`) and protect the ideographic spaces (see `bibtex-spaces.ts`)
+ * keywords (see `keywords.ts`) and the names (see `names.ts`), and protect the ideographic spaces (see `bibtex-spaces.ts`)
  */
-function prepareBibtex(content: string, standIn: string | undefined): unknown {
+function prepareBibtex(
+  content: string,
+  standIn: string | undefined,
+  organizationMark: string | undefined
+): unknown {
   // Run only the first parsing step, which yields entries with their raw field values
   const entries = plugins.input.data(
     standIn ? protectKeySpaces(content, standIn) : content,
     BIBTEX_FILE_TYPE
   ) as Array<{ properties: Record<string, unknown> }>;
   for (const { properties } of entries) {
-    prepareBibtexFields(properties, standIn);
+    prepareBibtexFields(properties, standIn, organizationMark);
   }
   return entries;
 }
@@ -492,12 +539,15 @@ function prepareBibtex(content: string, standIn: string | undefined): unknown {
  */
 function prepareBibtexFields(
   properties: Record<string, unknown>,
-  standIn: string | undefined
+  standIn: string | undefined,
+  organizationMark: string | undefined
 ): void {
   for (const [field, raw] of Object.entries(properties)) {
     let value = cleanBibtexField(field, raw);
     if (field === "keywords" && typeof value === "string") {
       value = prepareBibtexKeywords(value);
+    } else if (NAME_FIELDS.has(field.toLowerCase()) && typeof value === "string") {
+      value = prepareBibtexNames(value, organizationMark);
     }
     // Last, because keywords may hold the space as an entity
     properties[field] = standIn ? protectFieldSpaces(field, value, standIn) : value;
