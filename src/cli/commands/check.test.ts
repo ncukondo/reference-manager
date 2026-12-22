@@ -624,6 +624,24 @@ describe("check command", () => {
       ]);
     });
 
+    it("should say which finding is kept from an earlier check", () => {
+      const kept: CheckResult = {
+        ...base,
+        id: "kept",
+        status: "warning",
+        findings: [
+          { type: "metadata_outdated", message: "Updated" },
+          { type: "retracted", message: "Retracted", keptFrom: "2026-02-14T10:00:00.000Z" },
+        ],
+      };
+      const lines = formatCheckTextOutput({ ...result, results: [kept] }).split("\n");
+      expect(lines[0]).toBe("[RETRACTED] kept");
+      expect(lines.slice(3, 5)).toEqual([
+        "  Retracted",
+        "  Kept from the check of 2026-02-14: it could not be checked again this time",
+      ]);
+    });
+
     it("should be in the JSON output", () => {
       const json = JSON.parse(JSON.stringify(formatCheckJsonOutput(result)));
       expect(json.results[0]).toMatchObject({ status: "unverified", unverified: [notCovered] });

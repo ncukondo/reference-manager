@@ -49,7 +49,7 @@ export async function checkReference(item: CslItem, config?: CheckConfig): Promi
   if (item.DOI) results.push(await checkCrossref(item, item.DOI, config));
   if (item.PMID) results.push(await checkPubmed(item, item.PMID, config));
 
-  const findings = mergeFindings(results);
+  const findings = mergeFindings(results, { crossref: item.DOI ?? "", pubmed: item.PMID ?? "" });
   const unverified = results.flatMap((result) => result.unverified);
   return {
     ...reference,
@@ -63,13 +63,17 @@ export async function checkReference(item: CslItem, config?: CheckConfig): Promi
 
 /**
  * The findings of all sources, updates before metadata. Of the findings of one type from two sources,
- * the first is kept.
+ * the first is kept, and names both sources.
  */
-function mergeFindings(results: SourceResult[]): CheckFinding[] {
+function mergeFindings(results: SourceResult[], ids: Record<CheckSource, string>): CheckFinding[] {
   const findings: CheckFinding[] = [];
-  for (const result of results) {
-    const known = new Set(findings.map(({ type }) => type));
-    findings.push(...result.findings.filter(({ type }) => !known.has(type)));
+  for (const { source, findings: found } of results) {
+    const known = [...findings];
+    for (const finding of found) {
+      const same = known.find(({ type }) => type === finding.type);
+      if (same) same.sources = { ...same.sources, [source]: ids[source] };
+      else findings.push({ ...finding, sources: { [source]: ids[source] } });
+    }
   }
   const isMetadata = ({ type }: CheckFinding) =>
     type === "metadata_mismatch" || type === "metadata_outdated";

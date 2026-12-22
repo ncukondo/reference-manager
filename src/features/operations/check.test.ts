@@ -242,7 +242,7 @@ describe("checkReferences", () => {
     const retracted: CheckFinding = { type: "retracted", message: "Retracted" };
 
     async function check(
-      result: Pick<CheckResult, "status" | "findings" | "unverified">,
+      result: Pick<CheckResult, "status" | "findings" | "unverified"> & { checkedAt?: string },
       options: CheckOperationOptions = {}
     ) {
       const { checkReference } = await import("../check/checker.js");
@@ -291,39 +291,34 @@ describe("checkReferences", () => {
         { status: "unverified", findings: [], unverified: [notCovered, failed] },
       ],
       ["with a finding", { status: "warning", findings: [retracted], unverified: [failed] }],
-    ] as const)("keeps the previous check when a service failed: %s", async (_name, result) => {
-      const before = structuredClone(saved());
+    ] as const)("saves what failed, and replaces the previous ok: %s", async (_name, result) => {
       const { results, ...rest } = await check(result as never);
 
       expect(results[0]).toMatchObject(result);
-      expect(saved()).toEqual(before);
-      expect(library.saves).toBe(0);
+      expect(saved()).toMatchObject({
+        checked_at: at,
+        status: result.findings[0]?.type ?? "unverified",
+        findings: result.findings,
+        unverified: result.unverified,
+      });
       expect(rest).not.toHaveProperty("notSaved");
     });
 
-    it("asks again on the next run after a failure, and not after a saved result", async () => {
-      const { checkReference } = await import("../check/checker.js");
+    it("asks again after a failure however recent it is, and not after an answer", async () => {
+      const now = { checkedAt: new Date().toISOString() };
       const options = { identifiers: ["smith-2024"], skipDays: 7 };
+      const statusOf = async (unverified: Unverified[]) => {
+        const result = { status: "unverified" as const, findings: [], unverified, ...now };
+        return (await check(result, options)).results[0]?.status;
+      };
 
-      await check({ status: "unverified", findings: [], unverified: [failed] }, options);
-      const second = await check(
-        { status: "unverified", findings: [], unverified: [notCovered] },
-        // Checked "now", as the days count from it
-        options
-      );
-      expect(second.results[0]?.status).toBe("unverified");
-      expect(checkReference).toHaveBeenCalledTimes(2);
-
-      library.changeExternally((draft) => {
-        const item = library.items[0] as CslItem;
-        const check = { ...item.custom?.check, checked_at: new Date().toISOString() };
-        draft.update(item, { custom: { check } } as Partial<CslItem>);
-      });
-      const third = await checkReferences(library, options);
-      expect(third.results[0]?.status).toBe("skipped");
+      expect(await statusOf([failed])).toBe("unverified");
+      expect(await statusOf([notCovered, failed])).toBe("unverified");
+      expect(await statusOf([notCovered])).toBe("unverified");
+      expect(await statusOf([notCovered])).toBe("skipped");
     });
 
-    it("reports a check that throws as unverified, and does not save it", async () => {
+    it("reports a check that throws as unverified, and saves why", async () => {
       const { checkReference } = await import("../check/checker.js");
       vi.mocked(checkReference).mockRejectedValue(new Error("boom"));
 
@@ -336,7 +331,10 @@ describe("checkReferences", () => {
         unverified: [{ reason: "check_failed", error: "boom", parts: ["metadata", "updates"] }],
       });
       expect(result.summary).toMatchObject({ ok: 0, unverified: 1 });
-      expect(library.items[0]?.custom?.check).toBeUndefined();
+      expect(library.items[0]?.custom?.check).toMatchObject({
+        status: "unverified",
+        unverified: [{ reason: "check_failed", error: "boom" }],
+      });
 
       const updatesOnly = await checkReferences(library, {
         identifiers: ["smith-2024"],

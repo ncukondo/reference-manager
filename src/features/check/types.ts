@@ -10,6 +10,8 @@ export type CheckStatus =
   | "metadata_mismatch"
   | "metadata_outdated";
 
+export type CheckSource = "crossref" | "pubmed";
+
 export interface CheckFinding {
   type: CheckStatus;
   message: string;
@@ -24,9 +26,14 @@ export interface CheckFinding {
       remote: string | null;
     }>;
   };
+  /**
+   * The sources that found it, each with the DOI or PMID it was asked about. Absent in a finding kept
+   * from a check of version 0.39.0 or before
+   */
+  sources?: Partial<Record<CheckSource, string>>;
+  /** When it was found, if it is kept from an earlier check because its source did not answer now */
+  keptFrom?: string;
 }
-
-export type CheckSource = "crossref" | "pubmed";
 
 /** What is checked: the fields against the remote record, and updates such as retractions */
 export type CheckPart = "metadata" | "updates";

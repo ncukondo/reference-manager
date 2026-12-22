@@ -4,6 +4,7 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
 import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
 import type { FixInteractionResult } from "../../features/check/fix-interaction.js";
+import { mostSevereType } from "../../features/check/saved-check.js";
 import type { CheckFinding, CheckResult } from "../../features/check/types.js";
 import {
   type Selection,
@@ -100,26 +101,7 @@ function getStatusLabel(result: CheckResult): string {
   if (result.status === "unverified") return "[UNVERIFIED]";
   if (result.findings.length === 0) return "[WARNING]";
 
-  // Priority order: most severe first
-  const priorityOrder: Record<string, number> = {
-    retracted: 0,
-    concern: 1,
-    version_changed: 2,
-    metadata_mismatch: 3,
-    metadata_outdated: 4,
-  };
-
-  let highestPriority = Number.MAX_SAFE_INTEGER;
-  let highestType = "unknown";
-  for (const finding of result.findings) {
-    const priority = priorityOrder[finding.type] ?? 99;
-    if (priority < highestPriority) {
-      highestPriority = priority;
-      highestType = finding.type;
-    }
-  }
-
-  switch (highestType) {
+  switch (mostSevereType(result.findings)) {
     case "retracted":
       return "[RETRACTED]";
     case "concern":
@@ -174,6 +156,10 @@ function formatFindingDetails(finding: CheckFinding, refArgument: string): strin
     if (finding.details?.newDoi) {
       lines.push(`  New DOI: https://doi.org/${finding.details.newDoi}`);
     }
+  }
+  if (finding.keptFrom !== undefined) {
+    const day = finding.keptFrom.slice(0, 10);
+    lines.push(`  Kept from the check of ${day}: it could not be checked again this time`);
   }
   return lines;
 }

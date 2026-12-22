@@ -51,7 +51,7 @@ echo "3. An unregistered DOI is reported as not registered"
 out=$(ref add 10.9999/missing 2>&1 || true)
 check "not registered" "$out" "DOI 10.9999/missing is not registered (doi.org: DOI does not exist)"
 
-echo "4. ref check says that it could not verify a DOI, and saves only what a new try cannot change"
+echo "4. ref check says that it could not verify a DOI, and asks again only what failed"
 cat > "$LIB" <<'JSON'
 [
   { "id": "jalc", "type": "article-journal", "title": "T", "DOI": "10.11307/mededjapan.57.4_318" },
@@ -64,6 +64,7 @@ check "agency named" "$out" "The DOI is registered with another agency, JaLC"
 check "not registered" "$out" "DOI 10.9999/missing is not registered (doi.org: DOI does not exist)"
 check "failure named" "$out" "Crossref API returned 503 Service Unavailable"
 check "summary" "$out" "Summary: 3 checked, 3 unverified"
+check "failure saved" "$(cat "$LIB")" '"reason": "service_failed"'
 out=$(ref check --all -o json 2>&1 || true)
 check "the failed one is asked again" "$out" '"unverified":1,"skipped":2'
 

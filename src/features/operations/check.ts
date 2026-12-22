@@ -5,8 +5,14 @@ import {
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
 import type { CheckConfig } from "../check/checker.js";
+import {
+  type CheckedReference,
+  hasSavedFailure,
+  toSavedCheck,
+  withPreviousFindings,
+} from "../check/saved-check.js";
 import type { CheckResult } from "../check/types.js";
-import { checkFailed, checkedParts, isWorthRetrying } from "../check/unverified.js";
+import { checkFailed, checkedParts } from "../check/unverified.js";
 import { describeAmbiguity } from "./ambiguity.js";
 
 export interface CheckOperationOptions {
@@ -70,6 +76,11 @@ interface IndexedTask {
   skip: boolean;
 }
 
+/** What the sources said of a reference, without anything of its previous check */
+interface Answer extends CheckedReference {
+  result: CheckResult;
+}
+
 export async function checkReferences(
   library: LibraryAccess,
   options: CheckOperationOptions
@@ -97,7 +108,15 @@ export async function checkReferences(
   };
   await checkInParallel(toCheck, results, checkReference, checkConfig);
 
-  const notSaved = save ? await saveAllResults(library, toCheck, results) : [];
+  const metadata = checkConfig.metadata !== false;
+  const answers = toCheck.flatMap(({ item, index }) => {
+    const result = results[index];
+    return result && result.status !== "skipped" ? [{ index, item, result, metadata }] : [];
+  });
+  for (const { index, item, result } of answers) {
+    results[index] = withPreviousFindings(result, item.custom?.check, { item, metadata });
+  }
+  const notSaved = save ? await saveAllResults(library, answers) : [];
 
   return {
     results,
@@ -208,25 +227,19 @@ function buildFailedResult(item: CslItem, error: unknown, config: CheckConfig): 
 }
 
 /**
- * Save all results in one write, into the references as they are now. Where a service failed, the
- * previous check stays, so that the next run asks again (#192).
+ * Save all results in one write, into the references as they are now, with the findings of the check
+ * saved there that these results leave open.
  * @returns Those that could not be saved: the reference was removed since the check began, or it
  *   cannot be told apart from another one
  */
 async function saveAllResults(
   library: LibraryAccess,
-  tasks: IndexedTask[],
-  results: CheckResult[]
+  answers: Answer[]
 ): Promise<UnsavedCheckResult[]> {
-  const checked = tasks.flatMap(({ item, index }) => {
-    const result = results[index];
-    const isCheck = result && result.status !== "skipped" && !isWorthRetrying(result);
-    return isCheck ? [{ item, result }] : [];
-  });
-  if (checked.length === 0) return [];
+  if (answers.length === 0) return [];
   return library.write((draft) => {
     const notSaved: UnsavedCheckResult[] = [];
-    for (const { item, result } of checked) {
+    for (const { item, result, metadata } of answers) {
       const found = draft.findAgain(item);
       if (!found.item) {
         const reason =
@@ -237,7 +250,9 @@ async function saveAllResults(
         continue;
       }
       // Only this field: the others may have changed since the item was read
-      draft.update(found.item, { custom: { check: toCheckData(result) } } as Partial<CslItem>);
+      const saved = found.item.custom?.check;
+      const check = toSavedCheck(withPreviousFindings(result, saved, { item, metadata }));
+      draft.update(found.item, { custom: { check } } as Partial<CslItem>);
     }
     return notSaved;
   });
@@ -282,39 +297,15 @@ async function resolveItems(
 function shouldSkipRecentCheck(item: CslItem, skipDays: number): boolean {
   if (skipDays <= 0) return false;
 
-  const checkedAt = item.custom?.check?.checked_at;
-  if (!checkedAt) return false;
+  const check = item.custom?.check;
+  // What failed is asked again however recent it is (#192)
+  if (!check?.checked_at || hasSavedFailure(check)) return false;
+  const checkedAt = check.checked_at;
 
   const checkedAtDate = new Date(checkedAt);
   const now = new Date();
   const daysSince = (now.getTime() - checkedAtDate.getTime()) / (1000 * 60 * 60 * 24);
   return daysSince < skipDays;
-}
-
-/** Convert a check result to the custom.check field of a reference. */
-function toCheckData(result: CheckResult) {
-  return {
-    checked_at: result.checkedAt,
-    status: result.status === "warning" ? (result.findings[0]?.type ?? "warning") : result.status,
-    findings: result.findings.map((f) => ({
-      type: f.type,
-      message: f.message,
-      ...(f.details ? { details: snakeCaseKeys(f.details) } : {}),
-    })),
-    ...(result.unverified && { unverified: result.unverified }),
-  };
-}
-
-/**
- * Convert camelCase keys to snake_case for storage.
- */
-function snakeCaseKeys(obj: Record<string, unknown>): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(obj)) {
-    const snakeKey = key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
-    result[snakeKey] = value;
-  }
-  return result;
 }
 
 /**
