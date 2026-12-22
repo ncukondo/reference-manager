@@ -27,7 +27,7 @@ export class EditTextError extends Error {}
 /**
  * The folder of the texts to edit, and of those kept because they were not saved: `edit/` in the
  * cache folder of the account (XDG_CACHE_HOME on Linux, ~/Library/Caches on macOS, %LOCALAPPDATA%
- * on Windows), not in the temp directory, which accounts can share.
+ * on Windows).
  */
 export function getEditTextDirectory(): string {
   return path.join(getPaths().cache, "edit");

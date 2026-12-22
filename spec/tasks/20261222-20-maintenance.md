@@ -61,8 +61,8 @@ Small maintenance items found in PR reviews and releases (#161):
 
 ### Step 6: Review of PR #193
 
-- [x] Texts to edit in a folder of each account (`reference-manager-<uid>/edit`), 0700, files 0600; a folder that
-  is not the account's own, is a link or that others can write to is refused (tests in `edit-session.test.ts`)
+- [x] Texts to edit in a folder of the account, 0700, files 0600 (tests in `edit-session.test.ts`; the folder
+  is in the account's cache folder since Step 7)
 - [x] Release procedure as releases are made (`--no-git-tag-version`, own commit, annotated tag, fix releases
   from a branch); what `release-binary.yml` checks
 - [x] Dependency check counts `require.resolve` / `import.meta.resolve`
@@ -71,8 +71,14 @@ Small maintenance items found in PR reviews and releases (#161):
 
 ### Step 7: Second review of PR #193
 
-- [x] Texts to edit in `edit/` of the account's cache folder instead of the shared temp directory (0700/0600 and
-  the 7-day removal stay); a folder that cannot be used is reported in words with exit code 1
+- [x] Texts to edit in `edit/` of the account's cache folder (0700/0600 and the 7-day removal stay); a folder
+  that cannot be used is reported in words with exit code 1
+
+### Step 8: Third review of PR #193
+
+- [x] Tests point HOME, USERPROFILE, APPDATA and LOCALAPPDATA into their temp folder too, so env-paths gives
+  temporary folders on macOS and Windows (`vitest.isolation.ts`, checked in `src/test-isolation.test.ts`)
+- [x] e2e: a file in the path of the folder of the texts gives exit code 1 and the reason
 
 ## Completion Checklist
 

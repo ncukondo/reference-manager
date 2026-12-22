@@ -70,12 +70,12 @@ Breaking changes, each described below:
 
 - **Texts that `ref edit` keeps are deleted after 7 days** (#161): a text that was not saved stayed in the
   temp directory for ever. Texts to edit are now in a folder of the account, `edit/` in its cache folder
-  (`~/.cache/reference-manager/edit` on Linux, `~/Library/Caches/reference-manager/edit` on macOS,
-  `%LOCALAPPDATA%\reference-manager\Cache\edit` on Windows), which only the account can use, and `ref edit`
-  deletes the kept texts that were last changed more than 7 days ago; the message says so
-  (`ref edit deletes it after 7 days.`). If that folder cannot be used, `ref edit` says why and exits with 1.
-  Texts that earlier versions kept are directly in the temp directory (`ref-edit-*.yaml`, `ref-edit-*.json`)
-  and are left alone; delete them by hand
+  (`$XDG_CACHE_HOME/reference-manager/edit`, by default `~/.cache/reference-manager/edit`, on Linux;
+  `~/Library/Caches/reference-manager/edit` on macOS; `%LOCALAPPDATA%\reference-manager\Cache\edit` on
+  Windows), which only the account can use, and `ref edit` deletes the kept texts that were last changed more
+  than 7 days ago; the message says so (`ref edit deletes it after 7 days.`). If that folder cannot be used,
+  `ref edit` says why and exits with 1. Texts that earlier versions kept are directly in the temp directory
+  (`ref-edit-*.yaml`, `ref-edit-*.json`) and are left alone; delete them by hand
 
 - **`ref update --set` with an empty value removes the field, for every field** (#157): `custom.tags=` and
   `custom.additional_urls=` stored an empty entry (`[""]`), `author=` an author without a name, and

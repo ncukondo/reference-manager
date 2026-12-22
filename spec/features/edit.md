@@ -402,8 +402,8 @@ When editing multiple references:
 
 - Location: `edit/` in the cache folder of the account (`src/config/paths.ts`): `$XDG_CACHE_HOME/reference-manager/edit`
   (`~/.cache/reference-manager/edit`) on Linux, `~/Library/Caches/reference-manager/edit` on macOS,
-  `%LOCALAPPDATA%\reference-manager\Cache\edit` on Windows. Not the system temp directory: accounts can share
-  it. A folder of its own, so that removing old kept texts touches no other file
+  `%LOCALAPPDATA%\reference-manager\Cache\edit` on Windows. A folder of its own, so that removing old kept
+  texts touches no other file
 - Access: for the account only. The folder is created with mode 0700 (a folder that is there is set to 0700)
   and the text with 0600; Windows has no such modes
 - If the folder cannot be created or used (a file is in the way, permission denied, read-only or full drive),
