@@ -264,7 +264,22 @@ function formatNotSaved(notSaved: NonNullable<CheckOperationResult["notSaved"]>)
 
 export interface FormatCheckJsonOptions {
   full?: boolean;
+  /** The references of the results, by the uuid of the result: another may have its id */
   items?: Map<string, CslItem>;
+}
+
+/**
+ * The reference of a check result: by its uuid, or by its id if only one reference has it. A uuid
+ * that the file lacks is made up again if the file has changed since the check read it.
+ */
+export function itemOfResult(
+  items: CslItem[],
+  { id, uuid }: Pick<CheckResult, "id" | "uuid">
+): CslItem | undefined {
+  const byUuid = items.find((item) => item.custom?.uuid === uuid);
+  if (byUuid) return byUuid;
+  const withId = items.filter((item) => item.id === id);
+  return withId.length === 1 ? withId[0] : undefined;
 }
 
 /**
@@ -279,7 +294,7 @@ export function formatCheckJsonOutput(
   }
 
   const results = result.results.map((r) => {
-    const item = options.items?.get(r.id);
+    const item = options.items?.get(r.uuid);
     return item ? { ...r, item: toSerializableCslItem(item) } : r;
   });
 
@@ -322,14 +337,7 @@ export async function handleCheckAction(
     // Interactive repair if --fix and there are warnings
     if (options.fix && result.summary.warnings > 0 && allRefs) {
       const { runFixInteraction } = await import("../../features/check/fix-interaction.js");
-      // A uuid that the file lacks is made up again if the file has changed since it was read
-      const findItem = ({ id, uuid }: CheckResult): CslItem | undefined => {
-        const withId = allRefs.filter((item) => item.id === id);
-        return (
-          allRefs.find((item) => item.custom?.uuid === uuid) ??
-          (withId.length === 1 ? withId[0] : undefined)
-        );
-      };
+      const findItem = (checkResult: CheckResult) => itemOfResult(allRefs, checkResult);
 
       const fixResult = await runFixInteraction(
         result.results,
@@ -381,8 +389,8 @@ function buildJsonOptionsFromRefs(
 
   const items = new Map<string, CslItem>();
   for (const r of result.results) {
-    const item = allRefs.find((ref) => ref.id === r.id);
-    if (item) items.set(r.id, item);
+    const item = itemOfResult(allRefs, r);
+    if (item) items.set(r.uuid, item);
   }
   return { full: true, items };
 }

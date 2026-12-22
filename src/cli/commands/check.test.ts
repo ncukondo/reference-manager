@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CslItem } from "../../core/csl-json/types.js";
+import type { CheckResult } from "../../features/check/types.js";
 import type { CheckOperationResult } from "../../features/operations/check.js";
 import type { ExecutionContext } from "../execution-context.js";
 import {
@@ -8,6 +10,7 @@ import {
   formatCheckTextOutput,
   formatFixSummary,
   handleCheckAction,
+  itemOfResult,
 } from "./check.js";
 
 describe("check command", () => {
@@ -408,10 +411,48 @@ describe("check command", () => {
         summary: { total: 1, ok: 1, warnings: 0, skipped: 0 },
       };
 
-      const items = new Map([["smith-2024", item]]);
+      const items = new Map([["uuid-1", item]]);
       const output = formatCheckJsonOutput(result, { full: true, items });
 
       expect((output.results[0] as Record<string, unknown>).item).toEqual(item);
+    });
+
+    it("should give each of two results with the same id its own reference", () => {
+      const refs: CslItem[] = ["First", "Second"].map((title, i) => ({
+        id: "same",
+        type: "article-journal",
+        title,
+        custom: { uuid: `uuid-${i}`, created_at: "", timestamp: "" },
+      }));
+      const results = refs.map((ref) => ({
+        id: "same",
+        uuid: ref.custom?.uuid ?? "",
+        status: "ok" as const,
+        findings: [],
+        checkedAt: "2026-02-15T10:00:00.000Z",
+        checkedSources: ["crossref"],
+      }));
+      const items = new Map(
+        results.map((r) => [r.uuid, itemOfResult(refs, r)] as [string, CslItem])
+      );
+
+      const output = formatCheckJsonOutput(
+        { results, summary: { total: 2, ok: 2, warnings: 0, skipped: 0 } },
+        { full: true, items }
+      );
+
+      expect(output.results.map((r) => r.item?.title)).toEqual(["First", "Second"]);
+    });
+
+    it("should find a reference by a unique id if its uuid is not known", () => {
+      const refs: CslItem[] = [
+        { id: "a", type: "book", custom: { uuid: "new-uuid", created_at: "", timestamp: "" } },
+        { id: "b", type: "book" },
+        { id: "b", type: "book" },
+      ];
+      const result = { id: "a", uuid: "old-uuid" } as CheckResult;
+      expect(itemOfResult(refs, result)?.id).toBe("a");
+      expect(itemOfResult(refs, { ...result, id: "b" })).toBeUndefined();
     });
   });
 
