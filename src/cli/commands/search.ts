@@ -14,6 +14,7 @@ import {
 import { pickDefined } from "../../utils/object.js";
 import type { ExecutionContext } from "../execution-context.js";
 import { ExitCode } from "../helpers.js";
+import { formatPaginationHeader, paginationHeaderStream } from "../pagination-header.js";
 
 // Valid sort fields for search command (includes "relevance" and aliases)
 const VALID_SEARCH_SORT_FIELDS = new Set([
@@ -188,17 +189,27 @@ export function formatSearchOutput(
     return "";
   }
 
-  const lines: string[] = [];
+  const header =
+    paginationHeaderStream(format) === "stdout"
+      ? formatPaginationHeader(result, formattedItems.length)
+      : undefined;
+  return [...(header ? [header] : []), ...formattedItems].join("\n");
+}
 
-  // Add header line when limit is applied and not showing all
-  if (result.limit > 0 && result.total > 0) {
-    const start = result.offset + 1;
-    const end = result.offset + formattedItems.length;
-    lines.push(`# Showing ${start}-${end} of ${result.total} references`);
-  }
-
-  lines.push(...formattedItems);
-  return lines.join("\n");
+/**
+ * The header line for stderr: formats other than pretty output and JSON keep it out of stdout,
+ * which programs read (#177).
+ *
+ * @returns undefined if there is none, or if it is part of the output
+ */
+export function formatSearchNotice(
+  result: SearchCommandResult,
+  options: SearchCommandOptions,
+  defaultKeyFormat?: CitationKeyFormat
+): string | undefined {
+  const format = getOutputFormat(options, defaultKeyFormat);
+  if (paginationHeaderStream(format) !== "stderr") return undefined;
+  return formatPaginationHeader(result, result.items.length);
 }
 
 /**

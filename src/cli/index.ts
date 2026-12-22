@@ -50,13 +50,19 @@ import {
   handleFulltextOpenAction,
 } from "./commands/fulltext.js";
 import { executeInstallSkills, formatInstallSkillsOutput } from "./commands/install/install.js";
-import { type ListCommandOptions, executeList, formatListOutput } from "./commands/list.js";
+import {
+  type ListCommandOptions,
+  executeList,
+  formatListNotice,
+  formatListOutput,
+} from "./commands/list.js";
 import { MCP_COMMAND, registerMcpCommand } from "./commands/mcp.js";
 import { handleRemoveAction } from "./commands/remove.js";
 import {
   type SearchCommandOptions,
   executeInteractiveSearch,
   executeSearch,
+  formatSearchNotice,
   formatSearchOutput,
 } from "./commands/search.js";
 import { SERVER_COMMAND, registerServerCommand } from "./commands/server-notice.js";
@@ -158,6 +164,8 @@ async function handleListAction(options: ListCommandOptions, program: Command): 
     const context = await createExecutionContext(config, Library.load);
     const result = await executeList(options, context);
     const output = formatListOutput(result, options, config.citation.defaultKeyFormat);
+    const notice = formatListNotice(result, options, config.citation.defaultKeyFormat);
+    if (notice && config.logLevel !== "silent") process.stderr.write(`${notice}\n`);
 
     if (output) {
       await writeOutputWithClipboard(output, clipboardEnabled, config.logLevel === "silent");
@@ -311,6 +319,12 @@ async function handleSearchAction(
       { ...options, query },
       config.citation.defaultKeyFormat
     );
+    const notice = formatSearchNotice(
+      result,
+      { ...options, query },
+      config.citation.defaultKeyFormat
+    );
+    if (notice && config.logLevel !== "silent") process.stderr.write(`${notice}\n`);
 
     if (output) {
       const clipboardEnabled = resolveClipboardEnabled(globalOpts, config, false);
