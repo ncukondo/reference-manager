@@ -354,7 +354,8 @@ ref attach get smith2024 supplement-data.xlsx
 # メタデータをファイルシステムと同期（手動ファイル操作後）
 ref attach sync smith2024                # 保留中の変更を表示（ドライラン）
 ref attach sync smith2024 --yes          # 変更を適用
-ref attach sync smith2024 --fix          # 欠落ファイルもメタデータから削除
+ref attach sync smith2024 --fix          # 欠落ファイルの記録をメタデータから削除
+ref attach sync smith2024 --yes --fix    # その両方
 
 # ファイルを切り離す
 ref attach detach smith2024 supplement-data.xlsx
@@ -378,6 +379,11 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # ファイル�
 `fulltext-v2.pdf` がともに新しいときは `fulltext.pdf` を全文にします）。`--yes` のときは、
 記録したとおりに表示します: `supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`。
 `--yes` なしで先に勧めを確かめられます。名前を変えないときは `--no-rename` を付けます。
+
+記録されているのにフォルダにないファイルは、欠落として表示し（`Missing 1 file (in metadata but not on disk)`）、
+記録は残します。`--fix` を付けるとその記録を削除し、削除したものを表示します（`Removed 1 missing file from metadata`）。
+端末で `ref attach sync smith2024` を実行すると、まず欠落ファイルの記録を削除するかを、次に新しいファイルの役割を尋ねます。
+質問の途中で Ctrl+C または Ctrl+D を押すと取り消します。何も変更せず、`Cancelled.` と表示して終了コード 2 で終わります。
 
 ファイルは添付ファイルディレクトリ配下の`著者-年-ID-UUID`形式のディレクトリに整理されます。
 

@@ -421,7 +421,8 @@ ref attach get smith2024 supplement-data.xlsx
 # Sync metadata with filesystem (after manual file operations)
 ref attach sync smith2024                # Show pending changes (dry-run)
 ref attach sync smith2024 --yes          # Apply changes
-ref attach sync smith2024 --fix          # Also remove missing files from metadata
+ref attach sync smith2024 --fix          # Remove the entries of missing files
+ref attach sync smith2024 --yes --fix    # Both
 
 # Detach files
 ref attach detach smith2024 supplement-data.xlsx
@@ -445,6 +446,12 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # Also delete f
 is the fulltext). With `--yes`, it reports each file as recorded:
 `supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`. Run it without `--yes` to see the
 suggestions first, or with `--no-rename` to keep the names.
+
+Files that are recorded but no longer in the folder are listed as missing (`Missing 1 file (in metadata but not
+on disk)`), and their entries are kept. With `--fix`, sync removes those entries and lists them as removed
+(`Removed 1 missing file from metadata`). In a terminal, `ref attach sync smith2024` asks first whether to remove
+the entries of missing files, then for the roles of new files. Ctrl+C or Ctrl+D at a question cancels: nothing is
+changed, and the command prints `Cancelled.` and exits with code 2.
 
 Files are organized by reference in directories named `Author-Year-ID-UUID` under the attachments directory.
 
