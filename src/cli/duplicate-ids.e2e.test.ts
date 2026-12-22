@@ -53,25 +53,60 @@ describe("references with the same id or uuid", () => {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
-  it("show, cite and export refuse an id that two references have, and name both", async () => {
+  it("every command refuses an id that two references have, and names both", async () => {
+    const before = content();
     for (const args of [
       ["show", "same"],
       ["cite", "same"],
       ["export", "same"],
+      ["url", "same"],
+      ["deprecate", "same", "--to", "solo"],
+      ["deprecate", "solo", "--to", "same"],
+      ["attach", "list", "same"],
+      ["attach", "get", "same", "--role", "fulltext"],
+      ["fulltext", "get", "same"],
     ]) {
       const { code, stdout, stderr } = await run(...args);
       expect(stdout).toBe("");
       expect(stderr).toContain('2 references have the id "same"');
       expect(stderr).toContain(`"First" (uuid ${U[0]}), "Second" (uuid ${U[1]})`);
       expect(stderr).toContain(`--uuid ${U[0]}`);
-      expect(code).toBe(1);
+      expect({ args, code }).toEqual({ args, code: 1 });
     }
+    expect(content()).toBe(before);
   });
 
   it("chooses one of them by its uuid", async () => {
     const shown = await run("show", "--uuid", U[1] as string, "-o", "json");
     expect(JSON.parse(shown.stdout).title).toBe("Second");
     expect(shown.code).toBe(0);
+  });
+
+  it("chooses one by its uuid in the subcommands of attach and fulltext, as for a unique id", async () => {
+    const file = path.join(root, "notes.txt");
+    fs.writeFileSync(file, "notes");
+    const uuid = U[1] as string;
+
+    const added = await run("attach", "add", "--uuid", uuid, file, "--role", "notes");
+    expect(added.stderr).not.toContain("not found");
+    expect(added.code).toBe(0);
+    const listed = await run("attach", "list", "--uuid", uuid);
+    expect(listed.stdout).toContain("notes.txt");
+    expect(listed.code).toBe(0);
+    const titlesWithFiles = (JSON.parse(content()) as CslItem[])
+      .filter((item) => item.custom?.attachments)
+      .map((item) => item.title);
+    expect(titlesWithFiles).toEqual(["Second"]);
+
+    for (const args of [
+      ["fulltext", "get"],
+      ["attach", "get"],
+    ]) {
+      const unique = await run(...args, "solo");
+      const byUuid = await run(...args, "--uuid", uuid);
+      expect(byUuid.stderr).not.toContain("not found");
+      expect({ args, code: byUuid.code }).toEqual({ args, code: unique.code });
+    }
   });
 
   it("cites the others and fails only for that id, as for one that is not found", async () => {
