@@ -79,7 +79,9 @@ const KeywordSchema = z
       const invalid = value.findIndex((element) => typeof element !== "string");
       if (invalid < 0) return splitKeywords(value as string[]);
       ctx.addIssue({
-        code: "custom",
+        code: "invalid_type",
+        expected: "string",
+        input: value[invalid],
         path: [invalid],
         message: `expected string, received ${describeType(value[invalid])}`,
       });
@@ -88,6 +90,7 @@ const KeywordSchema = z
     ctx.addIssue({
       code: "custom",
       message: `expected a string of keywords separated by ";" or an array of strings, received ${describeType(value)}`,
+      params: { fix: 'write the keywords as one string separated by ";"' },
     });
     return z.NEVER;
   })
