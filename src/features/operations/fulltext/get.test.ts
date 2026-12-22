@@ -141,6 +141,35 @@ describe("fulltextGet", () => {
       expect(result.paths?.markdown).toBe("/fulltext/test-id-12345678/fulltext.md");
     });
 
+    it("should return the first fulltext PDF of a list with two, as --pdf does (#180)", async () => {
+      // Lists written by attach sync of earlier versions; the first is the fulltext
+      const item = createItem("test-id", {
+        directory: "test-id-12345678",
+        files: [
+          { filename: "fulltext.pdf", role: "fulltext" },
+          { filename: "fulltext-alt.pdf", role: "fulltext" },
+          { filename: "fulltext.md", role: "fulltext" },
+        ],
+      });
+      vi.mocked(mockLibrary.find).mockResolvedValue(item);
+
+      const all = await fulltextGet(mockLibrary, {
+        identifier: "test-id",
+        fulltextDirectory: "/fulltext",
+      });
+      const pdfOnly = await fulltextGet(mockLibrary, {
+        identifier: "test-id",
+        type: "pdf",
+        fulltextDirectory: "/fulltext",
+      });
+
+      expect(all.paths).toEqual({
+        pdf: "/fulltext/test-id-12345678/fulltext.pdf",
+        markdown: "/fulltext/test-id-12345678/fulltext.md",
+      });
+      expect(pdfOnly.paths).toEqual({ pdf: "/fulltext/test-id-12345678/fulltext.pdf" });
+    });
+
     it("should return only specified type when type option is provided", async () => {
       const item = createItem("test-id", {
         directory: "test-id-12345678",

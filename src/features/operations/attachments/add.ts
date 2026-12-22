@@ -18,8 +18,9 @@ import { generateFilename } from "../../attachments/filename.js";
 import {
   type AttachmentFile,
   type Attachments,
+  checkFulltext,
+  findFulltextOfFormat,
   getExtension,
-  isValidFulltextFiles,
 } from "../../attachments/types.js";
 import {
   type AttachmentsChange,
@@ -48,6 +49,8 @@ export interface AddAttachmentOptions {
   idType?: IdentifierType;
   /** Base directory for attachments */
   attachmentsDirectory: string;
+  /** Extension of the recorded name (without dot); by default that of `filePath` */
+  extension?: string;
 }
 
 /**
@@ -103,7 +106,8 @@ async function exists(path: string): Promise<boolean> {
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
- * Validate fulltext constraints
+ * Validate fulltext constraints: those of every command that records a fulltext (`checkFulltext`).
+ * An entry of the same name counts here too: it is replaced only with `--force`.
  */
 function validateFulltextConstraint(
   existingFiles: AttachmentFile[],
@@ -113,21 +117,16 @@ function validateFulltextConstraint(
     return null;
   }
 
-  const newExt = getExtension(newFile.filename);
-  const existingFulltexts = existingFiles.filter((f) => f.role === "fulltext");
-
-  // Check if same format already exists
-  for (const existing of existingFulltexts) {
-    const existingExt = getExtension(existing.filename);
-    if (existingExt === newExt) {
-      return `A fulltext ${newExt.toUpperCase()} already exists. Use --force to overwrite.`;
-    }
+  const problem = checkFulltext(existingFiles, newFile.filename);
+  if (problem?.kind === "format") {
+    return "A fulltext is a PDF or Markdown file (.pdf, .md). Attach other files with another role, such as --role supplement";
   }
-
-  // Check total count constraint
-  const testFiles = [...existingFiles, newFile];
-  if (!isValidFulltextFiles(testFiles)) {
-    return "fulltext role allows max 2 files (1 PDF + 1 Markdown)";
+  const sameName = existingFiles.some(
+    (f) => f.role === "fulltext" && f.filename === newFile.filename
+  );
+  if (problem?.kind === "taken" || sameName) {
+    const format = getExtension(newFile.filename).toUpperCase();
+    return `A fulltext ${format} already exists. Use --force to overwrite.`;
   }
 
   return null;
@@ -176,6 +175,23 @@ function checkRecordedFiles(
 }
 
 /**
+ * The name the new file is recorded under: `{role}[-{label}].{ext}`, with the extension in lower case
+ * (`.markdown` as `.md` for a fulltext, as `fulltext attach` names it). With `force`, a fulltext of the
+ * format recorded under another name (`Fulltext.pdf`, `fulltext-v2.pdf`) is replaced under that name.
+ */
+function recordedName(
+  { filePath, role, label, extension }: AddAttachmentOptions,
+  existingFiles: AttachmentFile[],
+  force: boolean
+): string {
+  const ext = (extension ?? extname(filePath).slice(1)).toLowerCase();
+  const isFulltext = role === "fulltext";
+  const filename = generateFilename(role, isFulltext && ext === "markdown" ? "md" : ext, label);
+  if (!force || !isFulltext || findExistingFile(existingFiles, filename)) return filename;
+  return findFulltextOfFormat(existingFiles, filename)?.filename ?? filename;
+}
+
+/**
  * Add an attachment to a reference
  */
 export async function addAttachment(
@@ -211,13 +227,11 @@ export async function addAttachment(
     return { success: false, error: sourceError };
   }
 
-  // Generate filename
-  const ext = extname(filePath).slice(1).toLowerCase();
-  const filename = generateFilename(role, ext, label);
-
   // Get existing attachments
   const existingAttachments = item.custom?.attachments;
   const existingFiles = existingAttachments?.files ?? [];
+
+  const filename = recordedName(options, existingFiles, force);
 
   // Create new attachment file entry
   const newFile: AttachmentFile = {

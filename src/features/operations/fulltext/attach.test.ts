@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../../core/csl-json/types.js";
 import type { Library } from "../../../core/library.js";
@@ -179,6 +182,41 @@ describe("fulltextAttach", () => {
 
       expect(result.success).toBe(true);
       expect(result.type).toBe("pdf");
+      // Recorded as fulltext.pdf, not fulltext.txt (#180)
+      expect(mockedAddAttachment).toHaveBeenCalledWith(
+        mockLibrary,
+        expect.objectContaining({ extension: "pdf" })
+      );
+    });
+
+    it("should refuse a type that the file does not hold (#180)", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "fulltext-attach-test-"));
+      try {
+        writeFileSync(join(dir, "paper.pdf"), "%PDF-1.4");
+        writeFileSync(join(dir, "text.txt"), "Plain text");
+        writeFileSync(join(dir, "download"), "%PDF-1.7");
+        vi.mocked(mockLibrary.find).mockResolvedValue(createItem("test-id"));
+        mockedAddAttachment.mockResolvedValue({ success: true, filename: "fulltext.pdf" });
+        const attach = (file: string, type: "pdf" | "markdown") =>
+          fulltextAttach(mockLibrary, {
+            identifier: "test-id",
+            filePath: join(dir, file),
+            type,
+            fulltextDirectory: "/fulltext",
+          });
+
+        expect((await attach("paper.pdf", "markdown")).error).toBe(
+          "paper.pdf is a PDF file, not Markdown. Attach it without --markdown"
+        );
+        expect((await attach("text.txt", "pdf")).error).toBe(
+          "text.txt is not a PDF file (it does not start with %PDF-)"
+        );
+        expect(mockedAddAttachment).not.toHaveBeenCalled();
+        expect((await attach("download", "pdf")).success).toBe(true);
+        expect((await attach("text.txt", "markdown")).success).toBe(true);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     it("should return error when file type cannot be detected", async () => {
