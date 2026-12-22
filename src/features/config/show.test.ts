@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { defaultConfig } from "../../config/defaults.js";
+import { getAllConfigKeys, getConfigSections } from "../../config/key-parser.js";
 import type { Config } from "../../config/schema.js";
 import { showConfig } from "./show.js";
 
@@ -115,6 +117,40 @@ describe("showConfig", () => {
       const parsed = JSON.parse(result);
       expect(parsed.backup).toBeDefined();
       expect(parsed.citation).toBeUndefined();
+    });
+  });
+
+  describe("every setting (#160)", () => {
+    it("shows every section that --section accepts", () => {
+      const result = showConfig(defaultConfig, {});
+
+      for (const section of getConfigSections()) {
+        expect(result).toMatch(new RegExp(`^\\[${section}[\\].]`, "m"));
+      }
+    });
+
+    it("shows every key, also those not set", () => {
+      const config: Config = {
+        ...defaultConfig,
+        fulltext: {
+          ...defaultConfig.fulltext,
+          converters: { mytool: { command: "mytool {input} {output}" } },
+        },
+      };
+      const result = showConfig(config, {});
+
+      for (const key of getAllConfigKeys()) {
+        const leaf = key.split(".").at(-1) as string;
+        expect(result).toMatch(new RegExp(`^(# )?${leaf} = `, "m"));
+      }
+      expect(result).toContain("[fulltext.converters.mytool]");
+      expect(result).toContain('command = "mytool {input} {output}"');
+    });
+
+    it("shows the url section with --section url", () => {
+      const parsed = JSON.parse(showConfig(defaultConfig, { section: "url", json: true }));
+
+      expect(parsed).toEqual({ url: expect.objectContaining({ archive_format: "mhtml" }) });
     });
   });
 

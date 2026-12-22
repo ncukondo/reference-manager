@@ -7,9 +7,10 @@ import { dirname } from "node:path";
 import type { Command } from "commander";
 import { getDefaultUserConfigPath } from "../../config/defaults.js";
 import { getEnvOverrideInfo } from "../../config/env-override.js";
+import { getConfigSections } from "../../config/key-parser.js";
 import { parseValueForKey } from "../../config/value-validator.js";
 import { createConfigTemplate, getConfigEditTarget } from "../../features/config/edit.js";
-import { getConfigValue } from "../../features/config/get.js";
+import { type GetConfigResult, getConfigValue } from "../../features/config/get.js";
 import { listConfigKeys } from "../../features/config/list-keys.js";
 import { showConfigPaths } from "../../features/config/path.js";
 import { setConfigValue } from "../../features/config/set.js";
@@ -19,6 +20,31 @@ import { resolveWriteTarget } from "../../features/config/write-target.js";
 import { openEditor } from "../../features/edit/edit-session.js";
 import { resolveEditor } from "../../features/edit/editor-resolver.js";
 import { ExitCode, loadConfigWithOverrides, setExitCode } from "../helpers.js";
+
+/**
+ * Whether the section of `--section` exists; if not, says so. An unknown one printed nothing
+ * and succeeded (#160).
+ */
+function checkSection(section: string | undefined): boolean {
+  if (section === undefined) return true;
+  const sections = getConfigSections();
+  if (sections.includes(section)) return true;
+  process.stderr.write(`Error: Unknown section: '${section}'. Sections: ${sections.join(", ")}\n`);
+  setExitCode(ExitCode.ERROR);
+  return false;
+}
+
+/**
+ * Why `config get` found no value. A key that is not set is no error, and says nothing:
+ * `ref config get <key> || ...`. An unknown or removed key exited without a word (#160).
+ */
+function reportMissingValue(result: GetConfigResult): void {
+  if (result.reason === "unknown_key") {
+    process.stderr.write(`Error: ${result.error}\nRun 'ref config keys' to list the keys.\n`);
+  } else if (result.reason === "removed_key") {
+    process.stderr.write(`Error: ${result.error}\n`);
+  }
+}
 
 /**
  * Register 'config' command with all subcommands
@@ -35,6 +61,7 @@ export function registerConfigCommand(program: Command): void {
     .option("--sources", "Include source information for each value")
     .action(async (options) => {
       try {
+        if (!checkSection(options.section)) return;
         const globalOpts = program.opts();
         const config = await loadConfigWithOverrides({ ...globalOpts, ...options });
         const output = showConfig(config, {
@@ -75,6 +102,7 @@ export function registerConfigCommand(program: Command): void {
           process.stdout.write(`${formatValue(result.value)}\n`);
           setExitCode(ExitCode.SUCCESS);
         } else {
+          reportMissingValue(result);
           setExitCode(ExitCode.ERROR);
         }
       } catch (error) {
@@ -165,6 +193,7 @@ export function registerConfigCommand(program: Command): void {
     .option("--section <name>", "List keys only in a specific section")
     .action(async (options) => {
       try {
+        if (!checkSection(options.section)) return;
         const output = listConfigKeys({ section: options.section });
         if (output) {
           process.stdout.write(`${output}\n`);

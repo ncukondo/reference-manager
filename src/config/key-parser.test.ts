@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   getAllConfigKeys,
   getConfigKeyInfo,
+  getConfigSections,
   isRemovedConfigKey,
   isValidConfigKey,
   parseConfigKey,
@@ -180,6 +181,20 @@ describe("key-parser", () => {
       expect(citationKeys).toContain("citation.default_key_format");
       expect(citationKeys).not.toContain("library");
       expect(citationKeys).not.toContain("cli.tui.limit");
+    });
+  });
+
+  describe("getConfigSections", () => {
+    it("lists every section that has keys, sorted (#160)", () => {
+      const sections = getConfigSections();
+      expect(sections).toEqual([...sections].sort());
+      for (const key of getAllConfigKeys().filter((k) => k.includes("."))) {
+        expect(sections).toContain(key.split(".")[0]);
+      }
+      expect(sections).toContain("attachments");
+      expect(sections).toContain("url");
+      expect(sections).not.toContain("library");
+      expect(sections).not.toContain("server");
     });
   });
 

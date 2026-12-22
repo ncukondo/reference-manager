@@ -328,6 +328,17 @@ export function getAllConfigKeys(section?: string): string[] {
 }
 
 /**
+ * The sections of the settings, such as "citation": those that `config show --section` and
+ * `config keys --section` accept.
+ */
+export function getConfigSections(): string[] {
+  const sections = getAllConfigKeys()
+    .filter((key) => key.includes("."))
+    .map((key) => parseConfigKey(key)[0] as string);
+  return [...new Set(sections)].sort();
+}
+
+/**
  * Convert a snake_case key to the internal camelCase path for accessing config values.
  * e.g., "cli.tui.debounce_ms" -> ["cli", "tui", "debounceMs"]
  */

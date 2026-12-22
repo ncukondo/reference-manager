@@ -12,7 +12,7 @@ import { basename, isAbsolute, join } from "node:path";
 import type { Command, Option } from "commander";
 import type { CompletionItem, TabtabEnv } from "tabtab";
 import { BUILTIN_STYLES } from "../config/csl-styles.js";
-import { getAllConfigKeys } from "../config/key-parser.js";
+import { getAllConfigKeys, getConfigSections } from "../config/key-parser.js";
 import { expandTilde, loadConfig } from "../config/loader.js";
 import type { LibraryAccess } from "../core/library-interface.js";
 import { Library } from "../core/library.js";
@@ -46,7 +46,7 @@ const ADD_INPUT_FORMATS = [
 ] as const;
 
 // Config section names for --section option
-const CONFIG_SECTIONS = ["backup", "citation", "cli", "fulltext", "pubmed"] as const;
+const CONFIG_SECTIONS = getConfigSections();
 
 // Attachment role values for --role/-r option
 const ATTACHMENT_ROLES = ["fulltext", "supplement", "notes", "draft"] as const;

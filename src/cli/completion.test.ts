@@ -88,6 +88,18 @@ describe("completion", () => {
         expect(OPTION_VALUES["--section"]).not.toContain(section);
       }
     );
+
+    it("offers every section that config show and config keys accept (#160)", () => {
+      expect(OPTION_VALUES["--section"]).toEqual([
+        "attachments",
+        "backup",
+        "citation",
+        "cli",
+        "fulltext",
+        "pubmed",
+        "url",
+      ]);
+    });
   });
 
   describe("extractGlobalOptions", () => {
