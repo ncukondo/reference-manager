@@ -387,7 +387,7 @@ ref fulltext open smith2024 --pdf                 # Open PDF explicitly
 ref fulltext open smith2024 --markdown            # Open Markdown explicitly
 
 # Open from search results (pipeline)
-ref search "cancer" --limit 1 --ids-only | ref fulltext open
+ref search "cancer" --ids-only | ref fulltext open                 # The first result
 ref search "review" --ids-only | xargs -I{} ref fulltext open {}
 
 # Detach files

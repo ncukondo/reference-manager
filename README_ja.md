@@ -320,7 +320,7 @@ ref fulltext open smith2024 --pdf                 # PDFを明示的に開く
 ref fulltext open smith2024 --markdown            # Markdownを明示的に開く
 
 # 検索結果から開く（パイプライン）
-ref search "cancer" --limit 1 --ids-only | ref fulltext open
+ref search "cancer" --ids-only | ref fulltext open                 # 最初の結果
 ref search "review" --ids-only | xargs -I{} ref fulltext open {}
 
 # ファイルを切り離す

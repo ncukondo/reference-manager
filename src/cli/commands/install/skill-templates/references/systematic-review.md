@@ -32,19 +32,16 @@ Use tags (`custom.tags`) to track screening stages:
 # Tag references for screening
 ref update <id> --set "custom.tags+=screening"
 
-# After title/abstract screening: replace the stage tag
-ref update <id> --set "custom.tags=included"
-ref update <id> --set "custom.tags=excluded"
+# After title/abstract screening: move to the next stage
+ref update <id> --set "custom.tags-=screening"
+ref update <id> --set "custom.tags+=included"     # or excluded
 
 # After full-text review
-ref update <id> --set "custom.tags=final-included"
-
-# Add or remove one tag, keeping the others
-ref update <id> --set "custom.tags+=needs-fulltext"
-ref update <id> --set "custom.tags-=needs-fulltext"
+ref update <id> --set "custom.tags-=included"
+ref update <id> --set "custom.tags+=final-included"
 ```
 
-`custom.tags=a,b` replaces all tags. Give one `--set` per field in a command.
+`+=` and `-=` keep the other tags; `custom.tags=a,b` replaces them all. Give one `--set` per field in a command.
 
 ## 3. Full-Text Collection
 

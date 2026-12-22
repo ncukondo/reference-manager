@@ -386,6 +386,7 @@ const REMOTE_FORMATS = ["pmid", "doi", "isbn", "arxiv"];
  *   `add` of a DOI, PMID, ISBN, arXiv ID or URL;
  * - needs an external program: `fulltext convert`;
  * - is run by another program (`xargs`), or reads the output of one other than `echo`, `cat` or `ref`.
+ * An example that the CLI rejects runs, to fail with its error.
  */
 export function classify(example: DocExample): Classification {
   if (example.kind === "inline") return { run: false, reason: "inline" };
@@ -396,7 +397,12 @@ export function classify(example: DocExample): Classification {
   const other = before.find((s) => !["echo", "cat", "ref"].includes(s.words[0] ?? ""));
   if (other) return no(`reads the output of ${other.words[0]}`);
 
-  const parsed = parseArgs(example.args);
+  let parsed: ReturnType<typeof parseArgs>;
+  try {
+    parsed = parseArgs(example.args);
+  } catch {
+    return { run: true }; // to fail with the error of the CLI
+  }
   if (parsed === "help") return { run: true };
   const { path, operands, options } = parsed;
   const command = path.join(" ");

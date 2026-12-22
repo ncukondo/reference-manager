@@ -220,6 +220,10 @@ describe("classify", () => {
     expect(reasonOf("ref search x --ids-only | xargs ref cite", 1)).toMatch(/xargs/);
   });
 
+  it("should run an example that the CLI rejects, to fail with its error", () => {
+    expect(reasonOf("ref list --format json")).toBe("run");
+  });
+
   it("should not run inline examples", () => {
     const example = only(extractExamples("`ref list`", "doc.md"));
     expect(classify(example)).toEqual({ run: false, reason: "inline" });
