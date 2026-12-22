@@ -26,6 +26,32 @@ Breaking changes, each described below:
 - `ref edit` aborted after a validation error exits with 2 instead of 1 (Fixed: "`ref edit` says
   `Edit aborted.`")
 
+### Added
+
+- **Conflict copies of sync clients** (#136, ADR-019, first step): when two computers change the
+  library before OneDrive, Dropbox, iCloud, Google Drive, Box, Nextcloud or Syncthing has passed
+  the first change on, the client keeps one version as a copy beside the library, such as
+  `library-DESKTOP-1AB2C3D.json`, and its changes are missing from the library. `ref` now looks
+  for such copies
+  - Every command that loads the library names each copy with changes on stderr; stdout, `-o json`
+    and the exit code stay the same, and the command goes on. It costs one listing of the
+    library's folder; a copy is read only when it is new or has changed
+  - A file counts as a candidate if its name starts with the library's name and a separator and
+    ends with its extension, whatever the client and the language. Its content decides: a state
+    that the library has had on this computer (the library or a backup) holds nothing new, a file
+    whose name only a client gives (`(… conflicted copy …)`, `library 2.json`) is a copy, any other is a
+    copy only if at least half of the smaller of the two is shared with the library (by uuid or id;
+    one reference if the smaller has fewer than 5), and a file that is not JSON (damaged, or not
+    completely synced) is named as unreadable
+  - `ref conflicts` lists the copies (`-o json` too); `ref conflicts set-aside` moves copies that
+    hold nothing new into the backup directory, compressed, and others with `--force`; they are
+    deleted from there after `max_age_days`, except the newest 10. `ref conflicts ignore <file>`
+    silences a file until it changes, and `--by-name` silences a file that you named yourself, such
+    as another library, until half of the library's references come to be in it, it is set aside
+    or it is gone
+  - Merging a copy into the library follows in a later version. `write-safety.md` no longer
+    describes the merge by timestamps, `--prefer` and conflict files that were never connected
+
 ### Changed
 
 - **BREAKING: `ref edit` removes a field whose line you delete** (#157), or whose value you leave empty

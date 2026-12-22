@@ -877,6 +877,32 @@ Several `ref` commands can change one library at the same time, for example when
 
 > **Warning**: Set `REFERENCE_MANAGER_LOCK_DIR` only if the default directory cannot be used, and then for **every** process that writes the library, including editors and agents that run `ref`. If only one of them has it, there is no protection between them, and no message tells you. Do not use a directory that is cleaned automatically, such as `/tmp`, and do not delete the lock files.
 
+### Conflict Copies (OneDrive, Dropbox, ...)
+
+If you use one library on two computers and both change it before the sync client has passed the first change on, the client keeps one version as the library and the other as a *conflict copy* beside it, for example `library-DESKTOP-1AB2C3D.json` (OneDrive), `library (Taro's conflicted copy 2026-12-22).json` (Dropbox) or `library 2.json` (iCloud). The changes in that copy are not in your library.
+
+`ref` looks for such files beside the library on every command and names each copy with changes on stderr:
+
+```
+Warning: library-DESKTOP-1AB2C3D.json beside the library may be a sync conflict copy with changes that are not in the library. Run 'ref conflicts' to see what to do.
+```
+
+```bash
+ref conflicts             # list the copies and what to do
+ref conflicts -o json
+ref conflicts set-aside   # move copies that hold nothing new out of the folder
+```
+
+- A copy whose content the library has already had on this computer (a backup) is a *known state*: nothing in it is missing, and it is not named on every command.
+- Merging copies is not available yet. Until it is, compare the copy with your library, add what is missing with `ref update` or `ref edit`, and then set the copy aside with `--force`, for example `ref conflicts set-aside --force library-DESKTOP-1AB2C3D.json`.
+- `set-aside` compresses the copy into the backup directory (`conflict-copies/` beside the backups) and deletes it from the folder, so the other computers stop seeing it too. Copies set aside are deleted after `max_age_days` (see Backups), except the newest 10.
+- While it works, `set-aside` renames the copy beside the library to a name such as `library-PC.set-aside-4242-1766395000000.json`. If it is interrupted, or a new file has taken the copy's name meanwhile, the copy stays under that name; `ref conflicts` lists it like any other copy, and you can rename it back or set it aside.
+- A file whose name only a sync client gives (such as `library (Taro's conflicted copy 2026-12-22).json`, `library [Conflict].json`, `library.sync-conflict-….json`, `library 2.json`, `library (1).json`) is always taken for a copy. Any other file is taken for one if at least half of its references are in the library (half of the library's, if the library has fewer); if the smaller of the two has fewer than 5 references, one in common is enough.
+- So a copy is missed if its name is not one of those (OneDrive's `library-<computer>.json`, Box) and the other computer replaced more than half of the references that both had, for example deleted 11 of 20 and added 10. `ref conflicts` still lists it, as "not a library": look there after a sync conflict.
+- Another library that you named yourself and keep there on purpose, such as `library-thesis.json` made from some of your references, can look like a copy: do not set it aside, but stop the warning with `ref conflicts ignore --by-name library-thesis.json`. Use `--by-name` only for files that you named yourself: sync clients reuse their names for new copies. It is refused for names like `library (1).json`; if you keep such a file there on purpose, give it a name of your own, or set it aside. The warning comes back if at least half of the library's references come to be in the file (a client may have reused the name), unless that was already so when you ignored it; it also comes back after `set-aside`, and once the file has been gone. Without `--by-name`, `ignore` stops the warning until the file changes. `--undo` takes either back.
+- A copy that cannot be read (damaged, or not completely synced yet) is named too. If it stays unreadable once the sync has finished, open it in an editor to see what it holds.
+- Copies that a client keeps elsewhere, such as Google Drive's `Lost & Found` folder or a version history, are not found, and neither is a copy that iCloud has not downloaded yet (a placeholder such as `.library 2.json.icloud`).
+
 ### Backups
 
 Before every write, the current `library.json` is saved to the backup directory.

@@ -75,6 +75,7 @@ const OUTPUT_VALUES_BY_COMMAND: Record<string, readonly string[]> = {
   add: MUTATION_OUTPUT_FORMATS,
   remove: MUTATION_OUTPUT_FORMATS,
   update: MUTATION_OUTPUT_FORMATS,
+  conflicts: ["text", "json"],
   // config show uses CONFIG_OUTPUT_FORMATS, handled specially
 };
 

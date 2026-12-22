@@ -61,6 +61,7 @@ Specifies output format. Available values depend on command.
 | `export` | `json`, `yaml`, `bibtex` | `json` |
 | `cite` | `text`, `html`, `rtf` | `text` |
 | `config show` | `text`, `json` | `text` |
+| `conflicts` | `text`, `json` | `text` |
 
 **Convenience flags for list/search:**
 
@@ -107,6 +108,8 @@ This follows the same pattern as `ref attach` → `ref attach open`.
 | `edit [ids...]` | Edit references in external editor |
 | `url [ids...]` | Show/open reference URLs (DOI, PubMed, etc.) |
 | `check [ids...]` | Check reference status (retraction, version changes) |
+| `duplicates` | Find references that point at the same work |
+| `conflicts [subcommand]` | List, set aside and ignore conflict copies of sync clients (`features/conflict-copies.md`) |
 | `fulltext <subcommand>` | Manage full-text files (attach/get/detach/open) |
 | `config <subcommand>` | Manage configuration (show/get/set/edit) |
 | `completion [action]` | Manage shell completion (install/uninstall) |
@@ -454,7 +457,7 @@ See `spec/features/pagination.md` for complete specification.
 |------|---------|
 | `0` | Success |
 | `1` | General error (validation, not found, duplicate) |
-| `2` | Conflict (merge conflict, user cancelled: `remove`, `completion install`, `attach sync`, `edit` aborted after a validation error) |
+| `2` | Stopped without a change because a decision is missing: user cancelled (`remove`, `completion install`, `attach sync`, `edit` aborted after a validation error); later also a merge conflict without `--prefer` (ADR-019) |
 | `3` | Parse error (invalid JSON) |
 | `4` | I/O error |
 | `130` | Ended by SIGINT (Ctrl+C) |
@@ -547,6 +550,9 @@ server, its client or a file watcher comes back.
 Commands work with `OperationsLibrary`, which wraps the `Library` and adds high-level operations (search, list,
 cite, import, check, attachments). Operation functions take `LibraryAccess`, the methods of `Library` they use
 (`find`, `getAll`, `write`), so commands can pass them either.
+
+Loading it also names the conflict copies of sync clients beside it on stderr
+(`spec/features/conflict-copies.md`).
 
 See: `src/cli/execution-context.ts`, `spec/decisions/ADR-018-lock-and-reload-on-every-write.md`
 
