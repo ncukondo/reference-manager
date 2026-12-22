@@ -1,7 +1,7 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import { MANAGED_CUSTOM_FIELDS } from "../../core/library-interface.js";
 import { isEqual } from "../../utils/object.js";
-import { transformDateToEdit } from "../edit/field-transformer.js";
+import { dateForEdit } from "../edit/field-transformer.js";
 
 const DATE_FIELDS = new Set(["issued", "accessed"]);
 
@@ -81,44 +81,38 @@ function formatArrayChange(field: string, oldValue: unknown, newValue: unknown):
 }
 
 /**
- * Format a scalar field change.
+ * A value as the change summary shows it: text in quotes, `null`, an object as JSON (#157).
+ * @returns undefined if the field is absent
  */
-function formatScalarChange(field: string, oldValue: unknown, newValue: unknown): string {
-  const oldStr = oldValue != null ? String(oldValue) : undefined;
-  const newStr = newValue != null ? String(newValue) : undefined;
-
-  if (oldStr == null && newStr != null) {
-    return `${field}: → "${truncate(newStr)}"`;
-  }
-  if (oldStr != null && newStr == null) {
-    return `${field}: "${truncate(oldStr)}" → (removed)`;
-  }
-  return `${field}: "${truncate(oldStr ?? "")}" → "${truncate(newStr ?? "")}"`;
+function showValue(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return "null";
+  if (typeof value === "object") return truncate(JSON.stringify(value));
+  return `"${truncate(String(value))}"`;
 }
 
 /**
- * Format a date field value for display.
+ * A date as the editor shows it: `"2024-03-15"` if that says all it holds, otherwise its JSON in full,
+ * as the part that changed may be at its end.
  */
-function formatDateValue(value: unknown): string | undefined {
-  if (value == null) return undefined;
-  const isoDate = transformDateToEdit(value as { "date-parts"?: number[][] });
-  return isoDate ?? JSON.stringify(value);
+function showDate(value: unknown): string | undefined {
+  if (value == null) return showValue(value);
+  const shown = dateForEdit(value);
+  return typeof shown === "string" ? `"${shown}"` : JSON.stringify(shown);
 }
 
-/**
- * Format a date field change.
- */
-function formatDateChange(field: string, oldValue: unknown, newValue: unknown): string {
-  const oldStr = formatDateValue(oldValue);
-  const newStr = formatDateValue(newValue);
-
-  if (oldStr == null && newStr != null) {
-    return `${field}: → "${newStr}"`;
-  }
-  if (oldStr != null && newStr == null) {
-    return `${field}: "${oldStr}" → (removed)`;
-  }
-  return `${field}: "${oldStr ?? ""}" → "${newStr ?? ""}"`;
+/** Format the change of a field that is not a list. */
+function formatValueChange(
+  field: string,
+  oldValue: unknown,
+  newValue: unknown,
+  show: (value: unknown) => string | undefined
+): string {
+  const oldStr = show(oldValue);
+  const newStr = show(newValue);
+  if (oldStr === undefined) return `${field}: → ${newStr ?? '""'}`;
+  if (newStr === undefined) return `${field}: ${oldStr} → (removed)`;
+  return `${field}: ${oldStr} → ${newStr}`;
 }
 
 /**
@@ -133,12 +127,12 @@ function formatDateChange(field: string, oldValue: unknown, newValue: unknown): 
  */
 export function formatFieldChange(field: string, oldValue: unknown, newValue: unknown): string {
   if (DATE_FIELDS.has(field)) {
-    return formatDateChange(field, oldValue, newValue);
+    return formatValueChange(field, oldValue, newValue, showDate);
   }
   if (Array.isArray(oldValue) || Array.isArray(newValue)) {
     return formatArrayChange(field, oldValue, newValue);
   }
-  return formatScalarChange(field, oldValue, newValue);
+  return formatValueChange(field, oldValue, newValue, showValue);
 }
 
 /**

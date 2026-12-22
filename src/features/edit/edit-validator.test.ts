@@ -92,7 +92,7 @@ describe("validateCslItems", () => {
     const errors = result.errors.get(0);
     expect(errors).toHaveLength(1);
     expect(errors?.[0]?.field).toBe("type");
-    expect(errors?.[0]?.message).toContain("expected string");
+    expect(errors?.[0]?.message).toBe("required; it cannot be removed");
   });
 
   it("returns correct per-item errors for mixed valid/invalid items", () => {

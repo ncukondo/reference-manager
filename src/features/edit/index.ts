@@ -115,7 +115,7 @@ export async function executeEdit(items: CslItem[], options: EditOptions): Promi
       }
 
       // 6. Validate edited items
-      const validationResult = validateEditedItems(editedItems);
+      const validationResult = validateEditedItems(editedItems, items, format);
 
       if (validationResult.valid) {
         // Validation passed - return success

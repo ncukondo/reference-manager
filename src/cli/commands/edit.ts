@@ -254,6 +254,7 @@ export async function executeEditCommand(
     error,
     ...(textFile && { keptText: textFile }),
   });
+  if (editResult.aborted) return { ...failure("Edit aborted"), aborted: true };
   if (!editResult.success) return failure(editResult.error ?? "Edit failed");
 
   // 4. Update the references in one write, if there is anything to write
@@ -380,8 +381,9 @@ function formatEditSummary(result: EditCommandResult): string {
   return lines.join("\n");
 }
 
-/** An edit that was saved only in part has failed, too. */
+/** An edit that was saved only in part has failed, too. One that the user aborted is cancelled. */
 export function getEditExitCode(result: EditCommandResult): number {
+  if (result.aborted) return ExitCode.CANCELLED;
   return result.success && !result.results.some(hasFailed) ? ExitCode.SUCCESS : ExitCode.ERROR;
 }
 

@@ -1,7 +1,7 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import { MANAGED_CUSTOM_FIELDS } from "../../core/library-interface.js";
 import type { EditValidationError } from "./edit-validator.js";
-import { ISO_DATE_REGEX, transformDateFromEdit, transformDateToEdit } from "./field-transformer.js";
+import { ISO_DATE_REGEX, dateForEdit, transformDateFromEdit } from "./field-transformer.js";
 
 interface ProtectedFields {
   uuid?: string;
@@ -56,11 +56,7 @@ function transformItemForJson(item: CslItem): Record<string, unknown> {
         result.custom = filtered;
       }
     } else if (key === "issued" || key === "accessed") {
-      const dateValue = value as { "date-parts"?: number[][] };
-      const isoDate = transformDateToEdit(dateValue);
-      if (isoDate) {
-        result[key] = isoDate;
-      }
+      result[key] = dateForEdit(value);
     } else {
       result[key] = value;
     }
@@ -85,7 +81,8 @@ function stripInternalFields(item: Record<string, unknown>): Record<string, unkn
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(item)) {
     if (!key.startsWith("_")) {
-      result[key] = value;
+      // A date that was read back as an object is shown as it was, if it can be
+      result[key] = key === "issued" || key === "accessed" ? dateForEdit(value) : value;
     }
   }
   return result;

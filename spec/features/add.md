@@ -105,10 +105,73 @@ Keywords are converted to the in-memory `keyword` array on import (see `spec/fea
 | Format | Separator | Commas inside a keyword |
 |--------|-----------|-------------------------|
 | BibTeX `keywords` | `,`; or `;` if the value has a `;` outside braces | Kept inside braces, and everywhere in a `;` list |
-| RIS `KW` | One keyword per `KW` line, or per line of a multi-line `KW` value (EndNote) | Kept |
+| RIS `KW` | One keyword per `KW` line, or per unindented line of a multi-line `KW` value (EndNote); see RIS below | Kept |
 | NBIB `MH`, `OT` | One keyword per tag | Kept |
 
 `;` separates in every format, because the library file joins keywords with it.
+
+In every format (#159):
+- **Entities** are decoded before the separators are looked for, so that the `;` of an entity does not
+  separate (`R&amp;D`; in BibTeX it would also switch the whole list to `;`). Only keywords are decoded:
+  - The named entities of HTML 4 (Latin-1 letters such as `&eacute;`, `&nbsp;`, Greek letters, dashes,
+    quotes, symbols; 252 in all) and `&apos;`, and character references (`&#38;`, `&#x26;`)
+  - What an entity decodes to is decoded again, up to four rounds in all: a double-encoded `&amp;amp;`
+    gives `&`
+  - A tab or line break (`&#9;`, `&#10;`, `&#13;`) becomes a space: in RIS it would end the line, and with
+    it the field or the record
+  - In BibTeX, a character that LaTeX reads as syntax is written escaped (`&#123;` as `\{`, `&#92;` as
+    `\textbackslash{}`, also `}`, `$`, `%`, `#`, `_`, `~`, `^`), so it is read as that character: a bare
+    `{` would make the whole file unreadable. A `\&` right before an entity is its `&` (`\&#123;`, `\&lt;`)
+  - `&` with a name that is not in the table is not an entity and is left as written, so its `;` separates
+    as on any other text: `AT&T;Verizon`, `R\&D; Innovation` and RIS `R&D;Innovation` are two keywords
+  - A character reference that is not decoded (a surrogate such as `&#xD800;`, NUL or another control
+    character, a code point beyond Unicode) keeps its digits but loses its `;` (`&#0;` gives `&#0`): it is
+    always an entity, and the library cannot keep a `;` in a keyword
+  - A `;` or `,` written as a character reference (`&#59;`, `&#44;`) is decoded too, and then separates
+    where a written one would (`;` always; `,` in a BibTeX comma list)
+- **Duplicates** are dropped within each reference, ignoring letter case and Unicode form (NFC); the first
+  form is kept. PubMed often gives a term both as a MeSH heading and an author keyword (`MH  - Humans`,
+  `OT  - humans`)
+- **ASCII white space** (space, tab, line break) inside a keyword is collapsed to one space (in RIS before
+  citation-js reads the line, which would end a value at `  - `). Other spaces are kept: an ideographic space
+  (U+3000, `医療　安全`) or a no-break space (`&nbsp;`). In BibTeX, citation-js itself reads both as a
+  space in every field, except a no-break space written `~`, as which `&nbsp;` is written
+- **MeSH headings** are kept as written, with `*` for a major topic and `/` for a qualifier
+  (`*Diabetes Mellitus, Type 2/drug therapy`): nothing is lost, and a heading reads the same from RIS and NBIB
+
+A BibTeX value wholly in one more pair of braces (`{{alpha, beta}}`) is one keyword unless it has a `;`
+(`{{alpha; beta}}` is two): the braces protect it as they protect `{Diabetes Mellitus, Type 2}`.
+
+### RIS Lines
+
+- A line that starts with a tag (`XX  - `) starts a field. citation-js joins the other lines of a field to it
+  with a space, so a wrapped `TI` or `AB` is read as one value
+- In a `KW` field, a line without a tag is read by its indentation (#159):
+  - not indented: a keyword of its own (EndNote writes one `KW` tag, then one keyword per line)
+  - indented and right below a keyword: the rest of that keyword, joined to it with a space (a wrapped line)
+- An `ID` tag gives the id; see Ids below
+
+### BibTeX Symbols
+
+citation-js converts accents (`{\'e}`), escaped characters (`\&`, `\%`), dashes (`--`), `~`, math letters
+(`$\alpha$`), font commands (to `<i>`, `<b>`) and removes braces, also doubled ones (`{{Title}}`). On top of
+that (#159):
+- `\,`, `\:`, `\>` and `\;` (LaTeX spaces) become a space and `\!` is removed, in every field but `doi` and
+  `url`. In `keywords`, `\,` is therefore no separator
+- In `doi` and `url`, which citation-js keeps verbatim, the backslash before `_ % & # $` is removed
+  (`10.1000/a\_b` becomes `10.1000/a_b`)
+
+Other commands are left to citation-js. A braced organization name (`{{World Health Organization}}`) becomes
+a `family` name. See: `src/features/import/bibtex-fields.ts`.
+
+### Ids of Imported Entries
+
+A BibTeX entry keeps its key as `id`, and a RIS record its `ID` tag. Any other entry (RIS without `ID`,
+NBIB) gets an id generated as for DOI or PMID imports (`<Author>-<Year>`, `spec/core/data-model.md`), and
+then the collision suffix. citation-js names entries without an id `temp_id_<digits>`; such an id is never
+kept (#159). A BibTeX key or RIS `ID` of that form (an export of a library with old ones) is replaced by a
+generated id too, and a BibTeX `citation-key` equal to it is dropped. References added before with a
+`temp_id_` id keep it; `ref update <id> --set id=<new>` renames one.
 
 ### Keywords (CSL-JSON)
 

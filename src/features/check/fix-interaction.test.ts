@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
+import { CslValidationError } from "../../core/csl-json/validator.js";
 import type { FixInteractionResult } from "./fix-interaction.js";
 import type { CheckResult } from "./types.js";
 
@@ -246,6 +247,26 @@ describe("fix-interaction", () => {
       for (const call of vi.mocked(applyFixAction).mock.calls) {
         expect(call[5]).toEqual(contact);
       }
+    });
+
+    // #157: the value is wrong, not the library; the next findings can still be fixed
+    it("should go on after a fix whose value is refused", async () => {
+      const { applyFixAction } = await import("./fix-actions.js");
+      const message =
+        'Cannot update with an invalid value:\n  - [retracted-2024] type: "x" is not a CSL type';
+      vi.mocked(applyFixAction)
+        .mockRejectedValueOnce(new CslValidationError(message, []))
+        .mockResolvedValue({ applied: true, message: "Added tag", item });
+      const { runFixInteraction } = await import("./fix-interaction.js");
+
+      const result = await runFixInteraction(results, mockLibrary as never, () => item);
+
+      expect(applyFixAction).toHaveBeenCalledTimes(3);
+      expect(result).toMatchObject({ applied: 2, totalFindings: 3 });
+      expect(result.error).toBeUndefined();
+      expect(stderr).toContain(
+        '  Not applied: Cannot update with an invalid value:\n    - [retracted-2024] type: "x" is not a CSL type\n'
+      );
     });
 
     it("should stop at a fix that cannot be saved, and say what was saved", async () => {
