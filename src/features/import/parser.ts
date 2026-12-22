@@ -26,6 +26,16 @@ export type ParseResult = {
 };
 
 /**
+ * Convert CRLF and CR line endings to LF
+ *
+ * Files exported on Windows, or by older Mac applications, use them. The tag parsers match whole
+ * lines, so a line that kept its CR was not read at all.
+ */
+function normalizeLineEndings(content: string): string {
+  return content.replace(/\r\n?/g, "\n");
+}
+
+/**
  * Parse BibTeX content to CSL-JSON
  *
  * @param content - BibTeX content string
@@ -204,7 +214,7 @@ function convertSingleNbibEntryToRis(entry: string): string {
  * @returns RIS format string
  */
 export function convertNbibToRis(content: string): string {
-  const trimmed = content.trim();
+  const trimmed = normalizeLineEndings(content).trim();
 
   if (!trimmed) {
     return "";
@@ -227,7 +237,7 @@ export function convertNbibToRis(content: string): string {
  * @returns Parse result with CSL-JSON items
  */
 export function parseNbib(content: string): ParseResult {
-  const trimmed = content.trim();
+  const trimmed = normalizeLineEndings(content).trim();
 
   // Handle empty input
   if (!trimmed) {
@@ -283,7 +293,7 @@ function normalizeKeyword(item: Omit<CslItem, "keyword"> & { keyword?: unknown }
  * Parse content using citation-js
  */
 function parseWithCitationJs(content: string, format: string): ParseResult {
-  const trimmed = content.trim();
+  const trimmed = normalizeLineEndings(content).trim();
 
   // Handle empty input
   if (!trimmed) {
