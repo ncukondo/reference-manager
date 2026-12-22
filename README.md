@@ -223,7 +223,7 @@ Old `server.*` and `watch.*` settings are ignored, whatever their value. `ref co
 Enable intelligent tab completion for Bash, Zsh, or Fish:
 
 ```bash
-# Install completion (interactive shell selection)
+# Install completion (asks which shell you use; run it in a terminal)
 ref completion
 
 # Or explicitly

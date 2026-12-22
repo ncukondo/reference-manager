@@ -19,10 +19,23 @@ import {
   readChoice,
   readConfirmation,
   readJsonInput,
+  readStdinBuffer,
+  readStdinContent,
   readStdinInputs,
+  readStream,
   resolveClipboardEnabled,
   writeOutputWithClipboard,
 } from "./helpers.js";
+
+describe("parseJsonInput with a byte order mark", () => {
+  it("should ignore a BOM at the start, as add does", () => {
+    expect(parseJsonInput('\uFEFF{"title":"New"}')).toEqual({ title: "New" });
+  });
+
+  it("should still find the input empty with only a BOM", () => {
+    expect(() => parseJsonInput("\uFEFF")).toThrow("Empty input");
+  });
+});
 
 describe("readJsonInput", () => {
   let testDir: string;
@@ -277,6 +290,92 @@ describe("prompts with REF_SKIP_TTY_CHECK and a stdin without ref()", () => {
       { label: "second", value: "b" },
     ];
     await expect(readChoice("Which?", choices, 1)).resolves.toBe("b");
+  });
+});
+
+/**
+ * The stdin readers use the events of the stream, not `for await`, which gives nothing in the Bun
+ * binary when stdin is a file (#158). The binary itself is tested in stdin.e2e.test.ts.
+ */
+describe("readStream", () => {
+  it("should read every chunk, as Buffer or string", async () => {
+    const stream = Readable.from([Buffer.from("ab"), "cd", Buffer.from("é")], {
+      objectMode: false,
+    });
+    await expect(readStream(stream)).resolves.toEqual(Buffer.from("abcdé"));
+  });
+
+  it("should not use the async iterator", async () => {
+    const stream = Readable.from(["text"]);
+    Object.defineProperty(stream, Symbol.asyncIterator, {
+      value: () => {
+        throw new Error("for await is not to be used");
+      },
+    });
+    await expect(readStream(stream)).resolves.toEqual(Buffer.from("text"));
+  });
+
+  it("should give nothing for a stream that has ended", async () => {
+    const stream = Readable.from([]);
+    stream.resume();
+    await once(stream, "end");
+    await expect(readStream(stream)).resolves.toEqual(Buffer.alloc(0));
+  });
+
+  it("should end with what was read when the stream closes without end", async () => {
+    const stream = new Readable({ read() {} });
+    const reading = readStream(stream);
+    stream.push("partial");
+    await new Promise((resolve) => setImmediate(resolve));
+    stream.destroy();
+    await expect(reading).resolves.toEqual(Buffer.from("partial"));
+  });
+
+  it("should give nothing for a stream that was destroyed", async () => {
+    const stream = new Readable({ read() {} });
+    stream.destroy();
+    await once(stream, "close");
+    await expect(readStream(stream)).resolves.toEqual(Buffer.alloc(0));
+  });
+
+  it("should fail with the error of the stream", async () => {
+    const stream = new Readable({ read() {} });
+    const reading = readStream(stream);
+    stream.destroy(new Error("broken"));
+    await expect(reading).rejects.toThrow("broken");
+  });
+});
+
+describe("stdin readers", () => {
+  const stdin = Object.getOwnPropertyDescriptor(process, "stdin");
+
+  function useStdin(chunks: string[]): void {
+    const stream = Readable.from(chunks);
+    Object.defineProperty(stream, Symbol.asyncIterator, {
+      value: () => {
+        throw new Error("for await is not to be used");
+      },
+    });
+    Object.defineProperty(process, "stdin", { value: stream, configurable: true });
+  }
+
+  afterEach(() => {
+    if (stdin) Object.defineProperty(process, "stdin", stdin);
+  });
+
+  it("readStdinContent should read and trim", async () => {
+    useStdin(["  smith2020", "\n"]);
+    await expect(readStdinContent()).resolves.toBe("smith2020");
+  });
+
+  it("readStdinBuffer should read the bytes", async () => {
+    useStdin(["%PDF", "-1.4\n"]);
+    await expect(readStdinBuffer()).resolves.toEqual(Buffer.from("%PDF-1.4\n"));
+  });
+
+  it("readJsonInput should read stdin without a file", async () => {
+    useStdin(['{"title":', '"New"}']);
+    await expect(readJsonInput()).resolves.toBe('{"title":"New"}');
   });
 });
 

@@ -223,6 +223,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     converter on a temporary library, so that a change of the CLI cannot leave an example behind; see
     `spec/guidelines/testing.md`
 
+- **The binary reads stdin given as a file** (#158): `ref update <id> < file` failed with "Empty input",
+  and `ref add < file`, `ref remove < file` and `ref fulltext attach <id> --markdown < file` read nothing.
+  A redirect, a pipe and `/dev/null` now behave the same in the binary and with Node
+
+- **`ref update` reads JSON that starts with a byte order mark** (#158), as `ref add` does: it failed
+  with `Invalid JSON`
+
+- **`tabtab` is pinned to 3.0.2** (#158): `ref completion install` calls its installer by path
+
+- **`ref completion install` ends at the end of input** (#158): it asks with its own prompts instead of
+  tabtab's, which never ended there (Node exited with code 13; the binary used a full CPU and ignored
+  SIGTERM). Ctrl+D or Ctrl+C cancels (`Cancelled.`, exit code 2, as `remove`). Without a terminal it asks
+  nothing and exits with 1.
+  The confirmation of the file and another file work as before; the default shell is now that of `$SHELL`
+
 - **An array `keyword` in `library.json` is no longer lost** (#153): it was dropped when the file was read
   and gone after the next change to the reference. It is now read, and written back as the CSL-JSON string
   (`"a; b"`). A `keyword` of another type (number, object, `null`) is reported with the reference and the
@@ -243,6 +258,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   comments, and each BibTeX, RIS or NBIB entry without a field that could be read are reported as failed
   instead of added. `ref add` exits with 1 when nothing was added and an input failed. A CSL-JSON `[]`
   (for example the export of an empty library) still adds nothing without failing
+- **`ref add` keeps the PMID of a PubMed `.nbib` file** (#167): it was dropped, so a later
+  `ref add pmid:…` of the same article was not found as a duplicate, and `ref check` could not ask PubMed
+  about it. The PMID and the PMCID (`PMC`) are now kept, and the DOI is also read from `LID` when no
+  `AID` has one
+- **`ref add` adds each author of a PubMed `.nbib` file once** (#168): every author was added twice, with
+  the full name (`FAU`) and as a literal short name (`AU`, "Smith JA"). The full name is used, and the
+  short one only for an author without a full name (records before 2002). References added before are not
+  changed. To list them (each also lacks its PMID), run
+  `jq -r '.[] | select(any(.author[]?; has("literal")) and any(.author[]?; has("family"))) | .id' library.json`
+  on your library file, then remove the `literal` authors with `ref edit <id>`, or remove the references
+  and add the `.nbib` file again. References with an organisation as an author are listed too
+- **`ref add` reads a PubMed record with several publication types as one reference**: a `.nbib`
+  record with several `PT` lines (`Journal Article`, `Research Support, …`) was read as several, the first
+  one empty, and an empty reference was added next to it. To list those added before, run
+  `jq -r '.[] | select((keys - ["id", "type", "citation-key", "custom"]) == []) | .id' library.json`.
+  It also lists CSL-JSON references added with only an `id` and a `type` (kept since #152), so look at
+  each one before removing it.
+  The ISSN no longer keeps PubMed's `(Electronic)` or `(Print)`
 - **`ref add` sends your contact address, or none** (#162): DOI and ISBN imports sent a contact address
   fixed in the source to Crossref, Google Books and Open Library. They now send the `email` setting
   (or `REFERENCE_MANAGER_EMAIL`), and no address when it is not set. `ref check --fix` does the same.
