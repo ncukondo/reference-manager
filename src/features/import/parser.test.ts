@@ -1064,6 +1064,22 @@ describe("keywords", () => {
       expect(parse("keywords = {10\\,mg dose, a\\, b, c}")).toEqual(["10 mg dose", "a b", "c"]);
     });
 
+    it("should not separate at the ';' of an entity it does not decode (#159)", () => {
+      expect(
+        parse("keywords = {Health&nbsp;care, Caf&eacute;, R&amp;amp;D, Foo&bogus;bar, Risk}")
+      ).toEqual(["Health care", "Café", "R&D", "Foo&bogusbar", "Risk"]);
+    });
+
+    it("should read a ',' or ';' written as a character reference as a written one", () => {
+      expect(parse("keywords = {a&#44;b, c}")).toEqual(["a", "b", "c"]);
+      // A decoded ";" makes the list ";"-separated, as a written one does
+      expect(parse("keywords = {a&#59;b, c}")).toEqual(["a", "b, c"]);
+    });
+
+    it("should read \\; as a space, not a separator (#159)", () => {
+      expect(parse("keywords = {a\\;b, c}")).toEqual(["a b", "c"]);
+    });
+
     it("should keep a comma list wholly in one more brace group as one keyword", () => {
       expect(parse("keywords = {{alpha, beta, gamma}}")).toEqual(["alpha, beta, gamma"]);
     });
@@ -1130,6 +1146,23 @@ describe("keywords", () => {
       expect(
         parse("KW  - *Diabetes Mellitus, Type 2/drug therapy\nKW  - Insulin/*therapeutic use")
       ).toEqual(["*Diabetes Mellitus, Type 2/drug therapy", "Insulin/*therapeutic use"]);
+    });
+
+    it("should not separate at the ';' of an entity it does not decode (#159)", () => {
+      expect(
+        parse("KW  - Health&nbsp;care\nKW  - R&amp;amp;D\nKW  - Foo&bogus;bar\nKW  - Caf&eacute;")
+      ).toEqual(["Health care", "R&D", "Foo&bogusbar", "Café"]);
+    });
+
+    it("should separate at a ';' written as a character reference, but not at a ','", () => {
+      expect(parse("KW  - a&#59;b&#44;c")).toEqual(["a", "b,c"]);
+    });
+
+    it("should join an indented line to the keyword above with CRLF line endings (#159)", () => {
+      expect(parse("KW  - A long\n      keyword\nKW  - beta", "\r\n")).toEqual([
+        "A long keyword",
+        "beta",
+      ]);
     });
 
     it("should join an indented line to the keyword above (#159)", () => {
@@ -1250,6 +1283,22 @@ describe("ids (#159)", () => {
 
   it("should keep the id of a RIS record that has an ID tag", () => {
     expect(parseRis("TY  - JOUR\nID  - smith2020\nTI  - A\nER  - ").items[0]?.id).toBe("smith2020");
+  });
+
+  it("should clear a BibTeX key that looks like a temporary id, citation-key too", () => {
+    const item = parseBibtex("@article{temp_id_42, title = {T}}").items[0];
+    expect(item?.id).toBe("");
+    expect(item).not.toHaveProperty("citation-key");
+  });
+
+  it("should keep a BibTeX key that only starts like a temporary id", () => {
+    const item = parseBibtex("@article{temp_id_42x, title = {T}}").items[0];
+    expect(item?.id).toBe("temp_id_42x");
+    expect(item?.["citation-key"]).toBe("temp_id_42x");
+  });
+
+  it("should clear a RIS ID that looks like a temporary id", () => {
+    expect(parseRis("TY  - JOUR\nID  - temp_id_42\nTI  - A\nER  - ").items[0]?.id).toBe("");
   });
 
   it("should leave the id of NBIB entries empty, not a temporary id", () => {

@@ -19,8 +19,9 @@ Fix what is left of the import cleanup for BibTeX, RIS and NBIB (#159, found in 
 
 ## Decisions
 
-- Entities (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&#NN;`, `&#xHH;`) are decoded in keyword values of
-  every format before the separators are looked for. Other fields are left as citation-js gives them.
+- Entities (HTML 4 names, `&apos;`, `&#NN;`, `&#xHH;`) are decoded in keyword values of every format before
+  the separators are looked for, again until none is left; one that cannot be decoded loses its `;`
+  (review of PR #181). Other fields are left as citation-js gives them.
 - Duplicate keywords of one item are dropped on import, ignoring letter case; the first form is kept.
 - MeSH headings are kept as written (`*` for a major topic, `/qualifier`): nothing is lost, and the same
   heading reads the same from RIS and NBIB.

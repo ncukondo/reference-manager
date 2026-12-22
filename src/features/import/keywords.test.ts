@@ -35,6 +35,10 @@ describe("splitImportedKeywords", () => {
     expect(splitImportedKeywords("a  b;\tc\u00a0 d")).toEqual(["a b", "c d"]);
   });
 
+  it("should treat keywords that differ only in Unicode form as duplicates", () => {
+    expect(splitImportedKeywords("caf\u00e9; cafe\u0301")).toEqual(["caf\u00e9"]);
+  });
+
   it("should treat keywords that differ only in white space as duplicates", () => {
     expect(splitImportedKeywords("machine learning; machine  learning")).toEqual([
       "machine learning",
@@ -48,17 +52,37 @@ describe("decodeKeywordEntities", () => {
     ["a &lt; b &gt; c", "a < b > c"],
     ["&quot;x&quot; &apos;y&apos;", "\"x\" 'y'"],
     ["A &#38; B &#x26; C &#X26; D", "A & B & C & D"],
-    ["&amp;amp;", "&amp;"],
+    ["Caf&eacute; &Eacute;cole", "Café École"],
+    ["Health&nbsp;care", "Health\u00a0care"],
+    ["&alpha;-helix &ndash; &frac12; &sup2;", "α-helix – ½ ²"],
   ])("should decode %j", (input, expected) => {
     expect(decodeKeywordEntities(input)).toBe(expected);
   });
 
-  it.each(["AT&T", "a & b", "&unknown;", "&#;", "&#xZZ;", "&#1114112;"])(
-    "should leave %j as written",
-    (input) => {
-      expect(decodeKeywordEntities(input)).toBe(input);
-    }
-  );
+  it.each([
+    ["&amp;amp;", "&"],
+    ["R&amp;amp;D", "R&D"],
+    ["&amp;eacute;", "é"],
+  ])("should decode what an entity decodes to again (double encoding): %j", (input, expected) => {
+    expect(decodeKeywordEntities(input)).toBe(expected);
+  });
+
+  it.each(["AT&T", "a & b", "&#;", "&#xZZ;"])("should leave %j as written", (input) => {
+    expect(decodeKeywordEntities(input)).toBe(input);
+  });
+
+  it.each([
+    ["Foo&bogus;bar", "Foo&bogusbar"],
+    ["&AMP;", "&AMP"],
+    ["&#1114112;", "&#1114112"],
+    ["&#xD800;", "&#xD800"],
+    ["&#xDFFF;", "&#xDFFF"],
+    ["&#0;", "&#0"],
+    ["&#x7;", "&#x7"],
+    ["&#x85;", "&#x85"],
+  ])("should keep an entity it does not decode without its ';': %j", (input, expected) => {
+    expect(decodeKeywordEntities(input)).toBe(expected);
+  });
 });
 
 describe("prepareBibtexKeywords", () => {
@@ -106,6 +130,12 @@ describe("prepareRisKeywords", () => {
   it("should decode entities in KW values only", () => {
     expect(prepareRisKeywords("TI  - R&amp;D\nKW  - R&amp;D\nKW  - A &lt; B")).toBe(
       "TI  - R&amp;D\nKW  - R&D\nKW  - A < B"
+    );
+  });
+
+  it("should join an indented line to the keyword above with CRLF line endings", () => {
+    expect(prepareRisKeywords("KW  - A long\r\n   keyword\r\nKW  - b")).toBe(
+      "KW  - A long keyword\nKW  - b"
     );
   });
 

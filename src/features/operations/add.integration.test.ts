@@ -289,6 +289,20 @@ ER  - `,
         expect(result.added.every((r) => r.idChanged === undefined)).toBe(true);
       });
 
+      it("should give an entry whose key is a temporary id an author-year id (#159)", async () => {
+        const bibPath = path.join(testDir, "temp-id.bib");
+        await fs.writeFile(
+          bibPath,
+          "@article{temp_id_42, title = {Old Export}, author = {Brown, Bob}, year = {2020}}",
+          "utf-8"
+        );
+
+        const result = await addReferences([bibPath], library, {});
+
+        expect(result.added.map((r) => r.id)).toEqual(["brown-2020"]);
+        expect(result.added[0]?.idChanged).toBeUndefined();
+      });
+
       it("should import multiple entries from RIS file", async () => {
         const risPath = path.join(testDir, "multi.ris");
         await fs.writeFile(

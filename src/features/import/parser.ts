@@ -410,13 +410,25 @@ const CITATION_JS_TEMP_ID = /^temp_id_\d+$/;
  *
  * - The keyword string becomes the in-memory array
  * - A temporary id is cleared, so that `add` generates one as for other imports (#159). RIS and
- *   NBIB records have no id; a BibTeX key or a RIS `ID` is kept
+ *   NBIB records have no id; a BibTeX key or a RIS `ID` is kept, unless it is such an id itself
+ *   (an export of a library with old ones). A BibTeX `citation-key` equal to it goes with it
  */
 function normalizeItem(item: Omit<CslItem, "keyword"> & { keyword?: unknown }): CslItem {
   const { keyword, ...rest } = item;
   const keywords = splitImportedKeywords(keyword);
-  const id = typeof rest.id === "string" && CITATION_JS_TEMP_ID.test(rest.id) ? "" : rest.id;
-  return (keywords ? { ...rest, id, keyword: keywords } : { ...rest, id }) as CslItem;
+  const withKeywords = (keywords ? { ...rest, keyword: keywords } : rest) as CslItem;
+
+  if (typeof rest.id !== "string" || !CITATION_JS_TEMP_ID.test(rest.id)) {
+    return withKeywords;
+  }
+  const { "citation-key": citationKey, ...others } = withKeywords;
+  return {
+    ...others,
+    ...(citationKey !== undefined && citationKey !== rest.id
+      ? { "citation-key": citationKey }
+      : {}),
+    id: "",
+  } as CslItem;
 }
 
 /**

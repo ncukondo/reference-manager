@@ -261,7 +261,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The ISSN no longer keeps PubMed's `(Electronic)` or `(Print)`
 - **`ref add` cleans up keywords and LaTeX of BibTeX, RIS and NBIB files** (#159):
   - An entity in a keyword (`R&amp;D`) was split at its `;`, and in BibTeX it made the commas of the whole
-    list stop separating. Entities are decoded first
+    list stop separating. The named entities of HTML 4 (`&eacute;`, `&nbsp;`, ...) and character
+    references are decoded first, double-encoded ones too (`&amp;amp;`); any other entity loses its `;`
   - The same keyword is kept once, ignoring letter case (`MH  - Humans` and `OT  - humans` give `Humans`).
     MeSH headings are kept as written (`*Diabetes Mellitus, Type 2/drug therapy`)
   - An indented line in a RIS `KW` value continues the keyword above instead of starting a new one
@@ -269,7 +270,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `keywords`, `\,` no longer separates. `doi` and `url` lose LaTeX escapes (`10.1000/a\_b`)
   - References already in the library are not changed
 - **`ref add` gives RIS and NBIB records an author-year id** (#159): they were saved with the temporary id
-  of the parser (`temp_id_` and digits), unlike other imports. A RIS `ID` tag is still used as the id.
+  of the parser (`temp_id_` and digits), unlike other imports. A RIS `ID` tag is still used as the id,
+  unless it is such a temporary id itself (as is a BibTeX key).
   References added before keep their id. To list them, run `ref list --ids-only | grep '^temp_id_'`, and
   rename one with `ref update <id> --set id=<new-id>`
 - **`ref add` sends your contact address, or none** (#162): DOI and ISBN imports sent a contact address

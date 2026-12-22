@@ -18,8 +18,8 @@ const VERBATIM_ESCAPED = new Set(["_", "%", "&", "#", "$"]);
 const VERBATIM_FIELDS = new Set(["doi", "url"]);
 
 /**
- * Turn the LaTeX spacing commands of a raw value into plain text: `\,`, `\:`, `\>` and `\;` become a
- * space and `\!` is removed. `\\` is skipped, so the comma of `\\,` is left alone.
+ * Turn the LaTeX spacing commands of a raw value into plain text: `\,`, `\:`, `\>` and `\;`
+ * become a space and `\!` is removed. `\\` is skipped, so the comma of `\\,` is left alone.
  */
 export function convertLatexSpacing(raw: string): string {
   return raw.replace(LATEX_ESCAPE, (pair, char: string) => LATEX_SPACING[char] ?? pair);
