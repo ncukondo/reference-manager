@@ -88,7 +88,8 @@ describe("ref conflicts", () => {
       expect(text).toMatch(/library 2\.json +known state +2026-12-21 10:31/);
       expect(text).toMatch(/library-2024\.json +not a library +2026-12-22 10:31/);
       expect(text).toContain("ref conflicts set-aside --force <file>");
-      expect(text).toContain("ref conflicts ignore <file>");
+      expect(text).toContain("Do not set aside a file that is another library");
+      expect(text).toContain("ref conflicts ignore --by-name <file>");
       expect(text.indexOf("DESKTOP")).toBeLessThan(text.indexOf("library 2.json"));
       expect(err()).toBe("");
       expect(process.exitCode).toBe(0);
@@ -107,6 +108,7 @@ describe("ref conflicts", () => {
             path,
             verdict: "has-changes",
             ignored: false,
+            ignoredByName: false,
             size: expect.any(Number),
             modified: new Date(2026, 11, 20, 10, 31).toISOString(),
           },
@@ -130,6 +132,10 @@ describe("ref conflicts", () => {
       await handleConflictsListAction({}, globalOpts());
 
       expect(out()).toMatch(/library-PC\.json +has changes/);
+      // Neither can be done until the library can be loaded
+      expect(out()).toContain("The library cannot be loaded");
+      expect(out()).not.toContain("set-aside --force");
+      expect(out()).not.toContain("ref conflicts ignore");
       expect(err()).toContain("Error: ");
       expect(process.exitCode).toBe(4);
     });
@@ -225,7 +231,9 @@ describe("ref conflicts", () => {
 
     await handleConflictsSetAsideAction(["LIBRARY-PC.json"], { force: true }, globalOpts());
 
-    expect(err()).toContain("LIBRARY-PC.json is not a conflict copy beside");
+    expect(err()).toContain(
+      "LIBRARY-PC.json can mean more than one copy: library-PC.json, library-pc.json."
+    );
     expect(process.exitCode).toBe(1);
   });
 
@@ -256,6 +264,20 @@ describe("ref conflicts", () => {
       stdout.mockClear();
       await handleConflictsListAction({ output: "json" }, globalOpts());
       expect(JSON.parse(out()).copies[0].ignored).toBe(false);
+      expect(process.exitCode).toBe(0);
+    });
+
+    it("ignores a file by name whatever its content with --by-name", async () => {
+      const path = writeCopy("library-thesis.json", JSON.stringify([reference("Thesis")]), 20);
+
+      await handleConflictsIgnoreAction(["library-thesis.json"], { byName: true }, globalOpts());
+      expect(out()).toBe("Ignoring library-thesis.json by name, whatever its content.\n");
+      writeFileSync(path, JSON.stringify([reference("Thesis, changed")]));
+      stdout.mockClear();
+      await handleConflictsListAction({}, globalOpts());
+
+      expect(out()).toMatch(/library-thesis\.json +has changes, ignored by name/);
+      expect(out()).not.toContain("set-aside --force");
       expect(process.exitCode).toBe(0);
     });
 

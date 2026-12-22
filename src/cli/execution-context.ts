@@ -33,6 +33,7 @@ export async function createExecutionContext(
     libraryPath: config.library,
     backupDirectory: config.backup.directory,
     library,
+    signal: interruptionSignal,
   });
   return { library: new OperationsLibrary(library, config.citation) };
 }

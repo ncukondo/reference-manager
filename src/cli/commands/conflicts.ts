@@ -47,6 +47,7 @@ async function loadContext(globalOpts: Record<string, unknown>): Promise<Context
     libraryPath: config.library,
     backupDirectory: config.backup.directory,
     library,
+    signal: interruptionSignal,
   };
   return {
     config,
@@ -59,16 +60,15 @@ async function loadContext(globalOpts: Record<string, unknown>): Promise<Context
 const fold = (text: string) => text.normalize("NFC").toLowerCase();
 
 /**
- * The copy that a name or path means. Matched exactly first, then without case, as on the file
- * systems of Windows and macOS, if that leaves exactly one.
+ * The copies that a name or path can mean. Matched exactly first, then without case, as on the file
+ * systems of Windows and macOS: more than one is then for the user to choose from.
  */
-function findCopy(copies: ConflictCopy[], file: string, path: string | undefined) {
+function matchCopies(copies: ConflictCopy[], file: string, path: string | undefined) {
   const key = (copy: ConflictCopy) => (path === undefined ? copy.name : copy.path);
   const wanted = path ?? file;
   const exact = copies.find((copy) => key(copy).normalize("NFC") === wanted.normalize("NFC"));
-  if (exact) return exact;
-  const folded = copies.filter((copy) => fold(key(copy)) === fold(wanted));
-  return folded.length === 1 ? folded[0] : undefined;
+  if (exact) return [exact];
+  return copies.filter((copy) => fold(key(copy)) === fold(wanted));
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");
@@ -87,8 +87,18 @@ function formatSize(size: number): string {
 
 function describeVerdict(copy: ConflictCopy): string {
   const label = VERDICT_LABELS[copy.verdict];
+  if (copy.ignoredByName) return `${label}, ignored by name`;
   return copy.ignored ? `${label}, ignored` : label;
 }
+
+/** What the user can do while the library cannot be loaded: nothing can be compared with it */
+const ADVICE_WITHOUT_LIBRARY = [
+  "",
+  "The library cannot be loaded, so the copies cannot be compared with it: those that may hold",
+  "references are shown as having changes. They cannot be set aside or ignored until the library",
+  "can be loaded. Restore it from a backup first (see 'Backups' in the README), keeping the",
+  "damaged file, and then run 'ref conflicts' again. A copy may hold a recent good state.",
+];
 
 /** What the user can do about the copies listed */
 function formatAdvice(copies: ConflictCopy[]): string[] {
@@ -96,10 +106,11 @@ function formatAdvice(copies: ConflictCopy[]): string[] {
   if (copies.some((copy) => copy.verdict === "has-changes" && !copy.ignored)) {
     lines.push(
       "",
-      "A copy with changes holds what another computer saved while this one saved too; it is",
-      "not in the library. Merging copies is not available yet. Until then, compare the copy with",
-      "the library, add what is missing with 'ref update' or 'ref edit', and then run:",
-      "  ref conflicts set-aside --force <file>"
+      "A copy with changes may hold what another computer saved while this one saved too, which",
+      "is not in the library. Merging copies is not available yet. Until then, compare the copy",
+      "with the library, add what is missing with 'ref update' or 'ref edit', and then run:",
+      "  ref conflicts set-aside --force <file>",
+      "Do not set aside a file that is another library kept there on purpose: ignore it by name."
     );
   }
   if (copies.some((copy) => copy.verdict === "unreadable" && !copy.ignored)) {
@@ -117,13 +128,25 @@ function formatAdvice(copies: ConflictCopy[]): string[] {
       "nothing in it is missing. Move such copies out of the folder with: ref conflicts set-aside"
     );
   }
-  if (copies.some((copy) => copy.verdict !== "known-state")) {
-    lines.push("", "For a file that you keep there on purpose: ref conflicts ignore <file>");
+  if (copies.some((copy) => copy.verdict !== "known-state" && !copy.ignoredByName)) {
+    lines.push(
+      "",
+      "For a file that you keep there on purpose, such as another library:",
+      "  ref conflicts ignore --by-name <file>"
+    );
   }
   return lines;
 }
 
-export function formatConflictsList(libraryPath: string, copies: ConflictCopy[]): string {
+/**
+ * @param options.libraryAvailable - false if the library cannot be loaded: then no copy can be
+ * compared with it, set aside or ignored
+ */
+export function formatConflictsList(
+  libraryPath: string,
+  copies: ConflictCopy[],
+  options: { libraryAvailable?: boolean } = {}
+): string {
   if (copies.length === 0) return `No conflict copies beside ${libraryPath}.`;
   const nameWidth = Math.max(...copies.map((copy) => copy.name.length));
   const verdictWidth = Math.max(...copies.map((copy) => describeVerdict(copy).length));
@@ -139,7 +162,7 @@ export function formatConflictsList(libraryPath: string, copies: ConflictCopy[])
     `Files beside ${libraryPath} that may be sync conflict copies:`,
     "",
     ...rows,
-    ...formatAdvice(copies),
+    ...(options.libraryAvailable === false ? ADVICE_WITHOUT_LIBRARY : formatAdvice(copies)),
   ].join("\n");
 }
 
@@ -151,6 +174,7 @@ function toJson(libraryPath: string, copies: ConflictCopy[]) {
       path: copy.path,
       verdict: copy.verdict,
       ignored: copy.ignored,
+      ignoredByName: copy.ignoredByName,
       size: copy.size,
       modified: new Date(copy.mtimeMs).toISOString(),
     })),
@@ -166,24 +190,26 @@ async function selectCopies(
   context: Context
 ): Promise<ConflictCopy[] | undefined> {
   const selected: ConflictCopy[] = [];
-  const unknown: string[] = [];
+  const errors: string[] = [];
   for (const file of files) {
     const isPath = /[\\/]/.test(file);
     let path: string | undefined;
     if (isPath) path = await realpath(resolve(file)).catch(() => resolve(file));
-    const copy = findCopy(context.copies, file, path);
-    if (copy) {
+    const matches = matchCopies(context.copies, file, path);
+    const [copy] = matches;
+    if (matches.length > 1) {
+      const names = matches.map((match) => match.name).join(", ");
+      errors.push(`${file} can mean more than one copy: ${names}. Give the name exactly.`);
+    } else if (copy) {
       if (!selected.includes(copy)) selected.push(copy);
     } else {
-      unknown.push(file);
+      errors.push(
+        `${file} is not a conflict copy beside ${context.config.library}. 'ref conflicts' lists them.`
+      );
     }
   }
-  if (unknown.length === 0) return selected;
-  for (const file of unknown) {
-    process.stderr.write(
-      `Error: ${file} is not a conflict copy beside ${context.config.library}. 'ref conflicts' lists them.\n`
-    );
-  }
+  if (errors.length === 0) return selected;
+  for (const error of errors) process.stderr.write(`Error: ${error}\n`);
   setExitCode(ExitCode.ERROR);
   return undefined;
 }
@@ -203,7 +229,7 @@ export async function handleConflictsListAction(
     process.stdout.write(
       output === "json"
         ? `${JSON.stringify(toJson(libraryPath, context.copies), null, 2)}\n`
-        : `${formatConflictsList(libraryPath, context.copies)}\n`
+        : `${formatConflictsList(libraryPath, context.copies, { libraryAvailable: !context.libraryError })}\n`
     );
     // As `ref list` does with a library that cannot be loaded
     if (context.libraryError) exitWithError(context.libraryError.message, ExitCode.INTERNAL_ERROR);
@@ -296,9 +322,16 @@ export async function handleConflictsSetAsideAction(
   }
 }
 
+function describeIgnoring(name: string, options: { undo?: boolean; byName?: boolean }): string {
+  if (options.undo) return `No longer ignoring ${name}.`;
+  return options.byName
+    ? `Ignoring ${name} by name, whatever its content.`
+    : `Ignoring ${name} until it changes.`;
+}
+
 export async function handleConflictsIgnoreAction(
   files: string[],
-  options: { undo?: boolean },
+  options: { undo?: boolean; byName?: boolean },
   globalOpts: Record<string, unknown>
 ): Promise<void> {
   try {
@@ -307,12 +340,11 @@ export async function handleConflictsIgnoreAction(
     const copies = await selectCopies(files, context);
     if (!copies) return;
     for (const copy of copies) {
-      await ignoreConflictCopy(copy, context.findOptions, { undo: options.undo === true });
-      process.stdout.write(
-        options.undo
-          ? `No longer ignoring ${copy.name}.\n`
-          : `Ignoring ${copy.name} until it changes.\n`
-      );
+      await ignoreConflictCopy(copy, context.findOptions, {
+        undo: options.undo === true,
+        byName: options.byName === true,
+      });
+      process.stdout.write(`${describeIgnoring(copy.name, options)}\n`);
     }
     setExitCode(ExitCode.SUCCESS);
   } catch (error) {

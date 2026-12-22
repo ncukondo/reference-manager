@@ -709,8 +709,11 @@ function registerConflictsCommand(program: Command): void {
 
   conflictsCmd
     .command("ignore")
-    .description("Stop naming a copy on every command until its content changes")
+    .description(
+      "Stop naming a copy on every command until its content changes, or with --by-name, for good"
+    )
     .argument("<files...>", "File names in the library's folder, or paths")
+    .option("--by-name", "Ignore the file whatever its content, such as another library kept there")
     .option("--undo", "Name the copy again")
     .action(async (files: string[], options) => {
       await handleConflictsIgnoreAction(files, options, program.opts());
