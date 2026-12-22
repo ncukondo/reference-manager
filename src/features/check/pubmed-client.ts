@@ -1,11 +1,15 @@
 import { contactAddress } from "../import/contact.js";
 import { getRateLimiter } from "../import/rate-limiter.js";
+import { REQUEST_TIMEOUT_MS, isRecord, requestError } from "../import/request.js";
 
 const PUBMED_ESUMMARY_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi";
 
 export type PubmedResult =
   | { success: true; isRetracted: boolean; hasConcern: boolean }
-  | { success: false; error: string };
+  | { success: false; error: string; reason: "not_found" | "fetch_error" };
+
+/** What esummary says in place of the record of a PMID that does not exist */
+const NO_SUCH_PMID = "cannot get document summary";
 
 /**
  * Build PubMed E-utilities esummary URL.
@@ -42,21 +46,33 @@ export async function queryPubmed(
 
   try {
     const url = buildEsummaryUrl(pmid, config);
-    const response = await fetch(url);
+    const response = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 
     if (!response.ok) {
       return {
         success: false,
-        error: `PubMed API returned ${response.status} ${response.statusText}`,
+        error: `PubMed API returned ${response.status} ${response.statusText}`.trimEnd(),
+        reason: "fetch_error",
       };
     }
 
-    const data = (await response.json()) as Record<string, unknown>;
-    const resultObj = data.result as Record<string, unknown> | undefined;
-    const articleData = resultObj?.[pmid] as Record<string, unknown> | undefined;
+    const data = (await response.json()) as unknown;
+    const resultObj = isRecord(data) ? data.result : undefined;
+    const articleData = isRecord(resultObj) ? resultObj[pmid] : undefined;
 
-    if (!articleData) {
-      return { success: true, isRetracted: false, hasConcern: false };
+    if (!isRecord(articleData)) {
+      return {
+        success: false,
+        error: `PubMed API returned no record for PMID ${pmid}`,
+        reason: "fetch_error",
+      };
+    }
+    if (articleData.error !== undefined) {
+      return {
+        success: false,
+        error: `PubMed API returned an error for PMID ${pmid}: ${String(articleData.error)}`,
+        reason: articleData.error === NO_SUCH_PMID ? "not_found" : "fetch_error",
+      };
     }
 
     const pubTypes = (articleData.pubtype ?? []) as string[];
@@ -69,7 +85,8 @@ export async function queryPubmed(
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: requestError("PubMed", `PMID ${pmid}`, error),
+      reason: "fetch_error",
     };
   }
 }
