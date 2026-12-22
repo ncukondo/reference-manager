@@ -588,6 +588,61 @@ describe("check command", () => {
     });
   });
 
+  describe("the update types of Crossref (#199)", () => {
+    const base = { uuid: "u", checkedAt: "2026-02-15T10:00:00.000Z", checkedSources: ["crossref"] };
+    const summary = { total: 1, ok: 0, warnings: 1, unverified: 0, skipped: 0 };
+
+    it.each([
+      ["retracted", "[RETRACTED]", "Retraction notice", "1 retracted"],
+      ["withdrawn", "[WITHDRAWN]", "Withdrawal notice", "1 withdrawn"],
+      ["removed", "[REMOVED]", "Removal notice", "1 removed by the publisher"],
+      [
+        "partially_retracted",
+        "[PARTIALLY RETRACTED]",
+        "Retraction notice",
+        "1 partially retracted",
+      ],
+      ["concern", "[CONCERN]", "Notice", "1 concern"],
+    ] as const)("should name what happened: %s", (type, label, notice, count) => {
+      const finding = { type, message: "Message", details: { retractionDoi: "10.1234/notice" } };
+      const outdated = { type: "metadata_outdated" as const, message: "Updated" };
+      const findings = [outdated, finding];
+      const results: CheckResult[] = [{ ...base, id: "x", status: "warning", findings }];
+      const lines = formatCheckTextOutput({ results, summary }).split("\n");
+      expect(lines[0]).toBe(`${label} x`);
+      expect(lines).toContain("  Message");
+      expect(lines).toContain(`  ${notice}: https://doi.org/10.1234/notice`);
+      expect(lines.at(-1)).toBe(`Summary: 1 checked, ${count}, 1 outdated`);
+    });
+
+    it("should show and count notices without changing the status", () => {
+      const results: CheckResult[] = [
+        {
+          ...base,
+          id: "x",
+          status: "ok",
+          findings: [],
+          notices: [
+            { type: "correction", message: "Correction published", doi: "10.1234/correction" },
+            { type: "erratum", message: "Erratum published on 2024-06-01" },
+          ],
+        },
+      ];
+      const result = { results, summary: { ...summary, ok: 1, warnings: 0 } };
+      expect(formatCheckTextOutput(result).split("\n")).toEqual([
+        "[OK] x",
+        "  \u2139 Correction published: https://doi.org/10.1234/correction",
+        "  \u2139 Erratum published on 2024-06-01",
+        "",
+        "Summary: 1 checked, 1 ok, 1 with notices",
+      ]);
+      expect(formatCheckJsonOutput(result).results[0]).toMatchObject({
+        status: "ok",
+        notices: [{ type: "correction" }, { type: "erratum" }],
+      });
+    });
+  });
+
   describe("references that could not be verified (#192)", () => {
     const base = { uuid: "u", checkedAt: "2026-02-15T10:00:00.000Z", checkedSources: [] };
     const notCovered: Unverified = {

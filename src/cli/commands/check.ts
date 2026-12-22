@@ -5,7 +5,7 @@ import { Library } from "../../core/library.js";
 import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
 import { findingLabel, mostSevereType } from "../../features/check/finding-types.js";
 import type { FixInteractionResult } from "../../features/check/fix-interaction.js";
-import type { CheckFinding, CheckResult } from "../../features/check/types.js";
+import type { CheckFinding, CheckNotice, CheckResult } from "../../features/check/types.js";
 import {
   type Selection,
   identifiersOfSelected,
@@ -115,6 +115,18 @@ function formatFieldDiff(diff: {
   return `  ${diff.field}: "${local}" → "${remote}"`;
 }
 
+/** What the DOI of a finding is */
+const NOTICE_NAMES: { [type in CheckFinding["type"]]?: string } = {
+  retracted: "Retraction notice",
+  partially_retracted: "Retraction notice",
+  withdrawn: "Withdrawal notice",
+  removed: "Removal notice",
+};
+
+function formatNotice({ message, doi }: CheckNotice): string {
+  return `  \u2139 ${message}${doi ? `: https://doi.org/${doi}` : ""}`;
+}
+
 /**
  * Format a single finding's details.
  */
@@ -136,7 +148,8 @@ function formatFindingDetails(finding: CheckFinding, refArgument: string): strin
   } else {
     lines.push(`  ${finding.message}`);
     if (finding.details?.retractionDoi) {
-      lines.push(`  Retraction notice: https://doi.org/${finding.details.retractionDoi}`);
+      const name = NOTICE_NAMES[finding.type] ?? "Notice";
+      lines.push(`  ${name}: https://doi.org/${finding.details.retractionDoi}`);
     }
     if (finding.details?.newDoi) {
       lines.push(`  New DOI: https://doi.org/${finding.details.newDoi}`);
@@ -149,25 +162,26 @@ function formatFindingDetails(finding: CheckFinding, refArgument: string): strin
   return lines;
 }
 
-const FINDING_TYPE_KEYS: Record<string, string> = {
-  retracted: "retracted",
-  concern: "concern",
-  metadata_mismatch: "mismatch",
-  metadata_outdated: "outdated",
-  version_changed: "versionChanged",
-};
+/** How the summary names the findings of each type, in its order */
+const SUMMARY_NAMES: [CheckFinding["type"], string][] = [
+  ["retracted", "retracted"],
+  ["withdrawn", "withdrawn"],
+  ["removed", "removed by the publisher"],
+  ["partially_retracted", "partially retracted"],
+  ["concern", "concern"],
+  ["metadata_mismatch", "mismatch"],
+  ["metadata_outdated", "outdated"],
+  ["version_changed", "version changed"],
+];
 
-/**
- * Count finding types across all results.
- */
-function countFindingTypes(result: CheckOperationResult): Record<string, number> {
-  const counts: Record<string, number> = {};
-  const allFindings = result.results.flatMap((r) => r.findings);
-  for (const f of allFindings) {
-    const key = FINDING_TYPE_KEYS[f.type] ?? f.type;
-    counts[key] = (counts[key] ?? 0) + 1;
+/** The findings of all results by type, such as `1 retracted`; those of unknown types come last */
+function countFindings(result: CheckOperationResult): string[] {
+  const names = new Map<string, string>(SUMMARY_NAMES);
+  const counts = new Map([...names.keys()].map((type) => [type, 0]));
+  for (const { type } of result.results.flatMap((r) => r.findings)) {
+    counts.set(type, (counts.get(type) ?? 0) + 1);
   }
-  return counts;
+  return [...counts].flatMap(([type, n]) => (n > 0 ? [`${n} ${names.get(type) ?? type}`] : []));
 }
 
 /**
@@ -177,28 +191,12 @@ export function formatCheckTextOutput(result: CheckOperationResult): string {
   const lines = formatResults(result);
 
   const { summary } = result;
-  const parts: string[] = [`${summary.total} checked`];
-  // Count specific finding types
-  const fc = countFindingTypes(result);
-  const summaryItems: [string, string][] = [
-    ["retracted", "retracted"],
-    ["concern", "concern"],
-    ["mismatch", "mismatch"],
-    ["outdated", "outdated"],
-    ["versionChanged", "version changed"],
-  ];
-  const knownKeys = new Set(summaryItems.map(([key]) => key));
-  for (const [key, label] of summaryItems) {
-    const count = fc[key] ?? 0;
-    if (count > 0) parts.push(`${count} ${label}`);
-  }
-  // Include any finding types not in the known mapping
-  for (const [key, count] of Object.entries(fc)) {
-    if (!knownKeys.has(key) && count > 0) parts.push(`${count} ${key}`);
-  }
+  const parts: string[] = [`${summary.total} checked`, ...countFindings(result)];
   if (summary.unverified > 0) parts.push(`${summary.unverified} unverified`);
   if (summary.ok > 0) parts.push(`${summary.ok} ok`);
   if (summary.skipped > 0) parts.push(`${summary.skipped} skipped`);
+  const withNotices = result.results.filter(({ notices = [] }) => notices.length > 0).length;
+  if (withNotices > 0) parts.push(`${withNotices} with notices`);
   lines.push(`Summary: ${parts.join(", ")}`);
 
   lines.push(...formatNotSaved(result.notSaved ?? []));
@@ -216,6 +214,7 @@ function formatResults(result: CheckOperationResult): string[] {
     for (const finding of r.findings) {
       lines.push(...formatFindingDetails(finding, argumentOf(r)));
     }
+    lines.push(...(r.notices ?? []).map(formatNotice));
     lines.push(...(r.unverified ?? []).map(({ message }) => `  ${message}`));
     lines.push("");
   }
