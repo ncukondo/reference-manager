@@ -13,7 +13,7 @@ import { type CslItem, FetchedCslItemSchema } from "../../core/csl-json/types.js
 
 // Set User-Agent for polite access to Crossref API (higher rate limits, no throttling)
 util.setUserAgent(
-  `reference-manager/${packageJson.version} (https://github.com/ncukondo/reference-manager; mailto:ncukondo@gmail.com)`
+  `reference-manager/${packageJson.version} (https://github.com/ncukondo/reference-manager; mailto:example@example.com)`
 );
 import { ARXIV_ID_PATTERN } from "./detector.js";
 import { getRateLimiter } from "./rate-limiter.js";
