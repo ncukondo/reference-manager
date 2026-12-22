@@ -97,6 +97,7 @@ export async function executeCheck(
 function getStatusLabel(result: CheckResult): string {
   if (result.status === "skipped") return "[SKIPPED]";
   if (result.status === "ok") return "[OK]";
+  if (result.status === "unverified") return "[UNVERIFIED]";
   if (result.findings.length === 0) return "[WARNING]";
 
   // Priority order: most severe first
@@ -224,6 +225,7 @@ export function formatCheckTextOutput(result: CheckOperationResult): string {
   for (const [key, count] of Object.entries(fc)) {
     if (!knownKeys.has(key) && count > 0) parts.push(`${count} ${key}`);
   }
+  if (summary.unverified > 0) parts.push(`${summary.unverified} unverified`);
   if (summary.ok > 0) parts.push(`${summary.ok} ok`);
   if (summary.skipped > 0) parts.push(`${summary.skipped} skipped`);
   lines.push(`Summary: ${parts.join(", ")}`);
@@ -234,7 +236,7 @@ export function formatCheckTextOutput(result: CheckOperationResult): string {
   return lines.join("\n");
 }
 
-/** Each result with its findings, followed by an empty line. */
+/** Each result with its findings and what could not be checked, followed by an empty line. */
 function formatResults(result: CheckOperationResult): string[] {
   const lines: string[] = [];
   const argumentOf = commandArgumentOf(result.repeated ?? []);
@@ -243,6 +245,7 @@ function formatResults(result: CheckOperationResult): string[] {
     for (const finding of r.findings) {
       lines.push(...formatFindingDetails(finding, argumentOf(r)));
     }
+    lines.push(...(r.unverified ?? []).map(({ message }) => `  ${message}`));
     lines.push("");
   }
   return lines;

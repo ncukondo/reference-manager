@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
+import type { CheckFinding, CheckResult, Unverified } from "../check/types.js";
 import { type CheckOperationOptions, checkReferences } from "./check.js";
 
 // Mock checker
@@ -218,6 +219,130 @@ describe("checkReferences", () => {
         title: "New",
         custom: { tags: ["new"], check: { checked_at: "2026-01-01T00:00:00.000Z" } },
       });
+    });
+  });
+
+  describe("references that could not be verified (#192)", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const notCovered: Unverified = {
+      source: "crossref",
+      parts: ["metadata", "updates"],
+      reason: "other_agency",
+      agency: "JaLC",
+      message: "Not covered",
+    };
+    const failed: Unverified = {
+      source: "pubmed",
+      parts: ["updates"],
+      reason: "service_failed",
+      service: "pubmed",
+      error: "503",
+      message: "Not checked",
+    };
+    const retracted: CheckFinding = { type: "retracted", message: "Retracted" };
+
+    async function check(
+      result: Pick<CheckResult, "status" | "findings" | "unverified">,
+      options: CheckOperationOptions = {}
+    ) {
+      const { checkReference } = await import("../check/checker.js");
+      vi.mocked(checkReference).mockImplementation(async (item) => ({
+        id: item.id,
+        uuid: item.custom?.uuid ?? "",
+        checkedAt: at,
+        checkedSources: [],
+        ...result,
+      }));
+      return checkReferences(library, { identifiers: ["checked-2024"], skipDays: 0, ...options });
+    }
+    const saved = () => library.items[3]?.custom?.check;
+
+    it("saves that a DOI is not covered, so that --days applies", async () => {
+      const { summary } = await check({
+        status: "unverified",
+        findings: [],
+        unverified: [notCovered],
+      });
+
+      expect(summary).toEqual({ total: 1, ok: 0, warnings: 0, unverified: 1, skipped: 0 });
+      expect(saved()).toEqual({
+        checked_at: at,
+        status: "unverified",
+        findings: [],
+        unverified: [notCovered],
+      });
+    });
+
+    it("saves a finding with what is not covered", async () => {
+      await check({ status: "warning", findings: [retracted], unverified: [notCovered] });
+      expect(saved()).toMatchObject({ status: "retracted", unverified: [notCovered] });
+    });
+
+    it("replaces what was not covered by the next result", async () => {
+      await check({ status: "unverified", findings: [], unverified: [notCovered] });
+      await check({ status: "ok", findings: [] });
+      expect(saved()).toEqual({ checked_at: at, status: "ok", findings: [] });
+    });
+
+    it.each([
+      ["alone", { status: "unverified", findings: [], unverified: [failed] }],
+      [
+        "with one not covered",
+        { status: "unverified", findings: [], unverified: [notCovered, failed] },
+      ],
+      ["with a finding", { status: "warning", findings: [retracted], unverified: [failed] }],
+    ] as const)("keeps the previous check when a service failed: %s", async (_name, result) => {
+      const before = structuredClone(saved());
+      const { results, ...rest } = await check(result as never);
+
+      expect(results[0]).toMatchObject(result);
+      expect(saved()).toEqual(before);
+      expect(library.saves).toBe(0);
+      expect(rest).not.toHaveProperty("notSaved");
+    });
+
+    it("asks again on the next run after a failure, and not after a saved result", async () => {
+      const { checkReference } = await import("../check/checker.js");
+      const options = { identifiers: ["smith-2024"], skipDays: 7 };
+
+      await check({ status: "unverified", findings: [], unverified: [failed] }, options);
+      const second = await check(
+        { status: "unverified", findings: [], unverified: [notCovered] },
+        // Checked "now", as the days count from it
+        options
+      );
+      expect(second.results[0]?.status).toBe("unverified");
+      expect(checkReference).toHaveBeenCalledTimes(2);
+
+      library.changeExternally((draft) => {
+        const item = library.items[0] as CslItem;
+        const check = { ...item.custom?.check, checked_at: new Date().toISOString() };
+        draft.update(item, { custom: { check } } as Partial<CslItem>);
+      });
+      const third = await checkReferences(library, options);
+      expect(third.results[0]?.status).toBe("skipped");
+    });
+
+    it("reports a check that throws as unverified, and does not save it", async () => {
+      const { checkReference } = await import("../check/checker.js");
+      vi.mocked(checkReference).mockRejectedValue(new Error("boom"));
+
+      const result = await checkReferences(library, { identifiers: ["smith-2024"] });
+
+      expect(result.results[0]).toMatchObject({
+        id: "smith-2024",
+        status: "unverified",
+        findings: [],
+        unverified: [{ reason: "check_failed", error: "boom", parts: ["metadata", "updates"] }],
+      });
+      expect(result.summary).toMatchObject({ ok: 0, unverified: 1 });
+      expect(library.items[0]?.custom?.check).toBeUndefined();
+
+      const updatesOnly = await checkReferences(library, {
+        identifiers: ["smith-2024"],
+        metadata: false,
+      });
+      expect(updatesOnly.results[0]?.unverified).toMatchObject([{ parts: ["updates"] }]);
     });
   });
 

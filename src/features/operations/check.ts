@@ -4,7 +4,9 @@ import {
 } from "../../core/ambiguous-reference-error.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
+import type { CheckConfig } from "../check/checker.js";
 import type { CheckResult } from "../check/types.js";
+import { checkFailed, checkedParts, isWorthRetrying } from "../check/unverified.js";
 import { describeAmbiguity } from "./ambiguity.js";
 
 export interface CheckOperationOptions {
@@ -47,6 +49,8 @@ export interface CheckOperationResult {
     total: number;
     ok: number;
     warnings: number;
+    /** Not fully checked, and without findings; those with findings count as warnings */
+    unverified: number;
     skipped: number;
   };
 }
@@ -171,8 +175,8 @@ function fillSkippedResults(tasks: IndexedTask[], results: CheckResult[]): void 
 async function checkInParallel(
   tasks: IndexedTask[],
   results: CheckResult[],
-  checkFn: (item: CslItem, config?: CheckOperationOptions["config"]) => Promise<CheckResult>,
-  config?: CheckOperationOptions["config"]
+  checkFn: (item: CslItem, config?: CheckConfig) => Promise<CheckResult>,
+  config: CheckConfig
 ): Promise<void> {
   for (let i = 0; i < tasks.length; i += CHECK_CONCURRENCY) {
     const chunk = tasks.slice(i, i + CHECK_CONCURRENCY);
@@ -181,27 +185,31 @@ async function checkInParallel(
     for (const [j, task] of chunk.entries()) {
       const outcome = settled[j];
       results[task.index] =
-        outcome?.status === "fulfilled" ? outcome.value : buildFallbackResult(task.item);
+        outcome?.status === "fulfilled"
+          ? outcome.value
+          : buildFailedResult(task.item, outcome?.reason, config);
     }
   }
 }
 
 /**
- * Build a fallback result when an API call fails.
+ * The result of a reference whose check threw: nothing is known of it.
  */
-function buildFallbackResult(item: CslItem): CheckResult {
+function buildFailedResult(item: CslItem, error: unknown, config: CheckConfig): CheckResult {
   return {
     id: item.id,
     uuid: item.custom?.uuid ?? "",
-    status: "ok",
+    status: "unverified",
     findings: [],
+    unverified: [checkFailed(checkedParts(config.metadata !== false), error)],
     checkedAt: new Date().toISOString(),
     checkedSources: [],
   };
 }
 
 /**
- * Save all results in one write, into the references as they are now.
+ * Save all results in one write, into the references as they are now. Where a service failed, the
+ * previous check stays, so that the next run asks again (#192).
  * @returns Those that could not be saved: the reference was removed since the check began, or it
  *   cannot be told apart from another one
  */
@@ -212,7 +220,8 @@ async function saveAllResults(
 ): Promise<UnsavedCheckResult[]> {
   const checked = tasks.flatMap(({ item, index }) => {
     const result = results[index];
-    return result && result.status !== "skipped" ? [{ item, result }] : [];
+    const isCheck = result && result.status !== "skipped" && !isWorthRetrying(result);
+    return isCheck ? [{ item, result }] : [];
   });
   if (checked.length === 0) return [];
   return library.write((draft) => {
@@ -292,6 +301,7 @@ function toCheckData(result: CheckResult) {
       message: f.message,
       ...(f.details ? { details: snakeCaseKeys(f.details) } : {}),
     })),
+    ...(result.unverified && { unverified: result.unverified }),
   };
 }
 
@@ -315,6 +325,7 @@ function computeSummary(results: CheckResult[]): CheckOperationResult["summary"]
     total: results.length,
     ok: results.filter((r) => r.status === "ok").length,
     warnings: results.filter((r) => r.status === "warning").length,
+    unverified: results.filter((r) => r.status === "unverified").length,
     skipped: results.filter((r) => r.status === "skipped").length,
   };
 }

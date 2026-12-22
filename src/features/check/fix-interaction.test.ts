@@ -93,6 +93,33 @@ describe("fix-interaction", () => {
     expect(result.skipped).toBe(0);
   });
 
+  it("should offer nothing for an unverified result (#192)", async () => {
+    const { runFixInteraction } = await import("./fix-interaction.js");
+    const { render } = await import("ink");
+    const unverified: CheckResult = {
+      id: "ok-2024",
+      uuid: "uuid-2",
+      status: "unverified",
+      findings: [],
+      unverified: [
+        {
+          source: "crossref",
+          parts: ["updates"],
+          reason: "other_agency",
+          agency: "JaLC",
+          message: "Not covered",
+        },
+      ],
+      checkedAt: "2026-02-15T10:00:00.000Z",
+      checkedSources: [],
+    };
+
+    const result = await runFixInteraction([unverified], mockLibrary as never, () => items[1]);
+
+    expect(result).toEqual({ totalFindings: 0, applied: 0, skipped: 0, removed: [] });
+    expect(render).not.toHaveBeenCalled();
+  });
+
   it("should skip results with skipped status", async () => {
     const { runFixInteraction } = await import("./fix-interaction.js");
 
