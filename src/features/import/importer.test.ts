@@ -82,9 +82,8 @@ describe("importer", () => {
       it.each([
         ["ris", "TY  - JOUR\nER  - "],
         ["ris", "TY  - JOUR\rER  - "],
-        // Relies on the NBIB import losing the PMID (citation-js drops the RIS `AN` it becomes).
-        // Once the PMID is kept, this entry has a readable field: use one without a PMID here.
-        ["nbib", "PMID- 12345678\nOWN - NLM\nSTAT- MEDLINE"],
+        // Tags that are not converted; with a PMID the entry would have a field (#167)
+        ["nbib", "OWN - NLM\nSTAT- MEDLINE"],
         ["bibtex", "@article{key2024,\n}"],
       ] as const)(
         "should fail on %s with only an entry without fields (%j)",
@@ -109,6 +108,21 @@ describe("importer", () => {
         if (results[1]?.success) {
           expect(results[1].item.title).toBe("Readable");
         }
+      });
+
+      it("should keep an NBIB entry with only a PMID, which can be fetched again (#167)", async () => {
+        const { results } = await importFromContent(
+          "PMID- 12345678\nOWN - NLM\nSTAT- MEDLINE",
+          "auto",
+          {}
+        );
+
+        expect(results).toHaveLength(1);
+        expect(results[0]).toMatchObject({
+          success: true,
+          source: "nbib",
+          item: { type: "article-journal", PMID: "12345678" },
+        });
       });
 
       it("should keep a CSL-JSON item with only an id and a type", async () => {

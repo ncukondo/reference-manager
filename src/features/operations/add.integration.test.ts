@@ -672,6 +672,40 @@ ER  - `,
       expect(result.skipped[0].existingId).toBe("existing2024");
     });
 
+    it("should skip an NBIB record whose PMID is in the library (#167)", async () => {
+      await library.write((draft) =>
+        draft.add({
+          id: "existing2024",
+          type: "article-journal",
+          title: "Fetched by PMID earlier",
+          PMID: "12345678",
+        })
+      );
+      const nbibPath = path.join(testDir, "pubmed.nbib");
+      await fs.writeFile(
+        nbibPath,
+        "PMID- 12345678\nTI  - The same article\nFAU - Smith, John\nAU  - Smith J\nDP  - 2024\n\n" +
+          "PMID- 87654321\nTI  - Another article\nFAU - Doe, Jane\nAU  - Doe J\nDP  - 2024\n",
+        "utf-8"
+      );
+
+      const result = await addReferences([nbibPath], library, { force: false });
+
+      expect(result.skipped).toHaveLength(1);
+      expect(result.skipped[0]).toMatchObject({
+        existingId: "existing2024",
+        duplicateType: "pmid",
+      });
+      expect(result.added).toHaveLength(1);
+      const saved = (await (await Library.load(libraryPath)).getAll()).find(
+        (item) => item.PMID === "87654321"
+      );
+      expect(saved).toMatchObject({
+        title: "Another article",
+        author: [{ family: "Doe", given: "Jane" }],
+      });
+    });
+
     it("should add duplicates when force is true", async () => {
       // Add existing reference
       await library.write((draft) =>

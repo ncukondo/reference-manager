@@ -58,13 +58,12 @@ export function parseRis(content: string): ParseResult {
 /**
  * NBIB to RIS tag mapping
  *
- * Maps PubMed MEDLINE tags to RIS equivalents
+ * Maps PubMed MEDLINE tags to RIS equivalents. Tags converted on their own are not listed:
+ * `PMID` and `PMC` (set on the CSL-JSON item, because citation-js drops the RIS tags they could
+ * become), `FAU` and `AU` (see `collectNbibAuthors`), `PT` (see `nbibRisType`) and `AID`/`LID`.
  */
 const NBIB_TO_RIS_TAG_MAP: Record<string, string> = {
-  PMID: "AN", // PubMed ID -> Accession Number
   TI: "TI", // Title -> Title
-  FAU: "AU", // Full Author -> Author
-  AU: "AU", // Author -> Author (short form, use FAU when available)
   JT: "JO", // Journal Title -> Journal Name
   TA: "JA", // Title Abbreviation -> Journal Abbreviation
   AB: "AB", // Abstract -> Abstract
@@ -75,9 +74,7 @@ const NBIB_TO_RIS_TAG_MAP: Record<string, string> = {
   LA: "LA", // Language -> Language
   MH: "KW", // MeSH Headings -> Keywords
   OT: "KW", // Other Terms -> Keywords
-  AD: "AD", // Affiliation/Address -> Author Address
   IS: "SN", // ISSN -> Serial Number
-  PT: "TY", // Publication Type -> Type of Reference
 };
 
 /**
@@ -93,11 +90,14 @@ const NBIB_PUBLICATION_TYPE_MAP: Record<string, string> = {
   Report: "RPRT",
 };
 
+/** One tag of an NBIB entry, with its continuation lines joined */
+type NbibTag = { tag: string; value: string };
+
 /**
  * Parse a single NBIB entry into tag-value pairs
  */
-function parseNbibEntry(entry: string): Array<{ tag: string; value: string }> {
-  const result: Array<{ tag: string; value: string }> = [];
+function parseNbibEntry(entry: string): NbibTag[] {
+  const result: NbibTag[] = [];
   const lines = entry.split("\n");
 
   let currentTag = "";
@@ -129,25 +129,100 @@ function parseNbibEntry(entry: string): Array<{ tag: string; value: string }> {
 }
 
 /**
- * Convert a single NBIB tag-value pair to RIS line
+ * Split NBIB content into its entries, leaving out blocks without a tag
+ */
+function splitNbibEntries(content: string): NbibTag[][] {
+  const trimmed = normalizeLineEndings(content).trim();
+  if (!trimmed) {
+    return [];
+  }
+
+  // Entries are separated by blank lines (PMID- starts each entry)
+  return trimmed
+    .split(/\n\s*\n/)
+    .map(parseNbibEntry)
+    .filter((tags) => tags.length > 0);
+}
+
+/** Values of one tag, in the order of the entry */
+function valuesOf(tags: NbibTag[], tag: string): string[] {
+  return tags.filter((t) => t.tag === tag && t.value !== "").map((t) => t.value);
+}
+
+/** Values of an `AID` or `LID` tag of one kind ("doi", "pii"), without the kind */
+function articleIdsOf(tags: NbibTag[], tag: "AID" | "LID", kind: string): string[] {
+  const suffix = ` [${kind}]`;
+  return valuesOf(tags, tag)
+    .filter((value) => value.endsWith(suffix))
+    .map((value) => value.slice(0, -suffix.length).trim());
+}
+
+/**
+ * Whether a short author name (`AU`, "Smith JA") belongs to a full one (`FAU`, "Smith, John A")
+ *
+ * The short name starts with the family name of the full one.
+ */
+function isShortFormOf(short: string, full: string): boolean {
+  const family = (full.split(",")[0] ?? "").trim().toLowerCase();
+  const name = short.toLowerCase();
+  return family !== "" && (name === family || name.startsWith(`${family} `));
+}
+
+/**
+ * Collect the authors of an entry, one name per author
+ *
+ * PubMed writes each author as `FAU` (full name) and `AU` (short form), and older records only `AU`.
+ * An `AU` belongs to the first earlier `FAU` that has no `AU` yet and whose family name it starts
+ * with; that author is named by the `FAU`. Any other `AU` is an author of its own, in its place.
+ */
+function collectNbibAuthors(tags: NbibTag[]): string[] {
+  const authors: Array<{ full?: string; short?: string }> = [];
+
+  for (const { tag, value } of tags) {
+    if (value === "") {
+      continue;
+    }
+    if (tag === "FAU") {
+      authors.push({ full: value });
+    } else if (tag === "AU") {
+      const owner = authors.find(
+        (author) =>
+          author.full !== undefined &&
+          author.short === undefined &&
+          isShortFormOf(value, author.full)
+      );
+      if (owner) {
+        owner.short = value;
+      } else {
+        authors.push({ short: value });
+      }
+    }
+  }
+
+  return authors.map((author) => author.full ?? author.short ?? "");
+}
+
+/**
+ * RIS type of an entry: that of its first `PT` with a known type, or JOUR
+ *
+ * PubMed often writes several (`Journal Article`, `Research Support, Non-U.S. Gov't`, ...), and one
+ * RIS `TY` each would start a record each.
+ */
+function nbibRisType(tags: NbibTag[]): string {
+  for (const value of valuesOf(tags, "PT")) {
+    const risType = NBIB_PUBLICATION_TYPE_MAP[value];
+    if (risType) {
+      return risType;
+    }
+  }
+  return "JOUR";
+}
+
+/**
+ * Convert a single NBIB tag-value pair to a RIS line
  * @returns RIS line or null if tag should be skipped
  */
-function convertNbibTagToRisLine(
-  tag: string,
-  value: string
-): { line: string; isType?: boolean } | null {
-  // Handle DOI specially (AID tag with [doi] suffix)
-  if (tag === "AID" && value.includes("[doi]")) {
-    const doi = value.replace(/\s*\[doi\].*$/, "").trim();
-    return { line: `DO  - ${doi}` };
-  }
-
-  // Handle PII specially (AID tag with [pii] suffix)
-  if (tag === "AID" && value.includes("[pii]")) {
-    const pii = value.replace(/\s*\[pii\].*$/, "").trim();
-    return { line: `C1  - ${pii}` }; // C1 = Custom Field 1
-  }
-
+function convertNbibTagToRisLine(tag: string, value: string): string | null {
   // Get mapped RIS tag
   const risTag = NBIB_TO_RIS_TAG_MAP[tag];
   if (!risTag) {
@@ -157,97 +232,98 @@ function convertNbibTagToRisLine(
   // Handle publication year (extract year only)
   if (risTag === "PY") {
     const yearMatch = value.match(/^(\d{4})/);
-    return yearMatch ? { line: `PY  - ${yearMatch[1]}` } : null;
+    return yearMatch ? `PY  - ${yearMatch[1]}` : null;
   }
 
-  // Handle publication type
-  if (risTag === "TY") {
-    const risType = NBIB_PUBLICATION_TYPE_MAP[value] || "JOUR";
-    return { line: `TY  - ${risType}`, isType: true };
+  // ISSN: drop the medium PubMed adds ("1234-5678 (Electronic)")
+  if (risTag === "SN") {
+    return `SN  - ${value.replace(/\s*\((?:Print|Electronic|Linking)\)$/i, "")}`;
   }
 
-  return { line: `${risTag}  - ${value}` };
+  return `${risTag}  - ${value}`;
 }
 
 /**
- * Convert a single NBIB entry to RIS format
+ * Convert a single NBIB entry to one RIS record
  */
-function convertSingleNbibEntryToRis(entry: string): string {
-  const parsed = parseNbibEntry(entry);
+function convertNbibEntryToRis(tags: NbibTag[]): string {
+  const risLines = [`TY  - ${nbibRisType(tags)}`];
 
-  if (parsed.length === 0) {
-    return "";
-  }
-
-  const risLines: string[] = [];
-  let hasType = false;
-
-  for (const { tag, value } of parsed) {
-    const converted = convertNbibTagToRisLine(tag, value);
-    if (!converted) {
-      continue;
-    }
-
-    if (converted.isType) {
-      risLines.unshift(converted.line); // TY must be first
-      hasType = true;
-    } else {
-      risLines.push(converted.line);
+  for (const { tag, value } of tags) {
+    const line = convertNbibTagToRisLine(tag, value);
+    if (line) {
+      risLines.push(line);
     }
   }
 
-  // Add default type if not present
-  if (!hasType) {
-    risLines.unshift("TY  - JOUR");
+  for (const author of collectNbibAuthors(tags)) {
+    risLines.push(`AU  - ${author}`);
   }
 
-  // Add end record tag
+  // DOI from AID, else from LID (the location ID, which is the DOI of articles published ahead)
+  const doi = articleIdsOf(tags, "AID", "doi")[0] ?? articleIdsOf(tags, "LID", "doi")[0];
+  if (doi) {
+    risLines.push(`DO  - ${doi}`);
+  }
+
+  // PII -> Custom Field 1
+  for (const pii of articleIdsOf(tags, "AID", "pii")) {
+    risLines.push(`C1  - ${pii}`);
+  }
+
   risLines.push("ER  -");
 
   return risLines.join("\n");
 }
 
 /**
+ * Identifiers of an NBIB entry that RIS cannot carry through citation-js
+ */
+function nbibIdentifiers(tags: NbibTag[]): Pick<CslItem, "PMID" | "PMCID"> {
+  const identifiers: Pick<CslItem, "PMID" | "PMCID"> = {};
+
+  const pmid = valuesOf(tags, "PMID")[0];
+  if (pmid) {
+    identifiers.PMID = pmid;
+  }
+
+  const pmc = valuesOf(tags, "PMC")[0];
+  if (pmc) {
+    identifiers.PMCID = /^\d+$/.test(pmc) ? `PMC${pmc}` : pmc;
+  }
+
+  return identifiers;
+}
+
+/**
  * Convert NBIB (PubMed MEDLINE) format to RIS format
+ *
+ * Each entry becomes one RIS record. The PMID and PMCID are not written: see `parseNbib`.
  *
  * @param content - NBIB content string
  * @returns RIS format string
  */
 export function convertNbibToRis(content: string): string {
-  const trimmed = normalizeLineEndings(content).trim();
-
-  if (!trimmed) {
-    return "";
-  }
-
-  // Split into entries by blank lines (PMID- starts each entry)
-  const entries = trimmed.split(/\n\s*\n/).filter((e) => e.trim());
-
-  const risEntries = entries.map((entry) => convertSingleNbibEntryToRis(entry)).filter(Boolean);
-
-  return risEntries.join("\n\n");
+  return splitNbibEntries(content).map(convertNbibEntryToRis).join("\n\n");
 }
 
 /**
  * Parse NBIB (PubMed MEDLINE) content to CSL-JSON
  *
- * Converts NBIB to RIS format first, then parses with citation-js
+ * Converts NBIB to RIS format first, then parses with citation-js. The PMID and PMCID are then set
+ * on the item read from the same entry: citation-js keeps no RIS tag they could become (#167).
  *
  * @param content - NBIB content string
  * @returns Parse result with CSL-JSON items
  */
 export function parseNbib(content: string): ParseResult {
-  const trimmed = normalizeLineEndings(content).trim();
-
   // Handle empty input
-  if (!trimmed) {
+  if (!normalizeLineEndings(content).trim()) {
     return { success: true, items: [] };
   }
 
-  // Convert NBIB to RIS
-  const risContent = convertNbibToRis(trimmed);
-
-  if (!risContent) {
+  const entries = splitNbibEntries(content);
+  if (entries.length === 0) {
     return {
       success: false,
       items: [],
@@ -255,8 +331,27 @@ export function parseNbib(content: string): ParseResult {
     };
   }
 
-  // Parse the RIS content
-  return parseRis(risContent);
+  const result = parseRis(entries.map(convertNbibEntryToRis).join("\n\n"));
+  if (!result.success) {
+    return result;
+  }
+
+  // Each entry is one RIS record, so the items are in the order of the entries
+  if (result.items.length !== entries.length) {
+    return {
+      success: false,
+      items: [],
+      error: `Failed to parse NBIB: ${entries.length} entries were read as ${result.items.length}`,
+    };
+  }
+
+  return {
+    success: true,
+    items: result.items.map((item, index) => ({
+      ...item,
+      ...nbibIdentifiers(entries[index] ?? []),
+    })),
+  };
 }
 
 /**
