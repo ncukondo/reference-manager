@@ -77,9 +77,9 @@ Each follows Red-Green-Refactor (see `spec/guidelines/testing.md`).
 
 ### Step 7: Acceptance tests with processes (Node and the Bun binary)
 
-- [ ] Remove while another reference starts using the folder: 50 of 50
-- [ ] A folder that does not answer: another process writes meanwhile
-- [ ] `--move --force` on the attachment itself
+- [x] Remove while another reference starts using the folder: 50 of 50
+- [x] A folder that does not answer: another process writes meanwhile
+- [x] `--move --force` on the attachment itself
 
 ### Step 8: Documents
 
