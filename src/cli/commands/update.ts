@@ -5,6 +5,10 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import { CslValidationError } from "../../core/csl-json/validator.js";
 import { type IdentifierType, MANAGED_CUSTOM_FIELDS } from "../../core/library-interface.js";
 import { Library } from "../../core/library.js";
+import {
+  type ArrayOperation,
+  applyArrayOperation,
+} from "../../features/operations/array-operations.js";
 import { formatChangeDetails } from "../../features/operations/change-details.js";
 import { type UpdateOperationResult, updateReference } from "../../features/operations/update.js";
 import { InputParseError, UserInputError } from "../../utils/errors.js";
@@ -38,7 +42,7 @@ export interface SetOperation {
  *
  * @param input - Input string in format "field=value", "field+=value", or "field-=value"
  * @returns Parsed SetOperation
- * @throws Error if syntax is invalid
+ * @throws UserInputError if syntax is invalid
  */
 export function parseSetOption(input: string): SetOperation {
   // Match: field(+=|-=|=)value
@@ -46,7 +50,7 @@ export function parseSetOption(input: string): SetOperation {
   const match = input.match(/^([a-zA-Z][a-zA-Z0-9_.]*)([\+\-]?=)(.*)$/);
 
   if (!match) {
-    throw new Error(
+    throw new UserInputError(
       `Invalid --set syntax: "${input}". Use field=value, field+=value, or field-=value`
     );
   }
@@ -88,11 +92,6 @@ const STRING_FIELDS = new Set([
 ]);
 
 /**
- * Array fields that support +=/-= operators. `keyword` is handled on its own: see `applyKeyword`.
- */
-const ARRAY_FIELDS = new Set(["custom.tags", "custom.additional_urls"]);
-
-/**
  * Name fields (author, editor).
  */
 const NAME_FIELDS = new Set(["author", "editor"]);
@@ -106,111 +105,178 @@ const DATE_RAW_FIELDS = new Set(["issued.raw", "accessed.raw"]);
  * Parse author value into CSL name objects.
  *
  * @param value - Author string in format "Family, Given" or "Family, Given; Family2, Given2"
- * @returns Array of CSL name objects
+ * @returns Array of CSL name objects; undefined if no name is given
  */
-function parseAuthorValue(value: string): Array<{ family: string; given?: string }> {
-  return value.split(";").map((author) => {
-    const trimmed = author.trim();
-    const parts = trimmed.split(",").map((p) => p.trim());
-    if (parts.length >= 2 && parts[0] && parts[1]) {
-      return { family: parts[0], given: parts[1] };
-    }
-    return { family: trimmed };
-  });
+function parseAuthorValue(value: string): Array<{ family: string; given?: string }> | undefined {
+  const names = value
+    .split(";")
+    .map((author) => author.trim())
+    .filter((author) => author !== "")
+    .map((trimmed) => {
+      const parts = trimmed.split(",").map((p) => p.trim());
+      if (parts.length >= 2 && parts[0] && parts[1]) {
+        return { family: parts[0], given: parts[1] };
+      }
+      return { family: trimmed };
+    });
+  return names.length > 0 ? names : undefined;
 }
 
-/**
- * Apply array operator to get the value object.
- */
-function applyArrayOperator(
-  operator: SetOperator,
-  value: string
-): unknown[] | { $add: string } | { $remove: string } {
-  if (operator === "+=") return { $add: value };
-  if (operator === "-=") return { $remove: value };
-  return value.split(",").map((v) => v.trim());
+/** How the value of a list field is written: `keyword` like CSL-JSON, the others with commas. */
+interface ListSyntax {
+  /** The elements of a value; empty ones are dropped */
+  split(value: string): string[];
+  /** One `+=`/`-=` value as an operation, in the form `resolveArrayOperations()` takes */
+  operation(operator: "+=" | "-=", value: string): ArrayOperation;
 }
 
 /**
  * `keyword` takes the CSL-JSON string form, as in a JSON update: keywords separated by ";", where
  * a comma is part of a keyword. `+=` and `-=` take one or more keywords the same way (#153).
  */
-function applyKeyword(operator: SetOperator, value: string): unknown {
-  if (operator === "=") return value;
-  const keywords = splitKeywords(value) ?? [];
-  return operator === "+=" ? { $add: keywords } : { $remove: keywords };
+const KEYWORD_SYNTAX: ListSyntax = {
+  split: (value) => splitKeywords(value) ?? [],
+  operation: (operator, value) => {
+    const keywords = splitKeywords(value) ?? [];
+    return operator === "+=" ? { $add: keywords } : { $remove: keywords };
+  },
+};
+
+/** Elements separated by commas, trimmed; empty ones are dropped. */
+const splitOnCommas = (value: string) =>
+  value
+    .split(",")
+    .map((v) => v.trim())
+    .filter((v) => v !== "");
+
+/** `custom.tags`: separated by commas, whatever the operator (#153). */
+const TAG_SYNTAX: ListSyntax = {
+  split: splitOnCommas,
+  operation: (operator, value) => {
+    const tags = splitOnCommas(value);
+    return operator === "+=" ? { $add: tags } : { $remove: tags };
+  },
+};
+
+/**
+ * `custom.additional_urls`: `=` separates with commas; `+=`/`-=` take one URL, as a URL may hold a
+ * comma.
+ */
+const URL_SYNTAX: ListSyntax = {
+  split: splitOnCommas,
+  operation: (operator, value) =>
+    operator === "+=" ? { $add: value.trim() } : { $remove: value.trim() },
+};
+
+const LIST_SYNTAXES: Record<string, ListSyntax> = {
+  keyword: KEYWORD_SYNTAX,
+  "custom.tags": TAG_SYNTAX,
+  "custom.additional_urls": URL_SYNTAX,
+};
+
+function listSyntax(field: string): ListSyntax | undefined {
+  return LIST_SYNTAXES[field];
 }
 
 /**
- * Handle custom.* array fields.
+ * The operations on one list, in the order given (#176). After an `=`, the list is known, so later
+ * operations are applied at once; before it, they are kept to be applied to the current list.
  */
-function handleCustomArrayField(
-  result: Record<string, unknown>,
-  field: string,
-  operator: SetOperator,
-  value: string
-): void {
-  const child = field.split(".")[1];
-  if (!child) return;
-  if (!result.custom) result.custom = {};
-  (result.custom as Record<string, unknown>)[child] = applyArrayOperator(operator, value);
+interface ListState {
+  /** Set by `=`: the list itself (undefined: removed); otherwise the operations to apply */
+  set?: { list: string[] | undefined };
+  steps: ArrayOperation[];
 }
 
-/**
- * Apply a single set operation to the result object.
- */
-function applySingleOperation(result: Record<string, unknown>, op: SetOperation): void {
+function addListOperation(state: ListState, op: SetOperation, syntax: ListSyntax): void {
   const { field, operator, value } = op;
-
-  if (PROTECTED_FIELDS.has(field)) {
-    throw new Error(`Cannot set protected field: ${field}`);
-  }
-
-  if (STRING_FIELDS.has(field)) {
-    result[field] = value === "" ? undefined : value;
+  if (operator === "=") {
+    const list = syntax.split(value);
+    state.set = { list: list.length > 0 ? list : undefined };
+    state.steps = [];
     return;
   }
-
-  if (field === "keyword") {
-    result[field] = applyKeyword(operator, value);
+  const operation = syntax.operation(operator, value);
+  const elements = Object.values(operation).flat();
+  if (!elements.some((element) => typeof element === "string" && element.trim() !== "")) {
+    const verb = operator === "+=" ? "add" : "remove";
+    throw new UserInputError(`Nothing to ${verb}: --set "${field}${operator}${value}"`);
+  }
+  if (!state.set) {
+    state.steps.push(operation);
     return;
   }
+  const list = applyArrayOperation(state.set.list ?? [], operation);
+  // No element left: the field is removed, as `keyword` is
+  state.set.list = list.length > 0 ? list : undefined;
+}
 
-  if (ARRAY_FIELDS.has(field)) {
-    if (field.startsWith("custom.")) {
-      handleCustomArrayField(result, field, operator, value);
-    } else {
-      result[field] = applyArrayOperator(operator, value);
-    }
+/** The value of a list field in the updates. */
+function listValue(state: ListState): unknown {
+  if (state.set) return state.set.list;
+  return state.steps.length === 1 ? state.steps[0] : { $steps: state.steps };
+}
+
+/** The value of a field that is not a list, given by `=`. Empty removes the field (undefined). */
+function scalarValue(field: string, value: string): unknown {
+  if (STRING_FIELDS.has(field)) return value === "" ? undefined : value;
+  if (NAME_FIELDS.has(field)) return parseAuthorValue(value);
+  if (DATE_RAW_FIELDS.has(field)) return value.trim() === "" ? undefined : { raw: value };
+  throw new UserInputError(`Unsupported field: ${field}`);
+}
+
+/** Put a value at the place of a field: `custom.tags` under `custom`, `issued.raw` as `issued`. */
+function placeValue(result: Record<string, unknown>, field: string, value: unknown): void {
+  if (field.startsWith("custom.")) {
+    if (!result.custom) result.custom = {};
+    (result.custom as Record<string, unknown>)[field.slice("custom.".length)] = value;
     return;
   }
-
-  if (NAME_FIELDS.has(field)) {
-    result[field] = parseAuthorValue(value);
-    return;
-  }
-
-  if (DATE_RAW_FIELDS.has(field)) {
-    const dateField = field.split(".")[0];
-    if (dateField) result[dateField] = { raw: value };
-    return;
-  }
-
-  throw new Error(`Unsupported field: ${field}`);
+  const key = DATE_RAW_FIELDS.has(field) ? (field.split(".")[0] as string) : field;
+  result[key] = value;
 }
 
 /**
  * Apply set operations to create a partial CslItem updates object.
  *
+ * Operations on one field are applied in the order given (#176): `=` replaces, and `+=`/`-=` add to
+ * or remove from a list. An empty value after `=` removes the field (#157).
+ *
  * @param operations - Array of set operations
  * @returns Partial CslItem object with updates
- * @throws Error if a protected or unsupported field is specified
+ * @throws UserInputError if a protected or unsupported field is specified, `+=`/`-=` is used on a
+ *   field that is not a list, or has nothing to add or remove
  */
 export function applySetOperations(operations: SetOperation[]): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
+  const lists = new Map<string, ListState>();
+  const scalars = new Map<string, unknown>();
+
   for (const op of operations) {
-    applySingleOperation(result, op);
+    const { field, operator, value } = op;
+    if (PROTECTED_FIELDS.has(field)) {
+      throw new UserInputError(`Cannot set protected field: ${field}`);
+    }
+    const syntax = listSyntax(field);
+    if (syntax) {
+      const state = lists.get(field) ?? { steps: [] };
+      addListOperation(state, op, syntax);
+      lists.set(field, state);
+      continue;
+    }
+    if (operator !== "=") {
+      const known =
+        STRING_FIELDS.has(field) || NAME_FIELDS.has(field) || DATE_RAW_FIELDS.has(field);
+      if (!known) throw new UserInputError(`Unsupported field: ${field}`);
+      throw new UserInputError(
+        `+= and -= are only for lists (custom.tags, custom.additional_urls, keyword): --set "${field}${operator}${value}"`
+      );
+    }
+    scalars.set(field, scalarValue(field, value));
   }
+
+  const result: Record<string, unknown> = {};
+  for (const [field, value] of scalars) placeValue(result, field, value);
+  for (const [field, state] of lists) placeValue(result, field, listValue(state));
   return result;
 }
 
@@ -392,7 +458,7 @@ function parseUpdateInput(
   file: string | undefined
 ): Promise<Partial<CslItem>> | Partial<CslItem> {
   if (setOptions && setOptions.length > 0 && file) {
-    throw new Error("Cannot use --set with a file argument. Use one or the other.");
+    throw new UserInputError("Cannot use --set with a file argument. Use one or the other.");
   }
 
   if (setOptions && setOptions.length > 0) {

@@ -297,4 +297,74 @@ describe("Update Command E2E --set option", () => {
       expect(update.stderr).toBe("");
     });
   });
+
+  describe("checks before saving and several --set on one field (#157, #176)", () => {
+    const run = async (...args: string[]) => {
+      const configPath = path.join(testDir, "config.toml");
+      await fs.writeFile(configPath, "", "utf-8");
+      return runCli(["--config", configPath, "update", "Smith-2024", ...args]);
+    };
+
+    it("should apply -= and += on one field in order", async () => {
+      const result = await run("--set", "custom.tags-=tag1", "--set", "custom.tags+=z");
+
+      expect(result.exitCode).toBe(0);
+      const [item] = await readLibrary();
+      expect(item.custom.tags).toEqual(["tag2", "z"]);
+    });
+
+    it("should apply = and += on one field in order", async () => {
+      const result = await run(
+        "--set",
+        "keyword=a; b",
+        "--set",
+        "keyword+=c",
+        "--set",
+        "keyword-=a"
+      );
+
+      expect(result.exitCode).toBe(0);
+      const [item] = await readLibrary();
+      expect(item.keyword).toBe("b; c");
+    });
+
+    it("should remove a list with an empty value", async () => {
+      const result = await run("--set", "custom.tags=", "--set", "author=");
+
+      expect(result.exitCode).toBe(0);
+      const [item] = await readLibrary();
+      expect(item.custom).not.toHaveProperty("tags");
+      expect(item).not.toHaveProperty("author");
+    });
+
+    it.each([
+      [["--set", "type=nonsense"], '"nonsense" is not a CSL type'],
+      [["--set", "issued.raw=2021-13-45"], "month 13 is not between 1 and 12"],
+      [["--set", "title+=x"], "only for lists"],
+      [["--set", "custom.tags+="], "Nothing to add"],
+    ])("should refuse %j with exit code 1 and change nothing", async (args, message) => {
+      const before = await fs.readFile(libraryPath, "utf-8");
+
+      const result = await run(...args);
+
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(await fs.readFile(libraryPath, "utf-8")).toBe(before);
+    });
+
+    it.each([
+      [{ id: "" }, "[Smith-2024] id: must not be empty"],
+      [{ issued: { "date-parts": [[2021, 2, 29]] } }, "day 29 is not in 2021-02"],
+    ])("should refuse %j in a JSON file", async (updates, message) => {
+      const before = await fs.readFile(libraryPath, "utf-8");
+      const updatesPath = path.join(testDir, "updates.json");
+      await fs.writeFile(updatesPath, JSON.stringify(updates), "utf-8");
+
+      const result = await run(updatesPath);
+
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(await fs.readFile(libraryPath, "utf-8")).toBe(before);
+    });
+  });
 });

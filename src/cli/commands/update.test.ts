@@ -4,6 +4,7 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import { resolveArrayOperations } from "../../features/operations/array-operations.js";
 import { formatUpdateJsonOutput } from "../../features/operations/json-output.js";
 import type { UpdateOperationResult } from "../../features/operations/update.js";
+import { UserInputError } from "../../utils/errors.js";
 import type { ExecutionContext } from "../execution-context.js";
 import {
   type SetOperation,
@@ -311,7 +312,7 @@ describe("update command", () => {
       const result = applySetOperations(operations);
 
       expect(result).toEqual({
-        custom: { tags: { $add: "urgent" } },
+        custom: { tags: { $add: ["urgent"] } },
       });
     });
 
@@ -321,7 +322,7 @@ describe("update command", () => {
       const result = applySetOperations(operations);
 
       expect(result).toEqual({
-        custom: { tags: { $remove: "done" } },
+        custom: { tags: { $remove: ["done"] } },
       });
     });
 
@@ -401,7 +402,7 @@ describe("update command", () => {
 
       const result = applySetOperations(operations);
 
-      expect(result).toEqual({ keyword: "alpha; Diabetes Mellitus, Type 2" });
+      expect(result).toEqual({ keyword: ["alpha", "Diabetes Mellitus, Type 2"] });
     });
 
     it("should remove keyword with an empty value (#153)", () => {
@@ -409,7 +410,7 @@ describe("update command", () => {
 
       const result = applySetOperations(operations);
 
-      expect(result).toEqual({ keyword: "" });
+      expect(result).toEqual({ keyword: undefined });
     });
 
     it("should add to keyword array", () => {
@@ -473,6 +474,105 @@ describe("update command", () => {
       }
     );
 
+    // #157: an empty value removes the field, for every field that can be set
+    describe("empty values", () => {
+      it.each<[string, Record<string, unknown>]>([
+        ["custom.tags", { custom: { tags: undefined } }],
+        ["custom.additional_urls", { custom: { additional_urls: undefined } }],
+        ["keyword", { keyword: undefined }],
+        ["author", { author: undefined }],
+        ["editor", { editor: undefined }],
+        ["issued.raw", { issued: undefined }],
+        ["accessed.raw", { accessed: undefined }],
+        ["title", { title: undefined }],
+      ])("should remove %s with an empty value", (field, expected) => {
+        expect(applySetOperations([{ field, operator: "=", value: "" }])).toEqual(expected);
+      });
+
+      it("should drop empty elements of a list", () => {
+        const tags = applySetOperations([
+          { field: "custom.tags", operator: "=", value: "a,, b ," },
+        ]);
+        expect(tags).toEqual({ custom: { tags: ["a", "b"] } });
+        const blank = applySetOperations([{ field: "custom.tags", operator: "=", value: " , " }]);
+        expect(blank).toEqual({ custom: { tags: undefined } });
+        const authors = applySetOperations([
+          { field: "author", operator: "=", value: "Smith, J; " },
+        ]);
+        expect(authors).toEqual({ author: [{ family: "Smith", given: "J" }] });
+      });
+
+      it.each(["custom.tags+=", "custom.tags-= ", "keyword+=;", "keyword-="])(
+        "should refuse %j, which names nothing to add or remove",
+        (input) => {
+          expect(() => applySetOperations([parseSetOption(input)])).toThrow(UserInputError);
+          expect(() => applySetOperations([parseSetOption(input)])).toThrow("Nothing to");
+        }
+      );
+    });
+
+    it.each(["title+=x", "author-=Smith", "issued.raw+=2024"])(
+      "should refuse %j: += and -= are for lists only",
+      (input) => {
+        expect(() => applySetOperations([parseSetOption(input)])).toThrow(UserInputError);
+        expect(() => applySetOperations([parseSetOption(input)])).toThrow("only for lists");
+      }
+    );
+
+    // #153: one separator per field, whatever the operator
+    it("should split += and -= of custom.tags on commas, and trim each tag", () => {
+      expect(applySetOperations([parseSetOption("custom.tags+= a, b ,")])).toEqual({
+        custom: { tags: { $add: ["a", "b"] } },
+      });
+      expect(applySetOperations([parseSetOption("custom.tags-=a,b")])).toEqual({
+        custom: { tags: { $remove: ["a", "b"] } },
+      });
+    });
+
+    it("should keep a URL with a comma as one element, trimmed", () => {
+      expect(
+        applySetOperations([parseSetOption("custom.additional_urls+= https://example.com/a,b ")])
+      ).toEqual({ custom: { additional_urls: { $add: "https://example.com/a,b" } } });
+    });
+
+    // #176: several --set on one field are applied in the order given
+    describe("several operations on one field", () => {
+      const apply = (...inputs: string[]) => applySetOperations(inputs.map(parseSetOption));
+
+      it("should keep +=/-= in order, to be applied to the current list", () => {
+        expect(apply("custom.tags-=a", "custom.tags+=z")).toEqual({
+          custom: { tags: { $steps: [{ $remove: ["a"] }, { $add: ["z"] }] } },
+        });
+        expect(apply("keyword+=a; b", "keyword-=b")).toEqual({
+          keyword: { $steps: [{ $add: ["a", "b"] }, { $remove: ["b"] }] },
+        });
+      });
+
+      it.each<[string[], unknown]>([
+        [
+          ["custom.tags=a,b", "custom.tags+=c", "custom.tags-=a"],
+          ["b", "c"],
+        ],
+        [["custom.tags+=c", "custom.tags=a"], ["a"]],
+        [["custom.tags=", "custom.tags+=c"], ["c"]],
+        [["custom.tags=a", "custom.tags-=a"], undefined],
+        [["custom.tags=a", "custom.tags="], undefined],
+      ])("should compute %j at once after =", (inputs, tags) => {
+        expect(apply(...inputs)).toEqual({ custom: { tags } });
+      });
+
+      it("should do the same for keyword", () => {
+        expect(apply("keyword=a; b", "keyword+=c", "keyword-=a")).toEqual({ keyword: ["b", "c"] });
+      });
+
+      it("should keep the last = of a field that is not a list", () => {
+        expect(apply("title=A", "title=B")).toEqual({ title: "B" });
+        expect(apply("custom.tags+=x", "custom.additional_urls+=u")).toEqual({
+          custom: { tags: { $add: ["x"] }, additional_urls: { $add: "u" } },
+        });
+      });
+    });
+
     it("should throw on unsupported field", () => {
       const operations: SetOperation[] = [
         { field: "unsupported_field", operator: "=", value: "value" },
@@ -483,6 +583,24 @@ describe("update command", () => {
   });
 
   describe("resolveArrayOperations", () => {
+    // #176
+    it("should remove a list that no element is left in", () => {
+      const existing: CslItem = { id: "x", type: "book", custom: { tags: ["a"] } } as CslItem;
+      const updates = { custom: { tags: { $remove: ["a"] } } };
+
+      expect(resolveArrayOperations(updates, existing).custom).toEqual({ tags: undefined });
+    });
+
+    it("should apply $steps in order to the current list", () => {
+      const existing: CslItem = { id: "x", type: "book", custom: { tags: ["a", "b"] } } as CslItem;
+      const updates = { custom: { tags: { $steps: [{ $remove: "a" }, { $add: "z" }] } } };
+
+      expect(resolveArrayOperations(updates, existing).custom).toEqual({ tags: ["b", "z"] });
+
+      const back = { custom: { tags: { $steps: [{ $remove: "a" }, { $add: "a" }] } } };
+      expect(resolveArrayOperations(back, existing).custom).toEqual({ tags: ["b", "a"] });
+    });
+
     const createExistingItem = (): CslItem => ({
       id: "test-id",
       type: "article",
@@ -562,7 +680,8 @@ describe("update command", () => {
 
       const result = resolveArrayOperations(updates, createExistingItem());
 
-      expect(result.keyword).toEqual([]);
+      // No keyword left: the field is removed
+      expect(result.keyword).toBeUndefined();
     });
 
     it("should pass through non-array operations unchanged", () => {

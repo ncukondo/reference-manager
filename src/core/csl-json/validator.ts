@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { CslItemSchema, CslLibrarySchema } from "./types";
 import type { CslItem, CslLibrary } from "./types";
+import { findInvalidValues } from "./value-checks";
 
 type ZodIssue = z.core.$ZodIssue;
 
@@ -175,6 +176,44 @@ export function assertValidCslItem(
 ): asserts item is CslItem {
   const parseResult = CslItemSchema.safeParse(item);
   if (!parseResult.success) throw toCslItemError(item, parseResult.error, options);
+}
+
+/**
+ * Reject values that the schema lets through but that must not be saved: an unknown type, an empty id,
+ * a date that does not exist (`findInvalidValues()`).
+ *
+ * @param fields - A reference, or the fields that a change sets
+ * @throws CslValidationError, worded like the schema's errors
+ */
+export function assertValidValues(
+  fields: Record<string, unknown>,
+  options: ValidateCslItemOptions = {}
+): void {
+  const invalid = findInvalidValues(fields);
+  if (invalid.length === 0) return;
+  const id = options.id ?? (typeof fields.id === "string" && fields.id ? fields.id : undefined);
+  const label = describeItem(fields, id);
+  throw buildError(
+    invalid.map(({ field, message }) => ({
+      issue: { ...(id !== undefined && { id }), field, message },
+      line: `  - ${label} ${field}: ${message}`,
+    })),
+    options
+  );
+}
+
+const ADD_HEADING = "Cannot add an invalid reference";
+
+/**
+ * Reject an item that is to be added: one that the schema rejects, or that has a value that must not
+ * be saved (`assertValidValues()`). The id may be absent or empty, as one is made up for it; such an
+ * item is named by its title.
+ * @throws CslValidationError
+ */
+export function assertValidNewItem(item: CslItem): void {
+  assertValidCslItem({ ...item, id: item?.id || "" }, { heading: ADD_HEADING });
+  const { id, ...fields } = item;
+  assertValidValues(fields, { ...(id?.trim() && { id }), heading: ADD_HEADING });
 }
 
 /**

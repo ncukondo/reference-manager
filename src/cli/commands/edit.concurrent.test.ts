@@ -167,7 +167,8 @@ describe.each(["yaml", "json"] as const)("edit (%s) while the library changes", 
       "B edited",
       "Title of c",
     ]);
-    expect(find("c").custom?.tags).toEqual([]);
+    // Removed elsewhere (an emptied list is no field) and not brought back
+    expect(find("c").custom).not.toHaveProperty("tags");
   });
 
   it("names only what this command changed in the summary", async () => {
@@ -202,6 +203,17 @@ describe.each(["yaml", "json"] as const)("edit (%s) while the library changes", 
       expect(output).toContain("Updated 1 of 2 references");
       expect(output).toMatch(/- a \(Not saved: title was changed by another command meanwhile\)/);
       expect(getEditExitCode(result)).toBe(ExitCode.ERROR);
+      rmSync(result.keptText as string);
+    });
+
+    // #157: a deleted line is a removal, which is a change like any other
+    it("does not remove a field that another command has changed meanwhile", async () => {
+      edits = [format === "yaml" ? ['  volume: "1"\n', ""] : ['    "volume": "1",\n', ""]];
+
+      const result = await editAll("a");
+
+      expect(result.results[0]).toMatchObject({ state: "conflict", conflicts: ["volume"] });
+      expect(find("a").volume).toBe("9");
       rmSync(result.keptText as string);
     });
 
@@ -287,24 +299,29 @@ describe.each(["yaml", "json"] as const)("edit (%s) while the library changes", 
 
   it("keeps the other fields after invalid text was edited again", async () => {
     changeElsewhere = (draft) => draft.update("a", { issued: { "date-parts": [[1999]] } });
+    const type = (value: string) => (format === "yaml" ? `type: ${value}` : `"type": "${value}"`);
     vi.mocked(runValidationPrompt).mockImplementationOnce(async () => {
       changeElsewhere = () => {};
-      edits = [["nonsense", "2022-05"]];
+      edits = [[type("nonsense"), type("book")]];
       return "re-edit";
     });
-    edits = [["2021", "nonsense"]];
+    edits = [[type("article-journal"), type("nonsense")]];
 
     await editAll("a");
 
+    expect(find("a").type).toBe("book");
     expect(find("a").issued).toEqual({ "date-parts": [[1999]] });
-    expect(find("a").accessed).toEqual({ "date-parts": [[2022, 5]] });
+    expect(find("a").accessed).toEqual(createItem("a").accessed);
     expect(find("a").abstract).toBe(createItem("a").abstract);
   });
 
   it.runIf(format === "yaml")("reads unquoted dates like quoted ones (#142)", async () => {
     changeElsewhere = (draft) => draft.update("a", { title: "Changed elsewhere" });
     edits = [
-      ['accessed: "2021"', "accessed: 2021-01-02"],
+      [
+        "  accessed:\n    date-parts:\n      - - 2021\n      - - 2022\n",
+        "  accessed: 2021-01-02\n",
+      ],
       // The same value as before, so not a change
       ['note: "2024-01-01"', "note: 2024-01-01"],
     ];
