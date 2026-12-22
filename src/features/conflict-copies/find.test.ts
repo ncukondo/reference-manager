@@ -540,6 +540,28 @@ describe("findConflictCopies", () => {
       expect(found.find((copy) => copy.name === "library-old.json")?.ignored).toBe(true);
     });
 
+    it("forgets the name mark of a file gone that was also ignored by content", async () => {
+      const thesis = join(folder, "library-thesis.json");
+      writeFileSync(thesis, serialize([item("a", "uuid-a", "Thesis")]));
+      const [copy] = await findConflictCopies(options());
+      if (!copy) throw new Error("no copy");
+      await ignoreConflictCopy(copy, options());
+      await ignoreConflictCopy(copy, options(), { byName: true });
+      const content = readFileSync(thesis);
+      rmSync(thesis);
+      await findConflictCopies(options());
+
+      writeFileSync(thesis, serialize([item("a", "uuid-a", "Another thesis")]));
+      expect(await findConflictCopies(options())).toMatchObject([
+        { verdict: "has-changes", ignored: false, ignoredByName: false },
+      ]);
+      // The mark of the content stays
+      writeFileSync(thesis, content);
+      expect(await findConflictCopies(options())).toMatchObject([
+        { ignored: true, ignoredByName: false },
+      ]);
+    });
+
     it("keeps the marks of a file whose details cannot be had at the moment", async () => {
       const path = join(folder, "library-thesis.json");
       writeFileSync(path, serialize([item("a", "uuid-a", "Thesis")]));

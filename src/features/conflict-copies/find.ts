@@ -460,10 +460,11 @@ export async function findConflictCopies(
     const known = cache[name];
     if (known) next[name] = known;
   }
+  const present = { ...next };
   keepMarksOfAbsentFiles(next, cache);
 
   if (JSON.stringify(next) !== JSON.stringify(cache)) {
-    await saveVerdicts(cachePath, next, cache, options).catch(() => {
+    await saveVerdicts(cachePath, present, cache, options).catch(() => {
       // Only a cache: the verdicts are found again next time
     });
   }
@@ -531,16 +532,20 @@ async function updateCache(
 /**
  * Marks to ignore belong to `ref conflicts ignore`: they are taken from the cache as it is now, so that
  * one set or taken back (`--undo`) since this search read the cache is neither lost nor restored.
+ *
+ * @param present - The entries of the files that are there; those of files gone are taken from the
+ * cache as it is now, and lose a mark to ignore the name only here
+ * @param seen - The cache that the search read
  */
 async function saveVerdicts(
   cachePath: string,
-  next: Cache,
+  present: Cache,
   seen: Cache,
   options: FindConflictCopiesOptions
 ): Promise<void> {
   await updateCache(cachePath, options, (current) => {
     const merged: Cache = {};
-    for (const [name, entry] of Object.entries(next)) {
+    for (const [name, entry] of Object.entries(present)) {
       merged[name] = { ...withoutMarks(entry), ...takeMarks(current[name]) };
     }
     keepMarksOfAbsentFiles(merged, current, seen);

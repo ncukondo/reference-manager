@@ -40,9 +40,10 @@ const CLIENT_MARKS = [
   // In parentheses after a space, with the words that the clients write, not any "conflict" that a user
   // may write there ("library (conflict notes).json"): Dropbox ("(Taro's conflicted copy 2026-12-22)",
   // "(Case Conflict)", "(Selective Sync Conflict)", "(Ignored Item Conflict)", "(Unicode Encoding
-  // Conflict)", in Japanese "(Taro の競合コピー 2026-12-22)" or "の競合したコピー"), Nextcloud ("(conflicted
-  // copy 2026-12-22 093612)") and Seafile ("(SFConflict taro@example.com 2026-12-22-09-36-12)")
-  /^ \(.*(conflicted copy|case conflict|sync conflict|item conflict|encoding conflict|sfconflict|競合(した)?コピー).*\)$/,
+  // Conflict)", in Japanese "(Taro の競合コピー 2026-12-22)" or "の競合したコピー", in Spanish "(copia en
+  // conflicto de Taro 2026-12-22)"), Nextcloud ("(conflicted copy 2026-12-22 093612)") and Seafile
+  // ("(SFConflict taro@example.com 2026-12-22-09-36-12)")
+  /^ \(.*(conflicted copy|case conflict|sync conflict|item conflict|encoding conflict|sfconflict|copia en conflicto|競合(した)?コピー).*\)$/,
   // Google Drive: "library [Conflict].json", possibly numbered
   /^ \[conflict( \d{1,3})?\]$/,
   // ownCloud and older Nextcloud clients: "library_conflict-20261222-093612.json"

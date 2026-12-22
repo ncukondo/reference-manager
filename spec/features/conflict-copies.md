@@ -34,14 +34,15 @@ stem.
 
 A candidate's name is **marked by a client** if what lies between the stem and the extension has one of the
 forms that clients give: in parentheses after a space, a client's words (Dropbox's `conflicted copy`,
-`Case Conflict`, `Selective Sync Conflict`, `Ignored Item Conflict`, `Unicode Encoding Conflict` and Japanese
-`競合コピー` / `競合したコピー`; Nextcloud's `conflicted copy`; Seafile's `SFConflict`), ` [Conflict]` or
-` [Conflict <n>]` (Google), `_conflict-<date>-<time>` (ownCloud, older Nextcloud),
-`.sync-conflict-<date>-<time>[-<device>]` (Syncthing), ` <1–3 digits>` (iCloud on a Mac) or `(<1–3 digits>)`
-(iCloud for Windows, Google). The word alone elsewhere does not mark a name (`library_conflicts_notes.json`,
-`library-conflicts.json`, `library (conflict notes).json`, `library (競合メモ).json`). Not marked either, and
-found by content only: Dropbox in languages whose label has no such word (German `Konflikt`, French
-`conflit`), and a client's numbered duplicate of a marked name (`library [Conflict] (1).json`). A copy held by an interrupted `set-aside` (`<name>.set-aside-<pid>-<ms>`)
+`Case Conflict`, `Selective Sync Conflict`, `Ignored Item Conflict`, `Unicode Encoding Conflict`, Japanese
+`競合コピー` / `競合したコピー` and Spanish `copia en conflicto`; Nextcloud's `conflicted copy`; Seafile's
+`SFConflict`), ` [Conflict]` or ` [Conflict <n>]` (Google), `_conflict-<date>-<time>` (ownCloud, older
+Nextcloud), `.sync-conflict-<date>-<time>[-<device>]` (Syncthing), ` <1–3 digits>` (iCloud on a Mac) or
+`(<1–3 digits>)` (iCloud for Windows, Google). The word alone elsewhere does not mark a name
+(`library_conflicts_notes.json`, `library-conflicts.json`, `library (conflict notes).json`,
+`library (競合メモ).json`). Not marked either, and found by content only: Dropbox in the other languages
+(such as German `Konflikt` and French `conflit`), and a client's numbered duplicate of a marked name
+(`library [Conflict] (1).json`). A copy held by an interrupted `set-aside` (`<name>.set-aside-<pid>-<ms>`)
 keeps the mark of its name. Users rarely give such names. OneDrive's `-<computer name>` and Box's
 `(<address>)` look like names that a user gives (`library-thesis.json`), so they are not marked.
 

@@ -154,6 +154,16 @@ set aside and ignore copies with `ref conflicts`. Merging (ADR-019 steps 2 and 3
 - [x] Verify Green, Lint/Type check
 - [x] Spec, ADR-019 (client words, line wrapping)
 
+### Step 14: Seventh review of #191
+
+- [x] Write tests: the name mark of a file gone goes also when the file was ignored by content too (the
+      content mark stays); Dropbox's Spanish label marks a name
+- [x] Verify Red against the previous code
+- [x] Implement: a saving search hands over only the entries of files that are there, so that the marks of
+      files gone are taken once from the cache as it is now; `copia en conflicto`
+- [x] Verify Green, Lint/Type check
+- [x] Spec, ADR-019 (client words, line wrapping)
+
 ## Manual Verification
 
 **Script**: `test-fixtures/test-conflict-copies.sh`

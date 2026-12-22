@@ -74,6 +74,7 @@ describe("isClientMarkedName", () => {
     ["Dropbox, ignored item", "library (Ignored Item Conflict).json"],
     ["Dropbox, encoding", "library (Unicode Encoding Conflict).json"],
     ["Google Drive, numbered mark", "library [Conflict 1].json"],
+    ["Dropbox, Spanish label", "library (copia en conflicto de Taro 2026-12-22).json"],
   ])("marks %s: %s", (_client, name) => {
     expect(isClientMarkedName("library.json", name)).toBe(true);
   });
