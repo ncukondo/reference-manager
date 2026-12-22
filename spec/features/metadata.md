@@ -136,6 +136,7 @@ See: `src/core/csl-json/keyword.ts`, `KeywordSchema` in `src/core/csl-json/types
     - `identifiers`: The `DOI` and `PMID` that the check was about (absent if saved by 0.39.0 or before)
     - `status`: Check status (`"ok"`, `"unverified"`, or the type of the most severe finding, such as `"retracted"`)
     - `findings`: Array of `{ type, message, details?, sources?, kept_from? }`
+    - `notices`: Corrections and the like, which leave `status` as it is (absent if there are none): array of `{ type, message, doi?, date? }`
     - `unverified`: What could not be checked and why (absent if all was): array of `{ parts, reason, message, source?, agency?, service?, error? }` (no `source` for `check_failed`)
 - All typed fields are optional and validated by zod schema
 - Unknown fields are preserved (passthrough) for external tool compatibility

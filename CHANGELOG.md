@@ -33,6 +33,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     have `status: "unverified"` and `unverified`, too; its `status` is now that of the most severe finding.
     Findings have `sources` (who found it, asked about which DOI or PMID) and, if kept, `keptFrom`
     (`kept_from` in `custom.check`). `custom.check` has `identifiers`, the DOI and PMID that it is about. The exit code stays 0
+- **`ref check` reads all update types of Crossref** (#199). Expressions of concern, withdrawals, removals and
+  partial retractions in Crossref were ignored, so that such a reference was `[OK]`
+  - New findings `[WITHDRAWN]`, `[REMOVED]` and `[PARTIALLY RETRACTED]` (`withdrawn`, `removed`,
+    `partially_retracted` in `-o json` and `custom.check`). `--fix` offers fitting tags and notes, and to remove
+    a withdrawn or removed reference
+  - **Run `ref check --all --days 0` once** (once for this and #192): an `ok` saved by an earlier version may hide one of these
+  - A retraction notice in the library is no longer reported as retracted: Crossref names in it the article that
+    it retracts, which was taken for the notice itself. The next check clears the false finding
+  - The published version of a preprint is found in the relation in which Crossref records it
+    (`is-preprint-of`), so `[VERSION]` appears for more preprints. New versions and editions of other works are
+    named as such (`updateType`)
+  - Corrections, errata, addenda, clarifications and update types that `ref` does not know are shown as notices
+    under the reference. They change neither its status nor the exit code. `-o json` and `custom.check` have them
+    in `notices`
 
 ## [0.39.0] - 2026-12-23
 
