@@ -48,12 +48,14 @@ For each step, follow the Red-Green-Refactor cycle (see `spec/guidelines/testing
 
 ### Step 3: Prompts do not fail on a stdin without `ref()`
 
-- [ ] Write test: `src/cli/helpers.test.ts` (`readConfirmation` and `readChoice` with
+- [x] Write test: `src/cli/helpers.test.ts` (`readConfirmation` and `readChoice` with
       `REF_SKIP_TTY_CHECK=1` and a stdin stream that has no `ref()`)
-- [ ] Verify Red
-- [ ] Implement: call `process.stdin.ref()` only when it exists
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Verify Red
+- [x] Implement: call `process.stdin.ref()` only when it exists
+- [x] Also: a prompt on a stdin that has ended answers the default (no / the default choice)
+      instead of never settling (Node then exited with 13)
+- [x] Verify Green
+- [x] Lint/Type check
 
 ## Manual Verification
 
