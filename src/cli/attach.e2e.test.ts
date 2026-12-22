@@ -1523,6 +1523,40 @@ describe("Attach Command E2E", () => {
       expect(listResult.stdout).not.toContain("supplement.csv");
     });
   });
+
+  // On macOS and Windows (in CI), the file system ignores case
+  describe("attach sync after a rename that changes only the case (#188)", () => {
+    it("should keep the fulltext and record its new name", async () => {
+      const source = path.join(testDir, "paper.pdf");
+      await fs.writeFile(source, "PDF content", "utf-8");
+      const id = "Smith-2024";
+      const run = (...args: string[]) =>
+        runWithAttachments([...args, "--library", libraryPath, "--no-update-check"]);
+      expect((await run("fulltext", "attach", id, source)).exitCode).toBe(0);
+      const [directory] = await fs.readdir(attachmentsDir);
+      const folder = path.join(attachmentsDir, directory as string);
+      await fs.rename(path.join(folder, "fulltext.pdf"), path.join(folder, "Fulltext.pdf"));
+
+      const preview = await run("attach", "sync", id);
+      expect(preview.exitCode).toBe(0);
+      expect(preview.stderr).toContain("fulltext.pdf \u2192 Fulltext.pdf");
+      expect(preview.stderr).not.toMatch(/New files|Missing/);
+
+      const fixed = await run("attach", "sync", id, "--fix");
+      expect(fixed.exitCode).toBe(0);
+      expect(fixed.stderr).toContain("No changes made.");
+
+      const applied = await run("attach", "sync", id, "--yes", "--fix");
+      expect(applied.exitCode).toBe(0);
+      expect(applied.stderr).toContain("Updated 1 name in metadata:");
+      expect(await fs.readdir(folder)).toEqual(["Fulltext.pdf"]);
+
+      const got = await run("fulltext", "get", id, "--pdf");
+      expect(got.exitCode).toBe(0);
+      expect(path.basename(got.stdout.trim())).toBe("Fulltext.pdf");
+      expect((await run("attach", "sync", id)).stderr).toContain("Already in sync.");
+    });
+  });
 });
 
 const CLI_PATH = path.resolve("bin/cli.js");
