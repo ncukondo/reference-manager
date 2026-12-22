@@ -14,7 +14,6 @@ import {
   handleCompletion,
   installCompletion,
   needsIdCompletion,
-  uninstallCompletion,
 } from "./completion.js";
 import { createProgram } from "./index.js";
 
@@ -27,6 +26,7 @@ vi.mock("tabtab", () => ({
 }));
 vi.mock("tabtab/lib/installer.js", () => ({
   install: vi.fn().mockResolvedValue(undefined),
+  uninstall: vi.fn().mockResolvedValue(undefined),
 }));
 
 /** The answers typed at the prompts of `completion install`; undefined is Ctrl+D */
@@ -517,7 +517,8 @@ describe("completion", () => {
     afterEach(() => {
       if (isTTY) Object.defineProperty(process.stdin, "isTTY", isTTY);
       else Reflect.deleteProperty(process.stdin, "isTTY");
-      process.env.SHELL = originalShell;
+      if (originalShell === undefined) Reflect.deleteProperty(process.env, "SHELL");
+      else process.env.SHELL = originalShell;
       process.exitCode = undefined;
       vi.restoreAllMocks();
     });
@@ -559,6 +560,38 @@ describe("completion", () => {
       );
     });
 
+    it("runs tabtab's installer with $SHELL naming the chosen shell, then restores it (#178)", async () => {
+      const installer = vi.mocked((await import("tabtab/lib/installer.js")).install);
+      let shellDuringInstall: string | undefined;
+      installer.mockImplementationOnce(async () => {
+        shellDuringInstall = process.env.SHELL;
+      });
+      await install(["fish", "y"]);
+      expect(shellDuringInstall).toBe("fish");
+      expect(process.env.SHELL).toBe("/bin/bash");
+      expect(stderr).toContain("Installing completion for fish, while $SHELL is bash.");
+    });
+
+    it("restores $SHELL when tabtab's installer fails", async () => {
+      const installer = vi.mocked((await import("tabtab/lib/installer.js")).install);
+      installer.mockRejectedValueOnce(new Error("disk full"));
+      await expect(install(["zsh", "y"])).rejects.toThrow("disk full");
+      expect(process.env.SHELL).toBe("/bin/bash");
+    });
+
+    it("does not mention $SHELL when it is not set", async () => {
+      Reflect.deleteProperty(process.env, "SHELL");
+      const installer = vi.mocked((await import("tabtab/lib/installer.js")).install);
+      let shellDuringInstall: string | undefined;
+      installer.mockImplementationOnce(async () => {
+        shellDuringInstall = process.env.SHELL;
+      });
+      await install(["zsh", "y"]);
+      expect(shellDuringInstall).toBe("zsh");
+      expect(process.env.SHELL).toBeUndefined();
+      expect(stderr).not.toContain("while $SHELL");
+    });
+
     it("asks again after an answer it does not know", async () => {
       const installer = await install(["7", "1", "maybe", "y"]);
       expect(answers.prompts).toHaveLength(4);
@@ -594,21 +627,7 @@ describe("completion", () => {
     });
   });
 
-  describe("uninstallCompletion", () => {
-    beforeEach(() => {
-      vi.clearAllMocks();
-    });
-
-    it("calls tabtab.uninstall with correct options", async () => {
-      const tabtab = await import("tabtab");
-
-      await uninstallCompletion();
-
-      expect(tabtab.uninstall).toHaveBeenCalledWith({
-        name: "ref",
-      });
-    });
-  });
+  // uninstallCompletion: completion.install.test.ts, in a temporary home
 
   describe("getIdCompletions", () => {
     let tempDir: string;
