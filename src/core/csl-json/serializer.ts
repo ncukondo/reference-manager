@@ -3,6 +3,13 @@ import { joinKeywords } from "./keyword";
 import type { CslItem, CslLibrary } from "./types";
 
 /**
+ * A CSL item as written out: like the in-memory item, with `keyword` as the CSL-JSON string.
+ */
+export type SerializedCslItem = {
+  [K in keyof CslItem as K extends "keyword" ? never : K]: CslItem[K];
+} & { keyword?: string };
+
+/**
  * Convert a CSL item to its spec-compliant serializable form.
  *
  * The in-memory `keyword` field is an array, but CSL-JSON expects a
@@ -13,7 +20,7 @@ import type { CslItem, CslLibrary } from "./types";
  * @param item - CSL item with in-memory (array) keyword
  * @returns Item with `keyword` normalized to a string (or omitted)
  */
-export function toSerializableCslItem(item: CslItem): Record<string, unknown> {
+export function toSerializableCslItem(item: CslItem): SerializedCslItem {
   const { keyword, ...rest } = item;
   const serializedKeyword = joinKeywords(keyword);
 
@@ -32,7 +39,7 @@ export function toSerializableCslItem(item: CslItem): Record<string, unknown> {
  * @param library - CSL-JSON library (array of items)
  * @returns Array of items with normalized keyword fields
  */
-export function toSerializableCslLibrary(library: CslLibrary): Record<string, unknown>[] {
+export function toSerializableCslLibrary(library: CslLibrary): SerializedCslItem[] {
   return library.map(toSerializableCslItem);
 }
 

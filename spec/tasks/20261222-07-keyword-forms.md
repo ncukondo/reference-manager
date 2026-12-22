@@ -62,11 +62,11 @@ Library file, `add` JSON, fetched records, `edit` validation (`CslItemSchema`).
 
 ### Step 4: Emit the CSL-JSON string in every JSON output
 
-- [ ] Write test: `list.test.ts`, `search.test.ts`, `show.test.ts`, `json-output.test.ts`, `action-menu.test.ts`
-- [ ] Verify Red
-- [ ] Implement
-- [ ] Verify Green
-- [ ] Lint/Type check
+- [x] Write test: `src/cli/keyword-output.test.ts`, `show-normalizer.test.ts`
+- [x] Verify Red
+- [x] Implement
+- [x] Verify Green
+- [x] Lint/Type check
 
 ### Step 5: Docs
 

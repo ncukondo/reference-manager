@@ -170,7 +170,13 @@ describe("normalizeReference", () => {
     it("includes raw as the original CslItem", () => {
       const item = makeItem("Smith2020", { title: "Test" });
       const result = normalizeReference(item);
-      expect(result.raw).toBe(item);
+      expect(result.raw).toEqual(item);
+    });
+
+    it("gives keyword in raw as the CSL-JSON string (#153)", () => {
+      const item = makeItem("Smith2020", { keyword: ["alpha", "beta"] });
+      const result = normalizeReference(item);
+      expect(result.raw).toEqual({ ...item, keyword: "alpha; beta" });
     });
   });
 

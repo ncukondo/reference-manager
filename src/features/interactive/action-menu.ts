@@ -8,6 +8,7 @@ import { createElement } from "react";
 import type React from "react";
 import { stringify as yamlStringify } from "yaml";
 import type { CitationKeyFormat } from "../../config/schema.js";
+import { toSerializableCslLibrary } from "../../core/csl-json/serializer.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { formatBibliographyCSL, formatBibtex } from "../format/index.js";
 import { restoreStdinAfterInk } from "./alternate-screen.js";
@@ -233,13 +234,13 @@ export function generateOutput(
       return items.map((item) => item.id).join("\n");
 
     case "output-csl-json":
-      return JSON.stringify(items, null, 2);
+      return JSON.stringify(toSerializableCslLibrary(items), null, 2);
 
     case "output-bibtex":
       return formatBibtex(items);
 
     case "output-yaml":
-      return yamlStringify(items).trimEnd();
+      return yamlStringify(toSerializableCslLibrary(items)).trimEnd();
 
     // cite-default uses config.defaultStyle; cite-choose has its style
     // overridden by the caller (processAction/SearchFlowApp) before reaching here.
