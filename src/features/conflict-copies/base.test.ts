@@ -270,6 +270,24 @@ describe("chooseBase", () => {
       expect(base?.path).toBe(backups[2]?.path);
     });
 
+    it("does not take a change that all backups have for one that the copy undid", async () => {
+      // The split, with a and b as in the copy, is gone; both sides then removed c
+      const backups = backUp([
+        [40, [changed("a", 30), b, c]],
+        [50, [changed("a", 30), b]],
+      ]);
+      const library = [changed("a", 30), changed("b", 50)];
+      const copy = [reference("a", 60, { note: "from B" }), b];
+      const base = await choose(backups, library, copy);
+      const { items, conflicts } = mergeLibraries({
+        base: base?.version,
+        library: read(library),
+        copy: read(copy),
+      });
+      expect(items[0]?.title === "From minute 30" || conflicts.length > 0).toBe(true);
+      expect(items[0]?.note).toBe("from B");
+    });
+
     it("has none if all are later", async () => {
       const backups = backUp([[40, [changed("a", 30), b]]]);
       const library = [changed("a", 30), changed("b", 40)];

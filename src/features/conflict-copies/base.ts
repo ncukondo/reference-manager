@@ -244,7 +244,7 @@ class BaseSearch {
   }
 
   /** The next older one that can be read */
-  async findOlder(index: number): Promise<number | undefined> {
+  private async findOlder(index: number): Promise<number | undefined> {
     for (let i = index + 1; i < this.options.backups.length; i++) {
       if ((await this.count(i)) !== undefined) return i;
     }
@@ -292,17 +292,16 @@ export async function chooseBase(options: ChooseBaseOptions): Promise<MergeBase 
   // Newer ones are no ancestors of the copy. They can fit the library: if the copy is this computer's own
   // version, they were made since the other computer's took its place
   const sides = { own: library, other: copy };
-  const search = new BaseSearch(options, sides, reader, ofCopy);
-  const index = await search.find();
+  const index = await new BaseSearch(options, sides, reader, ofCopy).find();
   if (index === undefined) return undefined;
 
   const { path, time } = backups[index] as BackupEntry;
   const version = await reader.read(index);
   if (!isVersionOf(copy, version) || !isVersionOf(library, version)) return undefined;
   const laterStates = await findLaterStates(index, reader, options);
-  const base = { path, time, ...countIn(version, options), laterStates };
-  const isOldest = (await search.findOlder(index)) === undefined;
-  return isOldest ? { ...base, version: leaveOutUnproven(version, options) } : base;
+  const { differences } = countIn(version, options);
+  const proven = await leaveOutUnproven(version, reader, options);
+  return { path, time, differences, version: proven, laterStates };
 }
 
 /** A reference was changed in the backup after a version's: the version does not come from it */
@@ -342,10 +341,10 @@ async function findLaterStates(
 }
 
 /**
- * References of the oldest backup that may have been changed in it after the split: no older backup can
- * tell. A reference that the version has exactly as the backup shows that the split was not before the
- * time of that reference. One that was changed later in the backup, and differs in the version, can be a
- * change that the version never had.
+ * References of a backup that may have been changed in it after the split, as far as their times tell. A
+ * reference that the version has exactly as the backup shows that the split was not before the time of
+ * that reference. One that was changed later in the backup, and differs in the version, can be a change
+ * that the version never had.
  */
 function findUnproven(backup: LibraryVersion, sides: Sides): Set<CslItem> {
   const references = match(backup, sides).flatMap(({ base, own, other }) => {
@@ -365,16 +364,44 @@ function findUnproven(backup: LibraryVersion, sides: Sides): Set<CslItem> {
   );
 }
 
-/** Without these references, so that they are merged as if there were no common ancestor */
-function leaveOutUnproven(
+async function readOldest(
+  reader: BackupReader,
+  { backups }: ChooseBaseOptions
+): Promise<LibraryVersion | undefined> {
+  for (let i = backups.length - 1; i >= 0; i--) {
+    const version = await reader.read(i).catch(() => undefined);
+    if (version) return version;
+  }
+  return undefined;
+}
+
+/**
+ * Leave out references that may have been changed after the split, so that they are merged as if both
+ * sides had added them. Only those that the oldest backup has like that already: a later change was
+ * compared with the backup before it.
+ */
+async function leaveOutUnproven(
   version: LibraryVersion,
-  { library, copy }: ChooseBaseOptions
-): LibraryVersion {
-  const unproven = [
-    findUnproven(version, { own: copy, other: library }),
-    findUnproven(version, { own: library, other: copy }),
-  ];
-  return { ...version, items: version.items.filter((item) => !unproven.some((s) => s.has(item))) };
+  reader: BackupReader,
+  options: ChooseBaseOptions
+): Promise<LibraryVersion> {
+  const { library, copy } = options;
+  const unproven = new Set([
+    ...findUnproven(version, { own: copy, other: library }),
+    ...findUnproven(version, { own: library, other: copy }),
+  ]);
+  if (unproven.size === 0) return version;
+  const oldest = new Map(
+    (await readOldest(reader, options))?.items.map((item) => [item.custom?.uuid, item])
+  );
+  const isInOldest = (item: CslItem) => {
+    const old = oldest.get(item.custom?.uuid);
+    return old !== undefined && differingFields(old, item).length === 0;
+  };
+  return {
+    ...version,
+    items: version.items.filter((item) => !unproven.has(item) || !isInOldest(item)),
+  };
 }
 
 const countIn = (

@@ -233,9 +233,9 @@ had undone it. An older state only makes changes appear on both sides.
   looks later, or if there are `max_generations` backups, so that older ones may have been deleted
 - From the one found, the next newer one is taken as long as the version has everything that changed in between.
   Several states fit equally well if only references changed that the version changed too
-- In the **oldest** backup nothing can be compared with the one before. A reference there is not used, so that it is
-  merged as if both sides had added it, if a side does not have it like that and it was changed after all that
-  this side is known to have from the backup
+- What the **oldest** backup has already cannot be compared with a state before it. A reference that is still like
+  that in the ancestor is not used, but merged as if both sides had added it, if a side does not have it like that
+  and it was changed after all that this side is known to have from the ancestor
 - **No common ancestor** if the backup and the copy, or the backup and the library, share too few references:
   less than half of the smaller of the two (one, if that has fewer than 5), as in "Verdicts". An example is a
   computer on which `ref add` ran before the library had been synced to it
