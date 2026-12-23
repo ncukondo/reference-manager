@@ -199,8 +199,9 @@ const suite = (name: string, prepare: () => Runtime) =>
       ["Ctrl+C at the confirmation", [...answerAll, { wait: "(y/N) " }, { send: CTRL_C }]],
     ])("writes nothing after %s", (_name, steps) => {
       const { code, output } = merge([...question(1), ...steps]);
-      expect(output).toContain("Cancelled.");
-      expect(code).toBe(2);
+      // Together: how the process ended tells why there is no message
+      const isCancelled = output.includes("Cancelled.");
+      expect({ code, isCancelled }, output).toEqual({ code: 2, isCancelled: true });
       expect(titles()).toEqual(["A a", "A b", "A c"]);
       expect(fs.existsSync(copyPath())).toBe(true);
     });
