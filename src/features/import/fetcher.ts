@@ -22,6 +22,7 @@ import { ARXIV_ID_PATTERN } from "./detector.js";
 import {
   JALC_SUBTITLE_SEPARATOR,
   type NormalizeOptions,
+  isRecord,
   jalcToCsl,
   normalizeDoiRecord,
 } from "./doi-records.js";
@@ -261,10 +262,6 @@ const JALC_API_BASE = "https://api.japanlinkcenter.org/dois/";
 /** A DOI as a URL path: its `/` kept, anything else that is not safe in a path escaped */
 function doiPath(doi: string): string {
   return doi.split("/").map(encodeURIComponent).join("/");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function errorMessage(error: unknown): string {
@@ -522,7 +519,7 @@ export async function fetchDoi(doi: string, contact: ContactOptions = {}): Promi
     util.setUserAgent(buildUserAgent(contact.email));
     const cite = await Cite.async(doi);
     // Before `get`, which drops a name without `family`, `given` and `literal`
-    if (cite.data) cite.data = cite.data.map(readOrganizations);
+    cite.data = cite.data.map(readOrganizations);
     const rawItems = cite.get({ format: "real", type: "json" });
 
     if (!rawItems || !Array.isArray(rawItems) || rawItems.length === 0) {

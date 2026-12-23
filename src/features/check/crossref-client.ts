@@ -1,4 +1,5 @@
 import { buildUserAgent, contactAddress } from "../import/contact.js";
+import { readNameList } from "../import/organizations.js";
 import { getRateLimiter } from "../import/rate-limiter.js";
 
 const CROSSREF_API_BASE = "https://api.crossref.org/works";
@@ -55,15 +56,17 @@ function extractMetadata(message: Record<string, unknown> | undefined): RemoteMe
     metadata.title = firstTitle;
   }
 
-  // Author: an organization has a `name` instead
-  const authorArr = message.author as
-    | Array<{ family?: string; given?: string; name?: string }>
-    | undefined;
-  if (Array.isArray(authorArr) && authorArr.length > 0) {
+  // Author: read as when a reference is added, an organization as a literal
+  const authorArr = (Array.isArray(message.author) ? readNameList(message.author) : []) as Array<{
+    family?: string;
+    given?: string;
+    literal?: string;
+  }>;
+  if (authorArr.length > 0) {
     metadata.author = authorArr.map((a) => ({
       ...(a.family ? { family: a.family } : {}),
       ...(a.given ? { given: a.given } : {}),
-      ...(a.name ? { literal: a.name } : {}),
+      ...(a.literal ? { literal: a.literal } : {}),
     }));
   }
 

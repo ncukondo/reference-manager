@@ -101,15 +101,34 @@ describe("organizations of a DOI", () => {
   });
 });
 
+describe("entries without a usable name", () => {
+  it.each([
+    ["an empty name", { name: "" }],
+    ["a blank name", { name: " \n" }],
+    ["a name that is not a string", { name: 1 }],
+    ["no name", { sequence: "additional", affiliation: [] }],
+  ])("are dropped, and the other authors kept: %s", async (_label, entry) => {
+    for (const item of await fetchBothWays({ author: [smith, entry, who], editor: [entry] })) {
+      expect(item.author).toEqual([{ family: "Smith", given: "John" }, { literal: WHO }]);
+      expect(item).not.toHaveProperty("editor");
+    }
+  });
+});
+
 describe("readOrganizations", () => {
+  it("trims a name, and joins its lines", () => {
+    const author = [{ name: " World Health\r\n  Organization\n" }];
+    expect(readOrganizations({ author })).toEqual({ author: [{ literal: WHO }] });
+  });
+
   it("changes nothing but name fields", () => {
     const record = { funder: [who], institution: [who], title: ["T"], author: "WHO" };
     expect(readOrganizations(record)).toEqual(record);
     expect(readOrganizations("text")).toBe("text");
   });
 
-  it("takes no empty name, and leaves entries that are not names to the validation", () => {
-    const author = [{ name: " " }, { name: 1 }, null, "WHO"];
+  it("leaves entries that are not names to the validation", () => {
+    const author = [null, "WHO", { family: 1 }];
     expect(readOrganizations({ author })).toEqual({ author });
   });
 });
@@ -150,6 +169,9 @@ describe("ref check and its --fix", () => {
   it.each([
     ["only organizations", [who]],
     ["organizations and persons", [smith, who]],
+    ["a person with a name", [{ ...smith, name: WHO }]],
+    ["a name with white space", [{ name: ` ${WHO}\n` }]],
+    ["an entry without a usable name", [smith, { name: "" }]],
   ])("find no difference in a reference as it was fetched: %s", async (_label, author) => {
     const [item] = await fetchBothWays({ author });
     const result = await checkReference(item as CslItem);
@@ -157,8 +179,20 @@ describe("ref check and its --fix", () => {
     expect(result.findings).toEqual([]);
   });
 
+  it("find no difference between an author without a name and no author", async () => {
+    const [item] = await fetchBothWays({ author: [{ name: "" }] });
+    const result = await checkReference({ ...(item as CslItem), author: [{}] });
+    expect(result.findings).toEqual([]);
+  });
+
   it.each([
     ["all authors", undefined, [who]],
+    ["the only author, stored without a name", [{}], [who]],
+    [
+      "one of the authors, stored without a name",
+      [{ family: "Smith", given: "John" }, {}],
+      [smith, who],
+    ],
     ["one of the authors", [{ family: "Smith", given: "John" }], [smith, who]],
   ])("add organizations that were lost before: %s", async (_label, author, remote) => {
     const [item] = await fetchBothWays({ author: remote });

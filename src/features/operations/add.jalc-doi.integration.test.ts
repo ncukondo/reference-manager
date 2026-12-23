@@ -86,7 +86,10 @@ describe("ref add with a JaLC DOI", () => {
   };
 
   it("saves doi.org's record with its Japanese title and names", async () => {
-    mockCiteAsync.mockResolvedValueOnce({ get: () => [CITATION_JS_ITEM] });
+    mockCiteAsync.mockResolvedValueOnce({
+      data: [CITATION_JS_ITEM],
+      get: () => [CITATION_JS_ITEM],
+    });
     const library = await Library.load(libraryPath);
 
     const result = await addReferences([JALC_DOI], library, {});

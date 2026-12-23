@@ -4,6 +4,8 @@
  * fetched records would drop it. See "Organizations" in spec/features/add.md.
  */
 
+import { isRecord, nonEmptyString } from "./doi-records.js";
+
 /** The name fields of CSL. A record has other lists with a `name`, such as `funder` */
 const NAME_FIELDS = [
   "author",
@@ -34,26 +36,32 @@ const NAME_FIELDS = [
   "translator",
 ];
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+/**
+ * Read a list of names. An entry with a `name` and neither `family` nor `literal` becomes a literal, in
+ * its place, without the white space at its ends and the line breaks inside. An entry without any name
+ * is dropped, as citation-js drops it. Others are left as they are.
+ */
+export function readNameList(list: unknown[]): unknown[] {
+  return list.flatMap((entry) => {
+    if (!isRecord(entry)) return [entry];
+    const name = nonEmptyString(entry.name);
+    if (name && !nonEmptyString(entry.family) && !nonEmptyString(entry.literal)) {
+      return [{ literal: name.trim().replace(/\s*[\r\n]+\s*/g, " ") }];
+    }
+    return entry.family || entry.given || entry.literal ? [entry] : [];
+  });
 }
 
-function isFilled(value: unknown): value is string {
-  return typeof value === "string" && value.trim() !== "";
-}
-
-/** An entry with a `name` and neither `family` nor `literal` as a literal; any other as it is */
-function readName(entry: unknown): unknown {
-  if (!isRecord(entry) || !isFilled(entry.name)) return entry;
-  return isFilled(entry.family) || isFilled(entry.literal) ? entry : { literal: entry.name };
-}
-
-/** Turn the organizations in the name fields of a fetched record into CSL literals, in their places */
+/** Read the name fields of a fetched record. One in which no name is left is dropped */
 export function readOrganizations(record: unknown): unknown {
   if (!isRecord(record)) return record;
-  const names = NAME_FIELDS.flatMap((field) => {
+  const result = { ...record };
+  for (const field of NAME_FIELDS) {
     const list = record[field];
-    return Array.isArray(list) ? [[field, list.map(readName)]] : [];
-  });
-  return { ...record, ...Object.fromEntries(names) };
+    if (!Array.isArray(list) || list.length === 0) continue;
+    const names = readNameList(list);
+    if (names.length > 0) result[field] = names;
+    else delete result[field];
+  }
+  return result;
 }

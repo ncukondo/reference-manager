@@ -128,7 +128,7 @@ describe("contact address", () => {
 
   describe("fetchDoi", () => {
     it("asks citation-js with the user's address", async () => {
-      mockCiteAsync.mockResolvedValueOnce({ get: () => [doiItem] });
+      mockCiteAsync.mockResolvedValueOnce({ data: [doiItem], get: () => [doiItem] });
 
       await fetchDoi("10.1000/xyz", { email });
 
@@ -136,7 +136,7 @@ describe("contact address", () => {
     });
 
     it("asks citation-js with no address when none is set", async () => {
-      mockCiteAsync.mockResolvedValueOnce({ get: () => [doiItem] });
+      mockCiteAsync.mockResolvedValueOnce({ data: [doiItem], get: () => [doiItem] });
 
       await fetchDoi("10.1000/xyz");
 
@@ -218,7 +218,7 @@ describe("contact address", () => {
 
   describe("Crossref rate limit", () => {
     it("uses the polite pool's limit with an address, the public one without", async () => {
-      mockCiteAsync.mockResolvedValue({ get: () => [doiItem] });
+      mockCiteAsync.mockResolvedValue({ data: [doiItem], get: () => [doiItem] });
 
       await fetchDoi("10.1000/xyz");
       expect(getRateLimiter("crossref", {}).requestsPerSecond).toBe(5);
@@ -233,7 +233,7 @@ describe("contact address", () => {
     const isbnItem: CslItem = { id: "9784000000000", type: "book", title: "B" };
 
     it("asks citation-js with the user's address", async () => {
-      mockCiteAsync.mockResolvedValueOnce({ get: () => [isbnItem] });
+      mockCiteAsync.mockResolvedValueOnce({ data: [isbnItem], get: () => [isbnItem] });
 
       await fetchIsbn("9784000000000", { email });
 
@@ -241,7 +241,7 @@ describe("contact address", () => {
     });
 
     it("asks citation-js with no address when none is set", async () => {
-      mockCiteAsync.mockResolvedValueOnce({ get: () => [isbnItem] });
+      mockCiteAsync.mockResolvedValueOnce({ data: [isbnItem], get: () => [isbnItem] });
 
       await fetchIsbn("9784000000000");
 
@@ -541,6 +541,7 @@ describe("fetchDoi", () => {
 
       // Mock Cite.async to return a Cite instance with get method
       mockCiteAsync.mockResolvedValueOnce({
+        data: mockCslResponse,
         get: () => mockCslResponse,
       });
 
@@ -587,6 +588,7 @@ describe("fetchDoi", () => {
 
     it("should return error when no items returned", async () => {
       mockCiteAsync.mockResolvedValueOnce({
+        data: [],
         get: () => [],
       });
 
@@ -632,7 +634,7 @@ describe("service-specific keys of names and dates", () => {
   });
 
   it("are left out of DOI results", async () => {
-    mockCiteAsync.mockResolvedValueOnce({ get: () => [rawItem] });
+    mockCiteAsync.mockResolvedValueOnce({ data: [rawItem], get: () => [rawItem] });
     expect((await fetchDoi("10.1000/xyz")).item).toEqual(expected);
   });
 
@@ -643,7 +645,7 @@ describe("service-specific keys of names and dates", () => {
   });
 
   it("are left out of ISBN results", async () => {
-    mockCiteAsync.mockResolvedValueOnce({ get: () => [rawItem] });
+    mockCiteAsync.mockResolvedValueOnce({ data: [rawItem], get: () => [rawItem] });
     expect((await fetchIsbn("9784000000000")).item).toEqual(expected);
   });
 });
@@ -717,6 +719,7 @@ describe("fetchIsbn", () => {
       ];
 
       mockCiteAsync.mockResolvedValueOnce({
+        data: mockCslResponse,
         get: () => mockCslResponse,
       });
 
@@ -739,6 +742,7 @@ describe("fetchIsbn", () => {
       ];
 
       mockCiteAsync.mockResolvedValueOnce({
+        data: mockCslResponse,
         get: () => mockCslResponse,
       });
 
@@ -794,6 +798,7 @@ describe("fetchIsbn", () => {
 
     it("should return error when no items returned", async () => {
       mockCiteAsync.mockResolvedValueOnce({
+        data: [],
         get: () => [],
       });
 
