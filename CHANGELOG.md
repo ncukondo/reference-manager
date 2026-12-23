@@ -40,6 +40,9 @@ Breaking changes, each described below:
   - After its merge, a copy is moved out of the library's folder into the backup directory, as by `ref conflicts
     set-aside`, and its path is given (`setAside` in the JSON). With `--keep` it stays, but is not named or merged again
     until it changes; `ref conflicts` and its JSON (`merged`) show it. A copy that changed during the merge stays, too
+  - After a merge was undone by restoring the backup, the copies can be merged again with the same questions and result.
+    States of the library from after a restored backup no longer count as known; once `ref` has thinned out the backups
+    from around the restoring, they can again
 - Shell completion offers the options of subcommands, such as `ref conflicts merge --<TAB>`, and the values of
   `--prefer`
 

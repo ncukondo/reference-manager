@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { uuidOf } from "../../../test-fixtures/in-memory-library";
 import {
   FIELDS,
   type HistoryOptions,
@@ -25,6 +26,7 @@ import {
   wasReplacedKnowingly,
 } from "../../../test-fixtures/merge-histories";
 import type { CslItem } from "../../core/csl-json/types";
+import { computeHash } from "../../utils/hash";
 import { isEqual } from "../../utils/object";
 import { differingFields, fieldsOf } from "../merge/fields";
 import { type MergeDecision, type MergeResult, mergeLibraries } from "../merge/index";
@@ -233,6 +235,89 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
         isSplit: history.backups[chosen]?.items === split,
       };
     }
+
+    /**
+     * @param undone - What the library was between the merge and its undoing, newest first
+     * @param isChanged - Another reference is added after the undoing
+     */
+    async function mergeAfterRestore(
+      seed: number,
+      options: HistoryOptions,
+      undone: "copy" | "copy and more",
+      isChanged: boolean
+    ) {
+      const history = simulateHistory(seed, options);
+      const { library, copy, copyTime, maxGenerations } = history;
+      const stamp = new Date(history.copyTime + 1000).toISOString();
+      const added = {
+        id: "added-later",
+        type: "book",
+        custom: { uuid: uuidOf("added-later"), created_at: stamp, timestamp: stamp },
+      } as CslItem;
+      const hashOf = (items: CslItem[]) => computeHash(JSON.stringify(items));
+      const latest = Math.max(copyTime, history.backups[0]?.time ?? 0) + HOURS;
+      const toBackup = (items: CslItem[], i: number) => {
+        const path = join(directory, `restore-${seed}-${options.copy}-${hashOf(items)}`);
+        writeFileSync(path, JSON.stringify(items));
+        return { items, time: latest + i * 1000, hash: hashOf(items).slice(0, 12), path };
+      };
+      const before = history.backups.map((backup) => ({
+        ...toBackup(backup.items, 0),
+        time: backup.time,
+      }));
+      const current = isChanged ? [...library, added] : library;
+      const others = undone === "copy" ? [copy] : [[...copy, added], copy];
+      const detour = [...others, library].reverse().map(toBackup).reverse();
+      const asFirst = isChanged ? [toBackup(library, 9)] : [];
+
+      const merge = async (backups: (typeof before)[number][], time: number) => {
+        const sides = { library: { items: current }, copy: { items: copy } };
+        const base = await chooseBase({
+          ...sides,
+          libraryHash: hashOf(current),
+          backups,
+          copyTime: time,
+          maxGenerations,
+        });
+        const otherStates = base?.otherStates;
+        return mergeLibraries(
+          { base: base?.version, ...sides },
+          otherStates ? { otherStates } : {}
+        );
+      };
+      // The copy is written again when it is put back
+      const first = await merge([...asFirst, ...before], copyTime);
+      return {
+        first,
+        again: await merge([...asFirst, ...detour, ...before], copyTime),
+        putBack: await merge([...asFirst, ...detour, ...before], latest + 10_000),
+      };
+    }
+
+    it.each(
+      ofBothSides([
+        ["all there", {}],
+        ["30% missing", { backups: "some-missing" }],
+      ]).flatMap(([name, copy, options]) =>
+        (["copy", "copy and more"] as const).flatMap((undone) =>
+          [false, true].map((isChanged) => ({ name, copy, options, undone, isChanged }))
+        )
+      )
+    )(
+      "is the same after it was undone: backups $name, copy: $copy, undone: $undone, changed after: $isChanged",
+      async ({ options, undone, isChanged }) => {
+        for (const seed of SEEDS_WITH_BACKUPS) {
+          const { first, again, putBack } = await mergeAfterRestore(
+            seed,
+            options,
+            undone,
+            isChanged
+          );
+          expect(again, `seed ${seed}`).toEqual(first);
+          expect(putBack, `seed ${seed}`).toEqual(first);
+        }
+      }
+    );
 
     async function mergeAll(options: HistoryOptions) {
       const outcomes: Awaited<ReturnType<typeof mergeFromBackups>>[] = [];

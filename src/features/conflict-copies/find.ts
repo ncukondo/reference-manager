@@ -15,17 +15,20 @@ import { basename, dirname, join } from "node:path";
 import type { CslItem } from "../../core/csl-json/types";
 import { withLibraryLock } from "../../core/library-lock";
 import {
+  type BackupEntry,
   getBackupDirectoryOfRealPath,
   getLibraryBackupDirectory,
   listBackups,
   resolveLibraryPath,
 } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
+import { type CurrentLine, findCurrentLine } from "./current-line";
 import { isClientMarkedName, isConflictCopyName, originalNameOf } from "./names";
 import { type LibraryKeys, compareWithLibrary, getLibraryKeys } from "./similarity";
 
 /**
- * - `known-state`: the library has had this content on this computer, so nothing in it can be missing
+ * - `known-state`: the library has had this content on this computer, and was not taken back to a state from
+ *   before it, so nothing in it can be missing
  * - `unreadable`: not JSON, such as a damaged copy or one that the client has not finished writing
  * - `not-a-library`: JSON but not an array, or too few of its references are in the library (another
  *   library kept beside it), unless a sync client has marked its name
@@ -211,17 +214,31 @@ interface Judgement {
 /** Judges copies against the library, reading what it needs once. */
 class Judge {
   private libraryKeys: LibraryKeys | undefined;
-  private backupHashes: Set<string> | undefined;
+  private line: CurrentLine | undefined;
 
   constructor(
     private readonly options: FindConflictCopiesOptions,
     private readonly backupDir: string
   ) {}
 
-  /** Whether the library has had this content on this computer: then nothing in it can be missing */
+  /**
+   * Whether the library has had this content on this computer, and is not back at a state from before it: then
+   * nothing in it can be missing
+   */
   isKnownState(hash: string): boolean {
     if (hash === this.options.library?.getCurrentHash()) return true;
-    return this.getBackupHashes().has(hash.slice(0, BACKUP_HASH_LENGTH));
+    const short = hash.slice(0, BACKUP_HASH_LENGTH);
+    return this.getLine().backups.some((backup) => backup.hash === short);
+  }
+
+  /**
+   * Whether a content that was found to be a known state earlier, but is none by the backups there are now, may
+   * have been given up since. Otherwise its backup was only deleted for its age. Right after the library was
+   * restored that cannot be told, as the state that was replaced then has no backup
+   */
+  isInDoubt(hash: string): boolean {
+    const { givenUp, isRestored } = this.getLine();
+    return isRestored || givenUp.has(hash.slice(0, BACKUP_HASH_LENGTH));
   }
 
   /** @param clientMarked - its name has a mark that only a sync client gives */
@@ -247,15 +264,17 @@ class Judge {
     return judgement(isVersion ? "has-changes" : "not-a-library", true, likeLibrary);
   }
 
-  private getBackupHashes(): Set<string> {
-    if (!this.backupHashes) {
+  private getLine(): CurrentLine {
+    if (!this.line) {
+      let backups: BackupEntry[] = [];
       try {
-        this.backupHashes = new Set(listBackups(this.backupDir).map((backup) => backup.hash));
+        backups = listBackups(this.backupDir);
       } catch {
-        this.backupHashes = new Set();
+        // Without them, only the library itself is a known state
       }
+      this.line = findCurrentLine(backups, this.options.library?.getCurrentHash());
     }
-    return this.backupHashes;
+    return this.line;
   }
 
   private async getLibraryKeys(): Promise<LibraryKeys | undefined> {
@@ -332,8 +351,13 @@ async function judgeCandidate(
     cacheable: true,
     likeLibrary: known?.likeLibrary === true,
   });
-  if (known?.verdict && known.size === candidate.size && known.mtimeMs === candidate.mtimeMs) {
-    return fromCache(known.verdict, known.hash);
+  const isJudged = (entry: CacheEntry): entry is CacheEntry & { verdict: ConflictCopyVerdict } =>
+    entry.verdict !== undefined &&
+    (entry.verdict !== "known-state" ||
+      judge.isKnownState(entry.hash) ||
+      !judge.isInDoubt(entry.hash));
+  if (known && known.size === candidate.size && known.mtimeMs === candidate.mtimeMs) {
+    if (isJudged(known)) return fromCache(known.verdict, known.hash);
   }
   let content: Buffer;
   try {
@@ -342,7 +366,7 @@ async function judgeCandidate(
     return undefined;
   }
   const hash = computeHash(content);
-  if (known?.verdict && known.hash === hash) return fromCache(known.verdict, hash);
+  if (known?.hash === hash && isJudged(known)) return fromCache(known.verdict, hash);
   return { hash, ...(await judge.judge(content, hash, candidate.clientMarked)) };
 }
 
@@ -560,8 +584,13 @@ export async function ignoreConflictCopy(
     let marks: CacheEntry | undefined;
     if (flags.undo) {
       // All marks go, with or without byName. That of a merge too: it may have been undone by
-      // restoring a backup
+      // restoring a backup. Then a known state may be none any more: it is judged again
       removeMergedMark(cache, copy);
+      if (entry.verdict === "known-state") {
+        const { verdict: _verdict, ...rest } = entry;
+        cache[copy.name] = rest;
+        return cache;
+      }
     } else if (flags.byName) {
       // Renewed if it lapsed: the user has seen that it holds most of the library
       const { ignoredLikeLibrary: _like, ...kept } = takeMarks(saved);

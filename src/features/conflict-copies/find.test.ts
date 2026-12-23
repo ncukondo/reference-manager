@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CslItem } from "../../core/csl-json/types";
 import { withLibraryLock } from "../../core/library-lock";
-import { backupLibraryFile, getLibraryBackupDirectory } from "../../utils/backup";
+import { backupLibraryFile, getLibraryBackupDirectory, listBackups } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
 import {
   type ConflictCopyFileSystem,
@@ -195,6 +195,53 @@ describe("findConflictCopies", () => {
 
     expect(await findConflictCopies(withoutLibrary)).toMatchObject([{ verdict: "has-changes" }]);
     expect(await findConflictCopies(options())).toMatchObject([{ verdict: "not-a-library" }]);
+  });
+
+  describe("after the library was taken back to a backup", () => {
+    const [first, second] = [item("a", "u1", "First"), item("a", "u1", "Second")].map((changed) =>
+      serialize([changed, item("b", "u2")])
+    ) as [string, string];
+    const settings = { maxGenerations: 50, maxAgeDays: 90 };
+    const replace = (content: string) => {
+      backupLibraryFile(libraryPath, { directory: backupDirectory, ...settings });
+      writeFileSync(libraryPath, content);
+    };
+    const verdicts = async () => {
+      const library = { getCurrentHash: () => computeHash(readFileSync(libraryPath)), getAll };
+      return (await findConflictCopies(options({ library }))).map(({ verdict }) => verdict);
+    };
+    const getAll = async () => JSON.parse(readFileSync(libraryPath, "utf-8"));
+
+    beforeEach(() => {
+      writeFileSync(libraryPath, first);
+      writeFileSync(join(folder, "library-PC.json"), second);
+      replace(second);
+      replace(serialize([item("a", "u1", "Third"), item("b", "u2")]));
+    });
+
+    it("calls a state from after the backup no known state, also after more writes", async () => {
+      expect(await verdicts()).toEqual(["known-state"]);
+      writeFileSync(libraryPath, first);
+      expect(await verdicts()).toEqual(["has-changes"]);
+      replace(serialize([item("a", "u1", "First"), item("b", "u2", "Other")]));
+      expect(await verdicts()).toEqual(["has-changes"]);
+    });
+
+    it("calls it one again once the library has it again", async () => {
+      writeFileSync(libraryPath, first);
+      expect(await verdicts()).toEqual(["has-changes"]);
+      replace(second);
+      expect(await verdicts()).toEqual(["known-state"]);
+      replace(serialize([item("a", "u1", "Fourth"), item("b", "u2")]));
+      expect(await verdicts()).toEqual(["known-state"]);
+    });
+
+    it("keeps the verdict of a known state whose backup was deleted for its age", async () => {
+      expect(await verdicts()).toEqual(["known-state"]);
+      const directory = getLibraryBackupDirectory(libraryPath, backupDirectory);
+      for (const { path } of listBackups(directory)) rmSync(path);
+      expect(await verdicts()).toEqual(["known-state"]);
+    });
   });
 
   it("calls a copy with changes known-state once the library has its content", async () => {

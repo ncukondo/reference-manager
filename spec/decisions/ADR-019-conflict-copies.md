@@ -13,6 +13,9 @@ merge drops is shown and confirmed before the write (row 8 of the decisions, "Be
 Step 3 (2026-12-23) adds two answers to the questions about conflicts: one side's value for this conflict and all that
 follow in the copy. The plan is shown again with the answers before the confirmation.
 
+Amended 2026-12-23 (review of #211): states that were given up by restoring a backup are no known states and no
+candidates for the ancestor (sections 1 and 3).
+
 ## Context
 
 ADR-018 keeps every change between `ref` processes of one account. Outside it (section 6): two PCs write the
@@ -97,6 +100,9 @@ On each command that loads the library (section 2), `ref`:
 | `unreadable` | Not JSON: damaged, cut off, or still being written | Yes, until it becomes readable, is set aside or ignored |
 | `not-a-library` | JSON but not an array, or a name not marked by a client and too few of its references in the library (below): another library kept beside it | None |
 | `has-changes` | Anything else | Yes, until merged, set aside or ignored |
+
+A backup made after one that was since decompressed over the library is no such proof: the library no longer has what came
+after. Two backups with one hash, or one with the hash of the library now, show that; what is newer than the first was given up.
 
 Either the uuid or the id is enough to count a reference as shared: two PCs that write a library without uuids
 give its references different ones (review of #191). A JSON array is a version of the library if:
@@ -209,7 +215,8 @@ Three rules follow:
 1. For one version, the split is the **oldest backup from which that version differs in the fewest references**. It
    is looked for from the copy, then from the library among the backup found and the older ones, then from the copy
    again among those, and so on **until both give the same backup**. Candidates are the backups until the copy's
-   mtime and the first one after it (a backup's time is when its content was replaced), the newest 10 first.
+   mtime and the first one after it (a backup's time is when its content was replaced), the newest 10 first. Not those
+   given up by restoring an older one (section 1).
 2. No backup is trusted to follow directly on the one before it. A backup is taken only if it does not look later
    than the split when compared with the one before; otherwise the search goes back.
 3. **Where a backup older than the base differs from it, a side that also differs may never have had the change** that
