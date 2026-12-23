@@ -16,7 +16,11 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import { type CheckOperationOptions, checkReferences } from "./check.js";
 
 vi.mock("../import/rate-limiter.js", () => ({
-  getRateLimiter: () => ({ acquire: () => Promise.resolve() }),
+  getRateLimiter: () => ({
+    acquire: () => Promise.resolve(),
+    pausedUntil: 0,
+    pauseUntil: () => {},
+  }),
 }));
 
 const DOI = "10.1234/a";

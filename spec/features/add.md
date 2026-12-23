@@ -505,16 +505,20 @@ See: `src/features/import/contact.ts`
 
 ## Rate Limiting
 
-| API | Rate Limit |
-|-----|------------|
-| PubMed (no API key) | 3 req/sec |
-| PubMed (with API key) | 10 req/sec |
-| Crossref (DOI), no contact address (public pool) | 5 req/sec |
-| Crossref (DOI), with `email` (polite pool) | 10 req/sec |
-| doi.org registration agency lookup (DOI fallback) | 5 req/sec (no published limit; as Crossref's public pool) |
-| JaLC REST API (DOI fallback) | 1 req/sec (no published limit) |
-| Google Books (ISBN) | 1,000 req/day |
-| arXiv | 1 req/3sec (see arXiv API ToS) |
+| API | Published limit | Sent at most |
+|-----|-----------------|--------------|
+| PubMed (no API key) | 3 req/sec | 2.7 req/sec |
+| PubMed (with API key) | 10 req/sec | 9 req/sec |
+| Crossref (DOI), no contact address (public pool) | 5 req/sec | 4.5 req/sec |
+| Crossref (DOI), with `email` (polite pool) | 10 req/sec | 9 req/sec |
+| doi.org registration agency lookup (DOI fallback) | none | 5 req/sec (as Crossref's public pool) |
+| JaLC REST API (DOI fallback) | none | 1 req/sec |
+| Google Books (ISBN) | 1,000 req/day | |
+| arXiv | 1 req/3sec (see arXiv API ToS) | |
+
+PubMed and Crossref get 10% less than they allow, because at the very limit some requests are refused (#210). This
+concerns the commands that share these limiters: `ref add` (DOI and PMID) and `ref check`, also with `--fix`. `ref
+fulltext` has limits of its own. Only `ref check` sends refused requests again (`check.md`, Refused Requests).
 
 Crossref's limits are for DOI lookups. `ref add` sends them one at a time, within both pools' concurrency
 limits (1 and 3); `ref check` checks several references at once and can exceed them (to do). Source:

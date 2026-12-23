@@ -42,11 +42,22 @@ Breaking changes, each described below:
     until it changes; `ref conflicts` and its JSON (`merged`) show it. A copy that changed during the merge stays, too
   - To undo a merge, `merge` names all steps at its end: restore the backup, put the copies back, tell `ref` with `ref
     conflicts ignore --undo <file>`, and merge again, with the same questions and result
+- **`ref check` shows its progress, and keeps its results when stopped** (#210)
+  - In a terminal, a line such as `Checking 1234/7783 (about 12 min left)` appears after some seconds, and is removed at
+    the end. Without a terminal, or with `--quiet`, nothing changes, nor does the output on stdout
+  - Ctrl+C ends the checks, saves the results so far, and shows them with the number of references that were not
+    checked (`notChecked` in `-o json`); the exit code is 130. The next run goes on with the others. Before, all
+    results were lost. A second Ctrl+C ends the command at once
 - Shell completion offers the options of subcommands, such as `ref conflicts merge --<TAB>`, and the values of
   `--prefer`
 
 ### Changed
 
+- **`ref check` asks again when Crossref, PubMed or doi.org refuses a request for now** (#210), with status 429 or 503: up to 3 times,
+  after the time that the service names, or 1, 2 and 4 seconds. Before, such a reference was `[UNVERIFIED]` until the
+  next run. If a service asks for more than a minute, the request fails as before, and one that refuses everything
+  for 2 minutes is not asked any more in that run
+- `ref add` and `ref check` send requests to PubMed and Crossref 10% slower than these allow, so that fewer are refused (#210)
 - **`ref check` does not report differences that are only notation** (#209), such as `Med. Teach.` and `Medical Teacher`,
   `Megan J` and `M. J.`, upper and lower case, `<i>` tags, kinds of dashes, `2016-7` and `2016-7-1`, `13` and `Volume 13`,
   `Cancers` and `Cancers (Basel)`, `Good T.L.` in one field, the dates of the electronic and the printed version. They

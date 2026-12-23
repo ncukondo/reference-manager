@@ -27,7 +27,15 @@ import {
 } from "./doi-records.js";
 import { readOrganizations } from "./organizations.js";
 import { getRateLimiter } from "./rate-limiter.js";
-import { REQUEST_TIMEOUT_MS, errorMessage, isRecord, isTimeout, requestError } from "./request.js";
+import type { RequestRun } from "./request-run.js";
+import {
+  REQUEST_TIMEOUT_MS,
+  errorMessage,
+  isRecord,
+  isTimeout,
+  requestError,
+  sendRequest,
+} from "./request.js";
 
 export { buildUserAgent, type ContactOptions } from "./contact.js";
 
@@ -196,24 +204,24 @@ function buildPmidResult(
   };
 }
 
-export async function fetchPmids(pmids: string[], config: PubmedConfig): Promise<FetchResults> {
+/**
+ * @param run - The run of `ref check` that the request belongs to
+ */
+export async function fetchPmids(
+  pmids: string[],
+  config: PubmedConfig,
+  run?: RequestRun
+): Promise<FetchResults> {
   // Return empty array for empty input
   if (pmids.length === 0) {
     return [];
   }
 
-  // Apply rate limiting
-  const rateLimiterConfig = config.apiKey ? { pubmedApiKey: config.apiKey } : {};
-  const rateLimiter = getRateLimiter("pubmed", rateLimiterConfig);
-  await rateLimiter.acquire();
-
   const url = buildPmcUrl(pmids, config);
 
   try {
-    const response = await fetch(url, {
-      method: "GET",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    const limits = config.apiKey ? { pubmedApiKey: config.apiKey } : {};
+    const response = await sendRequest("pubmed", url, { method: "GET" }, { limits, run });
 
     if (!response.ok) {
       // Return error for all PMIDs
@@ -420,14 +428,16 @@ export type DoiRaAnswer = { ra: string } | { notRegistered: string } | { noAnswe
 
 /**
  * Ask doi.org which registration agency holds a DOI. It asks for no contact address: none is sent.
+ * @param run - The run of `ref check` that the request belongs to
  */
-export async function fetchDoiRa(doi: string): Promise<DoiRaAnswer> {
+export async function fetchDoiRa(doi: string, run?: RequestRun): Promise<DoiRaAnswer> {
   try {
-    await getRateLimiter("doiorg", {}).acquire();
-    const response = await fetch(`${DOI_RA_BASE}${doiPath(doi)}`, {
-      headers: { "User-Agent": buildUserAgent() },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    const response = await sendRequest(
+      "doiorg",
+      `${DOI_RA_BASE}${doiPath(doi)}`,
+      { headers: { "User-Agent": buildUserAgent() } },
+      { run }
+    );
     if (!response.ok) return { noAnswer: `status ${response.status}` };
     const data = (await response.json()) as unknown;
     const entry = Array.isArray(data) ? data[0] : undefined;

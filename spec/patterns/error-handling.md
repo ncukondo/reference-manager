@@ -63,6 +63,8 @@ if (error instanceof DuplicateReferenceError) {
 | `2` | Stopped without a change because a decision is missing (cancelled prompt; merge conflict) |
 | `3` | Parse error |
 | `4` | I/O error |
+| `130` | Ended by SIGINT (Ctrl+C) |
+| `143` | Ended by SIGTERM |
 
 ## Guidelines
 

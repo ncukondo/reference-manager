@@ -536,6 +536,11 @@ of <date>`.
 
 Results are saved to `custom.check` by default for skip-if-recent logic.
 
+Checking thousands of references takes a while; a line in the terminal shows how far it is. If Crossref or
+PubMed refuses requests for a moment, `ref check` waits and asks again. You can stop with Ctrl+C: the results so far
+are saved and shown, and the next `ref check --all` goes on with the others. A second Ctrl+C ends it at once,
+and the results may be lost.
+
 `ref check` also lists the ids and uuids that several references of the library have, with how to correct
 each (see [References With the Same ID](#references-with-the-same-id)).
 
