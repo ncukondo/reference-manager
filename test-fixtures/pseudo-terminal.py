@@ -8,8 +8,9 @@ Steps, one after another:
   {"hold": "key", "seconds": 1}  as a key that is held: 30 times a second
   {"sleep": 1}                   do nothing
 
-Prints a JSON object with the exit code, the output without control sequences, and an error if a text did not
-appear. Not for Windows, which has no pseudo terminals in Python.
+Prints a JSON object with the exit code, the output without control sequences, an error if a text did not appear,
+and the longest pause in seconds between two presses of a held key: on a busy computer it can be longer than that
+of a real keyboard. Not for Windows, which has no pseudo terminals in Python.
 """
 
 import fcntl
@@ -60,6 +61,7 @@ def main():
         return CONTROL.sub("", raw.decode("utf-8", "replace"))
 
     error = None
+    longest_pause = 0
     for step in steps:
         if "wait" in step:
             end = time.monotonic() + TIMEOUT
@@ -75,7 +77,10 @@ def main():
             os.write(fd, step["send"].encode())
         elif "hold" in step:
             end = time.monotonic() + step["seconds"]
+            last = time.monotonic()
             while time.monotonic() < end and is_open:
+                longest_pause = max(longest_pause, time.monotonic() - last)
+                last = time.monotonic()
                 os.write(fd, step["hold"].encode())
                 read(1 / 30)
         elif "sleep" in step:
@@ -87,7 +92,8 @@ def main():
     if is_open:
         os.kill(pid, signal.SIGKILL)
     status = os.waitpid(pid, 0)[1]
-    print(json.dumps({"code": os.waitstatus_to_exitcode(status), "output": text(), "error": error}))
+    result = {"code": os.waitstatus_to_exitcode(status), "output": text(), "error": error}
+    print(json.dumps({**result, "longestPause": longest_pause}))
 
 
 main()

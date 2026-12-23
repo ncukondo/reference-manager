@@ -73,7 +73,8 @@ function merge(steps: Step[], ...options: string[]) {
     // Ink draws nothing until the end if it takes the terminal for that of a CI
     { env: { ...isolateFrom(directory), CI: "false", TERM: "xterm-256color" }, encoding: "utf-8" }
   );
-  const result: { code: number; output: string; error: string | null } = JSON.parse(output);
+  const result: { code: number; output: string; error: string | null; longestPause: number } =
+    JSON.parse(output);
   expect(result.error, result.output).toBeNull();
   return result;
 }
@@ -148,14 +149,14 @@ const suite = (name: string, prepare: () => Runtime) =>
     });
 
     it("does not take a held Enter for an answer to the next questions", () => {
-      const { code, output } = merge([
+      const { code, output, longestPause } = merge([
         ...question(1),
         READ,
         { hold: ENTER, seconds: 2 },
         ...question(2),
         { send: CTRL_C },
       ]);
-      expect(output).not.toContain("Conflict 3/3");
+      expect(output, `longest pause: ${longestPause} s`).not.toContain("Conflict 3/3");
       expect(output).toContain("Cancelled.");
       expect(code).toBe(2);
 

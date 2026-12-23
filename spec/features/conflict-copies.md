@@ -254,7 +254,8 @@ Which value should the library have?
   before it. Then all plans are printed again with the answers (`With your answers:`), and confirmed once. If the answers
   bring about that `--allow-removals` is needed for a later copy, the command stops there with 2
 - Ctrl+C or Esc at any question: `Cancelled.`, exit 2, nothing written for any copy
-- Enter does not answer for the first 0.6 s of a question, nor while it is held (`ENTER_GUARD`). Before the confirmation,
+- Enter does not answer for the first 0.6 s of a question, nor while it is held, also if its
+  repeats arrive together (`ENTER_GUARD`). Before the confirmation,
   what was typed ahead is dropped in the same way, so that it is only answered by a key pressed after it has appeared
 
 See: `src/cli/commands/conflicts-merge-questions.ts`, `src/features/interactive/select-prompt.ts`, `typed-ahead.ts`
