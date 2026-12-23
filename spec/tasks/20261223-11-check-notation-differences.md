@@ -31,6 +31,15 @@ same data. Real updates, such as page numbers added after publication, are lost 
 - Pure functions with a table test: real pairs from the issue, and for every rule a pair that must stay a difference
   (`J Clin Med` and `J Clin Medicine Res`, volumes `13` and `31`, `e123` and `123`)
 
+Changed after a check with the records of a real library (the spec has the rules as they are now):
+
+- `issued`: another year (by one) or month is notation if journal, volume, and page or issue show the same place: these are the
+  dates of the electronic and the printed version
+- `container-title`: subtitles and places as the NLM adds them are notation. A single letter, a plural and a title of one word
+  are no abbreviation
+- `author`: initials in the field of the family name are compared with the given name
+- `page`: only the first page in the remote record is notation
+
 ## References
 
 - Spec: `spec/features/check.md` (Metadata Comparison, Classification Logic, output formats)

@@ -271,6 +271,15 @@ describe("compareMetadata", () => {
       ["neither page nor issue", { page: undefined }, { page: undefined }, false],
       ["another page", { issue: "2", page: "5-9" }, { issue: "2" }, false],
       ["another issue", { issue: "3" }, { issue: "2" }, false],
+      [
+        "the same journal",
+        { "container-title": "Ex. Med." },
+        { containerTitle: "Example Medicine" },
+        true,
+      ],
+      ["no local journal", {}, { containerTitle: "Example Medicine" }, true],
+      ["no remote journal", { "container-title": "Ex. Med." }, {}, true],
+      ["another journal", { "container-title": "A" }, { containerTitle: "B" }, false],
       ["no local page", { issue: "2", page: undefined }, { issue: "2" }, false],
     ])("can be the dates of two versions: %s", (_name, ofLocal, ofRemote, isNotation) => {
       const base = { title: "Title", volume: "13", page: "1-9" };

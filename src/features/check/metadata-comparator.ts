@@ -114,6 +114,12 @@ const isSamePair = ({ local, remote, isNotation }: FieldPair): boolean =>
 const isRealDifference = (pair: FieldPair): boolean => pair.remote !== null && !isSamePair(pair);
 
 function pairFields(local: LocalMetadataFields, remote: RemoteMetadata): FieldPair[] {
+  const journal = pairOf(
+    "container-title",
+    local["container-title"],
+    remote.containerTitle,
+    isSameContainerTitle
+  );
   const page = pairOf("page", local.page, remote.page, isSamePage);
   const volume = pairOf("volume", local.volume, remote.volume, (a, b) =>
     isSameNumber("volume", a, b)
@@ -121,7 +127,10 @@ function pairFields(local: LocalMetadataFields, remote: RemoteMetadata): FieldPa
   const issue = pairOf("issue", local.issue, remote.issue, (a, b) => isSameNumber("issue", a, b));
   // Then the dates can be those of the electronic and the printed version
   const isSamePlace = () =>
-    isSamePair(volume) && [page, issue].some(isSamePair) && ![page, issue].some(isRealDifference);
+    isSamePair(volume) &&
+    [page, issue].some(isSamePair) &&
+    ![page, issue].some(isRealDifference) &&
+    (journal.local === null || !isRealDifference(journal));
   const dates = [datePartsOf(local.issued), datePartsOf(remote.issued)] as const;
 
   return [
@@ -132,12 +141,7 @@ function pairFields(local: LocalMetadataFields, remote: RemoteMetadata): FieldPa
       remote: formatAuthors(remote.author),
       isNotation: () => isSameAuthors(local.author ?? [], remote.author ?? []),
     },
-    pairOf(
-      "container-title",
-      local["container-title"],
-      remote.containerTitle,
-      isSameContainerTitle
-    ),
+    journal,
     {
       field: "type",
       local: normalizeType(local.type, false),

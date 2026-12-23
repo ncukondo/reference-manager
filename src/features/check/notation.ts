@@ -20,9 +20,12 @@ const TAG_IN_WORD = toTagPattern(`(?:jats:)?(?:sub|sup)|(?:mml:)?(?:${MATH_TAGS}
 const DASHES = /[\p{Pd}\u2212\u2043]+/gu;
 const QUOTES = /["'`\u00b4\u2018-\u201f\u2032\u2039\u203a\u02b9\u02bc\u00ab\u00bb]/g;
 const PUNCTUATION_OR_SPACE = /[\s.,;:!?\u3001\u3002]/;
-/** A superscript number after a digit, which is not the same without it: `10\u00b2`, `10<sup>6</sup>` */
+/**
+ * A superscript number after a digit, which is not the same without it: `10\u00b2`, `10<sup>6</sup>`. A line
+ * break can be between them, but not only a space, as in `Phase 2 <sup>18</sup>F`
+ */
 const EXPONENT_TAG =
-  /(\d)\s*<(?:jats:)?sup(?:\s[^<>]*)?>\s*([+\u2212\p{Pd}]?\d+)\s*<\/(?:jats:)?sup>/giu;
+  /(\d)(?:[^\S\r\n]*[\r\n]\s*)?<(?:jats:)?sup(?:\s[^<>]*)?>\s*([+\u2212\p{Pd}]?\d+)\s*<\/(?:jats:)?sup>/giu;
 const EXPONENT_CHARACTERS = /(\d)([\u207a\u207b]?[\u00b2\u00b3\u00b9\u2070\u2074-\u2079]+)/g;
 /** Scripts in which one character can be a word or a name */
 const WHOLE_WORD_SCRIPT =
@@ -189,12 +192,11 @@ function isAbbreviation(short: string[], long: string[]): boolean {
   const shortened = pairs.filter(({ word, whole }) => word !== whole);
   if (shortened.length === 0) return true;
   // A plural, or one more letter, is no abbreviation: `Medical Science` and `Medical Sciences` can be two
-  // journals. `Mental` can be `Ment`, though
-  if (
-    shortened.every(({ word, whole }) => whole.length === word.length + 1 || whole === `${word}es`)
-  ) {
-    return false;
-  }
+  // journals. `Mental` can be `Ment`, though. A single letter such as `J` says nothing of the others
+  const others = shortened.filter(({ word }) => word.length > 1);
+  const isEnding = ({ word, whole }: WordPair) =>
+    whole.length === word.length + 1 || whole === `${word}es`;
+  if (others.length > 0 && others.every(isEnding)) return false;
   // One word is not abbreviated (`Cancer` and `Cancers` are two journals), and single letters are an
   // acronym, which several journals can share
   const counted = pairs.filter(({ word }) => !SKIPPED_WORDS.has(word));
@@ -223,24 +225,49 @@ function splitParentheses(title: string): { title: string; inside?: string } {
   return before.trim() ? { title: before, inside: text.slice(start + 1, -1) } : { title };
 }
 
-/** Words that tell a part or edition of a journal, not its place */
-const PART_WORD =
-  /^(?:sections?|sect|series|ser|parts?|suppl\p{L}*|ed|edn|edition|online|print|internet|electronic|web)$/u;
-/** What the text in parentheses begins with if it is a subject or a language */
-const SUBJECT_WORD =
-  /^(?:sci|sciences?|research|res|clin|clinical|med|medical|medicine|bio\p{L}*|phys|physics|physical|chem\p{L}*|math\p{L}*|engineering|appl|applied|gen|general|theor\p{L}*|engl?|english|french|german|spanish|russian|chinese|japanese)$/u;
+/**
+ * The places of publication that the NLM adds to a title and that are taken for it, with the regions that can
+ * follow. Those that tell two journals apart, such as Moscow for `Biochemistry`, must not be in the list
+ */
+const PLACES: Record<string, string[]> = {
+  Amsterdam: ["Netherlands"],
+  Baltimore: ["Md"],
+  Basel: ["Switzerland"],
+  Berl: [],
+  Berlin: ["Germany"],
+  Chicago: ["Ill"],
+  Dordr: [],
+  Dordrecht: ["Netherlands"],
+  Hagerstown: ["Md"],
+  Heidelberg: ["Germany"],
+  Hoboken: ["NJ"],
+  Lausanne: ["Switzerland"],
+  Lond: [],
+  London: ["England"],
+  "New York": ["NY"],
+  Oxf: [],
+  Oxford: ["England"],
+  Phila: ["Pa"],
+  Philadelphia: ["Pa"],
+  Sheff: [],
+  Sheffield: ["England"],
+  Toronto: ["Ont"],
+  "Washington DC": [],
+  "Williston Park": ["NY"],
+};
 
-/** Whether a text in parentheses can be the place of publication, as in `Cancers (Basel)` */
+const placeKey = (words: string[]) => words.join("").toLowerCase().replaceAll(" ", "");
+const PLACE_KEYS = new Set(
+  Object.entries(PLACES).flatMap(([place, regions]) =>
+    [[place], ...regions.map((region) => [place, region])].map(placeKey)
+  )
+);
+
+/** Whether a text in parentheses is a known place, also with a year: `Basel`, `Phila Pa 1976` */
 function isPlace(inside: string): boolean {
   const words = wordsOf(inside);
-  const [first = ""] = words;
-  return (
-    first.length > 1 &&
-    /^\p{L}+$/u.test(first) &&
-    !WHOLE_WORD_SCRIPT.test(inside) &&
-    !SUBJECT_WORD.test(first) &&
-    !words.some((word) => PART_WORD.test(word))
-  );
+  if (/^(?:1[89]|20)\d\d$/.test(words.at(-1) ?? "")) words.pop();
+  return PLACE_KEYS.has(placeKey(words));
 }
 
 /** Whether two titles are the same, also if one of them has its place in parentheses */
@@ -255,13 +282,42 @@ function isSameWithoutPlace(a: string, b: string): boolean {
   return isSameWording(a, b);
 }
 
+/** What a text after a colon begins with if it names a part of the journal */
+const PART_WORD =
+  /^(?:sections?|sect|parts?|pt|series|ser|suppl\p{L}*|volume|vol|\p{N}+|[ivx]+|\p{L})$/u;
+const SUBTITLE_WORD = /^(?:journal|official|publication|organ)$/;
+
+/** Whether a text in capitals has the first letters of a title: `JAMIA` */
+function isAcronymOf(text: string, title: string): boolean {
+  if (!/^\p{Lu}{2,}$/u.test(text)) return false;
+  const words = wordsOf(title);
+  const initialsOf = (list: string[]) => list.map((word) => word.charAt(0)).join("");
+  const acronym = text.toLowerCase();
+  return (
+    acronym === initialsOf(words) ||
+    acronym === initialsOf(words.filter((word) => !SKIPPED_WORDS.has(word)))
+  );
+}
+
+/** Whether a text after a colon says more of the same journal, and does not name a part or another one */
+function isSubtitle(text: string, title: string): boolean {
+  const words = wordsOf(text);
+  // The article, as in "a journal of ..."
+  if (words[0] === "a" && words.length > 1) words.shift();
+  if (PART_WORD.test(words[0] ?? "")) return false;
+  return (
+    words.some((word) => SUBTITLE_WORD.test(word)) ||
+    isAcronymOf(trimPunctuationAtEnd(text).trim(), title)
+  );
+}
+
 /** The title before ` : `, with which the NLM adds a subtitle; undefined if there is none */
 function withoutSubtitle(title: string): string | undefined {
   const colon = title.search(/\s[:\uff1a]/);
   const main = title.slice(0, Math.max(colon, 0));
   // Not one inside of parentheses
   const isOpen = main.lastIndexOf("(") > main.lastIndexOf(")");
-  return main.trim() && !isOpen ? main : undefined;
+  return main.trim() && !isOpen && isSubtitle(title.slice(colon + 2), main) ? main : undefined;
 }
 
 /**
@@ -321,7 +377,9 @@ export function splitInitials(author: AuthorName): FullName[] {
   const names: FullName[] = [];
   const least = Math.max(1, words.length - MAX_INITIALS);
   for (let at = words.length - 1; at >= least; at--) {
-    if (!/^(?:\p{Lu}\.?-?){1,3}$/u.test(words[at] ?? "")) break;
+    const word = words[at] ?? "";
+    // `Smith III` has no initials
+    if (!/^(?:\p{Lu}\.?-?){1,3}$/u.test(word) || /^(?:II|III|IV)$/.test(word)) break;
     names.push({ family: words.slice(0, at).join(" "), given: words.slice(at).join(" ") });
   }
   return names;
