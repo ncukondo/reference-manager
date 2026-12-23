@@ -137,6 +137,8 @@ export async function runFixInteraction(
   library: LibraryAccess,
   /** The reference of a result: by its uuid, as another reference may have its id */
   findItem: (result: CheckResult) => CslItem | undefined,
+  /** All references of the library, to name those whose id occurs twice so that they can be told apart */
+  references: readonly CslItem[],
   locations?: AttachmentLocations,
   /** The user's contact address, sent with the DOI requests (#162) */
   contact: ContactOptions = {}
@@ -155,11 +157,10 @@ export async function runFixInteraction(
     const item = findItem(checkResult);
     if (item && !findingsOf.has(item)) findingsOf.set(item, checkResult.findings);
   }
-  const items = [...findingsOf.keys()];
 
   try {
     for (const [item, findings] of findingsOf) {
-      const name = referenceName(item, items);
+      const name = referenceName(item, references);
       if (!(await processResult(result, library, item, name, findings, locations, contact))) break;
     }
   } catch (error) {

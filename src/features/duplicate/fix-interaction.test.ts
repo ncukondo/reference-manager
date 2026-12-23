@@ -127,7 +127,8 @@ describe("duplicates --fix in a terminal", () => {
     await terminal.choose("doi=10.1234/a", "Keep a2");
     await terminal.choose("doi=10.1234/b", "Skip this group");
 
-    expect(await running).toMatchObject({ fixed: 0, failed: [{ id: "a1", error: "not_found" }] });
+    expect(await running).toMatchObject({ fixed: 0, failed: [{ id: "a1" }] });
+    expect(stderr).toContain("  Error: could not mark a1: Reference not found: a1\n");
     expect(superseded()).toEqual([]);
   });
 

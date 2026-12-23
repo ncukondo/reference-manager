@@ -47,7 +47,7 @@ describe("check --fix in a terminal", () => {
 
   const run = (results: CheckResult[]) => {
     const items = library.items;
-    return runFixInteraction(results, library, (result) => itemOfResult(items, result));
+    return runFixInteraction(results, library, (result) => itemOfResult(items, result), items);
   };
   const tags = (id: string) => library.items.find((item) => item.id === id)?.custom?.tags;
   const shown = (text: string) => terminal.waitFor((screen) => screen.includes(text), text);
@@ -159,5 +159,18 @@ describe("check --fix in a terminal", () => {
 
     expect(await running).toMatchObject({ applied: 1, removed: ["a"] });
     expect(library.items.map((item) => item.title)).toEqual(["First"]);
+  });
+
+  it("names a reference by its title if another one without findings has its id", async () => {
+    const twins = ["First", "Second"].map((title) => ({
+      ...createItem("a"),
+      title,
+      custom: { uuid: uuidOf(title) },
+    })) as CslItem[];
+    library = new InMemoryLibrary(twins);
+    const running = run([{ ...createResult("a", [retracted]), uuid: uuidOf("Second") }]);
+    await terminal.choose('[RETRACTED] a "Second":', "Skip");
+
+    expect(await running).toMatchObject({ skipped: 1 });
   });
 });

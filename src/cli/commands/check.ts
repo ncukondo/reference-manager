@@ -281,8 +281,8 @@ export interface FormatCheckJsonOptions {
 
 /**
  * The reference of a check result: by its uuid (and its id, if several have the uuid), or by its id if
- * only one reference has it. A uuid
- * that the file lacks is made up again if the file has changed since the check read it.
+ * only one reference has it. A uuid that the file lacks is made up again if the file has changed since
+ * the check read it.
  */
 export function itemOfResult(
   items: CslItem[],
@@ -359,6 +359,7 @@ export async function handleCheckAction(
         result.results,
         context.library,
         findItem,
+        allRefs,
         getAttachmentLocations(config),
         config.email !== undefined ? { email: config.email } : {}
       );

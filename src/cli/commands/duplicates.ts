@@ -157,9 +157,10 @@ async function runFix(
   }
 
   const fixResult = await runDuplicateFixInteraction(actionable, context.library);
+  const failed = fixResult.failed.length > 0 ? `, ${fixResult.failed.length} not marked` : "";
   process.stderr.write(
     `Fixed ${fixResult.fixed} group${fixResult.fixed === 1 ? "" : "s"}, ` +
-      `marked ${fixResult.marked.length}, skipped ${fixResult.skipped}.\n`
+      `marked ${fixResult.marked.length}, skipped ${fixResult.skipped}${failed}.\n`
   );
   if (fixResult.interrupted) {
     process.stderr.write("Stopped with Ctrl-C. The other groups were left as they are.\n");

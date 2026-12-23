@@ -559,7 +559,8 @@ Non-TTY: `--fix` exits with error.
 The findings are asked one after the other:
 
 - Enter applies the chosen action and goes on to the next finding. It is ignored for a moment (0.6 s) after a
-  question appears, and as long as the key is held, so that nobody answers a question unread
+  question appears, and as long as the key is held, so that nobody answers a question unread. Slower Enters
+  are taken as answers: a key that starts to repeat only after 0.6 s, or repeated presses with longer pauses
 - Esc skips this finding only
 - Ctrl-C ends `--fix`. This finding and those after it are left as they are, what was applied before stays, and
   the summary says so. The exit code is 0

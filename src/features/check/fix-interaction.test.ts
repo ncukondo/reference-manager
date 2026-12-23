@@ -74,7 +74,8 @@ describe("fix-interaction", () => {
     const result: FixInteractionResult = await runFixInteraction(
       results,
       mockLibrary as never,
-      findItem
+      findItem,
+      items
     );
 
     expect(result.totalFindings).toBe(0);
@@ -102,7 +103,12 @@ describe("fix-interaction", () => {
       checkedSources: [],
     };
 
-    const result = await runFixInteraction([unverified], mockLibrary as never, () => items[1]);
+    const result = await runFixInteraction(
+      [unverified],
+      mockLibrary as never,
+      () => items[1],
+      items
+    );
 
     expect(result).toEqual({
       totalFindings: 0,
@@ -130,7 +136,7 @@ describe("fix-interaction", () => {
     const findItem = ({ uuid }: CheckResult): CslItem | undefined =>
       items.find((i) => i.custom?.uuid === uuid);
 
-    const result = await runFixInteraction(results, mockLibrary as never, findItem);
+    const result = await runFixInteraction(results, mockLibrary as never, findItem, items);
 
     expect(result.totalFindings).toBe(0);
   });
@@ -162,7 +168,7 @@ describe("fix-interaction", () => {
     const findItem = ({ uuid }: CheckResult): CslItem | undefined =>
       items.find((i) => i.custom?.uuid === uuid);
 
-    const result = await runFixInteraction(results, mockLibrary as never, findItem);
+    const result = await runFixInteraction(results, mockLibrary as never, findItem, items);
 
     expect(result.totalFindings).toBe(1);
     expect(mockGetActions).toHaveBeenCalledWith(results[0].findings[0]);
@@ -182,7 +188,7 @@ describe("fix-interaction", () => {
     ];
     const findItem = vi.fn((_result: CheckResult): CslItem | undefined => undefined);
 
-    await runFixInteraction(results, mockLibrary as never, findItem);
+    await runFixInteraction(results, mockLibrary as never, findItem, items);
 
     expect(findItem).toHaveBeenCalledWith(results[0]);
   });
@@ -203,7 +209,7 @@ describe("fix-interaction", () => {
 
     const findItem = (_result: CheckResult): CslItem | undefined => undefined;
 
-    const result = await runFixInteraction(results, mockLibrary as never, findItem);
+    const result = await runFixInteraction(results, mockLibrary as never, findItem, items);
 
     expect(result.totalFindings).toBe(0);
   });
@@ -261,7 +267,7 @@ describe("fix-interaction", () => {
         .mockResolvedValueOnce({ applied: true, message: "three", item: changed(3) });
       const { runFixInteraction } = await import("./fix-interaction.js");
 
-      const running = runFixInteraction(results, mockLibrary as never, () => item);
+      const running = runFixInteraction(results, mockLibrary as never, () => item, items);
       await fix(messages);
       const result = await running;
 
@@ -280,6 +286,7 @@ describe("fix-interaction", () => {
         results,
         mockLibrary as never,
         () => item,
+        items,
         undefined,
         contact
       );
@@ -301,7 +308,7 @@ describe("fix-interaction", () => {
         .mockResolvedValue({ applied: true, message: "Added tag", item });
       const { runFixInteraction } = await import("./fix-interaction.js");
 
-      const running = runFixInteraction(results, mockLibrary as never, () => item);
+      const running = runFixInteraction(results, mockLibrary as never, () => item, items);
       await fix(messages);
       const result = await running;
 
@@ -322,7 +329,7 @@ describe("fix-interaction", () => {
       });
       const { runFixInteraction } = await import("./fix-interaction.js");
 
-      const running = runFixInteraction(results, mockLibrary as never, () => item);
+      const running = runFixInteraction(results, mockLibrary as never, () => item, items);
       await fix(messages);
       await running;
 
@@ -336,7 +343,7 @@ describe("fix-interaction", () => {
         .mockRejectedValueOnce(new Error("The lock was not free"));
       const { runFixInteraction } = await import("./fix-interaction.js");
 
-      const running = runFixInteraction(results, mockLibrary as never, () => item);
+      const running = runFixInteraction(results, mockLibrary as never, () => item, items);
       await fix(messages.slice(0, 2));
       const result = await running;
 

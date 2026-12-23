@@ -1,12 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
+import {
+  type DuplicateFixResult,
+  runDuplicateFixInteraction,
+} from "../../features/duplicate/fix-interaction.js";
 import type { DuplicateGroup } from "../../features/duplicate/scanner.js";
 import {
   type DuplicatesCommandResult,
   formatDuplicatesJsonOutput,
   formatDuplicatesOutput,
+  handleDuplicatesAction,
   parseByOption,
 } from "./duplicates.js";
+
+vi.mock("../../features/duplicate/fix-interaction.js", () => ({
+  runDuplicateFixInteraction: vi.fn(),
+}));
 
 function item(id: string, overrides: Partial<CslItem> = {}): CslItem {
   return {
@@ -148,5 +160,54 @@ describe("formatDuplicatesJsonOutput", () => {
     const json = formatDuplicatesJsonOutput(result({ groups: [], scanned: 12 }));
 
     expect(json).toEqual({ scanned: 12, groupCount: 0, redundantCount: 0, groups: [] });
+  });
+});
+
+describe("duplicates --fix", () => {
+  const counts: DuplicateFixResult = { groups: 2, fixed: 1, skipped: 0, marked: ["a"], failed: [] };
+  let dir: string;
+  let stderr: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "duplicates-test-"));
+    vi.stubEnv("REF_SKIP_TTY_CHECK", "1");
+    stderr = "";
+    vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      stderr += String(chunk);
+      return true;
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    process.exitCode = undefined;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const fix = async (fixResult: DuplicateFixResult) => {
+    vi.mocked(runDuplicateFixInteraction).mockResolvedValue(fixResult);
+    const library = join(dir, "library.json");
+    const config = join(dir, "config.toml");
+    writeFileSync(library, JSON.stringify(["a", "b"].map((id) => item(id, { DOI: "10.1234/x" }))));
+    writeFileSync(config, "");
+    await handleDuplicatesAction({ fix: true }, { library, config });
+  };
+
+  it("exits with 1 if a group could not be saved", async () => {
+    await fix({ ...counts, error: "The lock was not free" });
+
+    expect(stderr).toContain(
+      "Fixed 1 group, marked 1, skipped 0.\nStopped: The lock was not free."
+    );
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("counts the references that could not be marked", async () => {
+    await fix({ ...counts, failed: [{ id: "b", error: "Reference not found: b" }] });
+
+    expect(stderr).toContain("Fixed 1 group, marked 1, skipped 0, 1 not marked.\n");
+    expect(process.exitCode).toBe(0);
   });
 });

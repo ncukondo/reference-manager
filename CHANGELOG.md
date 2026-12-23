@@ -61,7 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A fix changes or removes the reference that was shown, even if its id occurs twice or was given to another
     reference meanwhile. References with the same id are shown with their titles
   - The same for `ref duplicates --fix`, which had the same defects: with two references of the same id, it could mark
-    the one chosen to keep. If a group cannot be saved, it shows the summary and exits with 1 (was 4)
+    the one chosen to keep. If a group cannot be saved, it shows the summary and exits with 1 (was 4).
+    References that could not be marked are counted (`not marked`)
 - **One RIS record is one reference** (#190): a record with an empty `TY` was merged into the one before it, or made
   the whole file fail
   - Each record is read on its own. One that cannot be read (such as one with two `PY`) is reported with its number

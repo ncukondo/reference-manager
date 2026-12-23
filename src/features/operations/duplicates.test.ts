@@ -104,7 +104,7 @@ describe("markGroupDuplicates", () => {
     const result = await markGroupDuplicates(library, keeper, [item("Gone")]);
 
     expect(result.marked).toEqual([]);
-    expect(result.failed).toEqual([{ id: "Gone", error: "not_found" }]);
+    expect(result.failed).toEqual([{ id: "Gone", error: "Reference not found: Gone" }]);
   });
 
   // deprecateReference's cycle check still applies — a stale group cannot write a pointer that
@@ -117,6 +117,8 @@ describe("markGroupDuplicates", () => {
     const result = await markGroupDuplicates(library, keeper, [old]);
 
     expect(result.marked).toEqual([]);
-    expect(result.failed).toEqual([{ id: "Old", error: "cycle" }]);
+    expect(result.failed).toEqual([
+      { id: "Old", error: "Cannot supersede Old by Keep: Keep already leads back to Old" },
+    ]);
   });
 });

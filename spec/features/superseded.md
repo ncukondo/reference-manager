@@ -168,7 +168,8 @@ skips the group, and Ctrl-C ends `--fix` and keeps what was marked before. Membe
 uuid as there, and members with the same id are shown with their titles.
 
 Marking applies the checks of `deprecate`, so a stale group cannot write a pointer the command
-itself would have refused. A group is marked in one write. If that fails, nothing of the group is
+itself would have refused. The reason is shown, and the summary counts such members (`1 not marked`).
+A group is marked in one write. If that fails, nothing of the group is
 marked, `--fix` ends with the summary of the groups before it, and the exit code is 1.
 
 ## `check --fix`: preprint → published

@@ -113,7 +113,7 @@ export async function runDuplicateFixInteraction(
       );
     }
     for (const failure of marked.failed) {
-      process.stderr.write(`  Error: could not mark ${failure.id} (${failure.error})\n`);
+      process.stderr.write(`  Error: could not mark ${failure.id}: ${failure.error}\n`);
     }
   }
 

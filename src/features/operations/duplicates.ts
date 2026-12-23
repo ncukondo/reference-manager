@@ -6,7 +6,8 @@ import {
   scanDuplicates,
 } from "../duplicate/scanner.js";
 import { describeAmbiguity } from "./ambiguity.js";
-import { deprecateInDraft } from "./deprecate.js";
+import { type DeprecateErrorType, deprecateInDraft } from "./deprecate.js";
+import { describeDeprecateError } from "./json-output.js";
 import { findShownReference } from "./shown-reference.js";
 
 export interface DuplicatesOperationOptions {
@@ -43,7 +44,7 @@ export async function findDuplicates(
 export interface MarkGroupResult {
   /** Citation keys that now point at the keeper */
   marked: string[];
-  /** Members that could not be marked, with the reason */
+  /** Members that could not be marked, with the reason as a sentence for the user */
   failed: { id: string; error: string }[];
 }
 
@@ -79,7 +80,7 @@ export async function markGroupDuplicates(
       const ambiguity = found.ambiguity ?? target.ambiguity;
       const error = ambiguity
         ? describeAmbiguity(item.id, ambiguity)
-        : markInDraft(draft, found.item, target.item, reason);
+        : markInDraft(draft, [item, found.item], [keeper, target.item], reason, nameOf);
       if (error) result.failed.push({ id: nameOf(item), error });
       else result.marked.push(nameOf(item));
     }
@@ -87,15 +88,21 @@ export async function markGroupDuplicates(
   });
 }
 
+/** A reference as the user was shown it, and as it is now; undefined if it was removed */
+type ShownAndCurrent = [shown: CslItem, current: CslItem | undefined];
+
 /** @returns Why the reference could not be marked, or undefined if it was */
 function markInDraft(
   draft: LibraryDraft,
-  item: CslItem | undefined,
-  target: CslItem | undefined,
-  reason: SupersededReason
+  [shown, item]: ShownAndCurrent,
+  [shownTarget, target]: ShownAndCurrent,
+  reason: SupersededReason,
+  nameOf: (item: CslItem) => string
 ): string | undefined {
-  if (!item) return "not_found";
-  if (!target) return "target_not_found";
-  const outcome = deprecateInDraft(draft, { identifier: item, target, reason });
-  return outcome.applied ? undefined : (outcome.errorType ?? "unknown");
+  const describe = (errorType: DeprecateErrorType) =>
+    describeDeprecateError(errorType, nameOf(shown), nameOf(shownTarget));
+  if (!item) return describe("not_found");
+  if (!target) return describe("target_not_found");
+  const { applied, errorType } = deprecateInDraft(draft, { identifier: item, target, reason });
+  return applied ? undefined : describe(errorType ?? "not_found");
 }
