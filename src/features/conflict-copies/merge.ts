@@ -101,8 +101,13 @@ export interface PlanMergesOptions {
   backup: { directory: string; maxGenerations: number };
   /** A backup to use as the common ancestor, or none; default: the one that fits best */
   base?: { path: string } | "none";
-  /** Whose value to take for a conflict; undefined leaves it open */
+  /** What to do about a conflict; undefined leaves it open */
   decide?: MergeOptions["decide"];
+  /**
+   * Shown each plan in turn, and gives the decisions about its open conflicts before the next copy is
+   * planned, as that depends on them; undefined if there are none. If it throws, no further copy is planned
+   */
+  review?: (plan: MergePlan) => Promise<MergeOptions["decide"] | undefined>;
   /** Also if the merge removes many references, or the copy is not like the library */
   allowRemovals?: boolean;
 }
@@ -180,21 +185,29 @@ export async function planMerges(
     const version = await readCopy(copy);
     const sides = { library: current, copy: version };
     const base = await findBase(copy, sides, options);
-    const { decide, allowRemovals = false } = options;
-    const result = mergeLibraries(
-      { ...sides, base: base?.version },
-      { ...(decide && { decide }), ...(base?.otherStates && { otherStates: base.otherStates }) }
-    );
-    const refused = allowRemovals ? undefined : refuseRemovals(current, version, result, removals);
-    plans.push({
-      copy,
-      version,
-      result,
-      ...(base && { base }),
-      ...(refused && { refusedRemovals: refused }),
-    });
-    current = { ...current, items: result.items };
-    removals = withRemovals(removals, result);
+    const { review, allowRemovals = false } = options;
+    const planWith = (decide: MergeOptions["decide"]): MergePlan => {
+      const result = mergeLibraries(
+        { ...sides, base: base?.version },
+        { ...(decide && { decide }), ...(base?.otherStates && { otherStates: base.otherStates }) }
+      );
+      const refused = allowRemovals
+        ? undefined
+        : refuseRemovals(sides.library, version, result, removals);
+      return {
+        copy,
+        version,
+        result,
+        ...(base && { base }),
+        ...(refused && { refusedRemovals: refused }),
+      };
+    };
+    let plan = planWith(options.decide);
+    const decide = await review?.(plan);
+    if (decide) plan = planWith(decide);
+    plans.push(plan);
+    current = { ...current, items: plan.result.items };
+    removals = withRemovals(removals, plan.result);
   }
   return plans;
 }
@@ -230,12 +243,14 @@ export async function saveMerge(
   const resolutions = new Map(
     plan.result.conflicts.map((conflict) => [keyOf(conflict), conflict.resolution])
   );
+  const left = new Set(plan.result.leftReferences.map(({ uuid }) => uuid));
   const otherStates = plan.base?.otherStates;
   return library.write((draft) => {
     const result = mergeLibraries(
       { base: plan.base?.version, library: toVersion(draft.getAll(), draft), copy: plan.version },
       {
-        decide: (conflict) => resolutions.get(keyOf(conflict)),
+        decide: (conflict) =>
+          left.has(conflict.uuid) ? "leave" : resolutions.get(keyOf(conflict)),
         ...(otherStates && { otherStates }),
       }
     );

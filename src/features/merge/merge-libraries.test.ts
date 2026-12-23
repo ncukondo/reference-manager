@@ -183,6 +183,94 @@ describe("decisions about conflicts", () => {
     );
     expect("title" in item).toBe(false);
   });
+
+  describe("to leave the reference as it is in the library", () => {
+    const check = (checked_at: string, message: string) => ({
+      checked_at,
+      status: "retracted",
+      findings: [{ type: "retracted", message }],
+    });
+    const base = [reference("a", { title: "x", note: "n" }), reference("b", { title: "x" })];
+    const library = [
+      reference("a", {
+        title: "y",
+        note: "ours",
+        volume: "1",
+        custom: { timestamp: T1, tags: ["ours"], check: check(T1, "ours") },
+      }),
+      reference("b", { title: "y", custom: { timestamp: T1 } }),
+    ];
+    const copy = [
+      reference("a", {
+        title: "z",
+        note: "theirs",
+        DOI: "10.1/x",
+        custom: { timestamp: T2, tags: ["theirs"], check: check(T2, "theirs") },
+      }),
+      reference("b", { title: "z", custom: { timestamp: T2 } }),
+    ];
+    const asked: string[] = [];
+    /** The decision for `a` comes with its second conflict, after another one for the first */
+    const decide: MergeOptions["decide"] = ({ id, field }) => {
+      asked.push(`${id} ${field}`);
+      return id === "a" && field === "note" ? "leave" : "copy";
+    };
+
+    it("takes nothing of the copy for it, and settles its other conflicts", () => {
+      const result = merge(base, library, copy, { decide });
+      expect(result.items[0]).toBe(library[0]);
+      expect(result.items[1]?.title).toBe("z");
+      expect(result.updated.map(({ id }) => id)).toEqual(["b"]);
+      expect(result.leftReferences).toEqual([{ uuid: uuidOf("a"), id: "a" }]);
+      expect(result.conflicts.map(({ id, field, resolution }) => [id, field, resolution])).toEqual([
+        ["a", "title", "library"],
+        ["a", "note", "library"],
+        ["b", "title", "copy"],
+      ]);
+    });
+
+    it("does not ask about its conflicts after that", () => {
+      asked.length = 0;
+      merge(base, library, copy, {
+        decide: (conflict) => {
+          decide(conflict);
+          return "leave";
+        },
+      });
+      expect(asked).toEqual(["a title", "b title"]);
+    });
+
+    it("lists all that the copy has otherwise as dropped", () => {
+      const result = merge(base, library, copy, { decide });
+      const ofA = result.droppedValues.filter(({ id }) => id === "a");
+      expect(ofA.map(({ field, droppedFrom, dropped }) => [field, droppedFrom, dropped])).toEqual(
+        expect.arrayContaining([
+          ["title", "copy", "z"],
+          ["note", "copy", "theirs"],
+          ["DOI", "copy", "10.1/x"],
+          ["custom.tags", "copy", "theirs"],
+        ])
+      );
+      expect(ofA).toHaveLength(4);
+      expect(result.checks).toMatchObject([
+        { id: "a", takenFrom: "library", droppedFindings: [{ message: "theirs" }] },
+      ]);
+      expect(hasDrops(result)).toBe(true);
+    });
+
+    it("tells nothing of lists that would have been joined", () => {
+      const own = { ...attachments(file("f", { label: "ours" })), title: "y" };
+      const other = { ...attachments(file("f", { label: "theirs" })), title: "z" };
+      const start = { ...attachments(file("f")), title: "x" };
+      expect(mergeOne(start, own, other).attachmentDifferences).toHaveLength(1);
+      const result = mergeOne(start, own, other, { decide: () => "leave" });
+      expect(result.attachmentDifferences).toEqual([]);
+      expect(result.droppedValues.map(({ field, name }) => [field, name])).toEqual([
+        ["title", undefined],
+        ["custom.attachments", "f"],
+      ]);
+    });
+  });
 });
 
 describe("tags", () => {

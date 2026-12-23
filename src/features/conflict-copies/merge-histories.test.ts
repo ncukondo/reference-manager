@@ -17,6 +17,7 @@ import {
   FIELDS,
   type HistoryOptions,
   byUuid,
+  createRandom,
   findLostChanges,
   findUnshown,
   hasUniqueIds,
@@ -24,8 +25,9 @@ import {
   wasReplacedKnowingly,
 } from "../../../test-fixtures/merge-histories";
 import type { CslItem } from "../../core/csl-json/types";
+import { isEqual } from "../../utils/object";
 import { differingFields, fieldsOf } from "../merge/fields";
-import { type MergeResult, mergeLibraries } from "../merge/index";
+import { type MergeDecision, type MergeResult, mergeLibraries } from "../merge/index";
 import { chooseBase } from "./base";
 
 /** The fields of references on both sides that are not what the preferred side's changes over the other's give */
@@ -104,6 +106,49 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
       }
     }
   );
+
+  it("with random decisions, takes what was decided, and names all that is dropped", () => {
+    let left = 0;
+    for (const seed of SEEDS) {
+      const { split, library, copy } = simulateHistory(seed, { checks: seed % 2 === 0 });
+      const { pick } = createRandom(seed);
+      // With an ancestor, and without one: then there are more conflicts for each reference
+      for (const base of [{ items: split }, undefined]) {
+        const decisions = new Map<string, MergeDecision>();
+        const result = mergeLibraries(
+          { base, library: { items: library }, copy: { items: copy } },
+          {
+            decide: ({ uuid, field }) => {
+              const decision = pick(["library", "copy", "copy", "leave"] as const);
+              decisions.set(`${uuid} ${field}`, decision);
+              return decision;
+            },
+          }
+        );
+        const isLeft = (uuid: string) => decisionsOf(uuid).includes("leave");
+        const decisionsOf = (uuid: string) =>
+          [...decisions].flatMap(([key, decision]) => (key.startsWith(uuid) ? [decision] : []));
+        const sides = { library: byUuid(library), copy: byUuid(copy) };
+        const merged = byUuid(result.items);
+        const wrong = result.conflicts.filter(({ uuid, field, resolution }) => {
+          const decision = isLeft(uuid) ? "library" : decisions.get(`${uuid} ${field}`);
+          const taken = fieldsOf(merged.get(uuid)).get(field);
+          const wanted = fieldsOf(sides[resolution ?? "library"].get(uuid)).get(field);
+          return resolution !== decision || !isEqual(taken, wanted);
+        });
+        expect(wrong, `seed ${seed}`).toEqual([]);
+        for (const { uuid } of result.leftReferences) {
+          expect(merged.get(uuid), `seed ${seed}`).toEqual(sides.library.get(uuid));
+        }
+        expect(result.leftReferences.map(({ uuid }) => uuid).sort()).toEqual(
+          [...new Set(result.conflicts.map(({ uuid }) => uuid).filter(isLeft))].sort()
+        );
+        expect(findUnshown({ library, copy }, result), `seed ${seed}`).toEqual([]);
+        left += result.leftReferences.length;
+      }
+    }
+    expect(left).toBeGreaterThan(10);
+  });
 
   it("is the same from both sides, except for ids and order", () => {
     for (const seed of SEEDS) {
