@@ -20,36 +20,50 @@ function mapEntryType(cslType: string): string {
   return typeMap[cslType] || "misc";
 }
 
-/**
- * Format a single author as "Family, Given"
- */
-function formatBibtexAuthor(author: {
+type BibtexName = {
   family?: string | undefined;
   given?: string | undefined;
   literal?: string | undefined;
-}): string {
-  if (author.literal) {
-    return author.literal;
+  "dropping-particle"?: string | undefined;
+  "non-dropping-particle"?: string | undefined;
+  suffix?: string | undefined;
+};
+
+/** What BibTeX reads as the end of a name or of its part, or (`=`) as the label of a part */
+const NAME_SEPARATOR = /[,=]|(?:^|\s)and(?:\s|$)/i;
+
+/** Put a part of a name in braces if it holds what BibTeX would read as a separator */
+function protectNamePart(part: string | undefined): string {
+  return part && NAME_SEPARATOR.test(part) ? `{${part}}` : part || "";
+}
+
+/**
+ * Format a single name as "van Family, Jr, Given", or an organization in braces, without which
+ * BibTeX reads its last word as the family name
+ */
+function formatBibtexName(name: BibtexName): string {
+  if (name.literal) {
+    return `{${name.literal}}`;
   }
-  const family = author.family || "";
-  const given = author.given || "";
+  const particles = [name["dropping-particle"], name["non-dropping-particle"]].filter(Boolean);
+  if (particles.length === 0 && !name.given && !name.suffix) {
+    // Not in braces: alone in them, it would be an organization
+    return name.family || "";
+  }
+  const family = [...particles, name.family].filter(Boolean).map(protectNamePart).join(" ");
+  const given = protectNamePart(name.given);
+  if (name.suffix) {
+    // The comma after the suffix stays without a given name: with one comma, it would be that name
+    return `${family}, ${protectNamePart(name.suffix)}, ${given}`.trimEnd();
+  }
   return given ? `${family}, ${given}` : family;
 }
 
 /**
- * Format authors for BibTeX as "Family1, Given1 and Family2, Given2"
+ * Format authors or editors for BibTeX as "Family1, Given1 and Family2, Given2"
  */
-function formatBibtexAuthors(
-  authors: Array<{
-    family?: string | undefined;
-    given?: string | undefined;
-    literal?: string | undefined;
-    "dropping-particle"?: string | undefined;
-    "non-dropping-particle"?: string | undefined;
-    suffix?: string | undefined;
-  }>
-): string {
-  return authors.map(formatBibtexAuthor).join(" and ");
+function formatBibtexNames(names: BibtexName[]): string {
+  return names.map(formatBibtexName).join(" and ");
 }
 
 /**
@@ -70,7 +84,12 @@ function addBasicFields(lines: string[], item: CslItem): void {
 
   // Authors
   if (item.author && item.author.length > 0) {
-    lines.push(formatField("author", formatBibtexAuthors(item.author)));
+    lines.push(formatField("author", formatBibtexNames(item.author)));
+  }
+
+  // Editors
+  if (item.editor && item.editor.length > 0) {
+    lines.push(formatField("editor", formatBibtexNames(item.editor)));
   }
 
   // Year

@@ -20,7 +20,7 @@ export interface MetadataComparisonResult {
  */
 export interface LocalMetadataFields {
   title?: string;
-  author?: Array<{ family?: string; given?: string }>;
+  author?: Array<{ family?: string; given?: string; literal?: string }>;
   "container-title"?: string;
   type?: string;
   page?: string;
@@ -56,10 +56,10 @@ function normalizeType(type: string | undefined, isCrossref: boolean): string | 
 }
 
 function formatAuthors(
-  authors: Array<{ family?: string; given?: string }> | undefined
+  authors: Array<{ family?: string; given?: string; literal?: string }> | undefined
 ): string | null {
   if (!authors || authors.length === 0) return null;
-  return authors.map((a) => [a.family, a.given].filter(Boolean).join(", ")).join("; ");
+  return authors.map((a) => a.literal || [a.family, a.given].filter(Boolean).join(", ")).join("; ");
 }
 
 function formatDateParts(issued: { "date-parts"?: number[][] } | undefined): string | null {
