@@ -221,11 +221,11 @@ describe("contact address", () => {
       mockCiteAsync.mockResolvedValue({ data: [doiItem], get: () => [doiItem] });
 
       await fetchDoi("10.1000/xyz");
-      expect(getRateLimiter("crossref", {}).requestsPerSecond).toBe(5);
+      expect(getRateLimiter("crossref", {}).requestsPerSecond).toBe(4.5);
 
       resetRateLimiters();
       await fetchDoi("10.1000/xyz", { email });
-      expect(getRateLimiter("crossref", {}).requestsPerSecond).toBe(10);
+      expect(getRateLimiter("crossref", {}).requestsPerSecond).toBe(9);
     });
   });
 
