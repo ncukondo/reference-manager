@@ -10,6 +10,7 @@ import type { LibraryDraft } from "../../core/library-interface";
 import { getLibraryBackupDirectory, listBackups } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
 import { isEqual } from "../../utils/object";
+import { toVisibleLine } from "../../utils/printable";
 import { applyMerge, mergeLibraries, openConflicts } from "../merge/merge-libraries";
 import type { FieldConflict, LibraryVersion, MergeOptions, MergeResult } from "../merge/types";
 import { type MergeBase, chooseBase, readChosenBase } from "./base";
@@ -125,12 +126,12 @@ async function readCopy(copy: ConflictCopy): Promise<LibraryVersion> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     throw new ConflictCopyChangedError(
-      `${copy.name} is no longer there: a sync client or another command may have moved or deleted it. Run 'ref conflicts' to see the copies now.`
+      `${toVisibleLine(copy.name)} is no longer there: a sync client or another command may have moved or deleted it. Run 'ref conflicts' to see the copies now.`
     );
   }
   if (computeHash(content) !== copy.hash) {
     throw new ConflictCopyChangedError(
-      `${copy.name} has changed since it was listed. Run the command again.`
+      `${toVisibleLine(copy.name)} has changed since it was listed. Run the command again.`
     );
   }
   return parseLibraryFile(content, copy.path);

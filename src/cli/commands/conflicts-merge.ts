@@ -5,9 +5,9 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expandTilde } from "../../config/loader.js";
-import { joinKeywords } from "../../core/csl-json/keyword.js";
 import { CslValidationError } from "../../core/csl-json/validator.js";
 import type { Library } from "../../core/library.js";
+import { findingLabel } from "../../features/check/finding-types.js";
 import {
   type ConflictCopy,
   type FindConflictCopiesOptions,
@@ -21,6 +21,7 @@ import {
   saveMerge,
 } from "../../features/conflict-copies/merge.js";
 import type {
+  CheckChoice,
   DroppedValue,
   FieldConflict,
   FilledValue,
@@ -32,6 +33,7 @@ import type {
 } from "../../features/merge/index.js";
 import { hasDrops, openConflicts } from "../../features/merge/index.js";
 import { getLibraryBackupDirectory, listBackups } from "../../utils/backup.js";
+import { toVisibleJson, toVisibleLine } from "../../utils/printable.js";
 import {
   ExitCode,
   PromptCancelledError,
@@ -41,10 +43,14 @@ import {
   isTTY,
   setExitCode,
 } from "../helpers.js";
+import { formatValue, formatValues, toOutputValue } from "./conflicts-merge-values.js";
 import {
   type ConflictsContext,
+  formatFileArgument,
   formatTime,
   loadContext,
+  messageOf,
+  nameOf,
   refuseWithoutLibrary,
   selectCopies,
   suggestCommand,
@@ -83,39 +89,18 @@ interface Report {
 
 /** At most this many ids in an error; the plan has all */
 const MAX_LISTED = 20;
-const MAX_VALUE_LENGTH = 200;
-/** Characters before the first difference of two long values */
-const VALUE_CONTEXT = 30;
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/** Values are shown as in JSON output, where keywords are one string */
-function toOutputValue(field: string, value: unknown): unknown {
-  return field === "keyword" && Array.isArray(value) ? joinKeywords(value) : value;
-}
-
-const toText = (field: string, value: unknown) =>
-  value === undefined ? "(none)" : JSON.stringify(toOutputValue(field, value));
-
-/** Two values that are compared, cut to the part around the first difference if they are long */
-function formatValues(field: string, a: unknown, b: unknown): [string, string] {
-  const texts: [string, string] = [toText(field, a), toText(field, b)];
-  const [first, second] = texts;
-  let same = 0;
-  while (same < first.length && first[same] === second[same]) same++;
-  const start = same > MAX_VALUE_LENGTH / 2 ? same - VALUE_CONTEXT : 0;
-  const cut = (text: string) => {
-    if (text.length <= MAX_VALUE_LENGTH) return text;
-    const end = start + MAX_VALUE_LENGTH;
-    const [before, after] = [start > 0 ? "[...]" : "", end < text.length ? "[...]" : ""];
-    return `${before}${text.slice(start, end)}${after} (shortened, ${text.length} characters)`;
-  };
-  return [cut(first), cut(second)];
-}
-
-function formatSection<T>(title: string, items: T[], format: (item: T) => string): string[] {
+/** Every entry of the list is one line: `formatMergePlan` leaves no line break in it */
+function formatSection<T>(
+  title: string,
+  items: T[],
+  format: (item: T) => string | string[]
+): string[] {
   if (items.length === 0) return [];
-  return [`  ${title}: ${items.length}`, ...items.map((item) => `    ${format(item)}`)];
+  return [
+    `  ${title}: ${items.length}`,
+    ...items.flatMap((item) => format(item)).map((line) => `    ${line}`),
+  ];
 }
 
 function formatBase({ base }: MergePlan): string {
@@ -127,34 +112,47 @@ function formatBase({ base }: MergePlan): string {
   return `  Common ancestor: ${name}${place}; the copy differs from it in ${base.differences} reference(s)`;
 }
 
-function formatConflict(conflict: FieldConflict): string {
+function formatConflict(conflict: FieldConflict): string[] {
   const { id, field, library, copy, later, isUncertain } = conflict;
   const [ofLibrary, ofCopy] = formatValues(field, library, copy);
   const mark = (side: MergeSide) => (later === side ? " (reference changed later)" : "");
   return [
     `${id} ${field}${isUncertain ? " (not certain which side changed it)" : ""}`,
-    `      library: ${ofLibrary}${mark("library")}`,
-    `      copy:    ${ofCopy}${mark("copy")}`,
-  ].join("\n");
+    `  library: ${ofLibrary}${mark("library")}`,
+    `  copy:    ${ofCopy}${mark("copy")}`,
+  ];
 }
 
 const otherSide = (side: MergeSide): MergeSide => (side === "library" ? "copy" : "library");
 
-function formatDroppedValue(value: DroppedValue): string {
+const DECIDED = "conflict, decided by --prefer";
+
+function formatDroppedValue(value: DroppedValue): string[] {
   const { id, field, name, dropped, taken, droppedFrom, isConflict } = value;
   const [ofTaken, ofDropped] = formatValues(field, taken, dropped);
   const place = `${id} ${field}${name === undefined ? "" : ` ${name}`}`;
   return [
-    `${place}${isConflict ? " (conflict, decided by --prefer)" : ""}`,
-    `      taken:   ${ofTaken} (${otherSide(droppedFrom)})`,
-    `      dropped: ${ofDropped} (${droppedFrom})`,
-  ].join("\n");
+    `${place}${isConflict ? ` (${DECIDED})` : ""}`,
+    `  taken:   ${ofTaken} (${otherSide(droppedFrom)})`,
+    `  dropped: ${ofDropped} (${droppedFrom})`,
+  ];
 }
 
-function formatFilledValue({ id, field, name, taken, missingFrom }: FilledValue): string {
-  const value = name ?? formatValues(field, taken, undefined)[0];
-  return `${id} ${field}: ${value} (${otherSide(missingFrom)})`;
+function formatFilledValue(value: FilledValue): string {
+  const { id, field, name, taken, missingFrom, isConflict } = value;
+  const side = isConflict
+    ? `${otherSide(missingFrom)}; ${DECIDED}: the ${missingFrom} does not have it`
+    : otherSide(missingFrom);
+  return `${id} ${field}: ${name ?? formatValue(field, taken)} (${side})`;
 }
+
+/** Findings of `ref check`, one line for each reference */
+function formatDroppedFindings({ id, takenFrom, droppedFindings }: CheckChoice): string {
+  const findings = droppedFindings.map(({ type, message }) => `${findingLabel(type)}: ${message}`);
+  return `${id}: ${findings.join("; ")} (${otherSide(takenFrom)})`;
+}
+
+const hasDroppedFindings = ({ droppedFindings }: CheckChoice) => droppedFindings.length > 0;
 
 const idOf = ({ id }: MergedReference) => id;
 
@@ -211,6 +209,11 @@ function formatDrops(result: MergeResult): string[] {
       idOf
     ),
     ...formatSection(
+      "Findings of 'ref check' that are dropped, because the later check does not have them",
+      result.checks.filter(hasDroppedFindings),
+      formatDroppedFindings
+    ),
+    ...formatSection(
       "Given another id, because theirs is taken",
       result.renamed,
       ({ originalId, id }) => `${originalId} -> ${id}`
@@ -245,6 +248,9 @@ function formatAdditions(result: MergeResult): string[] {
   ];
 }
 
+const SEVERAL_COPIES =
+  "The copies are merged one after another. Each plan is for the library as the copies before it leave it, so one reference can be in several plans, and what one copy leaves out can come from the next.";
+
 /** What a merge would do to the library */
 export function formatMergePlan(plan: MergePlan): string {
   const { result } = plan;
@@ -255,6 +261,7 @@ export function formatMergePlan(plan: MergePlan): string {
     ...(drops.length > 0 && additions.length > 0 ? ["  Nothing is dropped by the following"] : []),
     ...additions,
     ...formatChecks(result),
+    ...formatCount("Another record of 'ref check', and the later one is taken", result.checks),
     ...formatCount(
       "Only the time of the last change differs, and the later one is taken",
       result.timeOnly
@@ -265,7 +272,7 @@ export function formatMergePlan(plan: MergePlan): string {
     ),
   ];
   if (lines.length === 0) lines.push("  Nothing in it differs from the library.");
-  return [`${plan.copy.name}:`, formatBase(plan), ...lines].join("\n");
+  return [`${plan.copy.name}:`, formatBase(plan), ...lines].map(toVisibleLine).join("\n");
 }
 
 const valueToJson = <T extends DroppedValue | FilledValue>(value: T) => ({
@@ -311,7 +318,8 @@ function toJson(
         : null,
       needsAllowRemovals: plan.refusedRemovals !== undefined,
       ...(plan.refusedRemovals && { refusedRemovals: plan.refusedRemovals }),
-      needsYes: hasDrops(result),
+      // The decision about a conflict drops one of its values
+      needsYes: hasDrops(result) || openConflicts(result).length > 0,
       droppedValues: result.droppedValues.map(valueToJson),
       filledValues: result.filledValues.map(valueToJson),
       updated: result.updated.map(withoutItem),
@@ -326,6 +334,7 @@ function toJson(
       keptAttachments: result.keptAttachments,
       successorProblems: result.successorProblems,
       keptElements: result.keptElements,
+      checks: result.checks,
       timeOnly: result.timeOnly,
       otherIdentity: result.otherIdentity,
       conflicts: result.conflicts.map(conflictToJson),
@@ -365,16 +374,16 @@ async function chooseCopies(
   // Oldest first, however they were given
   for (const copy of context.copies.filter((found) => selected.includes(found))) {
     const reason = describeNothingToMerge(copy);
-    if (reason) process.stderr.write(`Nothing to merge from ${copy.name}: ${reason}.\n`);
+    if (reason) process.stderr.write(`Nothing to merge from ${nameOf(copy)}: ${reason}.\n`);
     else if (copy.verdict === "has-changes") copies.push(copy);
-    else if (copy.verdict === "unreadable") errors.push(`${copy.name} cannot be read.`);
+    else if (copy.verdict === "unreadable") errors.push(`${nameOf(copy)} cannot be read.`);
     else if (isLibraryEmpty)
       errors.push(
-        `the library is empty, so ${copy.name} cannot be compared with it. If the library should have references, restore it from a backup first (see 'Backups' in the README), and run the command again.`
+        `the library is empty, so ${nameOf(copy)} cannot be compared with it. If the library should have references, restore it from a backup first (see 'Backups' in the README), and run the command again.`
       );
     else
       errors.push(
-        `${copy.name} is not a version of the library: too few of its references are in it. References that it does not have could be removed from the library.`
+        `${nameOf(copy)} is not a version of the library: too few of its references are in it. References that it does not have could be removed from the library.`
       );
   }
   if (errors.length === 0) return copies;
@@ -424,7 +433,7 @@ function planAll(
 async function rememberMerge(copy: ConflictCopy, options: FindConflictCopiesOptions) {
   await markConflictCopyMerged(copy, options).catch((error: unknown) => {
     process.stderr.write(
-      `Warning: ${copy.name} was merged, but this could not be recorded, so it will be named again: ${messageOf(error)}\n`
+      `Warning: ${nameOf(copy)} was merged, but this could not be recorded, so it will be named again: ${messageOf(error)}\n`
     );
   });
 }
@@ -474,7 +483,10 @@ function describeRefusedRemovals({ plan }: Report): string[] {
   const { reason, fromLibrary, fromCopy, before = 0 } = refusedRemovals;
   const list = (references: MergedReference[]) => {
     const more = references.length - MAX_LISTED;
-    const ids = references.slice(0, MAX_LISTED).map(idOf).join(", ");
+    const ids = references
+      .slice(0, MAX_LISTED)
+      .map(({ id }) => toVisibleLine(id))
+      .join(", ");
     return more > 0 ? `${ids} and ${more} more` : ids;
   };
   const parts = [
@@ -490,25 +502,58 @@ function describeRefusedRemovals({ plan }: Report): string[] {
       ? " One of the two has less than half of the other's references, so it may be another library, or one that was not yet synced."
       : "";
   const earlier = before > 0 ? `, after ${before} by the copies before it` : "";
-  return [`Merging ${copy.name} would ${parts.join(", and ")}${earlier}.${why}`];
+  return [`Merging ${nameOf(copy)} would ${parts.join(", and ")}${earlier}.${why}`];
 }
 
+/** What the merges drop together: what several copies drop counts once */
 function describeDrops(reports: Report[]): string {
-  const count = (list: (result: MergeResult) => unknown[]) =>
-    reports.reduce((sum, { result }) => sum + list(result).length, 0);
+  const count = (list: (result: MergeResult) => unknown[][]) =>
+    new Set(reports.flatMap(({ result }) => list(result)).map((key) => JSON.stringify(key))).size;
   const counts: [number, string][] = [
-    [count(({ droppedValues }) => droppedValues), "value(s)"],
-    [count(({ removed, omitted }) => [...removed, ...omitted]), "reference(s)"],
-    [count(({ renamed }) => renamed), "id(s)"],
+    [
+      count(({ droppedValues }) =>
+        droppedValues.map(({ uuid, field, name, dropped }) => [uuid, field, name, dropped])
+      ),
+      "value(s)",
+    ],
+    [
+      count(({ checks }) =>
+        checks.flatMap(({ uuid, droppedFindings }) =>
+          droppedFindings.map(({ type, message }) => [uuid, type, message])
+        )
+      ),
+      "finding(s) of 'ref check'",
+    ],
+    [
+      count(({ removed, omitted }) => [...removed, ...omitted].map(({ uuid }) => [uuid])),
+      "reference(s)",
+    ],
+    [count(({ renamed }) => renamed.map(({ uuid, originalId }) => [uuid, originalId])), "id(s)"],
   ];
   const parts = counts.flatMap(([number, what]) => (number > 0 ? [`${number} ${what}`] : []));
   return parts.join(", ");
 }
 
+/** Without a question before the write, it needs --yes, or will once the conflicts are decided */
+function describeNeedOfYes(drops: string, hasConflicts: boolean): string[] {
+  if (hasConflicts) {
+    const now = drops ? `The merge drops ${drops} already, and a` : "A";
+    return [
+      `${now} decision about a conflict drops the value of the other side, so --yes is needed too. Look at the plan with your decision first: add --dry-run instead of --yes.`,
+    ];
+  }
+  return drops
+    ? [
+        `The merge drops ${drops}, as the plan shows. If the plan is right, run the command again with --yes.`,
+      ]
+    : [];
+}
+
 /** Exit code 2: the user has to decide something first */
-function reportUndecided(reports: Report[], needsYes: boolean): void {
+function reportUndecided(reports: Report[], withoutQuestion: boolean): void {
   const count = reports.reduce((sum, { result }) => sum + openConflicts(result).length, 0);
   const removals = reports.flatMap(describeRefusedRemovals);
+  const drops = describeDrops(reports);
   const lines = [
     ...(count > 0
       ? [
@@ -521,11 +566,7 @@ function reportUndecided(reports: Report[], needsYes: boolean): void {
           "If this is right, run the command again with --allow-removals. To keep all references of both, use --no-base. If the file is not a copy of this library, use 'ref conflicts ignore --by-name'.",
         ]
       : []),
-    ...(needsYes
-      ? [
-          `The merge drops ${describeDrops(reports)}, as the plan shows. If the plan is right, run the command again with --yes.`,
-        ]
-      : []),
+    ...(withoutQuestion ? describeNeedOfYes(drops, count > 0) : []),
   ];
   process.stderr.write(`Nothing was changed: ${lines.join("\n")}\n`);
   setExitCode(ExitCode.CANCELLED);
@@ -534,10 +575,13 @@ function reportUndecided(reports: Report[], needsYes: boolean): void {
 function reportFailure(error: unknown, reports: Report[]): void {
   const saved = reports.filter(({ status }) => status === "merged");
   const failed = reports.find(({ status }) => status === "failed");
-  const before = saved.map(({ plan }) => plan.copy.name).join(", ");
+  const before = saved
+    .map(({ plan }) => plan.copy)
+    .map(nameOf)
+    .join(", ");
   exitWithError(
     [
-      `${failed?.plan.copy.name} was not merged: ${messageOf(error)}`,
+      `${failed && nameOf(failed.plan.copy)} was not merged: ${messageOf(error)}`,
       ...(before ? [`Merged before that: ${before}.`] : []),
     ].join("\n"),
     error instanceof MergeOutdatedError || error instanceof CslValidationError
@@ -554,7 +598,7 @@ function formatMerged({ plan, result }: Report): string {
     `${result.removed.length} removed`,
   ].join(", ");
   return [
-    `Merged ${copy.name} into the library: ${counts}.`,
+    `Merged ${nameOf(copy)} into the library: ${counts}.`,
     `It is still beside the library, but not named again until it changes. To move it out of the folder: ${suggestCommand("ref conflicts set-aside", copy.name)}`,
   ].join("\n");
 }
@@ -568,10 +612,14 @@ function findBackup(
   return listBackups(directory).find((backup) => hash?.startsWith(backup.hash))?.path;
 }
 
-const describeRestore = (backup: string | undefined) =>
-  backup
-    ? `To undo the merge, decompress the backup from before it over the library (see 'Backups' in the README): ${backup}`
-    : "There is no backup of the library from before the merge.";
+function describeRestore(backup: string | undefined, merged: Report[]): string[] {
+  if (!backup) return ["There is no backup of the library from before the merge."];
+  const names = merged.map(({ plan }) => formatFileArgument(plan.copy.name) ?? "<file>");
+  return [
+    `To undo the merge, decompress the backup from before it over the library (see 'Backups' in the README): ${toVisibleLine(backup)}`,
+    `A copy counts as merged also after that. To be able to merge again: ref conflicts ignore --undo ${[...new Set(names)].join(" ")}`,
+  ];
+}
 
 function createReport(plan: MergePlan, needsYes: boolean): Report {
   const { result, refusedRemovals } = plan;
@@ -597,7 +645,7 @@ async function confirmMerge(reports: Report[], canAsk: boolean): Promise<boolean
 /** Save the plans, and tell what was done, or why nothing was */
 async function finishMerge(
   reports: Report[],
-  { dryRun, isJson, needsYes }: { dryRun: boolean; isJson: boolean; needsYes: boolean },
+  { dryRun, isJson, withoutQuestion }: Record<"dryRun" | "isJson" | "withoutQuestion", boolean>,
   library: Library,
   context: ConflictsContext
 ): Promise<void> {
@@ -610,15 +658,17 @@ async function finishMerge(
   const backup = findBackup(replaced, context);
   const lines = [
     ...merged.map(formatMerged),
-    ...(replaced ? [describeRestore(backup)] : []),
+    ...(replaced ? describeRestore(backup, merged) : []),
     ...(dryRun && !isOpen && reports.length > 0 ? ["Dry run: nothing was changed."] : []),
   ];
   const text = isJson
-    ? JSON.stringify(toJson(context.config.library, dryRun, reports, backup), null, 2)
+    ? toVisibleJson(
+        JSON.stringify(toJson(context.config.library, dryRun, reports, backup), null, 2)
+      )
     : lines.join("\n");
   if (text) process.stdout.write(`${text}\n`);
 
-  if (isOpen) reportUndecided(reports, needsYes && describeDrops(reports) !== "");
+  if (isOpen) reportUndecided(reports, withoutQuestion);
   else if (error !== undefined) reportFailure(error, reports);
   else setExitCode(ExitCode.SUCCESS);
 }
@@ -638,7 +688,10 @@ async function mergeCopies(
   const plans = await planAll(copies, options, library, context);
   const reports = plans.map((plan) => createReport(plan, needsYes));
   if (!isJson) {
-    const text = plans.map(formatMergePlan).join("\n");
+    const text = [
+      ...(plans.length > 1 ? [SEVERAL_COPIES] : []),
+      ...plans.map(formatMergePlan),
+    ].join("\n");
     process.stdout.write(`${text || "No conflict copy with changes to merge."}\n`);
   }
   const isReady = reports.every(({ status }) => status === "planned");
@@ -647,7 +700,8 @@ async function mergeCopies(
     setExitCode(ExitCode.CANCELLED);
     return;
   }
-  await finishMerge(reports, { dryRun, isJson, needsYes }, library, context);
+  const withoutQuestion = !canAsk && !yes;
+  await finishMerge(reports, { dryRun, isJson, withoutQuestion }, library, context);
 }
 
 export async function handleConflictsMergeAction(

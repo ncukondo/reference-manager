@@ -6,6 +6,8 @@
 export type {
   AddedReference,
   AttachmentDifference,
+  CheckChoice,
+  CheckFindingRecord,
   DroppedValue,
   FieldConflict,
   FilledValue,

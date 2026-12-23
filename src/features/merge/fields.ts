@@ -48,6 +48,22 @@ export function fieldsOf(item: CslItem | undefined): Map<string, unknown> {
   return new Map(entries.filter(([, value]) => value !== undefined));
 }
 
+const sorted = (list: unknown[]) => list.map((entry) => JSON.stringify(entry)).sort();
+
+/** Whether two values of a field say the same. The order of tags and attached files says nothing */
+export function isSameValue(field: string, a: unknown, b: unknown): boolean {
+  if (isEqual(a, b)) return true;
+  if (field === "custom.tags") {
+    return isEqual([...new Set(sorted(asList(a)))], [...new Set(sorted(asList(b)))]);
+  }
+  if (field !== "custom.attachments") return false;
+  const [ofA, ofB] = [splitAttachments(a), splitAttachments(b)];
+  // An entry whose keys are in another order is found by its name
+  const byName = ({ files }: Attachments) =>
+    [...files].sort((x, y) => (String(x.filename) < String(y.filename) ? -1 : 1));
+  return isEqual(ofA.rest, ofB.rest) && isEqual(byName(ofA), byName(ofB));
+}
+
 /** The opposite of `fieldsOf()` */
 export function itemOf(fields: ReadonlyMap<string, unknown>): CslItem {
   const own: [string, unknown][] = [];
@@ -64,11 +80,18 @@ export function itemOf(fields: ReadonlyMap<string, unknown>): CslItem {
 const isProtected = (field: string) =>
   field.startsWith("custom.") && PROTECTED_CUSTOM_FIELDS.has(field.slice("custom.".length));
 
-/** The fields that differ, without uuid, created_at and timestamp */
-export function differingFields(a: CslItem, b: CslItem): string[] {
+/**
+ * The fields that differ, without uuid, created_at and timestamp
+ * @param isSame - `isSameValue` to leave out lists that are only in another order
+ */
+export function differingFields(
+  a: CslItem,
+  b: CslItem,
+  isSame: typeof isSameValue = (_field, x, y) => isEqual(x, y)
+): string[] {
   const [fieldsOfA, fieldsOfB] = [fieldsOf(a), fieldsOf(b)];
   return [...new Set([...fieldsOfA.keys(), ...fieldsOfB.keys()])].filter(
-    (field) => !isProtected(field) && !isEqual(fieldsOfA.get(field), fieldsOfB.get(field))
+    (field) => !isProtected(field) && !isSame(field, fieldsOfA.get(field), fieldsOfB.get(field))
   );
 }
 
@@ -84,10 +107,11 @@ export function laterSide(library: CslItem, copy: CslItem): MergeSide | undefine
  * The value of the side that changed the field.
  * @param hasBase - false if there is no common ancestor: then which side changed it is not known
  */
-function mergeValue({ base, library, copy }: FieldValues, hasBase: boolean): Merged {
-  if (isEqual(library, copy)) return { value: library };
-  if (hasBase && isEqual(copy, base)) return { value: library };
-  if (hasBase && isEqual(library, base)) return { value: copy };
+function mergeValue(field: string, values: FieldValues, hasBase: boolean): Merged {
+  const { base, library, copy } = values;
+  if (isSameValue(field, library, copy)) return { value: library };
+  if (hasBase && isSameValue(field, copy, base)) return { value: library };
+  if (hasBase && isSameValue(field, library, base)) return { value: copy };
   return "conflict";
 }
 
@@ -182,10 +206,11 @@ export function mergeField(
   hasBase: boolean,
   reports: FileReports
 ): Merged {
-  // One side only, or both the same: also keeps the order of a list that one side has sorted
-  const simple = mergeValue(values, hasBase);
+  if (field === "custom.tags" && !isSameValue(field, values.library, values.copy)) {
+    return mergeTags(values);
+  }
+  const simple = mergeValue(field, values, hasBase);
   if (simple !== "conflict") return simple;
-  if (field === "custom.tags") return mergeTags(values);
   if (field === "custom.attachments") return mergeAttachments(values, hasBase, reports);
   return simple;
 }

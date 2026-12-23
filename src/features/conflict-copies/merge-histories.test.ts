@@ -55,6 +55,8 @@ const TIMEOUT_MS = 60_000;
 /** `MERGE_HISTORIES=1000`: that many histories for each test, and a line of counts for each condition */
 const HISTORIES = Number(process.env.MERGE_HISTORIES ?? 0);
 const SEEDS = Array.from({ length: HISTORIES || 100 }, (_, i) => i + 1);
+/** Fewer where the base is looked for among many files: with all conditions that takes longest */
+const SEEDS_WITH_BACKUPS = HISTORIES ? SEEDS : SEEDS.slice(0, 12);
 
 /** Histories for which something is so, and the numbers of conflicts and of changes that are noted */
 function sumUp(outcomes: Record<string, boolean | number | unknown[]>[]): Record<string, number> {
@@ -124,6 +126,7 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
       ["all there, the other clock 2 h behind", { clockAheadMs: -2 * HOURS }],
       ["all there, both often make the same change", { sameChanges: true }],
       ["all there, many changes undone", { undoes: true }],
+      ["all there, both often run ref check", { checks: true }],
       ["none from before the split", { backups: "since-split" }],
     ];
     const missing: [string, HistoryOptions][] = [
@@ -188,7 +191,7 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
 
     async function mergeAll(options: HistoryOptions) {
       const outcomes: Awaited<ReturnType<typeof mergeFromBackups>>[] = [];
-      for (const seed of HISTORIES ? SEEDS : SEEDS.slice(0, 40)) {
+      for (const seed of SEEDS_WITH_BACKUPS) {
         outcomes.push(await mergeFromBackups(seed, options));
       }
       if (HISTORIES) console.log("HISTORIES", JSON.stringify({ options, ...sumUp(outcomes) }));

@@ -8,6 +8,7 @@ import { differingFields, fieldsOf } from "../src/features/merge/fields.js";
 import type { MergeResult } from "../src/features/merge/index.js";
 import { type BackupEntry, selectBackupsToDelete } from "../src/utils/backup.js";
 import { computeHash } from "../src/utils/hash.js";
+import { isEqual } from "../src/utils/object.js";
 import { uuidOf } from "./in-memory-library.js";
 
 /** mulberry32: the same numbers in each run */
@@ -38,6 +39,8 @@ export interface HistoryOptions {
   sameChanges?: boolean;
   /** Fields and lists are often given back an earlier value */
   undoes?: boolean;
+  /** Both often run `ref check`, which records its result in every reference */
+  checks?: boolean;
 }
 
 export interface History {
@@ -110,6 +113,19 @@ export class Author {
         edit(changed);
         // As `ref update` does not count what changes nothing
         return differingFields(item, changed).length > 0 ? changed : item;
+      });
+  }
+
+  /** `ref check` for all references. Now and then it finds something, which a later check need not have */
+  createCheck(): Change {
+    this.count++;
+    const retracted = this.random.below(8);
+    const message = this.fresh("notice");
+    return (items, time) =>
+      items.map((item, i) => {
+        const findings = i === retracted ? [{ type: "retracted", message }] : [];
+        const check = { checked_at: time, status: findings[0]?.type ?? "ok", findings };
+        return { ...item, custom: { ...item.custom, timestamp: time, check } } as CslItem;
       });
   }
 
@@ -202,6 +218,7 @@ class Simulation {
   }
 
   private createChange({ items, earlier }: Line): Change {
+    if (this.options.checks && this.random.below(4) === 0) return this.author.createCheck();
     return this.author.createChange(items, this.options.undoes ? earlier : []);
   }
 
@@ -423,6 +440,9 @@ export function wasReplacedKnowingly(
   });
 }
 
+const findingsOf = (item: CslItem) =>
+  (item.custom?.check?.findings ?? []).map(({ message }) => message);
+
 /** What a reference has: its fields, and each tag and file */
 function valuesByPart(item: CslItem): Map<string, unknown> {
   const { custom, ...fields } = item;
@@ -441,10 +461,15 @@ function valuesByPart(item: CslItem): Map<string, unknown> {
   ]);
 }
 
+const describe = (value: unknown) =>
+  typeof value === "object" && value !== null ? JSON.stringify(value) : value;
+
 /** The values that a plan names, as `<side> <uuid> <part>=<value>`, and the references as `<side> <uuid>` */
 function listShown(result: MergeResult): Set<string> {
   const nameOf = (value: unknown) =>
-    typeof value === "object" && value !== null && "filename" in value ? value.filename : value;
+    typeof value === "object" && value !== null && "filename" in value
+      ? value.filename
+      : describe(value);
   const line = (
     side: string,
     { uuid, field, name }: { uuid: string; field: string; name?: string },
@@ -454,6 +479,13 @@ function listShown(result: MergeResult): Set<string> {
   return new Set([
     ...result.droppedValues.map((value) => line(value.droppedFrom, value, value.dropped)),
     ...result.filledValues.map((value) => line(value.missingFrom, value, undefined)),
+    ...result.checks.flatMap(({ uuid, takenFrom, dropped, droppedFindings }) => {
+      const side = takenFrom === "library" ? "copy" : "library";
+      return [
+        `${side} ${uuid} custom.check=${describe(dropped)}`,
+        ...droppedFindings.map(({ message }) => `${side} ${uuid} finding ${message}`),
+      ];
+    }),
     ...result.conflicts
       .filter(({ resolution }) => !resolution)
       .flatMap((conflict) => both.map((side) => line(side, conflict, conflict[side]))),
@@ -483,9 +515,15 @@ export function findUnshown(
       const [has, gets] = [own.get(uuid), merged.get(uuid)];
       if (!has || !gets) return [`${side} ${uuid}`];
       const [before, after] = [valuesByPart(has), valuesByPart(gets)];
-      return [...new Set([...before.keys(), ...after.keys()])]
-        .filter((part) => before.get(part) !== after.get(part))
-        .map((part) => `${side} ${uuid} ${part}=${before.get(part)}`);
+      const findings = findingsOf(gets);
+      return [
+        ...[...new Set([...before.keys(), ...after.keys()])]
+          .filter((part) => !isEqual(before.get(part), after.get(part)))
+          .map((part) => `${side} ${uuid} ${part}=${describe(before.get(part))}`),
+        ...findingsOf(has)
+          .filter((message) => !findings.includes(message))
+          .map((message) => `${side} ${uuid} finding ${message}`),
+      ];
     });
   });
   return lines.filter((line) => !shown.has(line));

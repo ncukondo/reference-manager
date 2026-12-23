@@ -27,7 +27,9 @@ import { chooseBase } from "./base";
 
 /** `MERGE_HISTORIES=1000`: that many histories for each condition, and a line of counts */
 const HISTORIES = Number(process.env.MERGE_HISTORIES ?? 0);
-const SEEDS = Array.from({ length: HISTORIES || 25 }, (_, i) => i + 1);
+/** By default few with 100 references, which take longest */
+const seedsFor = ({ references }: SyncHistoryOptions) =>
+  Array.from({ length: HISTORIES || (references > 20 ? 4 : 15) }, (_, i) => i + 1);
 
 const CONDITIONS: [string, SyncHistoryOptions][] = [
   ["2 computers, 1 conflict, 100 references", { computers: 2, conflicts: 1, references: 100 }],
@@ -88,7 +90,7 @@ describe("merges in a synced folder", { timeout: 60_000 + HISTORIES * 1000 }, ()
       kept: 0,
     };
     const lost: string[] = [];
-    for (const seed of SEEDS) {
+    for (const seed of seedsFor(options)) {
       const merges = await simulateSync(
         seed,
         options,

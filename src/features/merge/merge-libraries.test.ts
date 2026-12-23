@@ -206,6 +206,81 @@ describe("tags", () => {
   });
 });
 
+describe("lists in another order", () => {
+  const tags = (...values: string[]) => ({ custom: { tags: values } });
+
+  it("count as the same: the library's order stays", () => {
+    const { item, droppedValues, filledValues, updated } = mergeOne(
+      tags("a", "b"),
+      tags("a", "b"),
+      tags("b", "a")
+    );
+    expect(item.custom?.tags).toEqual(["a", "b"]);
+    expect([droppedValues, filledValues]).toEqual([[], []]);
+    expect(updated.map(({ fields }) => fields)).toEqual([["custom.timestamp"]]);
+  });
+
+  it("keep the library's order if the copy adds something", () => {
+    const { item } = mergeOne(tags("a", "b"), tags("b", "a"), tags("a", "c", "b"));
+    expect(item.custom?.tags).toEqual(["b", "a", "c"]);
+  });
+
+  it("are the same for files, but not if an entry differs", () => {
+    const [f, g] = [file("f"), file("g")];
+    const same = mergeOne(attachments(f, g), attachments(f, g), attachments(g, f));
+    expect(same.item.custom?.attachments?.files).toEqual([f, g]);
+    const labelled = mergeOne(
+      attachments(f, g),
+      attachments(f, g),
+      attachments(g, file("f", { label: "x" }))
+    );
+    expect(labelled.droppedValues).toMatchObject([{ name: "f", droppedFrom: "library" }]);
+  });
+});
+
+describe("records of ref check", () => {
+  const record = (checked_at: string, ...findings: unknown[]) => ({
+    custom: { check: { checked_at, status: "x", findings } },
+  });
+  const retracted = (message: string, retraction_doi?: string) => ({
+    type: "retracted",
+    message,
+    ...(retraction_doi && { details: { retraction_doi } }),
+  });
+
+  it.each([
+    ["copy", record(T1), record(T2)],
+    ["library", record(T2), record(T1)],
+    ["library", record(T1), record(T1, retracted("x"))],
+    ["copy", {}, record(T1)],
+    ["library", record(T1), {}],
+    ["copy", record("no time"), record(T1)],
+  ] as const)("take that of the %s, and are no conflict", (side, library, copy) => {
+    for (const base of [undefined, {}, library, copy]) {
+      const result = mergeOne(base, library, copy);
+      expect(result.conflicts).toEqual([]);
+      expect(result.checks).toMatchObject([{ takenFrom: side }]);
+      const taken = (side === "copy" ? copy : library) as Values;
+      expect(result.item.custom?.check).toEqual(taken.custom?.check);
+    }
+  });
+
+  it("name a finding that the later one lacks, unless it is about the metadata", () => {
+    const old = [
+      retracted("one", "10.1/a"),
+      retracted("two", "10.1/B"),
+      { type: "concern", message: "c" },
+      { type: "metadata_mismatch", message: "m" },
+    ];
+    const result = mergeOne(undefined, record(T1, ...old), record(T2, retracted("2", "10.1/b")));
+    expect(result.checks[0]?.droppedFindings).toEqual([old[0], old[2]]);
+    expect(hasDrops(result)).toBe(true);
+    // PubMed gives no DOI
+    const same = mergeOne(undefined, record(T1, old[0]), record(T2, retracted("PubMed")));
+    expect(hasDrops(same)).toBe(false);
+  });
+});
+
 describe("attachments", () => {
   const filesOf = (item: CslItem) =>
     item.custom?.attachments?.files.map(({ filename }) => filename);

@@ -8,7 +8,8 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import { PROTECTED_CUSTOM_FIELDS } from "../../core/library-interface.js";
 import { isEqual } from "../../utils/object.js";
-import { fieldsOf, isList, partsOf } from "./fields.js";
+import { CHECK_FIELD } from "./check-records.js";
+import { fieldsOf, isList, isSameValue, partsOf } from "./fields.js";
 import type { DroppedValue, FilledValue, MergeSide, MergedReference } from "./types.js";
 
 export interface Choices {
@@ -24,7 +25,9 @@ function describeParts(field: string, value: unknown): Map<string, unknown> {
   return parts.set("", rest);
 }
 
+/** `custom.check` is reported by the merge itself */
 const isCompared = (field: string) =>
+  field !== CHECK_FIELD &&
   !(field.startsWith("custom.") && PROTECTED_CUSTOM_FIELDS.has(field.slice("custom.".length)));
 
 type Fields = Map<string, unknown>;
@@ -69,7 +72,7 @@ export function findChoices(
     .filter((field) => isCompared(field) && !isOpen(field))
     .flatMap((field) =>
       sides
-        .filter(([, values]) => !isEqual(values.get(field), merged.get(field)))
+        .filter(([, values]) => !isSameValue(field, values.get(field), merged.get(field)))
         .map((side) => compareField(reference, field, side, merged))
     );
   return {

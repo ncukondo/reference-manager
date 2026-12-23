@@ -3,6 +3,7 @@
  */
 
 import type { CslItem } from "../../core/csl-json/types.js";
+import { toVisibleLine } from "../../utils/printable.js";
 import type { LibraryVersion } from "./types.js";
 
 /** One reference in each version that has it */
@@ -29,7 +30,7 @@ export class RepeatedIdentifierError extends Error {
     where: string
   ) {
     super(
-      `Several references ${where} have the ${key} "${value}", so they cannot be told apart. Correct the file in a text editor first: delete the entry that is not needed, or ${key === "id" ? "give one of them another id" : 'delete the "uuid" line of one of them, so that it gets a new uuid'}.`
+      `Several references ${where} have the ${key} "${toVisibleLine(value)}", so they cannot be told apart. Correct the file in a text editor first: delete the entry that is not needed, or ${key === "id" ? "give one of them another id" : 'delete the "uuid" line of one of them, so that it gets a new uuid'}.`
     );
   }
 }
@@ -44,7 +45,7 @@ export class IdTakenTwiceError extends Error {
     readonly uuid: string
   ) {
     super(
-      `Different references have the id "${id}" after the merge: one side gave it to one reference, the other side to another. Nothing needs to be deleted: give the library's another id with 'ref update --uuid ${uuid} --set id=<new-id>', and run the merge again.`
+      `Different references have the id "${toVisibleLine(id)}" after the merge: one side gave it to one reference, the other side to another. Nothing needs to be deleted: give the library's another id with 'ref update --uuid ${toVisibleLine(uuid)} --set id=<new-id>', and run the merge again.`
     );
   }
 }

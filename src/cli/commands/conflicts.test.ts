@@ -13,13 +13,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withLibraryLock } from "../../core/library-lock";
+import type { ConflictCopy } from "../../features/conflict-copies/find";
+import { formatConflictCopyNotice } from "../../features/conflict-copies/notice";
 import { getLibraryBackupDirectory } from "../../utils/backup";
 import { displayWidth } from "../../utils/display-width";
 import {
+  formatConflictsList,
   formatFileArgument,
   handleConflictsIgnoreAction,
   handleConflictsListAction,
   handleConflictsSetAsideAction,
+  suggestCommand,
 } from "./conflicts";
 
 /** Hold the library's lock, as another command would, until the function returned is called */
@@ -455,6 +459,20 @@ describe("ref conflicts", () => {
 
       expect(out()).toMatch(/library-old\.json +has changes, ignored/);
     });
+  });
+});
+
+describe("names of files with characters that are not seen", () => {
+  it("are shown with them, and not suggested as they are", () => {
+    const name = "library-x\n\u202ey.json";
+    const shown = "library-x<U+000A><U+202E>y.json";
+    expect(formatFileArgument(name)).toBeUndefined();
+    expect(suggestCommand("ref x", name)).toBe(
+      `ref x <file> (<file>: ${shown}, quoted for your shell)`
+    );
+    const copy = { name, verdict: "has-changes", mtimeMs: 0, size: 1 } as ConflictCopy;
+    expect(formatConflictsList("/library.json", [copy])).toContain(`  ${shown}  has changes`);
+    expect(formatConflictCopyNotice(copy)).toMatch(/^library-x<U\+000A><U\+202E>y\.json beside/);
   });
 });
 

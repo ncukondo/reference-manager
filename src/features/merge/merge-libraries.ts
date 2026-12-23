@@ -8,12 +8,14 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import { resolveIdCollision } from "../../core/identifier/id-collision.js";
 import type { LibraryDraft } from "../../core/library-interface.js";
 import { isEqual } from "../../utils/object.js";
+import { toVisibleLine } from "../../utils/printable.js";
 import { DuplicateIndex } from "../duplicate/duplicate-index.js";
 import {
   buildUuidIndex,
   getSupersededMark,
   resolveFinalSuccessor,
 } from "../superseded/resolver.js";
+import { CHECK_FIELD, chooseCheck, findDroppedFindings } from "./check-records.js";
 import { findChoices } from "./choices.js";
 import {
   type FieldValues,
@@ -23,6 +25,7 @@ import {
   differingFields,
   fieldsOf,
   isList,
+  isSameValue,
   itemOf,
   laterSide,
   mergeField,
@@ -191,6 +194,7 @@ class Merge {
     keptElements: [],
     droppedValues: [],
     filledValues: [],
+    checks: [],
     timeOnly: [],
     otherIdentity: [],
     conflicts: [],
@@ -262,6 +266,8 @@ class Merge {
         merged.set(field, values.library);
       } else if (field === "custom.timestamp") {
         merged.set(field, later === "copy" ? values.copy : values.library);
+      } else if (field === CHECK_FIELD) {
+        merged.set(field, this.mergeCheck({ uuid, id: library.id }, values));
       } else {
         merged.set(field, mergeOne(field, values));
       }
@@ -270,6 +276,22 @@ class Merge {
     const conflicts = this.result.conflicts.slice(conflictsBefore);
     this.reportChoices({ uuid, id: library.id }, { library, copy }, item, conflicts);
     return isEqual(item, library) ? library : item;
+  }
+
+  private mergeCheck(reference: MergedReference, values: FieldValues): unknown {
+    const takenFrom = chooseCheck(values);
+    const [taken, dropped] =
+      takenFrom === "copy" ? [values.copy, values.library] : [values.library, values.copy];
+    if (!isEqual(taken, dropped)) {
+      this.result.checks.push({
+        ...reference,
+        takenFrom,
+        taken,
+        ...(dropped !== undefined && { dropped }),
+        droppedFindings: findDroppedFindings(dropped, taken),
+      });
+    }
+    return taken;
   }
 
   private reportChoices(
@@ -283,15 +305,16 @@ class Merge {
     const isOpen = (name: string) =>
       conflicts.some(({ field, resolution }) => field === name && !resolution);
     const { dropped, filled } = findChoices(reference, sides, item, isOpen);
-    for (const value of dropped) {
+    const withConflict = <T extends { field: string }>(value: T) => {
       const isConflict = conflicts.some(({ field }) => field === value.field);
-      result.droppedValues.push({ ...value, ...(isConflict && { isConflict }) });
-    }
-    for (const value of filled) result.filledValues.push(value);
+      return { ...value, ...(isConflict && { isConflict }) };
+    };
+    for (const value of dropped) result.droppedValues.push(withConflict(value));
+    for (const value of filled) result.filledValues.push(withConflict(value));
     const differs = (key: "uuid" | "created_at" | "timestamp") =>
       library.custom?.[key] !== copy.custom?.[key];
     if (differs("uuid") || differs("created_at")) result.otherIdentity.push({ ...reference });
-    if (differs("timestamp") && differingFields(library, copy).length === 0) {
+    if (differs("timestamp") && differingFields(library, copy, isSameValue).length === 0) {
       result.timeOnly.push({ ...reference });
     }
   }
@@ -317,7 +340,7 @@ class Merge {
     return (field: string, values: FieldValues): unknown => {
       const conflict = { uuid, id, field, ...values, ...(later && { later }) };
       const isDoubtful =
-        !isEqual(values.library, values.copy) &&
+        !isSameValue(field, values.library, values.copy) &&
         (isUncertain(values) || mayBeUnseen(field, values, olderStates));
       if (isDoubtful && !isList(field)) return this.resolve({ ...conflict, isUncertain: true });
       // A list in doubt is joined, as without a base
@@ -414,6 +437,7 @@ class Merge {
       ...result.keptElements,
       ...result.droppedValues,
       ...result.filledValues,
+      ...result.checks,
       ...result.timeOnly,
       ...result.otherIdentity,
     ]) {
@@ -468,12 +492,16 @@ export function openConflicts(result: Pick<MergeResult, "conflicts">): FieldConf
   return result.conflicts.filter((conflict) => !conflict.resolution);
 }
 
-/** Whether something of the library or the copy is not in the result, apart from times and uuids */
+/**
+ * Whether something of the library or the copy is not in the result, apart from times, uuids and older
+ * records of `ref check` without a finding that the later one lacks
+ */
 export function hasDrops(
-  result: Pick<MergeResult, "droppedValues" | "removed" | "omitted" | "renamed">
+  result: Pick<MergeResult, "droppedValues" | "removed" | "omitted" | "renamed" | "checks">
 ): boolean {
   const { droppedValues, removed, omitted, renamed } = result;
-  return [droppedValues, removed, omitted, renamed].some((list) => list.length > 0);
+  const findings = result.checks.flatMap(({ droppedFindings }) => droppedFindings);
+  return [droppedValues, removed, omitted, renamed, findings].some((list) => list.length > 0);
 }
 
 /** Make the changes of a merge to the draft whose references were merged. */
@@ -483,7 +511,7 @@ export function applyMerge(draft: LibraryDraft, result: MergeResult): void {
     if (!removed.has(uuidOf(item))) continue;
     if (!draft.remove(item).removed) {
       throw new Error(
-        `The reference ${item.id} cannot be removed: it is not certain which one is meant`
+        `The reference ${toVisibleLine(item.id)} cannot be removed: it is not certain which one is meant`
       );
     }
   }

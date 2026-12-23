@@ -76,6 +76,25 @@ export interface DroppedValue extends PartOfReference {
 export interface FilledValue extends PartOfReference {
   missingFrom: MergeSide;
   taken: unknown;
+  /** The other side does not have the field, perhaps as it has removed it, and `decide` has chosen this one */
+  isConflict?: true;
+}
+
+/** A finding as `ref check` saves it in `custom.check` */
+export interface CheckFindingRecord {
+  type: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+/** Both sides have another `custom.check`, or only one has any: the later one is taken, without a conflict */
+export interface CheckChoice extends MergedReference {
+  takenFrom: MergeSide;
+  taken: unknown;
+  /** Absent if the other side has none */
+  dropped?: unknown;
+  /** Such as a retraction, in the one dropped and not in the one taken. Not those about the metadata */
+  droppedFindings: CheckFindingRecord[];
 }
 
 /** A tag or attachment that one side does not have. It may have removed it, or never had it: it stays */
@@ -174,6 +193,7 @@ export interface MergeResult {
   droppedValues: DroppedValue[];
   /** Every value that only one side has, and that is in the result */
   filledValues: FilledValue[];
+  checks: CheckChoice[];
   /** Both sides have the same, but `custom.timestamp` differs: the later one is taken */
   timeOnly: MergedReference[];
   /** The copy has another uuid or `created_at`: that of the library stays */

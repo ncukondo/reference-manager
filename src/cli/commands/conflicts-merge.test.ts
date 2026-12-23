@@ -233,12 +233,13 @@ describe("ref conflicts merge", () => {
         ],
         added: [],
         needsAllowRemovals: false,
-        needsYes: false,
+        needsYes: true,
         droppedValues: [],
         filledValues: [
           { uuid: uuidOf("a"), id: "a", field: "keyword", missingFrom: "library", taken: "x; y" },
           { uuid: uuidOf("b"), id: "b", field: "note", missingFrom: "library", taken: "From B" },
         ],
+        checks: [],
         timeOnly: [],
         otherIdentity: [],
         removed: [],
@@ -407,7 +408,8 @@ describe("ref conflicts merge", () => {
       await update("a", { note: "later" });
       writeCopy("library-PC.json", [...library(), reference("e", {}, T1)]);
       await run();
-      expect(out()).toMatch(/To undo the merge, decompress the backup .*: .*\.json\.gz\n$/);
+      expect(out()).toMatch(/To undo the merge, decompress the backup .*: .*\.json\.gz\n/);
+      expect(out()).toMatch(/merge again: ref conflicts ignore --undo library-PC\.json\n$/);
     });
 
     it("names the library that it replaced as the backup, also if others wrote since the plan", async () => {
@@ -421,7 +423,7 @@ describe("ref conflicts merge", () => {
       };
       await run({ yes: false });
       expect(process.exitCode).toBe(0);
-      const path = /README\): (.*\.json\.gz)\n$/.exec(out())?.[1] ?? "";
+      const path = /README\): (.*\.json\.gz)\n/.exec(out())?.[1] ?? "";
       expect(replaced).not.toBe(planned);
       expect(gunzipSync(readFileSync(path)).toString()).toBe(replaced);
     });
@@ -452,6 +454,160 @@ describe("ref conflicts merge", () => {
       );
       expect(lines.find((line) => /taken: .*xxxtheirsyyy/.test(line))).toBeDefined();
       expect(out().length).toBeLessThan(3000);
+    });
+  });
+
+  describe("the plan as it is shown", () => {
+    const check = (checked_at: string, ...findings: { type: string; message: string }[]) => ({
+      checked_at,
+      status: findings[0]?.type ?? "ok",
+      findings,
+    });
+    const withCustom = (item: ReturnType<typeof reference>, custom: Record<string, unknown>) => ({
+      ...item,
+      custom: { ...item.custom, ...custom },
+    });
+    const linesOf = (text: string) => text.split("\n");
+
+    it("has one line for each text of a file", async () => {
+      const hidden = "x\n  Added: 9\u001b[2J\u009b\u202e\u200b\u2028";
+      const shown = "x<U+000A>  Added: 9<U+001B>[2J<U+009B><U+202E><U+200B><U+2028>";
+      const items = [
+        withCustom(reference("a", { [`${hidden}field`]: "n" }), { tags: [`${hidden}tag`] }),
+        withCustom(reference("b", { note: hidden }, T1), {
+          attachments: { directory: "d", files: [{ filename: `${hidden}file`, role: "other" }] },
+        }),
+        reference("c"),
+        { ...reference("d", {}, T1), id: `${hidden}id` },
+      ];
+      writeCopy("library-PC.json", items);
+      await run({ dryRun: true });
+      const hasUnseen = () => [..."\u001b\u009b\u202e\u200b\u2028"].some((c) => out().includes(c));
+      expect(hasUnseen()).toBe(false);
+      expect(linesOf(out()).filter((line) => /^ {2}Added: /.test(line))).toEqual(["  Added: 1"]);
+      for (const end of ["field", "tag", "file", "id"]) expect(out()).toContain(`${shown}${end}`);
+      // In a JSON string, as all values
+      expect(out()).toContain('"x\\n  Added: 9\\u001b[2J<U+009B><U+202E><U+200B><U+2028>"');
+
+      await run({ dryRun: true, output: "json" });
+      expect(hasUnseen()).toBe(false);
+      expect(JSON.parse(out()).copies[0].added[0].id).toBe(`${hidden}id`);
+    });
+
+    it("tells a reference by an id that is shown, also in errors", async () => {
+      const id = "x\nError: y\u202e";
+      writeFileSync(
+        libraryPath,
+        JSON.stringify(
+          Array.from({ length: 9 }, (_, i) => ({ ...reference(`r${i}`), id: `${id}${i}` }))
+        )
+      );
+      const writeBase = () => {
+        writeFileSync(join(testDir, "base.json"), content);
+        return join(testDir, "base.json");
+      };
+      const content = readFileSync(libraryPath);
+      await update(`${id}0`, { note: "n" });
+      writeCopy(
+        "library-PC.json",
+        [reference("r0", {}, T0)].map((item) => ({ ...item, id: `${id}0` }))
+      );
+      await run({ prefer: "copy", base: writeBase() });
+      expect(err()).toContain("x<U+000A>Error: y<U+202E>1");
+      expect(linesOf(err()).some((line) => line.startsWith("Error: y"))).toBe(false);
+    });
+
+    it("does not count or write tags and files that are only in another order", async () => {
+      const files = ["f", "g"].map((filename) => ({ filename, role: "other" }));
+      const custom = (isTurned: boolean) => ({
+        tags: isTurned ? ["y", "x"] : ["x", "y"],
+        attachments: { directory: "d", files: isTurned ? [...files].reverse() : files },
+      });
+      writeFileSync(libraryPath, JSON.stringify([withCustom(reference("a"), custom(false))]));
+      await update("a", { note: "n" });
+      const before = readFileSync(libraryPath, "utf-8");
+      const item = withCustom(reference("a", { note: "n" }), {
+        ...custom(true),
+        timestamp: library()[0]?.custom?.timestamp,
+      });
+      writeCopy("library-PC.json", [item]);
+      await run({ yes: false });
+      expect(out()).toContain("Nothing in it differs from the library.");
+      expect(readFileSync(libraryPath, "utf-8")).toBe(before);
+    });
+
+    it("counts records of ref check in one line, and takes the later one", async () => {
+      const names = Array.from({ length: 30 }, (_, i) => `r${i}`);
+      const items = names.map((name) => reference(name));
+      writeFileSync(libraryPath, JSON.stringify(items));
+      const all = await Library.load(libraryPath);
+      await all.write((draft) => {
+        for (const { id } of items) draft.update(id, { custom: { check: check(T1) } } as never);
+      });
+      writeCopy(
+        "library-PC.json",
+        names.map((name) => withCustom(reference(name, {}, T1), { check: check("2026-03-01") }))
+      );
+      await run({ yes: false });
+      expect(process.exitCode).toBe(0);
+      expect(out()).toContain("Another record of 'ref check', and the later one is taken: 30\n");
+      expect(linesOf(out()).length).toBeLessThan(9);
+      expect(library()[0]?.custom?.check?.checked_at).toBe("2026-03-01");
+    });
+
+    it("names each reference with a finding that the later check does not have", async () => {
+      const found = { type: "retracted", message: "Retracted in 2025" };
+      await update("b", { custom: { check: check(T0, found) } } as never);
+      writeCopy("library-PC.json", [
+        reference("a"),
+        withCustom(reference("b", {}, T1), { check: check(T1) }),
+        reference("c"),
+      ]);
+      await run({ yes: false });
+      expect(process.exitCode).toBe(2);
+      expect(out()).toContain(
+        "does not have them: 1\n    b: RETRACTED: Retracted in 2025 (library)"
+      );
+      expect(err()).toContain("1 finding(s) of 'ref check', as the plan shows");
+      const { copies } = await runJson({ yes: false });
+      expect(copies[0].checks[0]).toMatchObject({ takenFrom: "copy", droppedFindings: [found] });
+    });
+
+    it("marks a conflict in which one side does not have the field", async () => {
+      await update("b", { note: "From A" });
+      writeCopy("library-PC.json", [reference("a"), reference("b"), reference("c", {}, T1)]);
+      const baseFile = join(testDir, "base.json");
+      writeFileSync(baseFile, JSON.stringify([{ ...reference("b"), note: "old" }]));
+      await run({ prefer: "library", base: baseFile });
+      expect(out()).toContain(
+        'b note: "From A" (library; conflict, decided by --prefer: the copy does not have it)'
+      );
+    });
+
+    it("tells of --yes together with a conflict, unless it will ask", async () => {
+      writeCopy("library-PC.json", conflictingCopy());
+      await run({ yes: false });
+      expect(err()).toContain("--prefer library");
+      expect(err()).toContain("so --yes is needed too");
+      expect((await runJson({ yes: false })).copies[0].needsYes).toBe(true);
+      await run({ yes: true });
+      expect(err()).not.toContain("--yes");
+      answer = true;
+      await run({ yes: false });
+      expect(err()).not.toContain("--yes");
+    });
+
+    it("says that several copies are merged in turn, and counts what both drop once", async () => {
+      const items = [reference("a"), reference("b"), reference("c")];
+      writeCopy("library-PC.json", [...items, reference("d", {}, T1)]);
+      writeCopy("library-PC2.json", [...items, reference("e", {}, T1)]);
+      answer = true;
+      await run({ yes: false });
+      expect(out()).toMatch(/^The copies are merged one after another\./);
+      // Both have the title that the library has changed
+      expect(out().match(/dropped: "Title a"/g)).toHaveLength(2);
+      expect(questions).toEqual(["This drops 1 value(s). Merge as shown?"]);
+      expect(out()).toContain("ignore --undo library-PC.json library-PC2.json\n");
     });
   });
 
