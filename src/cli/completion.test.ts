@@ -197,6 +197,7 @@ describe("completion", () => {
           "--base",
           "--no-base",
           "--allow-removals",
+          "--keep",
           "--output",
         ])
       );

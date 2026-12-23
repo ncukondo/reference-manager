@@ -368,25 +368,37 @@ export function refuseWithoutLibrary(context: ConflictsContext): boolean {
   return true;
 }
 
+/**
+ * Move a copy out of the library's folder, and forget what was known of its name.
+ * @returns where it is now
+ * @throws if it is not the copy that was listed, or cannot be moved. It is kept then
+ */
+export async function setAside(copy: ConflictCopy, context: ConflictsContext): Promise<string> {
+  const { config } = context;
+  const { path } = await setAsideConflictCopy(copy, {
+    libraryPath: config.library,
+    backupDirectory: config.backup.directory,
+    maxAgeDays: config.backup.maxAgeDays,
+  });
+  await forgetConflictCopy(copy, context.findOptions).catch((error: unknown) => {
+    // A new copy under the name would not be told about if it was ignored
+    const reason = messageOf(error);
+    process.stderr.write(
+      `Warning: what ref knew of ${nameOf(copy)}, such as a mark to ignore it, could not be removed: ${reason}. Once a new copy has that name, run: ${suggestCommand("ref conflicts ignore --undo", copy.name)}\n`
+    );
+  });
+  return path;
+}
+
+export const formatSetAside = (copy: ConflictCopy, path: string) =>
+  `Set aside ${nameOf(copy)}: ${toVisibleLine(path)}`;
+
 /** @returns whether all were set aside */
 async function setAsideAll(copies: ConflictCopy[], context: ConflictsContext): Promise<boolean> {
-  const { config } = context;
   let isComplete = true;
   for (const copy of copies) {
     try {
-      const { path } = await setAsideConflictCopy(copy, {
-        libraryPath: config.library,
-        backupDirectory: config.backup.directory,
-        maxAgeDays: config.backup.maxAgeDays,
-      });
-      process.stdout.write(`Set aside ${nameOf(copy)}: ${toVisibleLine(path)}\n`);
-      await forgetConflictCopy(copy, context.findOptions).catch((error: unknown) => {
-        // A new copy under the name would not be told about if it was ignored
-        const reason = messageOf(error);
-        process.stderr.write(
-          `Warning: what ref knew of ${nameOf(copy)}, such as a mark to ignore it, could not be removed: ${reason}. Once a new copy has that name, run: ${suggestCommand("ref conflicts ignore --undo", copy.name)}\n`
-        );
-      });
+      process.stdout.write(`${formatSetAside(copy, await setAside(copy, context))}\n`);
     } catch (error) {
       isComplete = false;
       const reason = messageOf(error);
