@@ -94,19 +94,24 @@ function startCheck(
   then: "hang" | "ignore" | "refuse",
   args: string[],
   runtime: Runtime,
-  env: NodeJS.ProcessEnv = {}
+  env: NodeJS.ProcessEnv = {},
+  references = "--all"
 ): RunningProcess {
   const options = ["--config", config, "--library", library, "--no-update-check"];
-  const started = startProcess(runtime, [...options, "check", "--all", ...args], {
-    env: {
-      ...isolateFrom(directory),
-      NODE_OPTIONS: `--import=${pathToFileURL(NETWORK).href}`,
-      TERM: "xterm",
-      TEST_ANSWERS: String(answers),
-      TEST_THEN: then,
-      ...env,
-    },
-  });
+  const started = startProcess(
+    runtime,
+    [...options, "check", ...(references ? [references] : []), ...args],
+    {
+      env: {
+        ...isolateFrom(directory),
+        NODE_OPTIONS: `--import=${pathToFileURL(NETWORK).href}`,
+        TERM: "xterm",
+        TEST_ANSWERS: String(answers),
+        TEST_THEN: then,
+        ...env,
+      },
+    }
+  );
   running.push(started);
   return started;
 }
@@ -231,6 +236,42 @@ function describeInterruption(getCli: () => Runtime) {
     expect(stdout).not.toContain("Fix summary");
     expect(code).toBe(130);
     expect(checkedIds()).toHaveLength(7);
+  });
+
+  // Ink's screen for it listens to the signals, too. Bun stops all listeners when it removes its own
+  it.skipIf(!hasPseudoTerminal).each([
+    ["saves the results so far", "hang", 130],
+    ["ends at once with the second one", "ignore", -2],
+  ] as const)("%s after the references were chosen on a screen", async (_, then, exitCode) => {
+    const before = fs.readFileSync(library, "utf-8");
+    const steps = [
+      { wait: "Enter:confirm" },
+      ...[1, 2, 3].flatMap(() => [
+        { sleep: 0.2 },
+        { send: "\t" },
+        { sleep: 0.2 },
+        { send: "\x1b[B" },
+      ]),
+      { sleep: 0.3 },
+      { send: "\r" },
+      { wait: "TEST: held" },
+      { signal: "SIGINT" },
+      { wait: "TEST: given up" },
+      ...(then === "ignore" ? [{ sleep: 0.2 }, { signal: "SIGINT" }] : []),
+    ];
+    const helper = path.resolve("test-fixtures/pseudo-terminal.py");
+    const terminal: Runtime = ["python3", helper, JSON.stringify(steps), ...getCli()];
+    const ended = await startCheck(2, then, [], terminal, { CI: "false" }, "").closed;
+    const { code, output, error } = JSON.parse(ended.stdout);
+
+    expect(error, output).toBeNull();
+    expect(code, output).toBe(exitCode);
+    if (then === "hang") {
+      expect(output).toContain("Stopped before the end: 1 reference was not checked");
+      expect(checkedIds()).toHaveLength(2);
+    } else {
+      expect(fs.readFileSync(library, "utf-8")).toBe(before);
+    }
   });
 
   it.skipIf(!hasPseudoTerminal)("shows no progress with --quiet", async () => {
