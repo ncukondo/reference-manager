@@ -318,14 +318,28 @@ describe("applyFixAction", () => {
       }
     });
 
-    it("should remove nothing if the id occurs twice", async () => {
+    it("should remove the reference that was shown if its id occurs twice", async () => {
+      const [first, twin] = ["first", "twin"].map((name) => ({
+        ...baseItem,
+        title: name,
+        custom: { uuid: uuidOf(name) },
+      })) as [CslItem, CslItem];
+      library = new InMemoryLibrary([first, twin]);
+
+      const result = await applyFixAction(library, twin, finding, "remove_from_library");
+
+      expect(result.removed).toBe(true);
+      expect(library.items.map(({ title }) => title)).toEqual(["first"]);
+    });
+
+    it("should remove nothing if the uuid occurs twice as well", async () => {
       library = new InMemoryLibrary([baseItem, { ...baseItem, title: "Twin" }]);
 
       const result = await applyFixAction(library, baseItem, finding, "remove_from_library");
 
       expect(result).toMatchObject({
         applied: false,
-        message: expect.stringContaining("nothing was done"),
+        message: expect.stringMatching(/^Not applied: 2 references .* have the same uuid/),
       });
       expect(library.items).toHaveLength(2);
     });
@@ -737,6 +751,59 @@ describe("applyFixAction", () => {
     expect(result).toEqual({
       applied: false,
       message: "Reference test-2024 does not exist any more",
+      gone: true,
+    });
+  });
+
+  describe("after another process has given the id to another reference", () => {
+    const retracted: CheckFinding = { type: "retracted", message: "Retracted" };
+    const actions = ["remove_from_library", "add_retracted_tag"] as const;
+
+    it.each(actions)("%s should change the one that was shown", async (action) => {
+      const shown = { ...baseItem, custom: { uuid: uuidOf("shown") } } as CslItem;
+      library = new InMemoryLibrary([shown]);
+      library.changeExternally((draft) => {
+        draft.update(shown, { id: "renamed" });
+        draft.add({ id: baseItem.id, type: "book", title: "Other" });
+      });
+
+      expect(await applyFixAction(library, shown, retracted, action)).toMatchObject({
+        applied: true,
+      });
+      const other = library.items.find(({ title }) => title === "Other");
+      expect(other?.custom?.tags).toBeUndefined();
+      expect(library.items).toHaveLength(action === "remove_from_library" ? 1 : 2);
+    });
+
+    // Without a uuid in the file, reading it again makes up another one, and only the id is left
+    it.each(actions)("%s should not touch the other one without uuids", async (action) => {
+      const dir = await mkdtemp(join(tmpdir(), "fix-actions-test-"));
+      try {
+        const path = join(dir, "library.json");
+        const shownItem = { id: "a", type: "book", title: "Shown" };
+        await writeFile(path, JSON.stringify([shownItem]));
+        const fileLibrary = await Library.load(path);
+        const shown = (await fileLibrary.find("a")) as CslItem;
+        const others = [
+          { ...shownItem, title: "Other" },
+          { ...shownItem, id: "renamed" },
+        ];
+        await writeFile(path, JSON.stringify(others));
+
+        expect(await applyFixAction(fileLibrary, shown, retracted, action)).toMatchObject({
+          applied: false,
+          gone: true,
+        });
+        expect(JSON.parse(await readFile(path, "utf-8"))).toEqual(others);
+
+        // Still the same one: found by its id
+        await writeFile(path, JSON.stringify([others[1], shownItem]));
+        expect(await applyFixAction(fileLibrary, shown, retracted, action)).toMatchObject({
+          applied: true,
+        });
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
     });
   });
 

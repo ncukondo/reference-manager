@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Breaking changes, each described below:
+
+- Library API: `Merge.threeWayMerge()` is replaced by `Merge.mergeLibraries()`, which has other arguments, results and
+  types (Changed: #136)
+
 ### Added
 
 - **`ref conflicts merge`** (#136, ADR-019, second step) merges conflict copies of sync clients into the library.
@@ -18,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     instead. In a terminal, the merge asks before it writes. Without one, or with `-o json`, it exits with 2 if something is
     dropped, unless `--yes` is given. At the end it names the backup that undoes the merge
   - Records of `ref check` are no conflict: the later one is taken, and the plan has only their number, unless a finding
-    such as a retraction would go. Tags in another order are no difference
+    such as a retraction, or a notice such as a correction, would go. Tags in another order are no difference
   - `--dry-run` shows the plan, `-o json` gives plan, conflicts and result as JSON, `--base <file>` names the
     backup to start from, and `--no-base` merges without one
   - The copy can be the version of the other computer or of this one, and there can have been conflicts before
@@ -50,8 +55,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A conflict without a decision leaves the library's value in `items`, so check `openConflicts(result)` before you
     save them
 
+## [0.40.0] - 2026-12-23
+
+**After upgrading, run `ref check --all --days 0` once**: an `ok` that an earlier version saved may hide a retraction
+or another problem (Fixed: #192 and #199).
+
+Breaking changes, each described below:
+
+- `ref check` has new results. `-o json` and `custom.check` have the status `unverified`, the findings `withdrawn`,
+  `removed` and `partially_retracted`, and `notices`; a script that looks only for `retracted` misses the new
+  findings, and `checkedSources` has only the sources that answered (Fixed: #192 and #199)
+- `ref check` finds expressions of concern by DOI only, not for a reference that has only a PMID (Fixed: #199)
+- Organizations are stored as `literal` instead of `family`, from BibTeX, NBIB and DOIs, and are no longer dropped. The
+  generated id of such a new reference can differ from before (Fixed: #187 and #205)
+- A Japanese name of two parts without a comma is read as family and given name, from BibTeX and RIS (Fixed: #187)
+- A `.bib` file or `-i bibtex` input that holds another format fails (Fixed: "BibTeX is read with its format given")
+- An RIS record with an empty or unknown type, and an NBIB entry that starts without a blank line before it, become
+  references of their own (Fixed: #190 and #187)
+- BibTeX output has organizations in braces, particles, suffixes and an `editor` field (Fixed: #187)
+- `ref duplicates --fix` exits with 1 instead of 4 if a group cannot be saved (Fixed: #204)
+
 ### Fixed
 
+- **`ref add <DOI>` keeps organizations as authors** (#205): Crossref gives an organization as `name`, and such an
+  author disappeared without a warning. Now it is stored as an organization (`literal`), in its place among the
+  authors, editors and the other names, and `ref check --fix` stores it too
+  - The generated id (citation key) of such a reference changes, because it comes from the first author: a DOI with
+    only an organization gets `world_health_organization-2024` instead of `anon-2024-guide_org`, and one with the
+    organization before Smith the same instead of `smith-2024`. Adding a DOI to a new library may so give another key
+    than the one in your manuscript. The ids of references in the library stay, also with `ref check --fix`
+  - An author from JaLC with only a first name was dropped too, and is now stored under that name
+  - An author without any name is left out. Some were stored as an empty author (`{}`)
+  - References in the library are not changed. To find those with a DOI and without an author, or with an author
+    without a name:
+
+    ```bash
+    ref export --all | jq -r '.[] | select(.DOI and ((.author // []) | length == 0 or any(.[]; (.family or .given or .literal) | not))) | .id'
+    ```
+
+    Some of these have no author at Crossref either. A reference that kept other authors is found only if the
+    organization was stored as an empty author (`{}`). If it left no trace, as with most DOIs, only `ref check <id>`
+    tells, with a different `author`. In both cases,
+    `ref check <id> --fix` updates the authors, with the other fields that differ; or add the organization with
+    `ref edit <id>`
 - **`ref check` no longer says `ok` for a reference that it could not check** (#192). It asks Crossref about
   a DOI, and ignored that Crossref does not hold the DOIs of other agencies, such as JaLC (J-STAGE) or
   DataCite. A Crossref or PubMed failure was ignored in the same way. Such a reference is now
@@ -95,6 +141,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Corrections, errata, addenda, clarifications and update types that `ref` does not know are shown as notices
     under the reference. They change neither its status nor the exit code. `-o json` and `custom.check` have them
     in `notices`
+- **`ref check --fix` goes on after Enter** (#204). Enter and Esc did nothing, and Ctrl-C then applied the last
+  choice. Now Enter applies the choice and goes on to the next finding, and Esc skips the finding. Ctrl-C ends
+  `--fix` without applying anything more; what was applied before stays, and the summary is shown
+  - After a reference was removed, its other findings are no longer asked, and each reference is asked about once
+  - Enter is ignored for a moment after a question appears, so that a held key does not answer the next one
+  - The summary counts fixes that could not be applied (`not applied`)
+  - A fix changes or removes the reference that was shown, even if its id occurs twice or was given to another
+    reference meanwhile. References with the same id are shown with their titles
+  - The same for `ref duplicates --fix`, which had the same defects: with two references of the same id, it could mark
+    the one chosen to keep. If a group cannot be saved, it shows the summary and exits with 1 (was 4).
+    References that could not be marked are counted (`not marked`)
 - **One RIS record is one reference** (#190): a record with an empty `TY` was merged into the one before it, or made
   the whole file fail
   - Each record is read on its own. One that cannot be read (such as one with two `PY`) is reported with its number
@@ -1557,7 +1614,8 @@ The git tags (`v0.2.0` to `v0.36.1`) mark each release.
 - HTTP server with REST API
 - Cross-platform support (Linux, macOS, Windows)
 
-[Unreleased]: https://github.com/ncukondo/reference-manager/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/ncukondo/reference-manager/compare/v0.40.0...HEAD
+[0.40.0]: https://github.com/ncukondo/reference-manager/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/ncukondo/reference-manager/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/ncukondo/reference-manager/compare/v0.37.1...v0.38.0
 [0.37.1]: https://github.com/ncukondo/reference-manager/compare/v0.37.0...v0.37.1

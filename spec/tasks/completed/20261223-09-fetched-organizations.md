@@ -23,12 +23,12 @@ by citation-js nor the validation of fetched data reads `name`, so the author di
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] `ref add <DOI>`: organizations only, and mixed with persons
-- [ ] Other name fields and other sources
-- [ ] `ref check` and its `--fix` agree with what is stored
+- [x] `ref add <DOI>`: organizations only, and mixed with persons
+- [x] Other name fields and other sources
+- [x] `ref check` and its `--fix` agree with what is stored
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs and CHANGELOG.md updated
-- [ ] PR created
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Specs and CHANGELOG.md updated
+- [x] PR created

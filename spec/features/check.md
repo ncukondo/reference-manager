@@ -240,7 +240,9 @@ The checker distinguishes two types of metadata drift:
 - Skipped if either side has no authors
 
 **Organizations** (#187): Crossref gives one as `name`, which is compared with and shown like a `literal`. It equals
-the same name stored as a `family` name without a given name.
+the same name stored as a `family` name without a given name. Names are read as when a reference is added (`add.md`,
+Organizations): an entry with a `family` name is a person, also if it has a `name`. A list with one author without a
+name (`[{}]`), stored by an earlier version, is compared as no author (#205).
 
 **Overall classification**:
 - Title mismatched OR author mismatched → `metadata_mismatch`
@@ -554,6 +556,26 @@ Default `--fix` behavior updates all changed fields at once. Individual field se
 
 Non-TTY: `--fix` exits with error.
 
+### Answering
+
+The findings are asked one after the other:
+
+- Enter applies the chosen action and goes on to the next finding. It is ignored for a moment (0.6 s) after a
+  question appears, and as long as the key is held, so that nobody answers a question unread. Slower Enters
+  are taken as answers: a key that starts to repeat only after 0.6 s, or repeated presses with longer pauses
+- Esc skips this finding only
+- Ctrl-C ends `--fix`. This finding and those after it are left as they are, what was applied before stays, and
+  the summary says so. The exit code is 0
+- Ctrl-C while a fix is being applied (it may fetch metadata first) is not an answer to a question. It interrupts
+  the command as anywhere else: exit code 130, and there may be no summary. What was applied before stays, and the
+  fix itself is saved as a whole or not at all
+- After a reference was removed, its other findings are not asked. If another process removed it, they count
+  as `not applied` in the summary, as do fixes that failed
+- A reference is asked about once, also if it was given twice (`ref check a a`)
+- References with the same id are named with their titles, and with their uuids if the titles are the same, too
+
+`duplicates --fix` handles the keys in the same way. See: `src/features/interactive/select-prompt.ts`
+
 ### Writing the Fixes
 
 Each fix is one write, computed from the reference as it is then (ADR-018, section 3):
@@ -571,7 +593,11 @@ Each fix is one write, computed from the reference as it is then (ADR-018, secti
   with 1
 - A reference that is not certain (its uuid occurs twice) is left alone; the message names the references and
   how to tell them apart
-- The reference of a result is found by its uuid, not by an id that another reference may have (#156)
+- The reference of a result is found by its uuid, not by an id that another reference may have (#156). So is the
+  reference that an action changes or removes, also if its id was changed while the question was open
+- If the library file has no uuid for it, it is found by its id, and only if the title, DOI and PMID are still
+  those that were shown. Otherwise it counts as removed: the id may belong to another reference now.
+  See: `src/features/operations/shown-reference.ts`
 
 `check` itself saves all results in one write, setting only `custom.check` of the current references. The
 results of a reference that was removed or got another DOI or PMID since the check began, or of one that is not

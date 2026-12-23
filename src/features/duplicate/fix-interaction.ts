@@ -6,14 +6,12 @@
  * option is pre-selected.
  */
 
-import { render } from "ink";
-import { createElement } from "react";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { LibraryAccess } from "../../core/library-interface.js";
-import { restoreStdinAfterInk } from "../interactive/alternate-screen.js";
-import { Select } from "../interactive/components/index.js";
 import type { SelectOption } from "../interactive/components/index.js";
-import { markGroupDuplicates } from "../operations/duplicates.js";
+import { referenceName } from "../interactive/reference-name.js";
+import { runSelectPrompt } from "../interactive/select-prompt.js";
+import { type MarkGroupResult, markGroupDuplicates } from "../operations/duplicates.js";
 import type { DuplicateGroup } from "./scanner.js";
 import { suggestKeeper } from "./scanner.js";
 
@@ -28,44 +26,16 @@ export interface DuplicateFixResult {
   marked: string[];
   /** References that could not be marked, with the reason */
   failed: { id: string; error: string }[];
+  /** Set if the user ended the fixes with Ctrl-C: this group and those after it were left as they are */
+  interrupted?: true;
+  /** Why the fixes stopped: this group could not be saved. Nothing of it was, those before it were */
+  error?: string;
 }
 
-/** Sentinel value for the "leave this group alone" option. */
-const SKIP = "__skip__";
-
-function selectKeeper(message: string, options: SelectOption<string>[]): Promise<string | null> {
-  return new Promise<string | null>((resolve) => {
-    let selected: string | null = null;
-
-    const { waitUntilExit } = render(
-      createElement(Select<string>, {
-        options,
-        message,
-        onSelect: (value: string) => {
-          selected = value;
-        },
-        onCancel: () => {
-          selected = null;
-        },
-      })
-    );
-
-    waitUntilExit()
-      .then(() => {
-        restoreStdinAfterInk();
-        resolve(selected);
-      })
-      .catch(() => {
-        restoreStdinAfterInk();
-        resolve(null);
-      });
-  });
-}
-
-/** One-line description of a candidate, enough to tell versions of the same work apart. */
-export function describeCandidate(item: CslItem, suggested: boolean): string {
+/** One-line description of a member of a group, enough to tell versions of the same work apart. */
+export function describeCandidate(item: CslItem, group: CslItem[], suggested: boolean): string {
   const year = item.issued?.["date-parts"]?.[0]?.[0];
-  const parts = [item.id];
+  const parts = [referenceName(item, group)];
   if (year) parts.push(String(year));
   if (item["container-title"]) parts.push(String(item["container-title"]));
   if (item.volume) {
@@ -82,13 +52,14 @@ export function describeGroup(group: DuplicateGroup): string {
   return `${group.items.length} references match on ${matched}`;
 }
 
-function buildOptions(group: DuplicateGroup, suggested: CslItem): SelectOption<string>[] {
+/** The values are the references themselves: two of them can have the same id. `null` skips the group */
+function buildOptions(group: DuplicateGroup, suggested: CslItem): SelectOption<CslItem | null>[] {
   const ordered = [suggested, ...group.items.filter((i) => i !== suggested)];
-  const options: SelectOption<string>[] = ordered.map((item) => ({
-    label: `Keep ${describeCandidate(item, item === suggested)}`,
-    value: item.id,
+  const options: SelectOption<CslItem | null>[] = ordered.map((item) => ({
+    label: `Keep ${describeCandidate(item, group.items, item === suggested)}`,
+    value: item,
   }));
-  options.push({ label: "Skip this group", value: SKIP });
+  options.push({ label: "Skip this group", value: null });
   return options;
 }
 
@@ -112,28 +83,37 @@ export async function runDuplicateFixInteraction(
 
   for (const group of groups) {
     const suggested = suggestKeeper(group.items);
-    const choice = await selectKeeper(describeGroup(group), buildOptions(group, suggested));
+    const answer = await runSelectPrompt(describeGroup(group), buildOptions(group, suggested));
 
-    if (choice === null || choice === SKIP) {
+    if (answer.type === "interrupted") {
+      result.interrupted = true;
+      break;
+    }
+    if (answer.type === "cancelled" || answer.value === null) {
       result.skipped++;
       continue;
     }
 
-    const keeper = group.items.find((item) => item.id === choice);
-    if (!keeper) {
-      result.skipped++;
-      continue;
+    const keeper = answer.value;
+    const nameOf = (item: CslItem) => referenceName(item, group.items);
+    let marked: MarkGroupResult;
+    try {
+      marked = await markGroupDuplicates(library, keeper, group.items, "duplicate", nameOf);
+    } catch (error) {
+      // Such as a lock that is not free: the next groups would fail the same way
+      result.error = error instanceof Error ? error.message : String(error);
+      break;
     }
-
-    const marked = await markGroupDuplicates(library, keeper, group.items);
     result.marked.push(...marked.marked);
     result.failed.push(...marked.failed);
     if (marked.marked.length > 0) {
       result.fixed++;
-      process.stderr.write(`  Marked ${marked.marked.join(", ")} as superseded by ${keeper.id}\n`);
+      process.stderr.write(
+        `  Marked ${marked.marked.join(", ")} as superseded by ${nameOf(keeper)}\n`
+      );
     }
     for (const failure of marked.failed) {
-      process.stderr.write(`  Error: could not mark ${failure.id} (${failure.error})\n`);
+      process.stderr.write(`  Error: could not mark ${failure.id}: ${failure.error}\n`);
     }
   }
 

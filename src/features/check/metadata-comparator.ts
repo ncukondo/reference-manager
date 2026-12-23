@@ -59,7 +59,11 @@ function formatAuthors(
   authors: Array<{ family?: string; given?: string; literal?: string }> | undefined
 ): string | null {
   if (!authors || authors.length === 0) return null;
-  return authors.map((a) => a.literal || [a.family, a.given].filter(Boolean).join(", ")).join("; ");
+  // A list of one author without a name, stored by earlier versions, is like no author
+  return (
+    authors.map((a) => a.literal || [a.family, a.given].filter(Boolean).join(", ")).join("; ") ||
+    null
+  );
 }
 
 function formatDateParts(issued: { "date-parts"?: number[][] } | undefined): string | null {
