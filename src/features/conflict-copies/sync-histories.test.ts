@@ -9,8 +9,8 @@
  *
  * Whatever a merge does, the plan names every value of either side that is not in the result (`unshown`).
  *
- * With many more histories than by default, a few merges of small libraries lose a value (`lost`): a known
- * limit, see "What is not promised" in `spec/features/conflict-copies.md`.
+ * A merge can still take the wrong value where a side set one back; it is in the plan then. See "What is not
+ * promised" in `spec/features/conflict-copies.md`.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

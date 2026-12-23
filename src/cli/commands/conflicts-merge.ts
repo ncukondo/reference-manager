@@ -429,23 +429,43 @@ async function rememberMerge(copy: ConflictCopy, options: FindConflictCopiesOpti
   });
 }
 
-/** Merge the copies one after another, until one fails. @returns why it failed */
+interface Saved {
+  /** Why a copy could not be merged */
+  error?: unknown;
+  /** Hash of the library that the first merge replaced: others can have written since the plan */
+  replaced?: string | null | undefined;
+}
+
+/** Merge the copies one after another, until one fails */
 async function saveAll(
   reports: Report[],
   library: Library,
   context: ConflictsContext
-): Promise<unknown> {
+): Promise<Saved> {
+  let replaced: Saved["replaced"];
   for (const report of reports) {
+    let before: Saved["replaced"];
     try {
-      report.result = await saveMerge(library, report.plan);
+      report.result = await saveMerge(
+        {
+          write: (change, options) =>
+            library.write((draft) => {
+              before = library.getCurrentHash();
+              return change(draft);
+            }, options),
+        },
+        report.plan
+      );
     } catch (error) {
       report.status = "failed";
-      return error;
+      return { error, replaced };
     }
     report.status = "merged";
+    // Not if nothing had to be written
+    if (library.getCurrentHash() !== before) replaced ??= before;
     await rememberMerge(report.plan.copy, context.findOptions);
   }
-  return undefined;
+  return { replaced };
 }
 
 function describeRefusedRemovals({ plan }: Report): string[] {
@@ -540,7 +560,10 @@ function formatMerged({ plan, result }: Report): string {
 }
 
 /** The backup of the library as it was before the merge */
-function findBackup(hash: string | null, { config }: ConflictsContext): string | undefined {
+function findBackup(
+  hash: string | null | undefined,
+  { config }: ConflictsContext
+): string | undefined {
   const directory = getLibraryBackupDirectory(config.library, config.backup.directory);
   return listBackups(directory).find((backup) => hash?.startsWith(backup.hash))?.path;
 }
@@ -580,14 +603,14 @@ async function finishMerge(
 ): Promise<void> {
   // All or nothing: a later copy may depend on what is decided about an earlier one
   const isOpen = reports.some(({ status }) => status !== "planned");
-  const before = library.getCurrentHash();
-  const error = isOpen || dryRun ? undefined : await saveAll(reports, library, context);
+  const { error, replaced }: Saved =
+    isOpen || dryRun ? {} : await saveAll(reports, library, context);
 
   const merged = reports.filter(({ status }) => status === "merged");
-  const backup = merged.length > 0 ? findBackup(before, context) : undefined;
+  const backup = findBackup(replaced, context);
   const lines = [
     ...merged.map(formatMerged),
-    ...(merged.length > 0 ? [describeRestore(backup)] : []),
+    ...(replaced ? [describeRestore(backup)] : []),
     ...(dryRun && !isOpen && reports.length > 0 ? ["Dry run: nothing was changed."] : []),
   ];
   const text = isJson

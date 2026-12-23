@@ -25,6 +25,8 @@ import { type ConflictsMergeOptions, handleConflictsMergeAction } from "./confli
 /** undefined: there is no terminal; null: Ctrl+C or the end of the input */
 let answer: boolean | null | undefined;
 const questions: string[] = [];
+/** What another process does while the question is open */
+let whileAsked: (() => Promise<unknown>) | undefined;
 vi.mock("../helpers.js", async (importOriginal) => {
   const helpers = await importOriginal<typeof import("../helpers.js")>();
   return {
@@ -32,6 +34,7 @@ vi.mock("../helpers.js", async (importOriginal) => {
     isTTY: () => answer !== undefined,
     askConfirmation: async (question: string) => {
       questions.push(question);
+      await whileAsked?.();
       if (answer === null) throw new helpers.PromptCancelledError();
       return answer;
     },
@@ -83,6 +86,7 @@ describe("ref conflicts merge", () => {
 
   beforeEach(async () => {
     answer = undefined;
+    whileAsked = undefined;
     testDir = realpathSync.native(mkdtempSync(join(tmpdir(), "conflicts-merge-")));
     libraryPath = join(testDir, "library.json");
     backupDir = join(testDir, "backups");
@@ -404,6 +408,34 @@ describe("ref conflicts merge", () => {
       writeCopy("library-PC.json", [...library(), reference("e", {}, T1)]);
       await run();
       expect(out()).toMatch(/To undo the merge, decompress the backup .*: .*\.json\.gz\n$/);
+    });
+
+    it("names the library that it replaced as the backup, also if others wrote since the plan", async () => {
+      writeCopy("library-PC.json", cleanCopy());
+      const planned = readLibrary();
+      let replaced = "";
+      answer = true;
+      whileAsked = async () => {
+        writeFileSync(libraryPath, JSON.stringify(library(), null, 1));
+        replaced = readLibrary();
+      };
+      await run({ yes: false });
+      expect(process.exitCode).toBe(0);
+      const path = /README\): (.*\.json\.gz)\n$/.exec(out())?.[1] ?? "";
+      expect(replaced).not.toBe(planned);
+      expect(gunzipSync(readFileSync(path)).toString()).toBe(replaced);
+    });
+
+    it("writes nothing if the merge does something else after the answer", async () => {
+      writeCopy("library-PC.json", cleanCopy());
+      answer = true;
+      whileAsked = () => update("b", { volume: "9" });
+      await run({ yes: false });
+      expect(process.exitCode).toBe(1);
+      expect(err()).toContain("changed after the merge was planned");
+      expect(library().find(({ id }) => id === "b")).toMatchObject({ volume: "9" });
+      expect(library().find(({ id }) => id === "b")).not.toHaveProperty("note");
+      expect(library().map(({ id }) => id)).toEqual(["a", "b", "c"]);
     });
 
     it("shows long values from where they differ, and says that they are shortened", async () => {
