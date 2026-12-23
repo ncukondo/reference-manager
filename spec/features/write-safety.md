@@ -192,8 +192,8 @@ Two computers that change the library before the sync client has passed the firs
 keep one version as a conflict copy beside the library. `ref` names such copies on every command, and
 `ref conflicts` lists, merges, sets aside and ignores them: `features/conflict-copies.md`, ADR-019. A merge
 matches references by uuid and goes field by field from a common ancestor among the backups; it is a change on
-the draft like any other, so concurrent writes stay. A field changed on both sides needs `--prefer`: there is
-no last-write-wins by `custom.timestamp`, and no conflict file is written.
+the draft like any other, so concurrent writes stay. A field changed on both sides is asked about in a terminal, and
+needs `--prefer` elsewhere: there is no last-write-wins by `custom.timestamp`, and no conflict file is written.
 
 ## Timestamp Update
 
@@ -208,7 +208,7 @@ no last-write-wins by `custom.timestamp`, and no conflict file is written.
 
 - `0` success
 - `2` stopped without a change because a decision is missing: a cancelled prompt, or, for
-  `ref conflicts merge`, a conflict without `--prefer`, many removals without `--allow-removals`, or, without a
-  terminal, dropped values without `--yes`
+  `ref conflicts merge`, many removals without `--allow-removals`, or, without a terminal, a conflict without
+  `--prefer` or dropped values without `--yes`
 - `3` parse error
 - `4` I/O error

@@ -46,17 +46,17 @@ out of the synced folder.
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] Merge engine: a decision per conflict, and "leave the reference as it is", with all it drops in the result. Extend the
+- [x] Merge engine: a decision per conflict, and "leave the reference as it is", with all it drops in the result. Extend the
   property test with random decisions: nothing is lost without being listed
-- [ ] Questions in a terminal, the plan with the answers, cancelling at each point
-- [ ] Several copies with answers that change the later plans
-- [ ] Setting aside after the merge, `--keep`, a copy that changed meanwhile or cannot be moved, JSON, undo text
-- [ ] Concurrent `ref update` in other processes during a merge: kept, or the merge refused, 20 of 20
-- [ ] The real screen in a pseudo terminal: arrow keys, Ctrl+C, held Enter, the confirmation after the last question
-- [ ] `test-fixtures/test-conflict-copies.sh`, shell completion, specs
+- [x] Questions in a terminal, the plan with the answers, cancelling at each point
+- [x] Several copies with answers that change the later plans
+- [x] Setting aside after the merge, `--keep`, a copy that changed meanwhile or cannot be moved, JSON, undo text
+- [x] Concurrent `ref update` in other processes during a merge: kept, or the merge refused, 20 of 20
+- [x] The real screen in a pseudo terminal: arrow keys, Ctrl+C, held Enter, the confirmation after the last question
+- [x] `test-fixtures/test-conflict-copies.sh`, shell completion, specs
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
 - [ ] PR created

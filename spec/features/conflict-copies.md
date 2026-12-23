@@ -3,8 +3,7 @@
 When two computers change the library before the sync client has passed the first change on, the client keeps
 one version as the library and renames the other into a conflict copy beside it. `ref` finds such copies,
 names them on every command, and lets the user list, merge, set aside and ignore them. Reasons and sources:
-`spec/decisions/ADR-019-conflict-copies.md`. Questions about single conflicts in a terminal, and setting a copy
-aside after its merge (ADR-019, step 3), are not implemented yet.
+`spec/decisions/ADR-019-conflict-copies.md`.
 
 ## Names
 
@@ -141,7 +140,7 @@ See: `src/features/conflict-copies/notice.ts`, `src/cli/execution-context.ts`
 ```
 ref conflicts [-o text|json]
 ref conflicts merge [files...] [--dry-run] [--yes] [--prefer library|copy] [--allow-removals]
-                    [--base <file> | --no-base] [-o text|json]
+                    [--base <file> | --no-base] [--keep] [-o text|json]
 ref conflicts set-aside [files...] [--force]
 ref conflicts ignore <files...> [--by-name] [--undo]
 ```
@@ -186,19 +185,19 @@ does not have could be removed. If that is because the library is empty, the mes
 1. **Plan**, without the lock: read each copy, choose the common ancestor, merge. The copies are planned oldest
    first, each into the library as the ones before leave it
 2. Print the plan (with `-o json`, at the end). It names **everything that is dropped, of either version** (below)
-3. If a conflict has no decision, or a merge would drop many references without `--allow-removals` (below), write
-   nothing for any copy and exit with **2**, also with `--dry-run`. In a terminal too, until ADR-019, step 3.
+3. If a merge would drop many references without `--allow-removals` (below), or a conflict has no decision and
+   cannot be asked about, write nothing for any copy and exit with **2**, also with `--dry-run`.
    Otherwise `--dry-run` ends here, with 0
-4. **Confirm**, once for all copies (below)
+4. **Ask** about each conflict, in a terminal ("Questions about conflicts"), and print the plan with the answers. Then
+   **confirm**, once for all copies (below)
 5. **Write**, one `Library.write()` per copy: the merge runs again on the draft, under the lock. The result must be
    just what the plan says, also what is only kept. So **nearly any write by others since the plan stops the merge**,
    also `ref add` of an unrelated reference, which would be one more that only the library has. Then nothing of this copy
    is saved, what the others wrote stays, the command says so, names the copies merged before, and exits with 1
-6. Name the backup of the library from before the first copy, to undo the merge, and the `ignore --undo` that is needed
-   after that to merge the copies again: they are recorded as merged (7)
-7. Record the copy as merged: it is not named or merged again until its content changes. It stays in the
-   folder; `set-aside` takes it without `--force`. After restoring the library from a backup,
-   `ignore --undo` takes the record back
+6. After each write, record the copy as merged, so that it is not named or merged again until its content changes, and
+   then **set it aside** ("After the merge"), before the next copy is written
+7. Name the backup of the library from before the first copy, to undo the merge, and what is needed after that to
+   merge the copies again
 
 | Before writing | Terminal | No terminal, or `-o json` |
 |---|---|---|
@@ -213,7 +212,8 @@ with `attach sync` (`remove` has `--force`, and does not ask without a terminal)
 `--allow-removals`. If several of them are missing, the message names all. With an open conflict it names `--yes` too,
 although nothing may be dropped yet, as the decision drops one of the two values, and advises to look at the plan with
 the decision first. In a terminal, what drops nothing is asked too, as the common ancestor is only inferred and the
-user has just seen the plan.
+user has just seen the plan. `--yes` does not stand for the questions about conflicts either: in a terminal they
+are still asked.
 
 `--prefer library|copy` decides all conflicts; the other changes of both sides are merged all the same. There is
 no last-write-wins. It does not apply to an attachment that both sides describe differently: the library's entry
@@ -224,6 +224,56 @@ words on stderr with exit 1 or 4, also with `-o json`: then there is no JSON on 
 JSON is printed too, with `status: "failed"`.
 
 See: `src/features/conflict-copies/merge.ts`, `src/cli/commands/conflicts-merge.ts`
+
+#### Questions about conflicts
+
+In a terminal, without `--prefer`, `--dry-run` and `-o json`, there is one question for each conflict. Nothing is asked if
+the merge would be refused anyway, as `--allow-removals` is missing for one of the copies.
+
+```
+Conflict 3/12 in library-PC.json: Smith-2020 "The title of the reference"
+  note (not certain which side changed it)
+    library: "B" (reference changed later)
+    copy:    "C"
+Which value should the library have?
+
+❯ The library's value
+  The copy's value
+  Leave this reference as it is in the library (takes nothing of the copy)
+  The library's value, here and in all that follow (9 more in this copy)
+  The copy's value, here and in all that follow (9 more in this copy)
+```
+
+- **Leave this reference**: the reference stays just as it is in the library. The copy's other changes of it are left out
+  too, also what would have been no conflict, and its record of `ref check`. This settles all conflicts of the reference:
+  the rest are not asked, and an answer given before for one of them does not count. The plan names the reference, and
+  lists all that the copy has otherwise as dropped
+- **All that follow** are those of the same copy: in the next one, "the copy's value" is that of another file
+- Values are shown as in the plan ("Output"), and the title is cut to 60 characters
+- **Several copies** are planned and asked about one after another, as a plan depends on the answers about the copies
+  before it. Then all plans are printed again with the answers (`With your answers:`), and confirmed once. If the answers
+  bring about that `--allow-removals` is needed for a later copy, the command stops there with 2
+- Ctrl+C or Esc at any question: `Cancelled.`, exit 2, nothing written for any copy
+- Enter does not answer for the first 0.6 s of a question, nor while it is held (`ENTER_GUARD`). Before the confirmation,
+  what was typed ahead is dropped in the same way, so that it is only answered by a key pressed after it has appeared
+
+See: `src/cli/commands/conflicts-merge-questions.ts`, `src/features/interactive/select-prompt.ts`, `typed-ahead.ts`
+
+#### After the merge
+
+The copy is moved into the backup directory as by `ref conflicts set-aside`, also without a terminal, and its path is
+printed (`Set aside <name>: <path>`; `setAside` in the JSON). `--keep` leaves it beside the library, recorded as merged:
+then `set-aside` takes it without `--force`.
+
+| Case | Result |
+|---|---|
+| The file has changed since the plan, or is gone | It is not touched. A warning on stderr, exit 0. A new content is named again, and can be merged |
+| It cannot be moved | It stays, recorded as merged. A warning on stderr, exit 0 |
+| The command ends between the write and the move | The same: nothing is asked twice. Also if the copy is left under the name by which `set-aside` holds it: the record of its original name counts for it |
+
+**Undoing**: the backup that the command names is decompressed over the library. To merge again, a copy that was set aside
+is decompressed back into the folder of the library, under its own name; the output gives both paths. Nothing is recorded
+of it any more. For a copy that is still there, `ignore --undo` takes the record back.
 
 #### Common ancestor
 
@@ -419,7 +469,7 @@ choice that is wrong because the ancestor was is shown like any other.
   letters, the characters that differ are given by number: `Caf<U+00E9>` and `Cafe<U+0301>`
 - Texts from files are tidied for the output (`src/utils/printable.ts`): each entry is one line, with characters that
   are not visible given by number, in JSON as `\uXXXX`
-- A conflict decided by `--prefer` is marked, also where the other side does not have the field, so that nothing is dropped
+- A conflict decided by `--prefer` (or `by your answer`) is marked, also where the other side does not have the field, so that nothing is dropped
 - With several copies, a first line says that they are merged one after another: each plan is for the library as the copies
   before it leave it. So a reference can be in several plans, a value can be under an id that a later copy changes, and
   a reference left out for one copy can be added from the next
@@ -434,6 +484,7 @@ choice that is wrong because the ancestor was is shown like any other.
   "copies": [
     { "name": "library-PC.json", "path": "/path/library-PC.json", "status": "merged",
       "base": { "path": "/cache/20261222T013100000Z-0123456789ab.json.gz", "time": "2026-12-22T01:31:00.000Z", "differences": 2 },
+      "setAside": "/cache/conflict-copies/20261222T093001000Z-library-PC.json.gz",
       "updated": [{ "uuid": "...", "id": "Smith-2020", "fields": ["title", "custom.tags"] }],
       "added": [{ "uuid": "...", "id": "Doe-2021a" }],
       "needsAllowRemovals": false, "needsYes": true,
@@ -458,7 +509,8 @@ choice that is wrong because the ancestor was is shown like any other.
 `refusedRemovals`, with `reason`, `fromLibrary`, `fromCopy` and, for copies before it in the run, `before`, tell it
 also beside conflicts); `unconfirmed` (needs `--yes`); `failed`; or `planned` (not written, because of `--dry-run` or
 because another copy has conflicts or failed). `needsYes` is true wherever something is dropped or a conflict is open,
-whatever the status. A dropped value has `name` for a tag or a file, no `taken` if the result has nothing there, and
+whatever the status. `setAside` is the path of the copy after its merge; it is absent with `--keep`, and if the copy could
+not be moved. A dropped value has `name` for a tag or a file, no `taken` if the result has nothing there, and
 `isConflict` if `--prefer` decided it, as has a filled one. `backup` is the library from before the merge; it is there
 only after one, and not with `--no-backup`. `base` is `null` for a two-way merge. A conflict has `isUncertain` if only
 one side differs from the ancestor (above); in it, `base`, `library` and `copy` are absent where the field is, and

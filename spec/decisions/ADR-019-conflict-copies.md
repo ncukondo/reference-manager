@@ -10,6 +10,9 @@ Amended 2026-12-23 with step 2 (review of #202): the choice of the common ancest
 section 3. The first rule for the ancestor lost changes without a word. Also decided by the user then: everything that a
 merge drops is shown and confirmed before the write (row 8 of the decisions, "Before writing" in section 3).
 
+Step 3 (2026-12-23) adds two answers to the questions about conflicts: one side's value for this conflict and all that
+follow in the copy. The plan is shown again with the answers before the confirmation.
+
 ## Context
 
 ADR-018 keeps every change between `ref` processes of one account. Outside it (section 6): two PCs write the
@@ -286,8 +289,8 @@ The result is validated like any write (#142); a uuid or id that would occur twi
 
 #### Conflicts and asking the user
 
-- **Terminal**: after the summary, one choice per conflicting field: the library's value, the copy's, or
-  leave the reference as it is in the library. Each shows both values and the side with the later
+- **Terminal**: after the summary, one choice per conflicting field: the library's value, the copy's (each also for
+  all that follow), or leave the reference as it is in the library. Each shows both values and the side with the later
   `custom.timestamp`. Ctrl+C or no answer: `Cancelled.`, exit 2, nothing written.
 - **Not a terminal**: with conflicts and no `--prefer`, print the plan and the conflicts (stdout; `-o json`),
   write nothing, **exit 2**. No conflict file is written: it would land in the synced folder and be detected itself.
