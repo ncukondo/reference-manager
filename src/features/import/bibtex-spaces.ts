@@ -7,7 +7,6 @@
 
 import { plugins } from "@citation-js/core";
 import "@citation-js/plugin-bibtex";
-import type { CslItem } from "../../core/csl-json/types.js";
 
 const IDEOGRAPHIC_SPACE = "\u3000";
 
@@ -16,7 +15,7 @@ const FIRST_STAND_IN = 0xe001;
 const LAST_STAND_IN = 0xf8ff;
 
 /** Lists of names: `and` and `,` separate */
-const NAME_FIELDS = new Set([
+export const NAME_FIELDS: ReadonlySet<string> = new Set([
   "afterword",
   "annotator",
   "author",
@@ -86,12 +85,14 @@ const LIST_TOKEN = /\\.|[{}]|\s+/gs;
  * Choose a character that the content does not hold, neither as itself nor as a character
  * reference in a keyword (`&#xE001;`)
  *
+ * @param taken - A character chosen before, for another purpose
  * @returns The character, or undefined if the content holds all of them
  */
-export function chooseStandIn(content: string): string | undefined {
+export function chooseStandIn(content: string, taken?: string): string | undefined {
   const lowerCase = content.toLowerCase();
   for (let codePoint = FIRST_STAND_IN; codePoint <= LAST_STAND_IN; codePoint++) {
     const char = String.fromCodePoint(codePoint);
+    if (char === taken) continue;
     if (![char, codePoint.toString(16), String(codePoint)].some((s) => lowerCase.includes(s))) {
       return char;
     }
@@ -255,23 +256,4 @@ export function restoreSpaces<T>(value: T, standIn: string): T {
     ) as T;
   }
   return value;
-}
-
-/** Remove the white space at the ends of the names of an item and of their parts */
-export function trimNames(item: CslItem): CslItem {
-  const isName = (value: unknown) =>
-    value !== null && typeof value === "object" && ("family" in value || "literal" in value);
-  const trimName = (name: object) =>
-    Object.fromEntries(
-      Object.entries(name).map(([part, text]) => [
-        part,
-        typeof text === "string" ? text.trim() : text,
-      ])
-    );
-  return Object.fromEntries(
-    Object.entries(item).map(([field, value]) => [
-      field,
-      Array.isArray(value) && value.length > 0 && value.every(isName) ? value.map(trimName) : value,
-    ])
-  ) as CslItem;
 }

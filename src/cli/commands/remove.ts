@@ -127,7 +127,7 @@ export async function confirmRemoveIfNeeded(item: CslItem, force: boolean): Prom
   }
 
   const authors = Array.isArray(item.author)
-    ? item.author.map((a) => `${a.family || ""}, ${a.given?.[0] || ""}.`).join("; ")
+    ? item.author.map((a) => a.literal || `${a.family || ""}, ${a.given?.[0] || ""}.`).join("; ")
     : "(no authors)";
 
   const warning = formatAttachmentsWarning(item);

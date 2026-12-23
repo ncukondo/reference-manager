@@ -32,7 +32,10 @@ _note="特集_記事"
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({
       id: "1000000000000001",
-      author: [{ family: bib("例山_太郎") }, { family: bib("見本_花子") }],
+      author: [
+        { family: "例山", given: "太郎" },
+        { family: "見本", given: "花子" },
+      ],
       title: bib("医療_安全のö研究_:_第1報"),
       "container-title": bib("架空_医学雑誌"),
       publisher: bib("架空_学会"),
@@ -79,8 +82,8 @@ _note="特集_記事"
     );
     expect(item?.author).toEqual([
       { family: "鈴木", given: "花子" },
-      { family: bib("架空_学会,_本部") },
-      { family: "Smith", given: bib("John_A") },
+      { literal: bib("架空_学会,_本部") },
+      { family: "Smith", given: "John A" },
     ]);
     expect(item?.publisher).toBe(bib("A_社"));
   });
@@ -93,8 +96,8 @@ _note="特集_記事"
 
   it("should leave no space at the ends of a name", () => {
     expect(read("author = {鈴木 _一郎 and {_架空_学会_} and _見本_, _花子_}")?.author).toEqual([
-      { family: "一郎", given: "鈴木" },
-      { family: bib("架空_学会") },
+      { family: "鈴木", given: "一郎" },
+      { literal: bib("架空_学会") },
       { family: "見本", given: "花子" },
     ]);
   });

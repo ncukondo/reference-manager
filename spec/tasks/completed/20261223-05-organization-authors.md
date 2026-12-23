@@ -34,14 +34,14 @@ Builds on #190/#186 (`20261223-02`), which rewrote the RIS and NBIB reading in `
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] BibTeX organizations, also several and mixed with persons, and editors
-- [ ] BibTeX output and round trip
-- [ ] NBIB `CN` and entry separation
-- [ ] Order of Japanese names, in both formats; Latin names with U+3000
-- [ ] Check, duplicates, ids
+- [x] BibTeX organizations, also several and mixed with persons, and editors
+- [x] BibTeX output and round trip
+- [x] NBIB `CN` and entry separation
+- [x] Order of Japanese names, in both formats; Latin names with U+3000
+- [x] Check, duplicates, ids
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
-- [ ] PR created
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
+- [x] PR created

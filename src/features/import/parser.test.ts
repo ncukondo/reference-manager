@@ -1309,8 +1309,7 @@ describe("BibTeX symbols (#159)", () => {
     );
     expect(item?.title).toBe("The DNA of Things");
     expect(item?.["container-title"]).toBe("Journal of Tests");
-    // citation-js names a braced organization by `family` alone
-    expect(item?.editor).toEqual([{ family: "World Health Organization" }]);
+    expect(item?.editor).toEqual([{ literal: "World Health Organization" }]);
   });
 });
 
