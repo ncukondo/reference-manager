@@ -7,7 +7,8 @@ Date: 2026-12-22
 Accepted (issue #136). Implemented in the steps of section 6; step 1 first.
 
 Amended 2026-12-23 with step 2 (review of #202): the choice of the common ancestor, removals and what the times say, in
-section 3. The first rule for the ancestor lost changes without a word.
+section 3. The first rule for the ancestor lost changes without a word. Also decided by the user then: everything that a
+merge drops is shown and confirmed before the write (row 8 of the decisions, "Before writing" in section 3).
 
 ## Context
 
@@ -60,7 +61,7 @@ Limits of finding copies by name:
 
 ## Decision
 
-The user chose these on 2026-12-22; the sections below follow them.
+The user chose these on 2026-12-22, and row 8 anew on 2026-12-23; the sections below follow them.
 
 | # | Question | Decided | Rejected |
 |---|---|---|---|
@@ -71,7 +72,7 @@ The user chose these on 2026-12-22; the sections below follow them.
 | 5 | Field changed on both sides | Asked in a terminal; otherwise exit 2 unless `--prefer` | Last write wins by timestamp |
 | 6 | Removed on one side, changed on the other | Kept with the changes, reported | Removed, asked |
 | 7 | Same paper added on both PCs (different uuids) | Both kept, listed for `ref duplicates` | Merged into one, asked |
-| 8 | Not a terminal, no conflicts | Write after printing the plan | Require `--yes` |
+| 8 | Not a terminal, no conflicts | Write after printing the plan if nothing is dropped; otherwise exit 2 unless `--yes` (changed 2026-12-23) | Write in any case (decided first), `--yes` in any case |
 | 9 | Writes while a copy exists | Go on | Refuse |
 | 10 | `three-way.ts` | Replaced | Adapted |
 
@@ -178,6 +179,7 @@ ref conflicts merge [<file>...]       # all copies with changes, oldest first, o
     --prefer library|copy             # answer every field conflict that way (non-interactive use)
     --base <backup file> | --no-base  # override the choice of the common ancestor
     --allow-removals                  # merge also if many references go
+    --yes                             # write without asking, although values are dropped
     --keep                            # leave the copy in place after merging
     -o json                           # plan and result as JSON
 ref conflicts set-aside [<file>...]   # move copies out of the folder without merging (known-state, or forced)
@@ -207,9 +209,11 @@ Three rules follow:
    mtime and the first one after it (a backup's time is when its content was replaced), the newest 10 first.
 2. No backup is trusted to follow directly on the one before it. A backup is taken only if it does not look later
    than the split when compared with the one before; otherwise the search goes back.
-3. **A side with the value of a backup older than the base may never have had the change** that the base has. Where
-   the other side is as in the base, this is not taken for a change: a field is a conflict, and a tag, an
-   attachment or a reference stays and is reported.
+3. **Where a backup older than the base differs from it, a side that also differs may never have had the change** that
+   the base has. If the other side is as in the base, this is not taken for a change: a field is a conflict, whatever
+   the older value is, and a tag, an attachment or a reference stays and is reported. (Until the third review of #202, only
+   a side with just the older value counted. A side that had missed a change and then changed the same field itself was
+   taken for the newer one. The looser rule makes about 3% more conflicts.)
 
 If the backup shares few references with the copy or with the library (less than half of the smaller of the two),
 there is no common ancestor.
@@ -242,18 +246,17 @@ the copy that the library no longer has. The removals of all copies of a run cou
 
 #### What this cannot find
 
-The base is inferred, as nothing records which state a version was made from. So these are still lost without a word,
-also with a backup of every write (examples in `features/conflict-copies.md`):
+The base is inferred, as nothing records which state a version was made from. So the merge can still take the wrong value,
+also with a backup of every write, where a side **set a value back** to that of the base. Example: this PC sets a field to
+`x`, then `y`, then `x` again, and the other PC sets it to `z`; with a base that has `x`, only the other side seems to have
+changed it, and `z` is taken. The same if the decision of an earlier conflict set it back. A change made in a text
+editor can be taken for an older state where no backup shows the state before it.
 
-- a value that a side set back to that of the base, by an edit or by the decision of an earlier conflict
-- after an earlier merge, a value that the base has but the other side never received, if that side changed the same
-  field itself
-
-A change made in a text editor can be lost where no backup shows the state before it.
+These are not told apart from a change of one side, so they are no conflicts. But they are not silent: see "Before writing".
 
 More rules for the choice of the base would not close this. Recording would: for example, how often each PC has changed
 a field, kept in the file and so in every copy, tells for two versions which one has seen the change of the other, also
-without backups. This is not decided.
+without backups. Issue #206 is about that.
 
 #### Rules
 
@@ -282,22 +285,36 @@ The result is validated like any write (#142); a uuid or id that would occur twi
 
 - **Terminal**: after the summary, one choice per conflicting field: the library's value, the copy's, or
   leave the reference as it is in the library. Each shows both values and the side with the later
-  `custom.timestamp`. Ctrl+C or no answer: `Cancelled.`, exit 2, nothing written. At the end: confirm the plan.
+  `custom.timestamp`. Ctrl+C or no answer: `Cancelled.`, exit 2, nothing written.
 - **Not a terminal**: with conflicts and no `--prefer`, print the plan and the conflicts (stdout; `-o json`),
-  write nothing, **exit 2**. Without conflicts, write after printing the plan, as other commands write without
-  asking. No conflict file is written: it would land in the synced folder and be detected itself.
+  write nothing, **exit 2**. No conflict file is written: it would land in the synced folder and be detected itself.
 - `--prefer library|copy` answers all conflicts. There is **no automatic last-write-wins**: one timestamp per
   reference cannot say which field is newer, and the clocks of two PCs need not agree.
 - `--dry-run` prints the same plan and exits 0, or 2 if conflicts would remain or `--allow-removals` is needed.
+
+#### Before writing
+
+The base can be wrong, and the merge cannot know. So the user must be able to notice:
+
+- The plan lists **every value, tag, attachment entry and reference of either version that is not in the result**, with
+  what is taken instead. This is found by comparing both versions with the result, not from the reasons of the merge. The
+  library's value is as often the one dropped as the copy's. What drops nothing is listed apart from it; where only the
+  time differs, the number is enough.
+- **Terminal**: the plan is confirmed before the write; the default is no. `--yes` skips the question.
+- **Not a terminal, or `-o json`**: if something is dropped, nothing is written, **exit 2**, unless `--yes` is given.
+  Otherwise it is written: requiring `--yes` there too would make scripts give it always, and it would mean nothing.
+- `--yes` stands for the confirmation only. A conflict still needs a side, and many removals `--allow-removals`: that
+  guard is against the wrong file, which `--yes` in a script would not notice.
+- At the end, the backup from before the merge is named.
 
 #### Within the lock (ADR-018)
 
 1. Without the lock: read the copy (keep its hash), choose the base, compute the plan, ask the questions.
    The answers are stored as `(uuid, field, library value shown, chosen value)`.
 2. `Library.write(change)`: the change runs the merge again on the **draft** (the merge is pure and
-   synchronous, so it may run more than once). If the draft's `version` is the one the plan was computed
-   from, the plan applies as is. Otherwise every answer whose library value is no longer the one shown, and
-   every new conflict, stops the write: nothing is saved, and the command asks to run it again. Like `edit`.
+   synchronous, so it may run more than once). If its result is not what the plan showed, whatever the
+   difference, the write stops: nothing is saved, and the command asks to run it again. Like `edit`. Changes of
+   others that the plan does not touch stay.
 3. After the save, outside the lock: set the copy aside (section 4), only if its hash is still the one merged.
    Otherwise keep it and say that it changed.
 
@@ -370,8 +387,8 @@ Step 1 alone already turns a silent loss into a visible one.
 
 ## Rationale
 
-1. **Nothing is lost silently**: a broad name rule finds copies whatever the client's language, and a
-   conflict is shown instead of decided by timestamps.
+1. **Nothing is lost silently**: a broad name rule finds copies whatever the client's language, a
+   conflict is shown instead of decided by timestamps, and whatever a merge drops is shown before it is written.
 2. **Cheap enough for every command**: one directory listing, and content is read only when a candidate
    is new or changed.
 3. **Fits ADR-018**: the merge is a change on the draft, so concurrent writes keep working, and the usual

@@ -3,8 +3,8 @@
 When two computers change the library before the sync client has passed the first change on, the client keeps
 one version as the library and renames the other into a conflict copy beside it. `ref` finds such copies,
 names them on every command, and lets the user list, merge, set aside and ignore them. Reasons and sources:
-`spec/decisions/ADR-019-conflict-copies.md`. Questions about conflicts in a terminal, and setting a copy aside
-after its merge (ADR-019, step 3), are not implemented yet.
+`spec/decisions/ADR-019-conflict-copies.md`. Questions about single conflicts in a terminal, and setting a copy
+aside after its merge (ADR-019, step 3), are not implemented yet.
 
 ## Names
 
@@ -140,7 +140,8 @@ See: `src/features/conflict-copies/notice.ts`, `src/cli/execution-context.ts`
 
 ```
 ref conflicts [-o text|json]
-ref conflicts merge [files...] [--dry-run] [--prefer library|copy] [--base <file> | --no-base] [-o text|json]
+ref conflicts merge [files...] [--dry-run] [--yes] [--prefer library|copy] [--allow-removals]
+                    [--base <file> | --no-base] [-o text|json]
 ref conflicts set-aside [files...] [--force]
 ref conflicts ignore <files...> [--by-name] [--undo]
 ```
@@ -184,16 +185,31 @@ does not have could be removed. If that is because the library is empty, the mes
 
 1. **Plan**, without the lock: read each copy, choose the common ancestor, merge. The copies are planned oldest
    first, each into the library as the ones before leave it
-2. Print the plan. `--dry-run` ends here
+2. Print the plan (with `-o json`, at the end). It names **everything that is dropped, of either version** (below)
 3. If a conflict has no decision, or a merge would drop many references without `--allow-removals` (below), write
-   nothing for any copy and exit with **2**, also with `--dry-run`. In a terminal too, until ADR-019, step 3
-4. **Write**, one `Library.write()` per copy: the merge runs again on the draft, so what other commands wrote
-   since the plan stays. If a conflict is new, or the library no longer has the value for which it was decided,
-   nothing of this copy is saved, the command says so, names the copies merged before, and exits with 1. The same
-   if the merge would now drop many references
-5. Record the copy as merged: it is not named or merged again until its content changes. It stays in the
+   nothing for any copy and exit with **2**, also with `--dry-run`. In a terminal too, until ADR-019, step 3.
+   Otherwise `--dry-run` ends here, with 0
+4. **Confirm**, once for all copies (below)
+5. **Write**, one `Library.write()` per copy: the merge runs again on the draft, under the lock. Anything that the
+   plan lists must still be the same: if others have written something that changes it, also only a kept value, nothing
+   of this copy is saved, the command says so, names the copies merged before, and exits with 1. What they wrote
+   elsewhere stays
+6. Name the backup of the library from before the first copy, to undo the merge
+7. Record the copy as merged: it is not named or merged again until its content changes. It stays in the
    folder; `set-aside` takes it without `--force`. After restoring the library from a backup,
    `ignore --undo` takes the record back
+
+| Before writing | Terminal | No terminal, or `-o json` |
+|---|---|---|
+| Something is dropped | Asks `This drops 2 value(s), 1 reference(s). Merge as shown? (y/N)` | Exit 2, nothing written; `--yes` writes |
+| Nothing is dropped | Asks `Merge as shown? (y/N)` | Writes |
+| `--yes` | Writes | Writes |
+
+Dropped means: a value, tag or attachment entry of either version is not in the result, a reference is removed or left
+out, or gets another id. An answer other than yes, or Ctrl+C: `Cancelled.`, exit 2. `--yes` stands only for the
+confirmation, as with `remove` and `attach sync`: not for `--prefer`, nor for `--allow-removals`. If several of them are
+missing, the message names all. In a terminal, what drops nothing is asked too, as the common ancestor is only
+inferred and the user has just seen the plan.
 
 `--prefer library|copy` decides all conflicts; the other changes of both sides are merged all the same. There is
 no last-write-wins. It does not apply to an attachment that both sides describe differently: the library's entry
@@ -246,10 +262,11 @@ See: `src/features/conflict-copies/base.ts`, `similarity.ts`
 #### What older backups say
 
 A side that differs from the ancestor, while the other side does not, would normally be the one that made a change. But
-if it has what a backup **older** than the ancestor has, it may come from there, and never have had the change that the
-ancestor has. Then it is not taken for a change:
+if a backup **older** than the ancestor differs from the ancestor there, the side may come from that one, and never have had
+the change that the ancestor has. Then it is not taken for a change:
 
-- A field: a **conflict** (`isUncertain`)
+- A field: a **conflict** (`isUncertain`), if **any** older backup has a value other than the ancestor's, not only if the
+  side has just that value: the side can have changed the field itself after it had missed the change
 - A tag or an attachment entry: it stays, and is listed (`keptElements`)
 - A reference that the side does not have, while an older backup does not have it either, or has it with other values:
   it stays, and is listed (`kept` with the reason `unseen`)
@@ -331,20 +348,44 @@ See: `src/features/merge/` (`mergeLibraries()`, `Merge` in the library API)
 
 #### Output
 
-Text: for each copy its common ancestor, then what is changed (with the fields), added, removed, kept, given
-another id, only in the library, likely duplicates and conflicts with both values, the side whose reference was changed later, and
-the side taken; at most 20 of each. `-o json` has all:
+Text, for each copy: its common ancestor; conflicts without a decision, with both values and the side whose reference was
+changed later; what is dropped; then, apart from that, what drops nothing (values that only one side has, references
+added, kept or only in the library); then what to check (likely duplicates, kept tags, successors). All are listed,
+none is cut off. Only the number is given where nothing but `custom.timestamp`, or `uuid` and `created_at`, differ.
+
+```
+library-PC.json:
+  Common ancestor: backup of 2026-12-22 10:31 (/cache/20261222T013100000Z-0123456789ab.json.gz); the copy differs from it in 2 reference(s)
+  Values that are dropped: 2
+    Smith-2020 title
+      taken:   "C" (copy)
+      dropped: "B" (library)
+    Lee-2019 custom.tags review
+      taken:   (none) (library)
+      dropped: "review" (copy)
+  Nothing is dropped by the following
+  Added: 1
+    Doe-2021a
+```
+
+The dropped values are found by **comparing both versions with the result**, not from the reasons of the merge: so a
+choice that is wrong because the ancestor was is shown like any other. A value of more than 200 characters is cut to the part
+around the first difference, and marked `(shortened, N characters)`. `-o json` has all, in full:
 
 ```json
 {
   "library": "/path/library.json",
   "dryRun": false,
+  "backup": "/cache/20261222T093000000Z-ba9876543210.json.gz",
   "copies": [
     { "name": "library-PC.json", "path": "/path/library-PC.json", "status": "merged",
       "base": { "path": "/cache/20261222T013100000Z-0123456789ab.json.gz", "time": "2026-12-22T01:31:00.000Z", "differences": 2 },
       "updated": [{ "uuid": "...", "id": "Smith-2020", "fields": ["title", "custom.tags"] }],
       "added": [{ "uuid": "...", "id": "Doe-2021a" }],
-      "needsAllowRemovals": false,
+      "needsAllowRemovals": false, "needsYes": true,
+      "droppedValues": [{ "uuid": "...", "id": "Smith-2020", "field": "title", "droppedFrom": "library", "dropped": "B", "taken": "C", "isConflict": true }],
+      "filledValues": [{ "uuid": "...", "id": "Smith-2020", "field": "note", "missingFrom": "copy", "taken": "n" }],
+      "timeOnly": [], "otherIdentity": [],
       "removed": [], "omitted": [], "kept": [{ "uuid": "...", "id": "Lee-2019", "removedFrom": "copy", "reason": "unseen" }],
       "renamed": [{ "uuid": "...", "id": "Doe-2021a", "originalId": "Doe-2021" }],
       "onlyInLibrary": [],
@@ -358,8 +399,10 @@ the side taken; at most 20 of each. `-o json` has all:
 ```
 
 `status`: `merged`; `conflicts` (without a decision); `removals` (needs `--allow-removals`; `needsAllowRemovals` and
-`refusedRemovals`, with `reason`, `fromLibrary`, `fromCopy` and, for copies before it in the run, `before`, tell it also beside conflicts); `failed`; or `planned` (not written, because of `--dry-run` or
-because another copy has conflicts or failed). `base` is `null` for a two-way merge. A conflict has `isUncertain` if only one side
+`refusedRemovals`, with `reason`, `fromLibrary`, `fromCopy` and, for copies before it in the run, `before`, tell it also beside conflicts); `unconfirmed` (needs `--yes`); `failed`; or `planned` (not written, because of `--dry-run` or
+because another copy has conflicts or failed). `needsYes` is true wherever something is dropped, whatever the status. A dropped value has
+`name` for a tag or a file, no `taken` if the result has nothing there, and `isConflict` if `--prefer` decided it. `backup` is
+the library from before the merge; it is there only after one, and not with `--no-backup`. `base` is `null` for a two-way merge. A conflict has `isUncertain` if only one side
 differs from the ancestor (above); in it, `base`,
 `library` and `copy` are absent where the field is, and `resolution` as long as there is no decision.
 
@@ -368,27 +411,29 @@ differs from the ancestor (above); in it, `base`,
 The common ancestor is inferred: nothing records from which state a version was made. Two property tests show how well
 this works; `MERGE_HISTORIES=1000` runs that many histories for each condition and prints counts:
 
+Both also check that the plan names every value of either version that is not in the result (`unshown`), in all histories.
+
 - `merge-histories.test.ts`: one conflict of two computers, with the copy as the other computer's version and as this
   one's, and with backups complete, thinned, missing at random or without the split
 - `sync-histories.test.ts`: two or three computers in a synced folder, up to three conflicts one after another, copies
   merged on several computers and several in one run, with 100 and with 8 references. A backup of every write
 
-Known limits. **Each of these can happen without a word**, so look at the plan:
+So the merge can still choose the wrong value. **It does not do so without a word**: whatever is dropped is in the plan,
+with the value taken, and is written only after a yes. Known cases in which the merge does not ask as for a conflict, but
+only lists the choice:
 
 - **A value that a side set back** to what the ancestor has looks unchanged, and the other side's value is taken. The
   side can have done that by an edit (after `x`, `y`, `x` again), or by the decision of an earlier conflict. It needs an
-  ancestor older than the split, or one that does not know of the earlier decision
-- **After an earlier merge, one of two values for the same field can be lost**: if the ancestor has a change that a side
-  never received, and that side has changed the same field itself, so that no older backup has its value. Example: this
-  computer sets a field, both computers merge the same copy, the other computer sets the same field, and its version
-  becomes the next copy. In random histories it is rare, and was seen only with 8 references and many edits
+  ancestor older than the split, or one that does not know of the earlier decision. Issue #206 (a record of the changes)
+  would close it
 - **A change made in a text editor can be lost.** It leaves the time of the reference as it was, and no backup. If it is
   the first change after the split, no backup has the state of the split, and all of them have the change already: then
   it looks as if the other side had undone it
 - **A removal can come back**: with an older ancestor, a tag, file or field that one side removed looks like an addition
-  of the other. A reference that comes back is named in the output, with the reason
+  of the other. It is listed under what drops nothing; a reference that a backup has, as `Added again`
 - If both sides made the same change and one then changed it again, that last value can be taken without a conflict
 - With `--base`, the file is taken as the ancestor as it is: what older backups say is not looked at
+- With `--yes`, nobody sees the plan before the write. Its output still has all, and the backup is named
 
 And without a loss: a clock that is wrong hides what the times tell, or makes needless conflicts; a reference added or
 changed shortly before the split can become one too.

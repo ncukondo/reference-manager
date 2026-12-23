@@ -457,7 +457,7 @@ See `spec/features/pagination.md` for complete specification.
 |------|---------|
 | `0` | Success |
 | `1` | General error (validation, not found, duplicate) |
-| `2` | Stopped without a change because a decision is missing: user cancelled (`remove`, `completion install`, `attach sync`, `edit` aborted after a validation error); a conflict of `conflicts merge` without `--prefer`, or many removals without `--allow-removals` (`features/conflict-copies.md`) |
+| `2` | Stopped without a change because a decision is missing: user cancelled (`remove`, `completion install`, `attach sync`, `edit` aborted after a validation error); for `conflicts merge`, a conflict without `--prefer`, many removals without `--allow-removals`, or, without a terminal, dropped values without `--yes` (`features/conflict-copies.md`) |
 | `3` | Parse error (invalid JSON) |
 | `4` | I/O error |
 | `130` | Ended by SIGINT (Ctrl+C) |

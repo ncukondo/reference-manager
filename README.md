@@ -895,7 +895,7 @@ Warning: library-DESKTOP-1AB2C3D.json beside the library may be a sync conflict 
 ref conflicts             # list the copies and what to do
 ref conflicts -o json
 ref conflicts merge --dry-run   # show what merging the copies would change
-ref conflicts merge       # merge them into the library
+ref conflicts merge       # show the plan, ask, and merge them into the library
 ref conflicts set-aside   # move copies that hold nothing new out of the folder
 ```
 
@@ -903,12 +903,14 @@ ref conflicts set-aside   # move copies that hold nothing new out of the folder
 - `merge` starts from the last state that both versions had in common, which it finds among the backups of this computer, and keeps the changes of both, whichever of the two versions became the copy: different fields of one reference, tags, attachment entries, added references, and removals. A reference that one side removed and the other changed stays. The library before the merge is in the backups, as with every change.
 - If both computers changed the same field to different values, `merge` shows both values, writes nothing and exits with code 2. Run it again with `--prefer library` or `--prefer copy` to take the value of that side for all such fields; the other changes of both sides are merged all the same. A field is also shown if it is not certain which side changed it, for example because a clock was wrong or the file was changed in a text editor. If both sides describe an attachment differently (its label or role), the library's entry stays also with `--prefer copy`, and the plan says so. `-o json` gives the plan and the conflicts to scripts and agents.
 - Without a suitable backup (backups turned off, or too old a conflict), every field that differs is such a conflict, and nothing is removed. `--no-base` asks for that; `--base <backup file>` names the backup to start from.
-- **Look at the plan** (`--dry-run`). The common state is worked out from the backups, and no record tells whether it is the right one. In most doubtful cases `merge` asks, or keeps a reference, tag or attachment and lists it. But these can be lost without a word:
+- **Look at the plan before you say yes.** It lists every value, tag, attachment entry and reference of either version that would not be in the merged library (`dropped`), and what is taken instead. In a terminal, `merge` then asks; the default is no. `--dry-run` only shows the plan.
+- Without a terminal, or with `-o json`, `merge` writes nothing and exits with code 2 if something would be dropped. Look at the plan, and run it again with `--yes`. `--yes` replaces neither `--prefer` nor `--allow-removals`. If nothing would be dropped, it writes without `--yes`.
+- The common state is worked out from the backups, and no record tells whether it is the right one. In most doubtful cases `merge` asks for a decision, or keeps a reference, tag or attachment. But it can take the wrong value, and only the list of dropped values shows it, for:
   - a change made in a text editor instead of with `ref`, since it leaves no backup and does not change the reference's time
   - a value that you set back to an earlier one, if the other computer changed the same field
-  - in rare cases, after several conflicts one after another, one of two values for the same field
 
-  Something that one side removed can also come back. The library before the merge is in the backups, and the copy stays in the folder, so you can still find it there.
+  Something that one side removed can also come back.
+- To undo a merge, restore the backup that `merge` names at the end (see [Backups](#backups)). The copy stays in the folder. To merge it again, run `ref conflicts ignore --undo` with its name first.
 - A merged copy stays in the folder but is not named again until it changes. Move it away with `set-aside` and its name. To discard a copy with changes without merging it, add `--force`.
 - `merge` without a file name takes every copy with changes. **First ignore other libraries that you keep in the folder (below)**: references that such a file does not have look as if they had been removed.
 - If more than a tenth of the references (and more than 5) or half of them (and more than one) would go, counted over all copies that you merge at once, or one of the two versions has less than half of the other's references, `merge` writes nothing, lists them, and exits with code 2. Add `--allow-removals` if they are to go, or `--no-base` to keep all references of both.

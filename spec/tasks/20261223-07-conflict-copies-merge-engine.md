@@ -9,7 +9,8 @@ without a decision. Questions in a terminal come in step 3. It is merged after 0
 ## Decisions
 
 - ADR-019 (sections 3 to 6) is accepted. If something in it cannot work, do not change it: report it in the PR.
-  After the review of #202, section 3 was amended (common ancestor, times, removals)
+  After the review of #202, section 3 was amended (common ancestor, times, removals, confirmation). A record of the
+  changes, so that nothing has to be inferred, is issue #206
 - `threeWayMerge()` is replaced (ADR-019, section 5). It is exported as `Merge` by `src/index.ts`, so this is a breaking
   change of the library API: say so in CHANGELOG
 - A copy that was merged completely must not be noticed or merged again. Section 6 puts setting aside after the merge
@@ -34,6 +35,8 @@ without a decision. Questions in a terminal come in step 3. It is merged after 0
 - [x] CLI: plan as text and JSON, `--dry-run`, `--prefer`, `--base`, `--no-base`, exit codes, completion
 - [x] Review of #202: the copy as this computer's own version, missing backups, `--allow-removals`
 - [x] Second review of #202: conflicts after a merge (search until both agree, older backups), several PCs and copies
+- [x] Third review of #202: an older backup with any other value makes a conflict; the plan shows all that is dropped, and
+  the merge asks or needs `--yes`
 - [x] Two simulated PCs as e2e test and in `test-fixtures/test-conflict-copies.sh`
 
 ## Completion Checklist

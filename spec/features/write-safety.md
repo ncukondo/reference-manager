@@ -207,7 +207,8 @@ no last-write-wins by `custom.timestamp`, and no conflict file is written.
 ## Exit Codes
 
 - `0` success
-- `2` stopped without a change because a decision is missing: a cancelled prompt, or a conflict of
-  `ref conflicts merge` without `--prefer`, or many removals without `--allow-removals`
+- `2` stopped without a change because a decision is missing: a cancelled prompt, or, for
+  `ref conflicts merge`, a conflict without `--prefer`, many removals without `--allow-removals`, or, without a
+  terminal, dropped values without `--yes`
 - `3` parse error
 - `4` I/O error

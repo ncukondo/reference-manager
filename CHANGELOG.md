@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fields of one reference, tags, attachment entries, additions and removals
   - A field that both computers changed to different values is a conflict: both values are shown, nothing is
     written, and the exit code is 2. `--prefer library` or `--prefer copy` decides all conflicts
+  - The plan lists every value, tag, attachment entry and reference of either version that is dropped, and what is taken
+    instead. In a terminal, the merge asks before it writes. Without one, or with `-o json`, it exits with 2 if something is
+    dropped, unless `--yes` is given. At the end it names the backup that undoes the merge
   - `--dry-run` shows the plan, `-o json` gives plan, conflicts and result as JSON, `--base <file>` names the
     backup to start from, and `--no-base` merges without one
   - The copy can be the version of the other computer or of this one, and there can have been conflicts before
@@ -21,8 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     nothing is written and the exit code is 2. `--allow-removals` accepts it
   - A field is a conflict also if it is not certain which side changed it. A tag, attachment or reference stays then, and
     is listed
-  - The common state is inferred from the backups, so look at the plan: a change made in a text editor, or a value that
-    was set back to an earlier one, can be lost without a word (see the README)
+  - The common state is inferred from the backups, so look at the plan: where a change was made in a text editor, or a
+    value was set back to an earlier one, the wrong value can be taken, and only the plan shows it (see the README)
   - A reference that one side removed and the other changed stays. Works added on both computers stay as two
     references and are listed as likely duplicates
   - A merged copy is not named or merged again until it changes, and `ref conflicts set-aside <file>` takes it
