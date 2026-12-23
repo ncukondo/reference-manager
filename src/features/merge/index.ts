@@ -8,6 +8,7 @@ export type {
   AttachmentDifference,
   CheckChoice,
   CheckFindingRecord,
+  CheckNoticeRecord,
   DroppedValue,
   FieldConflict,
   FilledValue,

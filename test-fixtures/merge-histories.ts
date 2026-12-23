@@ -119,12 +119,19 @@ export class Author {
   /** `ref check` for all references. Now and then it finds something, which a later check need not have */
   createCheck(): Change {
     this.count++;
-    const retracted = this.random.below(8);
+    const found = this.random.below(8);
+    const type = this.random.pick(["retracted", "withdrawn", "partially_retracted", "concern"]);
     const message = this.fresh("notice");
     return (items, time) =>
       items.map((item, i) => {
-        const findings = i === retracted ? [{ type: "retracted", message }] : [];
-        const check = { checked_at: time, status: findings[0]?.type ?? "ok", findings };
+        const findings = i === found ? [{ type, message }] : [];
+        const notices = i === found + 1 ? [{ type: "correction", message, doi: message }] : [];
+        const check = {
+          checked_at: time,
+          status: findings[0]?.type ?? "ok",
+          findings,
+          ...(notices.length > 0 && { notices }),
+        };
         return { ...item, custom: { ...item.custom, timestamp: time, check } } as CslItem;
       });
   }
@@ -440,8 +447,11 @@ export function wasReplacedKnowingly(
   });
 }
 
-const findingsOf = (item: CslItem) =>
-  (item.custom?.check?.findings ?? []).map(({ message }) => message);
+/** The findings and notices of `ref check` */
+const findingsOf = (item: CslItem) => {
+  const { findings = [], notices } = item.custom?.check ?? {};
+  return [...findings, ...((notices ?? []) as typeof findings)].map(({ message }) => message);
+};
 
 /** What a reference has: its fields, and each tag and file */
 function valuesByPart(item: CslItem): Map<string, unknown> {
@@ -479,11 +489,13 @@ function listShown(result: MergeResult): Set<string> {
   return new Set([
     ...result.droppedValues.map((value) => line(value.droppedFrom, value, value.dropped)),
     ...result.filledValues.map((value) => line(value.missingFrom, value, undefined)),
-    ...result.checks.flatMap(({ uuid, takenFrom, dropped, droppedFindings }) => {
+    ...result.checks.flatMap(({ uuid, takenFrom, dropped, ...found }) => {
       const side = takenFrom === "library" ? "copy" : "library";
       return [
         `${side} ${uuid} custom.check=${describe(dropped)}`,
-        ...droppedFindings.map(({ message }) => `${side} ${uuid} finding ${message}`),
+        ...[...found.droppedFindings, ...found.droppedNotices].map(
+          ({ message }) => `${side} ${uuid} finding ${message}`
+        ),
       ];
     }),
     ...result.conflicts

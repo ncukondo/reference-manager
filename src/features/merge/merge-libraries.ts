@@ -267,7 +267,7 @@ class Merge {
       } else if (field === "custom.timestamp") {
         merged.set(field, later === "copy" ? values.copy : values.library);
       } else if (field === CHECK_FIELD) {
-        merged.set(field, this.mergeCheck({ uuid, id: library.id }, values));
+        merged.set(field, values[chooseCheck(values)]);
       } else {
         merged.set(field, mergeOne(field, values));
       }
@@ -275,23 +275,26 @@ class Merge {
     const item = itemOf(merged);
     const conflicts = this.result.conflicts.slice(conflictsBefore);
     this.reportChoices({ uuid, id: library.id }, { library, copy }, item, conflicts);
+    this.reportCheck({ uuid, id: library.id }, { library, copy }, item);
     return isEqual(item, library) ? library : item;
   }
 
-  private mergeCheck(reference: MergedReference, values: FieldValues): unknown {
-    const takenFrom = chooseCheck(values);
-    const [taken, dropped] =
-      takenFrom === "copy" ? [values.copy, values.library] : [values.library, values.copy];
-    if (!isEqual(taken, dropped)) {
-      this.result.checks.push({
-        ...reference,
-        takenFrom,
-        taken,
-        ...(dropped !== undefined && { dropped }),
-        droppedFindings: findDroppedFindings(dropped, taken),
-      });
-    }
-    return taken;
+  private reportCheck(
+    reference: MergedReference,
+    { library, copy }: Record<MergeSide, CslItem>,
+    merged: CslItem
+  ): void {
+    const takenFrom = chooseCheck({ library: library.custom?.check, copy: copy.custom?.check });
+    const [by, checked] = takenFrom === "copy" ? [copy, library] : [library, copy];
+    const [taken, dropped] = [by.custom?.check, checked.custom?.check];
+    if (isEqual(taken, dropped)) return;
+    this.result.checks.push({
+      ...reference,
+      takenFrom,
+      taken,
+      ...(dropped !== undefined && { dropped }),
+      ...findDroppedFindings({ dropped, taken }, { checked, merged }),
+    });
   }
 
   private reportChoices(
@@ -500,7 +503,10 @@ export function hasDrops(
   result: Pick<MergeResult, "droppedValues" | "removed" | "omitted" | "renamed" | "checks">
 ): boolean {
   const { droppedValues, removed, omitted, renamed } = result;
-  const findings = result.checks.flatMap(({ droppedFindings }) => droppedFindings);
+  const findings = result.checks.flatMap(({ droppedFindings, droppedNotices }) => [
+    ...droppedFindings,
+    ...droppedNotices,
+  ]);
   return [droppedValues, removed, omitted, renamed, findings].some((list) => list.length > 0);
 }
 

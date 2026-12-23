@@ -146,13 +146,29 @@ function formatFilledValue(value: FilledValue): string {
   return `${id} ${field}: ${name ?? formatValue(field, taken)} (${side})`;
 }
 
-/** Findings of `ref check`, one line for each reference */
-function formatDroppedFindings({ id, takenFrom, droppedFindings }: CheckChoice): string {
-  const findings = droppedFindings.map(({ type, message }) => `${findingLabel(type)}: ${message}`);
-  return `${id}: ${findings.join("; ")} (${otherSide(takenFrom)})`;
+/** What `ref check` has found, one line for each reference */
+function formatDroppedFindings(check: CheckChoice): string {
+  const { id, takenFrom, droppedFindings, droppedNotices } = check;
+  const texts = [
+    ...droppedFindings.map(({ type, message }) => `${findingLabel(type)}: ${message}`),
+    ...droppedNotices.map(({ message }) => `notice: ${message}`),
+  ];
+  return `${id}: ${texts.join("; ")} (${otherSide(takenFrom)})`;
 }
 
-const hasDroppedFindings = ({ droppedFindings }: CheckChoice) => droppedFindings.length > 0;
+function formatChecksWithDrops({ checks }: MergeResult): string[] {
+  const lines = formatSection(
+    "Findings of 'ref check' that are dropped, because the later check does not have them, or was of another DOI or PMID",
+    checks.filter(
+      ({ droppedFindings, droppedNotices }) => droppedFindings.length + droppedNotices.length > 0
+    ),
+    formatDroppedFindings
+  );
+  // Without --days, a recent check is not repeated
+  return lines.length > 0
+    ? [...lines, "    To check them again after the merge: ref check --days 0 <id>..."]
+    : [];
+}
 
 const idOf = ({ id }: MergedReference) => id;
 
@@ -208,11 +224,7 @@ function formatDrops(result: MergeResult): string[] {
       result.omitted,
       idOf
     ),
-    ...formatSection(
-      "Findings of 'ref check' that are dropped, because the later check does not have them",
-      result.checks.filter(hasDroppedFindings),
-      formatDroppedFindings
-    ),
+    ...formatChecksWithDrops(result),
     ...formatSection(
       "Given another id, because theirs is taken",
       result.renamed,
@@ -518,8 +530,8 @@ function describeDrops(reports: Report[]): string {
     ],
     [
       count(({ checks }) =>
-        checks.flatMap(({ uuid, droppedFindings }) =>
-          droppedFindings.map(({ type, message }) => [uuid, type, message])
+        checks.flatMap(({ uuid, droppedFindings, droppedNotices }) =>
+          [...droppedFindings, ...droppedNotices].map(({ type, message }) => [uuid, type, message])
         )
       ),
       "finding(s) of 'ref check'",

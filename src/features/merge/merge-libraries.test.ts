@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
+import { toSavedCheck } from "../check/saved-check.js";
+import type { CheckFinding, CheckResult } from "../check/types.js";
+import { serviceFailed } from "../check/unverified.js";
 import { IdTakenTwiceError } from "./match.js";
 import { applyMerge, hasDrops, mergeLibraries, openConflicts } from "./merge-libraries.js";
 import type { LibraryVersion, MergeOptions } from "./types.js";
@@ -265,12 +268,11 @@ describe("records of ref check", () => {
     }
   });
 
-  it("name a finding that the later one lacks, unless it is about the metadata", () => {
+  it("name a finding that the later one lacks", () => {
     const old = [
       retracted("one", "10.1/a"),
       retracted("two", "10.1/B"),
       { type: "concern", message: "c" },
-      { type: "metadata_mismatch", message: "m" },
     ];
     const result = mergeOne(undefined, record(T1, ...old), record(T2, retracted("2", "10.1/b")));
     expect(result.checks[0]?.droppedFindings).toEqual([old[0], old[2]]);
@@ -278,6 +280,150 @@ describe("records of ref check", () => {
     // PubMed gives no DOI
     const same = mergeOne(undefined, record(T1, old[0]), record(T2, retracted("PubMed")));
     expect(hasDrops(same)).toBe(false);
+  });
+
+  describe("as ref check saves them", () => {
+    type Result = Partial<CheckResult>;
+    /** A reference with the record of a check of these identifiers */
+    const checkedWith = (
+      { DOI = "10.1/x", PMID, ...fields }: { DOI?: string; PMID?: string; title?: string },
+      checkedAt: string,
+      result: Result = {}
+    ) => {
+      const ids = { ...(DOI && { DOI }), ...(PMID && { PMID }) };
+      const saved = toSavedCheck(
+        {
+          id: "a",
+          uuid: "u",
+          status: result.findings ? "warning" : result.unverified ? "unverified" : "ok",
+          findings: [],
+          checkedAt,
+          checkedSources: ["crossref"],
+          ...result,
+        },
+        ids
+      );
+      return { ...ids, ...fields, custom: { check: saved } } as Values;
+    };
+    const at = (time: string, result?: Result) => checkedWith({}, time, result);
+    const dropsOf = (earlier: Values, later: Values, base: Values = earlier) => {
+      const [asLibrary, asCopy] = [mergeOne(base, earlier, later), mergeOne(base, later, earlier)];
+      const find = ({ checks }: typeof asLibrary) =>
+        checks.flatMap(({ droppedFindings, droppedNotices }) =>
+          [...droppedFindings, ...droppedNotices].map(({ type }) => type)
+        );
+      expect(find(asCopy)).toEqual(find(asLibrary));
+      expect(hasDrops(asLibrary) || hasDrops(asCopy)).toBe(find(asLibrary).length > 0);
+      expect(asLibrary.conflicts).toEqual([]);
+      return find(asLibrary);
+    };
+    const finding = (type: string, details?: CheckFinding["details"]) =>
+      ({
+        type,
+        message: `${type}!`,
+        ...(details && { details }),
+        sources: { crossref: "10.1/x" },
+      }) as CheckFinding;
+    const failed = serviceFailed("crossref", ["metadata", "updates"], "timeout");
+
+    it.each([
+      "retracted",
+      "withdrawn",
+      "removed",
+      "partially_retracted",
+      "concern",
+      "version_changed",
+      "a type of a later version",
+    ])("are told if %s goes, whether the later check found nothing or failed", (type) => {
+      const found = at(T1, { findings: [finding(type, { retractionDoi: "10.1/n" })] });
+      expect(dropsOf(found, at(T2))).toEqual([type]);
+      expect(dropsOf(found, at(T2, { unverified: [failed] }))).toEqual([type]);
+      expect(dropsOf(found, at(T2, { findings: [finding("metadata_mismatch")] }))).toEqual([type]);
+      expect(dropsOf(at(T1), at(T2, { findings: [finding(type)] }))).toEqual([]);
+    });
+
+    it("are told of each kind apart: withdrawn does not stand for retracted", () => {
+      const kinds = ["retracted", "withdrawn", "removed", "partially_retracted", "concern"];
+      const all = at(T1, { findings: kinds.map((kind) => finding(kind)) });
+      expect(dropsOf(all, at(T2, { findings: [finding("withdrawn")] }))).toEqual(
+        kinds.filter((kind) => kind !== "withdrawn")
+      );
+    });
+
+    it("count a finding kept from an earlier check, and one of another source, as the same", () => {
+      const found = finding("retracted", { retractionDoi: "10.1/N" });
+      const kept = { ...finding("retracted", { retractionDoi: "10.1/n" }), keptFrom: T0 };
+      expect(dropsOf(at(T1, { findings: [found] }), at(T2, { findings: [kept] }))).toEqual([]);
+      const ofPubmed = { ...finding("retracted"), message: "in PubMed", sources: { pubmed: "1" } };
+      expect(dropsOf(at(T1, { findings: [found] }), at(T2, { findings: [ofPubmed] }))).toEqual([]);
+    });
+
+    it("are told of a retraction of another work, also if both have one", () => {
+      const findings = [finding("retracted")];
+      const check = (ids: { DOI?: string; PMID?: string }, time: string) =>
+        checkedWith(ids, time, { findings }).custom;
+      const merged = (ofLibrary: object, ofCopy: object) =>
+        mergeOne(
+          undefined,
+          { custom: check(ofLibrary, T1) } as Values,
+          {
+            custom: check(ofCopy, T2),
+          } as Values
+        ).checks[0]?.droppedFindings.length;
+      expect(merged({ DOI: "10.1/x" }, { DOI: "10.1/y" })).toBe(1);
+      expect(merged({ DOI: "10.1/x", PMID: "1" }, { DOI: "10.1/x", PMID: "2" })).toBe(1);
+      expect(merged({ DOI: "10.1/x" }, { DOI: "", PMID: "2" })).toBe(1);
+      expect(merged({ DOI: "10.1/x" }, { DOI: "10.1/X" })).toBe(0);
+      expect(merged({ DOI: "10.1/x" }, { DOI: "10.1/x", PMID: "2" })).toBe(0);
+    });
+
+    it("are told of a notice that goes, and not of what could not be checked", () => {
+      const notices = [{ type: "correction", message: "Correction published", doi: "10.1/C" }];
+      expect(dropsOf(at(T1, { notices }), at(T2, { unverified: [failed] }))).toEqual([
+        "correction",
+      ]);
+      expect(
+        dropsOf(
+          at(T1, { notices }),
+          at(T2, { notices: [{ ...notices[0], doi: "10.1/c" }] as never })
+        )
+      ).toEqual([]);
+      expect(dropsOf(at(T1, { unverified: [failed] }), at(T2))).toEqual([]);
+    });
+
+    describe("about the metadata", () => {
+      const mismatch = finding("metadata_mismatch", { updatedFields: ["title"] });
+      const old = checkedWith({ title: "old" }, T1, { findings: [mismatch] });
+
+      it("are told unless the fields were corrected, as the later check need not have compared them", () => {
+        expect(dropsOf(old, checkedWith({ title: "old" }, T2))).toEqual(["metadata_mismatch"]);
+        const later = checkedWith({ title: "old" }, T2, { unverified: [failed] });
+        expect(dropsOf(old, later)).toEqual(["metadata_mismatch"]);
+      });
+
+      it("are not told if the result has the fields corrected, or another DOI", () => {
+        for (const fields of [{ title: "new" }, { title: "old", DOI: "10.1/other" }]) {
+          const { checks } = mergeOne(old, old, checkedWith(fields, T2));
+          expect(checks).toMatchObject([{ takenFrom: "copy", droppedFindings: [] }]);
+        }
+      });
+
+      it("are told if the correction is not taken", () => {
+        const result = mergeOne({ title: "base" }, old, checkedWith({ title: "new" }, T2), {
+          decide: () => "library",
+        });
+        expect(result.checks[0]?.droppedFindings).toMatchObject([{ type: "metadata_mismatch" }]);
+      });
+
+      it("are not told if a later comparison has found something else", () => {
+        const outdated = finding("metadata_outdated", { updatedFields: ["volume"] });
+        const later = (found: CheckFinding) =>
+          checkedWith({ title: "old" }, T2, { findings: [found] });
+        expect(dropsOf(old, later(outdated))).toEqual([]);
+        expect(dropsOf(old, later({ ...mismatch, keptFrom: T0 }))).toEqual([]);
+        expect(dropsOf(old, later({ ...outdated, keptFrom: T0 }))).toEqual(["metadata_mismatch"]);
+      });
+    });
   });
 });
 

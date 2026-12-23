@@ -565,12 +565,39 @@ describe("ref conflicts merge", () => {
       ]);
       await run({ yes: false });
       expect(process.exitCode).toBe(2);
+      expect(out()).toContain("or PMID: 1\n    b: RETRACTED: Retracted in 2025 (library)");
       expect(out()).toContain(
-        "does not have them: 1\n    b: RETRACTED: Retracted in 2025 (library)"
+        "(library)\n    To check them again after the merge: ref check --days 0 <id>...\n"
       );
       expect(err()).toContain("1 finding(s) of 'ref check', as the plan shows");
       const { copies } = await runJson({ yes: false });
       expect(copies[0].checks[0]).toMatchObject({ takenFrom: "copy", droppedFindings: [found] });
+    });
+
+    it("names what of ref check 0.40.0 goes, each by its label, and notices", async () => {
+      const types = ["withdrawn", "removed", "partially_retracted", "concern"];
+      const old = {
+        ...check(T0, ...types.map((type) => ({ type, message: `m-${type}` }))),
+        identifiers: { DOI: "10.1/x" },
+        notices: [{ type: "erratum", message: "Erratum published", doi: "10.1/e" }],
+      };
+      await update("b", { custom: { check: old } } as never);
+      const failed = {
+        ...check(T1),
+        status: "unverified",
+        unverified: [{ reason: "service_failed", source: "crossref", parts: ["updates"] }],
+      };
+      writeCopy("library-PC.json", [
+        reference("a"),
+        withCustom(reference("b", {}, T1), { check: failed }),
+        reference("c"),
+      ]);
+      await run({ yes: false });
+      expect(process.exitCode).toBe(2);
+      expect(out()).toContain(
+        "    b: WITHDRAWN: m-withdrawn; REMOVED: m-removed; PARTIALLY RETRACTED: m-partially_retracted; CONCERN: m-concern; notice: Erratum published (library)\n"
+      );
+      expect(err()).toContain("5 finding(s) of 'ref check'");
     });
 
     it("marks a conflict in which one side does not have the field", async () => {

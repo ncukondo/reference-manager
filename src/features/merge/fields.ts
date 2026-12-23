@@ -50,7 +50,7 @@ export function fieldsOf(item: CslItem | undefined): Map<string, unknown> {
 
 const sorted = (list: unknown[]) => list.map((entry) => JSON.stringify(entry)).sort();
 
-/** Whether two values of a field say the same. The order of tags and attached files says nothing */
+/** Whether two values of a field say the same. The order of tags and attached files does not count */
 export function isSameValue(field: string, a: unknown, b: unknown): boolean {
   if (isEqual(a, b)) return true;
   if (field === "custom.tags") {

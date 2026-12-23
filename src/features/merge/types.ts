@@ -85,6 +85,15 @@ export interface CheckFindingRecord {
   type: string;
   message: string;
   details?: Record<string, unknown>;
+  /** When it was found, if it is of an earlier check than the one that has it */
+  kept_from?: string;
+}
+
+/** An update without effect on the result, such as a correction, as `ref check` saves it */
+export interface CheckNoticeRecord {
+  type: string;
+  message: string;
+  doi?: string;
 }
 
 /** Both sides have another `custom.check`, or only one has any: the later one is taken, without a conflict */
@@ -93,8 +102,9 @@ export interface CheckChoice extends MergedReference {
   taken: unknown;
   /** Absent if the other side has none */
   dropped?: unknown;
-  /** Such as a retraction, in the one dropped and not in the one taken. Not those about the metadata */
+  /** In the one dropped and not in the one taken. Not those about metadata that has been corrected since */
   droppedFindings: CheckFindingRecord[];
+  droppedNotices: CheckNoticeRecord[];
 }
 
 /** A tag or attachment that one side does not have. It may have removed it, or never had it: it stays */
