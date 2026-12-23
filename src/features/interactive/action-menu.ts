@@ -3,16 +3,12 @@
  * Allows users to perform actions on selected references.
  */
 
-import { render } from "ink";
-import { createElement } from "react";
-import type React from "react";
 import { stringify as yamlStringify } from "yaml";
 import type { CitationKeyFormat } from "../../config/schema.js";
 import { toSerializableCslLibrary } from "../../core/csl-json/serializer.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { formatBibliographyCSL, formatBibtex } from "../format/index.js";
-import { restoreStdinAfterInk } from "./alternate-screen.js";
-import { Select, type SelectOption } from "./components/index.js";
+import type { SelectOption } from "./components/index.js";
 
 /**
  * Action types available in the action menu.
@@ -70,16 +66,6 @@ export interface ActionMenuResult {
   cancelled: boolean;
   /** Selected items (for side-effect actions) */
   selectedItems?: CslItem[];
-}
-
-/**
- * Result from style selection prompt.
- */
-export interface StyleSelectResult {
-  /** Selected style (undefined if cancelled) */
-  style?: string;
-  /** Whether the prompt was cancelled */
-  cancelled: boolean;
 }
 
 /**
@@ -172,54 +158,6 @@ export const STYLE_CHOICES: SelectOption<string>[] = [
 ];
 
 /**
- * Props for the ActionMenuApp component
- */
-interface ActionMenuAppProps {
-  message: string;
-  options: SelectOption<ActionType>[];
-  onSelect: (value: ActionType) => void;
-  onCancel: () => void;
-}
-
-/**
- * ActionMenuApp component - wraps Select for action menu
- */
-function ActionMenuApp({
-  message,
-  options,
-  onSelect,
-  onCancel,
-}: ActionMenuAppProps): React.ReactElement {
-  return createElement(Select<ActionType>, {
-    options,
-    message,
-    onSelect,
-    onCancel,
-  });
-}
-
-/**
- * Props for the StyleSelectApp component
- */
-interface StyleSelectAppProps {
-  options: SelectOption<string>[];
-  onSelect: (value: string) => void;
-  onCancel: () => void;
-}
-
-/**
- * StyleSelectApp component - wraps Select for style selection
- */
-function StyleSelectApp({ options, onSelect, onCancel }: StyleSelectAppProps): React.ReactElement {
-  return createElement(Select<string>, {
-    options,
-    message: "Select citation style:",
-    onSelect,
-    onCancel,
-  });
-}
-
-/**
  * Generate output for the given action and items.
  */
 export function generateOutput(
@@ -243,7 +181,7 @@ export function generateOutput(
       return yamlStringify(toSerializableCslLibrary(items)).trimEnd();
 
     // cite-default uses config.defaultStyle; cite-choose has its style
-    // overridden by the caller (processAction/SearchFlowApp) before reaching here.
+    // overridden by the caller (SearchFlowApp) before reaching here.
     case "cite-default":
     case "cite-choose":
       return formatBibliographyCSL(items, { style: defaultStyle });
@@ -262,169 +200,4 @@ export function generateOutput(
     default:
       return "";
   }
-}
-
-/**
- * Run the style selection prompt.
- */
-export async function runStyleSelectPrompt(): Promise<StyleSelectResult> {
-  return new Promise<StyleSelectResult>((resolve) => {
-    let result: StyleSelectResult = { cancelled: true };
-
-    const handleSelect = (value: string): void => {
-      result = {
-        style: value,
-        cancelled: false,
-      };
-    };
-
-    const handleCancel = (): void => {
-      result = {
-        cancelled: true,
-      };
-    };
-
-    // Render the Ink app
-    const { waitUntilExit } = render(
-      createElement(StyleSelectApp, {
-        options: STYLE_CHOICES,
-        onSelect: handleSelect,
-        onCancel: handleCancel,
-      })
-    );
-
-    // Wait for the app to exit, then resolve
-    waitUntilExit()
-      .then(() => {
-        restoreStdinAfterInk();
-        resolve(result);
-      })
-      .catch(() => {
-        restoreStdinAfterInk();
-        resolve({
-          cancelled: true,
-        });
-      });
-  });
-}
-
-/**
- * Process the selected action and generate result.
- */
-async function processAction(
-  action: ActionType,
-  items: CslItem[],
-  config: GenerateOutputConfig = {}
-): Promise<ActionMenuResult> {
-  // Handle cite-choose: prompt for style first
-  if (action === "cite-choose") {
-    const styleResult = await runStyleSelectPrompt();
-    if (styleResult.cancelled) {
-      return {
-        action: "cancel",
-        output: "",
-        cancelled: true,
-      };
-    }
-    return {
-      action,
-      output: generateOutput(action, items, {
-        ...config,
-        defaultStyle: styleResult.style,
-      }),
-      cancelled: false,
-    };
-  }
-
-  // Handle cancel
-  if (action === "cancel") {
-    return {
-      action,
-      output: "",
-      cancelled: true,
-    };
-  }
-
-  // Handle show and side-effect actions: executed by the caller with selected items
-  if (action === "show" || isSideEffectAction(action)) {
-    return {
-      action,
-      output: "",
-      cancelled: false,
-      selectedItems: items,
-    };
-  }
-
-  // Handle other actions
-  return {
-    action,
-    output: generateOutput(action, items, config),
-    cancelled: false,
-  };
-}
-
-/**
- * Run the action menu for selected references.
- *
- * @param items - Selected references
- * @param config - Output generation config
- * @returns Action result with output
- */
-export async function runActionMenu(
-  items: CslItem[],
-  config: GenerateOutputConfig = {}
-): Promise<ActionMenuResult> {
-  const count = items.length;
-  const refWord = count === 1 ? "reference" : "references";
-  const message = `Action for ${count} selected ${refWord}:`;
-  const actionChoices = getActionChoices(count, {
-    defaultKeyFormat: config.defaultKeyFormat,
-  });
-
-  return new Promise<ActionMenuResult>((resolve) => {
-    let selectedAction: ActionType | null = null;
-
-    const handleSelect = (action: ActionType): void => {
-      selectedAction = action;
-    };
-
-    const handleCancel = (): void => {
-      selectedAction = null;
-    };
-
-    // Render the Ink app
-    const { waitUntilExit } = render(
-      createElement(ActionMenuApp, {
-        message,
-        options: actionChoices,
-        onSelect: handleSelect,
-        onCancel: handleCancel,
-      })
-    );
-
-    // Wait for the app to exit, then process the action
-    waitUntilExit()
-      .then(async () => {
-        restoreStdinAfterInk();
-
-        if (selectedAction === null) {
-          resolve({
-            action: "cancel",
-            output: "",
-            cancelled: true,
-          });
-        } else {
-          const result = await processAction(selectedAction, items, config);
-          resolve(result);
-        }
-      })
-      .catch(() => {
-        restoreStdinAfterInk();
-        resolve({
-          action: "cancel",
-          output: "",
-          cancelled: true,
-        });
-      });
-  });
 }
