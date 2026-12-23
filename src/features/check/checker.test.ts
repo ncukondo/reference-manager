@@ -540,7 +540,7 @@ describe("checkReference", () => {
 
         const result = await checkReference(item);
 
-        expect(mockFetchPmids).toHaveBeenCalledWith(["12345678"], {});
+        expect(mockFetchPmids).toHaveBeenCalledWith(["12345678"], {}, undefined);
         expect(mockCompare).toHaveBeenCalled();
         const finding = result.findings.find((f) => f.type === "metadata_outdated");
         expect(finding).toBeDefined();

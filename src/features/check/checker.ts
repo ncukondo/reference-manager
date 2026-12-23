@@ -1,4 +1,5 @@
 import type { CslItem } from "../../core/csl-json/types.js";
+import type { RequestRun } from "../import/request-run.js";
 import type { RemoteMetadata } from "./crossref-client.js";
 import type { PubmedResult } from "./pubmed-client.js";
 import { PUBMED_MESSAGES } from "./types.js";
@@ -23,6 +24,8 @@ export interface CheckConfig {
   email?: string;
   pubmed?: { email?: string; apiKey?: string };
   metadata?: boolean;
+  /** The run over many references that this check belongs to: refused requests are sent again */
+  run?: RequestRun;
 }
 
 /** What one source says of a reference */
@@ -101,12 +104,12 @@ async function checkCrossref(
 ): Promise<SourceResult> {
   const { queryCrossref } = await import("./crossref-client.js");
   const crossrefConfig = config?.email ? { email: config.email } : undefined;
-  const response = await queryCrossref(doi, crossrefConfig);
+  const response = await queryCrossref(doi, crossrefConfig, config?.run);
   if (!response.success) {
     const parts = checkedParts(config?.metadata !== false);
     const unverified =
       response.reason === "not_found"
-        ? await explainUnknownDoi(doi, parts)
+        ? await explainUnknownDoi(doi, parts, config?.run)
         : serviceFailed("crossref", parts, response.error);
     return { source: "crossref", findings: [], unverified: [unverified], answered: false };
   }
@@ -133,9 +136,13 @@ async function checkCrossref(
 }
 
 /** Why Crossref does not hold a DOI: doi.org knows its registration agency. */
-async function explainUnknownDoi(doi: string, parts: CheckPart[]): Promise<Unverified> {
+async function explainUnknownDoi(
+  doi: string,
+  parts: CheckPart[],
+  run?: RequestRun
+): Promise<Unverified> {
   const { fetchDoiRa } = await import("../import/fetcher.js");
-  const answer = await fetchDoiRa(doi);
+  const answer = await fetchDoiRa(doi, run);
   if ("notRegistered" in answer) {
     const why = `DOI ${doi} is not registered (doi.org: ${answer.notRegistered})`;
     return notFound("crossref", parts, why);
@@ -247,7 +254,7 @@ async function checkPubmed(
   const comparesMetadata = config?.metadata !== false && !item.DOI;
   const result: SourceResult = { source: "pubmed", findings: [], unverified: [], answered: false };
 
-  const response = await queryPubmed(pmid, config?.pubmed);
+  const response = await queryPubmed(pmid, config?.pubmed, config?.run);
   if (response.success) {
     result.answered = true;
     if (response.isRetracted) {
@@ -289,7 +296,7 @@ async function comparePubmedMetadata(
   config?: CheckConfig
 ): Promise<void> {
   const { fetchPmids } = await import("../import/fetcher.js");
-  const [fetched] = await fetchPmids([pmid], config?.pubmed ?? {});
+  const [fetched] = await fetchPmids([pmid], config?.pubmed ?? {}, config?.run);
   if (fetched?.success) {
     result.answered = true;
     await addMetadataComparison(result, item, cslItemToRemoteMetadata(fetched.item));

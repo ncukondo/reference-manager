@@ -37,7 +37,7 @@ second run is needed, and stopping it loses everything, as the results are saved
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
 - [x] Rate limiter: a pause for a service, shared by all requests
-- [ ] Retries with `Retry-After` and without, the limits, a service that always refuses
+- [x] Retries with `Retry-After` and without, the limits, a service that always refuses
 - [ ] Progress line, in a pseudo terminal too
 - [ ] Ctrl+C: once, twice, with `--no-save`, during a wait; one backup only
 - [ ] Specs and CHANGELOG

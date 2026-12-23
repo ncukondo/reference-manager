@@ -2,8 +2,8 @@ import { doiKey as toDoiKey } from "../duplicate/detector.js";
 import { buildUserAgent, contactAddress } from "../import/contact.js";
 import { normalizeDoi } from "../import/normalizer.js";
 import { readNameList } from "../import/organizations.js";
-import { getRateLimiter } from "../import/rate-limiter.js";
-import { REQUEST_TIMEOUT_MS, isRecord, requestError } from "../import/request.js";
+import type { RequestRun } from "../import/request-run.js";
+import { isRecord, requestError, sendRequest } from "../import/request.js";
 
 const CROSSREF_API_BASE = "https://api.crossref.org/works";
 
@@ -236,25 +236,27 @@ function readRecord(
  *
  * @param doi - The DOI to query
  * @param config - Optional config with email for polite pool
+ * @param run - The run that the request belongs to
  * @returns Crossref result with update information
  */
 export async function queryCrossref(
   doi: string,
-  config?: { email?: string }
+  config?: { email?: string },
+  run?: RequestRun
 ): Promise<CrossrefResult> {
   const email = contactAddress({ email: config?.email });
-  const rateLimiter = getRateLimiter("crossref", email ? { crossrefContact: true } : {});
-  await rateLimiter.acquire();
 
   try {
     const url = new URL(`${CROSSREF_API_BASE}/${encodeURIComponent(doi)}`);
     if (email) {
       url.searchParams.set("mailto", email);
     }
-    const response = await fetch(url.toString(), {
-      headers: { "User-Agent": buildUserAgent(email) },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    const response = await sendRequest(
+      "crossref",
+      url.toString(),
+      { headers: { "User-Agent": buildUserAgent(email) } },
+      { limits: email ? { crossrefContact: true } : {}, run }
+    );
 
     if (!response.ok) {
       return {
