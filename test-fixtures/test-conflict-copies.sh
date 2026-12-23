@@ -151,9 +151,9 @@ cli update Smith2020 --set "note=Merged on A" >/dev/null 2>&1
 cp "$LIB_B" "$COPY"
 OUT="$(cli conflicts merge --dry-run 2>&1)"
 expect_contains "the plan names the common ancestor" "$OUT" "Common ancestor: backup of"
-expect_contains "the plan names the changed field" "$OUT" "Smith2020: volume"
+expect_contains "the plan names the changed field" "$OUT" "Smith2020 volume: \"12\" (copy)"
 expect_not_contains "--dry-run changes nothing" "$(cat "$LIB")" '"volume"'
-expect_exit "merges without a question" 0 cli conflicts merge
+expect_exit "writes without a terminal, as nothing is dropped" 0 cli conflicts merge
 OUT="$(cat "$LIB")"
 expect_contains "the change of B is in the library" "$OUT" '"volume": "12"'
 expect_contains "the change of A stays" "$OUT" "Merged on A"
@@ -170,7 +170,13 @@ expect_exit "exits with 2 without a decision" 2 cli conflicts merge
 OUT="$(cli conflicts merge -o json 2>/dev/null || true)"
 expect_contains "json gives the conflict" "$OUT" '"field": "title"'
 expect_contains "nothing was written" "$(cat "$LIB")" "Title of A"
-expect_exit "--prefer copy decides" 0 cli conflicts merge --prefer copy
+expect_exit "--prefer copy needs --yes, as a value is dropped" 2 cli conflicts merge --prefer copy
+OUT="$(cli conflicts merge --prefer copy 2>/dev/null || true)"
+expect_contains "the plan names the value that is taken" "$OUT" 'taken:   "Title of B" (copy)'
+expect_contains "the plan names the value that is dropped" "$OUT" 'dropped: "Title of A" (library)'
+expect_contains "nothing was written without --yes" "$(cat "$LIB")" "Title of A"
+OUT="$(cli conflicts merge --prefer copy --yes 2>&1)"
+expect_contains "the end tells how to undo the merge" "$OUT" "To undo the merge, decompress the backup"
 expect_contains "the value of the copy is taken" "$(cat "$LIB")" "Title of B"
 
 echo

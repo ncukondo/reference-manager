@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { uuidOf } from "../../../test-fixtures/in-memory-library";
 import type { CslItem } from "../../core/csl-json/types";
@@ -20,6 +21,22 @@ import {
   handleConflictsSetAsideAction,
 } from "./conflicts";
 import { type ConflictsMergeOptions, handleConflictsMergeAction } from "./conflicts-merge";
+
+/** undefined: there is no terminal; null: Ctrl+C or the end of the input */
+let answer: boolean | null | undefined;
+const questions: string[] = [];
+vi.mock("../helpers.js", async (importOriginal) => {
+  const helpers = await importOriginal<typeof import("../helpers.js")>();
+  return {
+    ...helpers,
+    isTTY: () => answer !== undefined,
+    askConfirmation: async (question: string) => {
+      questions.push(question);
+      if (answer === null) throw new helpers.PromptCancelledError();
+      return answer;
+    },
+  };
+});
 
 const T0 = "2026-01-01T00:00:00.000Z";
 const T1 = "2026-02-01T00:00:00.000Z";
@@ -42,11 +59,13 @@ describe("ref conflicts merge", () => {
   const written = (spy: typeof stdout) => spy.mock.calls.map((call) => String(call[0])).join("");
   const out = () => written(stdout);
   const err = () => written(stderr);
+  /** With --yes, if the options do not say otherwise */
   const run = async (options: ConflictsMergeOptions = {}, files: string[] = []) => {
     stdout.mockClear();
     stderr.mockClear();
     process.exitCode = undefined;
-    await handleConflictsMergeAction(files, options, globalOpts());
+    questions.length = 0;
+    await handleConflictsMergeAction(files, { yes: true, ...options }, globalOpts());
   };
   const runJson = async (options: ConflictsMergeOptions = {}, files: string[] = []) => {
     await run({ ...options, output: "json" }, files);
@@ -63,6 +82,7 @@ describe("ref conflicts merge", () => {
   };
 
   beforeEach(async () => {
+    answer = undefined;
     testDir = realpathSync.native(mkdtempSync(join(tmpdir(), "conflicts-merge-")));
     libraryPath = join(testDir, "library.json");
     backupDir = join(testDir, "backups");
@@ -98,7 +118,7 @@ describe("ref conflicts merge", () => {
     expect((await runJson()).copies).toEqual([]);
   });
 
-  it("prints the plan and merges, without a question", async () => {
+  it("prints the plan and merges without a question with --yes", async () => {
     writeCopy("library-PC.json", cleanCopy());
 
     await run();
@@ -108,7 +128,12 @@ describe("ref conflicts merge", () => {
     expect(out()).toMatch(
       /^library-PC\.json:\n {2}Common ancestor: backup of .*; the copy differs from it in 3 reference/
     );
-    expect(out()).toContain("  Changed: 1\n    b: note\n");
+    expect(out()).toContain(
+      '  Values that are dropped: 1\n    a title\n      taken:   "From A" (library)\n      dropped: "Title a" (copy)\n'
+    );
+    expect(out()).toContain(
+      '  Values that only one side has, kept: 1\n    b note: "From B" (copy)\n'
+    );
     expect(out()).toContain("  Added: 1\n    d\n");
     expect(out()).toContain("in the library: 1\n    c\n");
     expect(out()).toContain(
@@ -204,6 +229,14 @@ describe("ref conflicts merge", () => {
         ],
         added: [],
         needsAllowRemovals: false,
+        needsYes: false,
+        droppedValues: [],
+        filledValues: [
+          { uuid: uuidOf("a"), id: "a", field: "keyword", missingFrom: "library", taken: "x; y" },
+          { uuid: uuidOf("b"), id: "b", field: "note", missingFrom: "library", taken: "From B" },
+        ],
+        timeOnly: [],
+        otherIdentity: [],
         removed: [],
         omitted: [],
         kept: [],
@@ -250,9 +283,144 @@ describe("ref conflicts merge", () => {
     writeCopy("library-PC.json", conflictingCopy());
     await run({ prefer: "library" });
     expect(process.exitCode).toBe(0);
-    expect(out()).toMatch(/library: "From A" \(.*taken\)/);
+    expect(out()).toContain(
+      'a title (conflict, decided by --prefer)\n      taken:   "From A" (library)\n      dropped: "From B" (copy)\n'
+    );
     expect(library()[0]?.title).toBe("From A");
     expect(library()[1]?.note).toBe("From B");
+  });
+
+  describe("before it writes", () => {
+    const readLibrary = () => readFileSync(libraryPath, "utf-8");
+    /** Only adds: the copy has all that the library has, and more */
+    const addingCopy = () => [...library(), reference("d", {}, T1)];
+
+    it("asks in a terminal after the plan, and says what is dropped", async () => {
+      writeCopy("library-PC.json", cleanCopy());
+      answer = true;
+      await run({ yes: false });
+      expect(questions).toEqual(["This drops 1 value(s), 1 reference(s). Merge as shown?"]);
+      expect(process.exitCode).toBe(0);
+      expect(titles()).toEqual(["From A", "Title b", "Title d"]);
+    });
+
+    it.each([false, null])("writes nothing if the answer is %s", async (given) => {
+      writeCopy("library-PC.json", cleanCopy());
+      const content = readLibrary();
+      answer = given;
+      await run({ yes: false });
+      expect(out()).toContain("Values that are dropped: 1");
+      expect(err()).toBe("Cancelled.\n");
+      expect(process.exitCode).toBe(2);
+      expect(readLibrary()).toBe(content);
+    });
+
+    it("asks also if nothing is dropped, but not if there is nothing to write", async () => {
+      answer = false;
+      await run({ yes: false });
+      expect(questions).toEqual([]);
+      writeCopy("library-PC.json", addingCopy());
+      await run({ yes: false });
+      expect(questions).toEqual(["Merge as shown?"]);
+      await run({ yes: false, dryRun: true });
+      expect([questions, process.exitCode]).toEqual([[], 0]);
+      writeCopy("library-PC.json", conflictingCopy());
+      await run({ yes: false });
+      expect([questions, process.exitCode]).toEqual([[], 2]);
+      await run({});
+      expect(questions).toEqual([]);
+    });
+
+    it("needs --yes without a terminal if something is dropped", async () => {
+      writeCopy("library-PC.json", cleanCopy());
+      const content = readLibrary();
+      await run({ yes: false });
+      expect(process.exitCode).toBe(2);
+      expect(err()).toContain("Nothing was changed: The merge drops 1 value(s), 1 reference(s)");
+      expect(err()).toContain("--yes");
+      expect(readLibrary()).toBe(content);
+      await run({ yes: false, dryRun: true });
+      expect(process.exitCode).toBe(0);
+      await run({ yes: true });
+      expect(process.exitCode).toBe(0);
+      expect(readLibrary()).not.toBe(content);
+    });
+
+    it("needs --yes also for JSON in a terminal, and does not ask", async () => {
+      writeCopy("library-PC.json", cleanCopy());
+      answer = true;
+      const { copies } = await runJson({ yes: false });
+      expect(questions).toEqual([]);
+      expect(process.exitCode).toBe(2);
+      expect(copies[0]).toMatchObject({ status: "unconfirmed", needsYes: true });
+      expect(copies[0].droppedValues).toEqual([
+        {
+          uuid: uuidOf("a"),
+          id: "a",
+          field: "title",
+          taken: "From A",
+          dropped: "Title a",
+          droppedFrom: "copy",
+        },
+      ]);
+    });
+
+    it("writes without --yes and without a terminal if nothing is dropped", async () => {
+      writeCopy("library-PC.json", addingCopy());
+      await run({ yes: false });
+      expect(process.exitCode).toBe(0);
+      expect(library()).toHaveLength(4);
+    });
+
+    it("tells of all options that are missing at once; --yes stands for no other", async () => {
+      const items = [reference("a", { title: "From B" }, T1)];
+      writeCopy("library-PC.json", items);
+      await run({ yes: false });
+      expect(err()).toContain("--prefer library");
+      expect(err()).toContain("--allow-removals");
+      expect(err()).toContain("--yes");
+      for (const options of [{}, { prefer: "copy" }, { allowRemovals: true }]) {
+        await run(options);
+        expect(process.exitCode).toBe(2);
+        expect(library()).toHaveLength(3);
+      }
+      await run({ prefer: "copy", allowRemovals: true });
+      expect(process.exitCode).toBe(0);
+      expect(titles()).toEqual(["From B"]);
+    });
+
+    it("tells how to undo the merge, with the backup from before the first copy", async () => {
+      writeCopy("library-PC.json", cleanCopy());
+      writeCopy("library-PC2.json", [
+        reference("a"),
+        reference("b", { volume: "2" }, T1),
+        reference("c"),
+      ]);
+      const content = readLibrary();
+      const { backup } = await runJson();
+      expect(gunzipSync(readFileSync(backup)).toString()).toBe(content);
+
+      await update("a", { note: "later" });
+      writeCopy("library-PC.json", [...library(), reference("e", {}, T1)]);
+      await run();
+      expect(out()).toMatch(/To undo the merge, decompress the backup .*: .*\.json\.gz\n$/);
+    });
+
+    it("shows long values from where they differ, and says that they are shortened", async () => {
+      const long = (end: string) => `${"x".repeat(5000)}${end}${"y".repeat(5000)}`;
+      await update("b", { abstract: long("ours") });
+      writeCopy("library-PC.json", [
+        reference("a"),
+        reference("b", { abstract: long("theirs") }, T1),
+      ]);
+      await run({ dryRun: true, prefer: "copy" });
+      const lines = out().split("\n");
+      expect(lines.find((line) => /dropped: .*xxxoursyyy/.test(line))).toMatch(
+        /\[\.\.\.\].*\[\.\.\.\] \(shortened, \d+ characters\)/
+      );
+      expect(lines.find((line) => /taken: .*xxxtheirsyyy/.test(line))).toBeDefined();
+      expect(out().length).toBeLessThan(3000);
+    });
   });
 
   it("shows the same plan with --dry-run, and changes nothing", async () => {
@@ -371,10 +539,12 @@ describe("ref conflicts merge", () => {
     });
   });
 
-  it("lists references of which only the time is later, and does not count them", async () => {
+  it("counts references of which only the time is later apart from the others", async () => {
     writeCopy("library-PC.json", [reference("a"), reference("b", {}, T1), reference("c")]);
     await run();
-    expect(out()).toContain("  Only the time of the last change, which is later in the copy: 1\n");
+    expect(out()).toContain(
+      "  Only the time of the last change differs, and the later one is taken: 1\n"
+    );
     expect(out()).toContain("0 changed, 0 added, 0 removed.");
   });
 

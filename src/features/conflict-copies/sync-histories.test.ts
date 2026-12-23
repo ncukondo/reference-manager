@@ -7,6 +7,8 @@
  * side removed and the other changed (`decided`), and a value chosen in an earlier conflict that gives way to
  * another one (`undecided-again`).
  *
+ * Whatever a merge does, the plan names every value of either side that is not in the result (`unshown`).
+ *
  * With many more histories than by default, a few merges of small libraries lose a value (`lost`): a known
  * limit, see "What is not promised" in `spec/features/conflict-copies.md`.
  */
@@ -77,8 +79,11 @@ describe("merges in a synced folder", { timeout: 60_000 + HISTORIES * 1000 }, ()
   }
 
   it.each(CONDITIONS)("lose nothing without a word: %s", async (name, options) => {
-    const counts: Record<string, number> & Record<"merges" | "conflicts" | "kept", number> = {
+    const counts: Record<string, number> &
+      Record<"merges" | "drops" | "unshown" | "conflicts" | "kept", number> = {
       merges: 0,
+      drops: 0,
+      unshown: 0,
       conflicts: 0,
       kept: 0,
     };
@@ -89,11 +94,14 @@ describe("merges in a synced folder", { timeout: 60_000 + HISTORIES * 1000 }, ()
         options,
         createMerge(`${CONDITIONS.findIndex(([other]) => other === name)}-${seed}`)
       );
-      merges.forEach(({ outcomes, conflicts, kept }, i) => {
+      merges.forEach(({ outcomes, unshown, drops, conflicts, kept }, i) => {
         counts.merges++;
         for (const type of new Set(outcomes.map((outcome) => outcome.type))) {
           counts[type] = (counts[type] ?? 0) + 1;
         }
+        expect(unshown, `seed ${seed}, merge ${i}`).toEqual([]);
+        counts.drops += Number(drops);
+        counts.unshown += Number(unshown.length > 0);
         counts.conflicts += conflicts;
         counts.kept += kept;
         const ofMerge = outcomes.filter(({ type }) => type === "lost");

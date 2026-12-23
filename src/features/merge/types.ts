@@ -28,8 +28,8 @@ export interface FieldConflict {
   copy?: unknown;
   /**
    * Only one side differs from the common ancestor, but that need not be its change: the times of the
-   * references say so, or an older backup has the same value, so that the side may never have had the
-   * other one
+   * references say so, or an older backup has another value than the ancestor, so that the side may never
+   * have had that of the ancestor
    */
   isUncertain?: true;
   /** The side whose reference was changed last. The clocks of two computers need not agree */
@@ -54,6 +54,29 @@ export interface MergeOptions {
  * state in the base. If the base does not have the reference: its states in all other backups.
  */
 export type OtherStates = readonly (CslItem | undefined)[];
+
+/** A field, tag or attachment, of a reference that both sides have */
+interface PartOfReference extends MergedReference {
+  field: string;
+  /** The tag, or the name of the file; absent for a whole field, and for the folder of the attachments */
+  name?: string;
+}
+
+/** A value of one side that is not in the result */
+export interface DroppedValue extends PartOfReference {
+  droppedFrom: MergeSide;
+  dropped: unknown;
+  /** What the result has instead, from the other side. Absent if the other side does not have the field */
+  taken?: unknown;
+  /** Both sides had changed the field, or it is not certain that only one had: `decide` has chosen */
+  isConflict?: true;
+}
+
+/** A value of the result that only one side has: nothing is dropped for it */
+export interface FilledValue extends PartOfReference {
+  missingFrom: MergeSide;
+  taken: unknown;
+}
 
 /** A tag or attachment that one side does not have. It may have removed it, or never had it: it stays */
 export interface KeptElement extends MergedReference {
@@ -147,6 +170,14 @@ export interface MergeResult {
   /** Those that the library did not have before */
   successorProblems: SuccessorProblem[];
   keptElements: KeptElement[];
+  /** Every value of either side that is not in the result, except of conflicts that are not decided */
+  droppedValues: DroppedValue[];
+  /** Every value that only one side has, and that is in the result */
+  filledValues: FilledValue[];
+  /** Both sides have the same, but `custom.timestamp` differs: the later one is taken */
+  timeOnly: MergedReference[];
+  /** The copy has another uuid or `created_at`: that of the library stays */
+  otherIdentity: MergedReference[];
   /** All conflicts, decided or not */
   conflicts: FieldConflict[];
 }

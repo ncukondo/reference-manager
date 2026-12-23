@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { IdTakenTwiceError } from "./match.js";
-import { applyMerge, mergeLibraries, openConflicts } from "./merge-libraries.js";
+import { applyMerge, hasDrops, mergeLibraries, openConflicts } from "./merge-libraries.js";
 import type { LibraryVersion, MergeOptions } from "./types.js";
 
 const T0 = "2026-01-01T00:00:00.000Z";
@@ -451,7 +451,7 @@ describe("a change that is not certain", () => {
     expect(result.items[0]?.title).toBe("y");
   });
 
-  describe("because an older backup has the value of the side that differs", () => {
+  describe("because an older backup has another value than the ancestor", () => {
     const older = (...states: (CslItem | undefined)[]) => ({
       otherStates: new Map([[uuidOf("a"), states]]),
     });
@@ -463,8 +463,11 @@ describe("a change that is not certain", () => {
       expect(ours.conflicts).toMatchObject([{ field: "title", base: "x", isUncertain: true }]);
       const theirs = mergeOne(base, earlier, later, options);
       expect(theirs.conflicts).toMatchObject([{ field: "title", base: "x", isUncertain: true }]);
+      // The side can have changed that value itself, without having seen the ancestor's
       const other = older(reference("a", { ...base, title: "z" }));
-      expect(mergeOne(base, later, earlier, other).conflicts).toEqual([]);
+      expect(mergeOne(base, later, earlier, other).conflicts).toMatchObject([{ field: "title" }]);
+      const same = older(undefined, reference("a", { ...base, note: "other" }));
+      expect(mergeOne(base, later, at(T2, { volume: "1" }), same).conflicts).toEqual([]);
     });
 
     it("keeps the tag", () => {
@@ -495,6 +498,95 @@ describe("a change that is not certain", () => {
       ["a", true],
       ["b", undefined],
     ]);
+  });
+});
+
+describe("what is taken and what is dropped", () => {
+  const place = { uuid: uuidOf("a"), id: "a" };
+  const values = (item: Values, tags: string[] = []) => ({ ...item, custom: { tags } });
+
+  it("names both values, whichever side has the one that is taken", () => {
+    const [base, changed] = [{ title: "x" }, { title: "y" }];
+    const dropped = { ...place, field: "title", taken: "y", dropped: "x" };
+    expect(mergeOne(base, base, changed).droppedValues).toEqual([
+      { ...dropped, droppedFrom: "library" },
+    ]);
+    expect(mergeOne(base, changed, base).droppedValues).toEqual([
+      { ...dropped, droppedFrom: "copy" },
+    ]);
+  });
+
+  it("names a removed field, tag and file, and apart from them what only one side has", () => {
+    const { droppedValues, filledValues } = mergeOne(
+      values({ note: "n" }, ["old"]),
+      values({ note: "n" }, ["old", "new"]),
+      values({ volume: "1" })
+    );
+    const ofCopy = { ...place, missingFrom: "copy" };
+    expect(droppedValues).toEqual([
+      { ...place, field: "note", droppedFrom: "library", dropped: "n" },
+      { ...place, field: "custom.tags", name: "old", droppedFrom: "library", dropped: "old" },
+    ]);
+    expect(filledValues).toEqual([
+      { ...ofCopy, field: "custom.tags", name: "new", taken: "new" },
+      { ...place, field: "volume", missingFrom: "library", taken: "1" },
+    ]);
+  });
+
+  it("names the entry of a file that both describe, and the folder", () => {
+    const [ours, theirs] = [file("a.pdf", { label: "ours" }), file("a.pdf", { label: "theirs" })];
+    const entries = mergeOne(undefined, attachments(ours), attachments(theirs)).droppedValues;
+    expect(entries).toEqual([
+      {
+        ...place,
+        field: "custom.attachments",
+        name: "a.pdf",
+        droppedFrom: "copy",
+        dropped: theirs,
+        taken: ours,
+      },
+    ]);
+    const other = { custom: { attachments: { directory: "b-dir", files: [ours] } } };
+    const folders = mergeOne(undefined, attachments(ours), other, { decide: () => "copy" });
+    expect(folders.droppedValues).toEqual([
+      {
+        ...place,
+        field: "custom.attachments",
+        droppedFrom: "library",
+        dropped: { directory: "a-dir" },
+        taken: { directory: "b-dir" },
+        isConflict: true,
+      },
+    ]);
+  });
+
+  it("does not name a conflict that is open, and marks one that is decided", () => {
+    const sides = [{ title: "x" }, { title: "y" }, { title: "z" }] as const;
+    expect(mergeOne(...sides).droppedValues).toEqual([]);
+    expect(mergeOne(...sides, { decide: () => "copy" }).droppedValues).toMatchObject([
+      { dropped: "y", taken: "z", isConflict: true },
+    ]);
+  });
+
+  it("counts references of which only the time, or the uuid, differs", () => {
+    const later = reference("a", { custom: { timestamp: T1 } });
+    const { timeOnly, otherIdentity, droppedValues } = merge(
+      [reference("a")],
+      [reference("a")],
+      [later]
+    );
+    expect([timeOnly, otherIdentity, droppedValues]).toEqual([[place], [], []]);
+    const created = reference("a", { custom: { created_at: T1 } });
+    const other = merge(undefined, [reference("a")], [created]);
+    expect(other.otherIdentity).toEqual([place]);
+  });
+
+  it("is a drop also if a reference goes, or its id", () => {
+    const [a, b] = [reference("a"), reference("b")];
+    expect(hasDrops(merge([a], [a], [a, b]))).toBe(false);
+    expect(hasDrops(merge([a, b], [a, b], [a]))).toBe(true);
+    expect(hasDrops(merge([a, b], [a], [a, b]))).toBe(true);
+    expect(hasDrops(merge([], [a], [reference("b", { id: "a" })]))).toBe(true);
   });
 });
 

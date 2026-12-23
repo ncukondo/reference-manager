@@ -422,3 +422,71 @@ export function wasReplacedKnowingly(
     return field ? !differing.includes(field) : differing.length === 0;
   });
 }
+
+/** What a reference has: its fields, and each tag and file */
+function valuesByPart(item: CslItem): Map<string, unknown> {
+  const { custom, ...fields } = item;
+  const { tags: _tags, attachments: _files, ...ofCustom } = custom ?? {};
+  const skipped = ["uuid", "created_at", "timestamp"];
+  return new Map<string, unknown>([
+    ...Object.entries(fields),
+    ...Object.entries(ofCustom)
+      .filter(([key]) => !skipped.includes(key))
+      .map(([key, value]): [string, unknown] => [`custom.${key}`, value]),
+    ...valuesOf(item, "tags").map((tag): [string, unknown] => [`custom.tags ${tag}`, tag]),
+    ...valuesOf(item, "files").map((name): [string, unknown] => [
+      `custom.attachments ${name}`,
+      name,
+    ]),
+  ]);
+}
+
+/** The values that a plan names, as `<side> <uuid> <part>=<value>`, and the references as `<side> <uuid>` */
+function listShown(result: MergeResult): Set<string> {
+  const nameOf = (value: unknown) =>
+    typeof value === "object" && value !== null && "filename" in value ? value.filename : value;
+  const line = (
+    side: string,
+    { uuid, field, name }: { uuid: string; field: string; name?: string },
+    value: unknown
+  ) => `${side} ${uuid} ${field}${name === undefined ? "" : ` ${name}`}=${nameOf(value)}`;
+  const both = ["library", "copy"] as const;
+  return new Set([
+    ...result.droppedValues.map((value) => line(value.droppedFrom, value, value.dropped)),
+    ...result.filledValues.map((value) => line(value.missingFrom, value, undefined)),
+    ...result.conflicts
+      .filter(({ resolution }) => !resolution)
+      .flatMap((conflict) => both.map((side) => line(side, conflict, conflict[side]))),
+    // Of the side that has it: a reference of the library gives way to one that both have
+    ...result.renamed.flatMap(({ uuid, originalId }) =>
+      both.map((side) => `${side} ${uuid} id=${originalId}`)
+    ),
+    ...[...result.added, ...result.removed].map(({ uuid }) => `library ${uuid}`),
+    ...[...result.omitted, ...result.onlyInLibrary].map(({ uuid }) => `copy ${uuid}`),
+    ...result.kept.map(({ uuid, removedFrom }) => `${removedFrom} ${uuid}`),
+  ]);
+}
+
+/**
+ * Where the result differs from a side and the plan does not say so. Compared with the two versions only:
+ * it does not matter why the merge took what it took, or whether that was right.
+ */
+export function findUnshown(
+  sides: { library: CslItem[]; copy: CslItem[] },
+  result: MergeResult
+): string[] {
+  const shown = listShown(result);
+  const merged = byUuid(result.items);
+  const lines = (["library", "copy"] as const).flatMap((side) => {
+    const own = byUuid(sides[side]);
+    return [...new Set([...own.keys(), ...merged.keys()])].flatMap((uuid) => {
+      const [has, gets] = [own.get(uuid), merged.get(uuid)];
+      if (!has || !gets) return [`${side} ${uuid}`];
+      const [before, after] = [valuesByPart(has), valuesByPart(gets)];
+      return [...new Set([...before.keys(), ...after.keys()])]
+        .filter((part) => before.get(part) !== after.get(part))
+        .map((part) => `${side} ${uuid} ${part}=${before.get(part)}`);
+    });
+  });
+  return lines.filter((line) => !shown.has(line));
+}

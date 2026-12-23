@@ -11,7 +11,7 @@ import type { CslItem } from "../src/core/csl-json/types.js";
 import type { ChooseBaseOptions } from "../src/features/conflict-copies/base.js";
 import { fieldsOf } from "../src/features/merge/fields.js";
 import type { MergeOptions, MergeResult } from "../src/features/merge/index.js";
-import { IdTakenTwiceError } from "../src/features/merge/index.js";
+import { IdTakenTwiceError, hasDrops } from "../src/features/merge/index.js";
 import { isEqual } from "../src/utils/object.js";
 import {
   Author,
@@ -20,6 +20,7 @@ import {
   type Random,
   START,
   createRandom,
+  findUnshown,
   hasUniqueIds,
   valuesOf,
 } from "./merge-histories.js";
@@ -220,6 +221,10 @@ export type MergeCopy = (
 
 export interface MergeOutcome {
   outcomes: Outcome[];
+  /** Where the result differs from a side and the plan does not say so */
+  unshown: string[];
+  /** Whether the plan names something that is dropped */
+  drops: boolean;
   conflicts: number;
   kept: number;
 }
@@ -349,6 +354,8 @@ class SyncSimulation {
       this.write(computer, { items: result.items, origins });
       merges.push({
         outcomes,
+        unshown: findUnshown(sides, result),
+        drops: hasDrops(result),
         conflicts: result.conflicts.length,
         kept: result.kept.length,
       });

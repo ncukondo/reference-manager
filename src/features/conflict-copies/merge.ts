@@ -27,9 +27,6 @@ export interface MergePlan {
   result: MergeResult;
   /** Set if references would go that the user has not agreed to: it cannot be saved */
   refusedRemovals?: RefusedRemovals;
-  allowRemovals: boolean;
-  /** Of the copies before it in the run */
-  removalsBefore: RunRemovals;
 }
 
 /**
@@ -109,25 +106,13 @@ export interface PlanMergesOptions {
   allowRemovals?: boolean;
 }
 
-/** Something else changed the library since the plan, so that the merge now removes too much */
-export class TooManyRemovalsError extends Error {
-  override readonly name = "TooManyRemovalsError";
-
-  constructor(readonly removals: RefusedRemovals) {
-    super(
-      `The library was changed by another command, and the merge would now drop ${removals.fromLibrary + removals.fromCopy} reference(s). Nothing was changed. Run the command again to see them.`
-    );
-  }
-}
-
-/** Something else changed the library since the plan, so that a decision is missing or no longer holds */
+/** Something else changed the library since the plan, so that the merge would not do what was shown */
 export class MergeOutdatedError extends Error {
   override readonly name = "MergeOutdatedError";
 
-  constructor(readonly conflicts: FieldConflict[]) {
-    const fields = conflicts.map(({ id, field }) => `${field} of ${id}`).join(", ");
+  constructor() {
     super(
-      `The library has changed since the merge was planned, and what to do with these fields is no longer decided: ${fields}. Nothing was changed by this merge. Run the command again.`
+      "The library was changed after the merge was planned, and the merge would no longer do what the plan shows. Nothing was changed by this merge. Run the command again."
     );
   }
 }
@@ -204,8 +189,6 @@ export async function planMerges(
       copy,
       version,
       result,
-      allowRemovals,
-      removalsBefore: removals,
       ...(base && { base }),
       ...(refused && { refusedRemovals: refused }),
     });
@@ -217,38 +200,45 @@ export async function planMerges(
 
 const keyOf = ({ uuid, field }: FieldConflict) => `${uuid} ${field}`;
 
+/** What the plan shows: all but the references themselves */
+function toShown({ items: _items, ...result }: MergeResult) {
+  const withoutItem = <T extends { item: unknown }>({ item: _item, ...rest }: T) => rest;
+  return {
+    ...result,
+    updated: result.updated.map(withoutItem),
+    added: result.added.map(withoutItem),
+  };
+}
+
 /**
- * Merge a copy as planned, on the library as it is now: changes that others have made since the plan
- * stay.
+ * Merge a copy as planned. The merge is made again on the library as it is now, and saved only if it does
+ * what the plan shows.
  *
  * @returns what was done
- * @throws MergeOutdatedError if a conflict is new, or the library no longer has the value for which it
- *   was decided. Nothing is saved then
- * @throws TooManyRemovalsError if it would drop too many references without `allowRemovals`
+ * @throws MergeOutdatedError if others have changed the library so that it does something else. Nothing
+ *   is saved then
+ * @throws if the plan has open conflicts or removals that the user has not agreed to
  */
 export async function saveMerge(
   library: Pick<Library, "write">,
   plan: MergePlan
 ): Promise<MergeResult> {
-  const planned = new Map(plan.result.conflicts.map((conflict) => [keyOf(conflict), conflict]));
-  const decide = (conflict: FieldConflict) => {
-    const shown = planned.get(keyOf(conflict));
-    // The copy is the one that was planned with, so only the library's value can be another one
-    return shown && isEqual(shown.library, conflict.library) ? shown.resolution : undefined;
-  };
+  if (openConflicts(plan.result).length > 0 || plan.refusedRemovals) {
+    throw new Error("The merge has conflicts or removals that are not decided.");
+  }
+  const resolutions = new Map(
+    plan.result.conflicts.map((conflict) => [keyOf(conflict), conflict.resolution])
+  );
+  const otherStates = plan.base?.otherStates;
   return library.write((draft) => {
-    const current = toVersion(draft.getAll(), draft);
-    const otherStates = plan.base?.otherStates;
     const result = mergeLibraries(
-      { base: plan.base?.version, library: current, copy: plan.version },
-      { decide, ...(otherStates && { otherStates }) }
+      { base: plan.base?.version, library: toVersion(draft.getAll(), draft), copy: plan.version },
+      {
+        decide: (conflict) => resolutions.get(keyOf(conflict)),
+        ...(otherStates && { otherStates }),
+      }
     );
-    const open = openConflicts(result);
-    if (open.length > 0) throw new MergeOutdatedError(open);
-    const refused = plan.allowRemovals
-      ? undefined
-      : refuseRemovals(current, plan.version, result, plan.removalsBefore);
-    if (refused) throw new TooManyRemovalsError(refused);
+    if (!isEqual(toShown(result), toShown(plan.result))) throw new MergeOutdatedError();
     applyMerge(draft, result);
     return result;
   });

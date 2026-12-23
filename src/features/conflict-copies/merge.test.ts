@@ -19,7 +19,7 @@ import {
   ignoreConflictCopy,
   markConflictCopyMerged,
 } from "./find";
-import { MergeOutdatedError, TooManyRemovalsError, planMerges, saveMerge } from "./merge";
+import { MergeOutdatedError, planMerges, saveMerge } from "./merge";
 import { ConflictCopyChangedError } from "./set-aside";
 
 const TIME = "2026-01-01T00:00:00.000Z";
@@ -98,23 +98,11 @@ describe("merging a conflict copy", () => {
     expect(read(libraryPath)[1]?.custom?.timestamp).toBe(read(copy.path)[1]?.custom?.timestamp);
   });
 
-  it("keeps what another command writes between the plan and the save", async () => {
-    await update("A", "a", { title: "From A" });
-    await update("B", "b", { title: "From B" });
-    const copy = await conflict();
-    const library = await openA();
-    const [plan] = await planMerges(library, [copy], options());
-    if (!plan) throw new Error("no plan");
-
-    await update("A", "c", { title: "Meanwhile" });
-    await update("A", "b", { note: "Meanwhile" });
-    await saveMerge(library, plan);
-
-    expect(titles()).toEqual({ a: "From A", b: "From B", c: "Meanwhile" });
-    expect(read(libraryPath)[1]?.note).toBe("Meanwhile");
-  });
-
-  it("is refused if a write meanwhile makes a new conflict", async () => {
+  it.each([
+    ["changes the same field", { id: "b", fields: { title: "Meanwhile" } }],
+    ["changes another field of a reference in the plan", { id: "b", fields: { note: "x" } }],
+    ["changes a reference that is not in the plan", { id: "c", fields: { title: "Meanwhile" } }],
+  ])("is not saved if another command %s meanwhile", async (_name, { id, fields }) => {
     await update("A", "a", { title: "From A" });
     await update("B", "b", { title: "From B" });
     const copy = await conflict();
@@ -123,50 +111,29 @@ describe("merging a conflict copy", () => {
     const [plan] = await planMerges(library, [copy], { ...options(), decide });
     if (!plan) throw new Error("no plan");
 
-    await update("A", "b", { title: "Meanwhile" });
+    await update("A", id, fields);
+    const before = readFileSync(libraryPath, "utf-8");
 
     await expect(saveMerge(library, plan)).rejects.toThrow(MergeOutdatedError);
-    await expect(saveMerge(library, plan)).rejects.toThrow(/title of b/);
-    expect(titles()).toEqual({ a: "From A", b: "Meanwhile", c: "Title c" });
-  });
-
-  it("is refused if the library no longer has the value for which was decided", async () => {
-    await update("A", "a", { title: "From A" });
-    await update("B", "a", { title: "From B" });
-    const copy = await conflict();
-    const library = await openA();
-    const decide = () => "copy" as const;
-    const [plan] = await planMerges(library, [copy], { ...options(), decide });
-    if (!plan) throw new Error("no plan");
-    expect(plan.result.conflicts).toHaveLength(1);
-
-    await update("A", "a", { title: "Meanwhile" });
-    await expect(saveMerge(library, plan)).rejects.toThrow(MergeOutdatedError);
-    expect(titles().a).toBe("Meanwhile");
+    expect(readFileSync(libraryPath, "utf-8")).toBe(before);
 
     const [again] = await planMerges(await openA(), [copy], { ...options(), decide });
     if (!again) throw new Error("no plan");
     await saveMerge(library, again);
-    expect(titles().a).toBe("From B");
+    expect(titles()).toMatchObject({ a: "From A", b: "From B" });
   });
 
-  it("is refused if the library shrank meanwhile, so that it would drop too much", async () => {
+  it("is not saved if references that it would keep have gone meanwhile", async () => {
     await update("A", "a", { title: "From A" });
     await update("B", "b", { title: "From B" });
-    const copy = await conflict();
     const library = await openA();
-    const [plan] = await planMerges(library, [copy], options());
+    const [plan] = await planMerges(library, [await conflict()], options());
     if (!plan) throw new Error("no plan");
-    expect(plan.refusedRemovals).toBeUndefined();
     await (await openA()).write((draft) => {
       for (const id of ["a", "c"]) draft.remove(id);
     });
-    await update("A", "b", { note: "Meanwhile" });
-    const before = readFileSync(libraryPath, "utf-8");
-    await expect(saveMerge(library, plan)).rejects.toThrow(TooManyRemovalsError);
-    expect(readFileSync(libraryPath, "utf-8")).toBe(before);
-    await saveMerge(library, { ...plan, allowRemovals: true });
-    expect(titles()).toEqual({ b: "From B" });
+    await expect(saveMerge(library, plan)).rejects.toThrow(MergeOutdatedError);
+    expect(titles()).toEqual({ b: "Title b" });
   });
 
   it("is not saved with an open conflict", async () => {
@@ -175,7 +142,85 @@ describe("merging a conflict copy", () => {
     const library = await openA();
     const [plan] = await planMerges(library, [await conflict()], options());
     if (!plan) throw new Error("no plan");
-    await expect(saveMerge(library, plan)).rejects.toThrow(MergeOutdatedError);
+    await expect(saveMerge(library, plan)).rejects.toThrow("not decided");
+  });
+
+  describe("a value that the choice of the ancestor gets wrong", () => {
+    const plan = async (library: string, copy: string, prefer?: "library" | "copy") => {
+      const found = await conflictOf(copy, "library-PCX.json");
+      const pc = library === libraryPath ? "A" : "B";
+      const opened = await Library.load(library, { backup: settings(pc) });
+      const [made] = await planMerges(opened, [found], {
+        libraryPath: library,
+        backup: settings(pc),
+        ...(prefer && { decide: () => prefer }),
+      });
+      if (!made) throw new Error("no plan");
+      return made.result;
+    };
+    const conflictOf = async (path: string, name: string) => {
+      writeFileSync(join(directory, "cloud", name), readFileSync(path));
+      const copy = (await findCopies()).find((found) => found.name === name);
+      if (!copy) throw new Error("no copy");
+      return copy;
+    };
+
+    it("is in the plan if a side has set it back, whichever side that is", async () => {
+      const first = JSON.stringify([reference("a", { volume: "1" }), reference("b")]);
+      writeFileSync(libraryPath, first);
+      writeFileSync(pcB, first);
+      await update("A", "a", { volume: "2" });
+      // Synced, and a write there, so that B has a backup from before the change too
+      const B = await Library.load(pcB, { backup: settings("B") });
+      await B.write((draft) => draft.replace(read(libraryPath)[0] as CslItem));
+      await update("B", "a", { volume: "3" });
+      await update("A", "a", { note: "n" });
+      await update("A", "a", { volume: "1" });
+
+      const place = { id: "a", field: "volume", taken: "3", dropped: "1" };
+      expect((await plan(libraryPath, pcB)).droppedValues).toContainEqual(
+        expect.objectContaining({ ...place, droppedFrom: "library" })
+      );
+      expect((await plan(pcB, libraryPath)).droppedValues).toContainEqual(
+        expect.objectContaining({ ...place, droppedFrom: "copy" })
+      );
+    });
+
+    it("is a conflict if both changed it and one never had the other's, after a merge", async () => {
+      const changed = reference("c", { title: "From C" });
+      changed.custom = { ...changed.custom, timestamp: "2026-01-02T00:00:00.000Z" } as never;
+      const third = join(directory, "third.json");
+      writeFileSync(third, JSON.stringify([reference("a"), reference("b"), changed]));
+      const shared = await conflictOf(third, "library-PCC.json");
+      const mergeOn = async (pc: "A" | "B", path: string) => {
+        const library = await Library.load(path, { backup: settings(pc) });
+        const [made] = await planMerges(library, [shared], {
+          libraryPath: path,
+          backup: settings(pc),
+        });
+        if (made) await saveMerge(library, made);
+      };
+      await update("A", "a", { volume: "A" });
+      await update("B", "b", { note: "B" });
+      await mergeOn("A", libraryPath);
+      await mergeOn("B", pcB);
+      await update("A", "b", { volume: "x" });
+      await update("B", "a", { volume: "B" });
+
+      expect((await plan(libraryPath, pcB)).conflicts).toMatchObject([
+        { id: "a", field: "volume", library: "A", copy: "B", isUncertain: true },
+      ]);
+      const value = { id: "a", field: "volume", isConflict: true };
+      expect((await plan(libraryPath, pcB, "library")).droppedValues).toContainEqual(
+        expect.objectContaining({ ...value, taken: "A", dropped: "B", droppedFrom: "copy" })
+      );
+      expect((await plan(libraryPath, pcB, "copy")).droppedValues).toContainEqual(
+        expect.objectContaining({ ...value, taken: "B", dropped: "A", droppedFrom: "library" })
+      );
+      expect((await plan(pcB, libraryPath)).conflicts).toContainEqual(
+        expect.objectContaining({ id: "a", field: "volume", library: "B", copy: "A" })
+      );
+    });
   });
 
   describe("after another merge", () => {
@@ -259,11 +304,10 @@ describe("merging a conflict copy", () => {
       undefined,
       { reason: "many", fromLibrary: 4, fromCopy: 4, before: 4 },
     ]);
-    const [first, second] = plans;
-    if (!first || !second) throw new Error("no plan");
-    await saveMerge(library, first);
-    await expect(saveMerge(library, second)).rejects.toThrow(TooManyRemovalsError);
-    expect(read(libraryPath)).toHaveLength(56);
+    const [, second] = plans;
+    if (!second) throw new Error("no plan");
+    await expect(saveMerge(library, second)).rejects.toThrow("not decided");
+    expect(read(libraryPath)).toHaveLength(60);
 
     const allowed = { ...options(), allowRemovals: true };
     const [plan] = await planMerges(library, [second.copy], allowed);

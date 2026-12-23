@@ -6,7 +6,8 @@
  * Not covered, if the common ancestor that was found is older than the split: something that a side
  * removed can be back without a word (`isBack`), and a field to which a side gave the value of that
  * ancestor again looks unchanged (`isUndone`). Both are counted, but no failure. Nor is it one if the other
- * side had made the same change itself and then replaced it (`isKnown`).
+ * side had made the same change itself and then replaced it (`isKnown`). The plan names all of these: every
+ * value of either side that is not in the result (`unshown`).
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +18,7 @@ import {
   type HistoryOptions,
   byUuid,
   findLostChanges,
+  findUnshown,
   hasUniqueIds,
   simulateHistory,
   wasReplacedKnowingly,
@@ -178,6 +180,7 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
         conflicts: result.conflicts.length,
         withSplit: mergeLibraries({ base: { items: split }, ...sides }).conflicts.length,
         kept: result.kept.length,
+        unshown: findUnshown({ library, copy }, result),
         isTwoWay: !base,
         isSplit: history.backups[chosen]?.items === split,
       };
@@ -189,8 +192,10 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
         outcomes.push(await mergeFromBackups(seed, options));
       }
       if (HISTORIES) console.log("HISTORIES", JSON.stringify({ options, ...sumUp(outcomes) }));
-      return outcomes.flatMap(({ lost }, i) =>
-        lost.length > 0 ? [`seed ${i + 1}: ${JSON.stringify(lost)}`] : []
+      return outcomes.flatMap(({ lost, unshown }, i) =>
+        lost.length + unshown.length > 0
+          ? [`seed ${i + 1}: ${JSON.stringify({ lost, unshown })}`]
+          : []
       );
     }
 

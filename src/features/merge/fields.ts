@@ -123,7 +123,7 @@ export const isList = (field: string): field is ListField =>
 export type Parts = Map<string, unknown>;
 
 export function partsOf(field: string, value: unknown): Parts {
-  if (field === "custom.tags") return new Map(asList(value).map((tag) => [String(tag), true]));
+  if (field === "custom.tags") return new Map(asList(value).map((tag) => [String(tag), tag]));
   if (field === "custom.attachments") {
     return new Map(splitAttachments(value).files.map((file) => [String(file.filename), file]));
   }

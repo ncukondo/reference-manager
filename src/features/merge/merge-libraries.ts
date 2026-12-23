@@ -14,6 +14,7 @@ import {
   getSupersededMark,
   resolveFinalSuccessor,
 } from "../superseded/resolver.js";
+import { findChoices } from "./choices.js";
 import {
   type FieldValues,
   type FileReports,
@@ -38,6 +39,7 @@ import type {
   LibraryVersion,
   MergeOptions,
   MergeResult,
+  MergeSide,
   MergedReference,
   OtherStates,
   SuccessorProblem,
@@ -126,9 +128,9 @@ class ChangeHistory {
 }
 
 /**
- * Whether a side that differs from the base has the value of an older backup. The backups are not one line
- * of versions after a merge, or after a version that came by sync: such a side may come from the older one,
- * and never have had the change that the base has.
+ * Whether an older backup has another value than the base, where a side differs from the base. The backups are
+ * not one line of versions after a merge, or after a version that came by sync: such a side may come from the
+ * older one, and never have had the change that the base has.
  */
 function mayBeUnseen(field: string, values: FieldValues, olderStates: OtherStates): boolean {
   if (olderStates.length === 0) return false;
@@ -143,7 +145,7 @@ function mayBeUnseen(field: string, values: FieldValues, olderStates: OtherState
     return [library, copy].some(
       (side) =>
         !isEqual(side.get(name), base.get(name)) &&
-        older.some((state) => isEqual(state.get(name), side.get(name)))
+        older.some((state) => !isEqual(state.get(name), base.get(name)))
     );
   });
 }
@@ -187,6 +189,10 @@ class Merge {
     keptAttachments: [],
     successorProblems: [],
     keptElements: [],
+    droppedValues: [],
+    filledValues: [],
+    timeOnly: [],
+    otherIdentity: [],
     conflicts: [],
   };
 
@@ -244,6 +250,7 @@ class Merge {
     const later = laterSide(library, copy);
     const [ofBase, ofLibrary, ofCopy] = [fieldsOf(base), fieldsOf(library), fieldsOf(copy)];
     const mergeOne = this.createFieldMerge(uuid, base, library, copy);
+    const conflictsBefore = this.result.conflicts.length;
     const merged = new Map<string, unknown>();
     for (const field of new Set([...ofLibrary.keys(), ...ofCopy.keys()])) {
       const values = {
@@ -260,7 +267,33 @@ class Merge {
       }
     }
     const item = itemOf(merged);
+    const conflicts = this.result.conflicts.slice(conflictsBefore);
+    this.reportChoices({ uuid, id: library.id }, { library, copy }, item, conflicts);
     return isEqual(item, library) ? library : item;
+  }
+
+  private reportChoices(
+    reference: MergedReference,
+    sides: Record<MergeSide, CslItem>,
+    item: CslItem,
+    conflicts: FieldConflict[]
+  ): void {
+    const { result } = this;
+    const { library, copy } = sides;
+    const isOpen = (name: string) =>
+      conflicts.some(({ field, resolution }) => field === name && !resolution);
+    const { dropped, filled } = findChoices(reference, sides, item, isOpen);
+    for (const value of dropped) {
+      const isConflict = conflicts.some(({ field }) => field === value.field);
+      result.droppedValues.push({ ...value, ...(isConflict && { isConflict }) });
+    }
+    for (const value of filled) result.filledValues.push(value);
+    const differs = (key: "uuid" | "created_at" | "timestamp") =>
+      library.custom?.[key] !== copy.custom?.[key];
+    if (differs("uuid") || differs("created_at")) result.otherIdentity.push({ ...reference });
+    if (differs("timestamp") && differingFields(library, copy).length === 0) {
+      result.timeOnly.push({ ...reference });
+    }
   }
 
   /** @returns Gives the value of a field in the result, and reports what is not certain */
@@ -379,6 +412,10 @@ class Merge {
       ...result.attachmentDifferences,
       ...result.keptAttachments,
       ...result.keptElements,
+      ...result.droppedValues,
+      ...result.filledValues,
+      ...result.timeOnly,
+      ...result.otherIdentity,
     ]) {
       reference.id = finalIds.get(reference.uuid) ?? reference.id;
     }
@@ -429,6 +466,14 @@ export function mergeLibraries(
 /** Conflicts that nobody has decided */
 export function openConflicts(result: Pick<MergeResult, "conflicts">): FieldConflict[] {
   return result.conflicts.filter((conflict) => !conflict.resolution);
+}
+
+/** Whether something of the library or the copy is not in the result, apart from times and uuids */
+export function hasDrops(
+  result: Pick<MergeResult, "droppedValues" | "removed" | "omitted" | "renamed">
+): boolean {
+  const { droppedValues, removed, omitted, renamed } = result;
+  return [droppedValues, removed, omitted, renamed].some((list) => list.length > 0);
 }
 
 /** Make the changes of a merge to the draft whose references were merged. */

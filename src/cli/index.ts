@@ -703,9 +703,9 @@ function registerConflictsCommand(program: Command): void {
     .command("merge")
     .description(
       "Merge copies with changes into the library, from the common ancestor among the backups. " +
-        "Without files: all copies with changes. A field that both sides changed needs --prefer; " +
-        "without it, nothing is written and the exit code is 2. The same if many references would be " +
-        "removed, without --allow-removals"
+        "Without files: all copies with changes. Shows what is taken and what is dropped, and asks. " +
+        "Nothing is written, and the exit code is 2, if a field that both sides changed needs --prefer, " +
+        "many removals need --allow-removals, or something is dropped without a terminal and without --yes"
     )
     .argument("[files...]", "File names in the library's folder, or paths")
     .option("--dry-run", "Show what would be done; change nothing")
@@ -721,6 +721,7 @@ function registerConflictsCommand(program: Command): void {
       "--allow-removals",
       "Merge also if many references are removed, or the copy is not like the library"
     )
+    .option("--yes", "Do not ask, and merge without a terminal although values are dropped")
     // Commander keeps only the last one of the two
     .on("option:base", () => baseOptions.add("--base"))
     .on("option:no-base", () => baseOptions.add("--no-base"))

@@ -218,7 +218,7 @@ describe("ref conflicts merge", () => {
       { name: "library-PCB.json", status: "planned", conflicts: [], removed: [{ id: "c" }] },
     ]);
 
-    const merged = await run(a, "conflicts", "merge");
+    const merged = await run(a, "conflicts", "merge", "--yes");
     expect(merged.stdout).toContain("Merged library-PCB.json into the library");
     expect(read(a.library)).toMatchObject([
       { title: "From A", note: "From B", custom: { tags: ["a", "b"] } },
@@ -227,7 +227,7 @@ describe("ref conflicts merge", () => {
     expect(read(a.library)).toHaveLength(2);
 
     expect(warnings((await run(a, "list")).stderr)).toBe("");
-    expect((await run(a, "conflicts", "merge")).stdout).toContain("No conflict copy");
+    expect((await run(a, "conflicts", "merge", "--yes")).stdout).toContain("No conflict copy");
     await run(a, "conflicts", "set-aside", "library-PCB.json");
     expect(fs.existsSync(copy)).toBe(false);
   }, 120_000);
@@ -249,7 +249,7 @@ describe("ref conflicts merge", () => {
     fs.copyFileSync(b.library, a.library);
     await run(a, "update", "r4", "--set", "note=Written on A since");
 
-    const merged = await run(a, "conflicts", "merge", "-o", "json");
+    const merged = await run(a, "conflicts", "merge", "--yes", "-o", "json");
 
     expect(JSON.parse(merged.stdout).copies).toMatchObject([{ status: "merged", conflicts: [] }]);
     expect(read(a.library)).toMatchObject([
@@ -277,7 +277,7 @@ describe("ref conflicts merge", () => {
     expect(both).toMatchObject({ code: 1 });
     expect(both.stderr).toContain("cannot be used together");
 
-    await run(a, "conflicts", "merge", "--allow-removals");
+    await run(a, "conflicts", "merge", "--yes", "--allow-removals");
     expect(read(a.library)).toHaveLength(5);
   }, 120_000);
 
@@ -296,7 +296,7 @@ describe("ref conflicts merge", () => {
     expect(read(a.library)[0].title).toBe("From A");
 
     expect((await ref(a, "conflicts", "merge", "--prefer", "newer")).code).toBe(1);
-    await run(a, "conflicts", "merge", "--prefer", "copy");
+    await run(a, "conflicts", "merge", "--yes", "--prefer", "copy");
     expect(read(a.library)[0].title).toBe("From B");
   }, 120_000);
 
@@ -308,7 +308,7 @@ describe("ref conflicts merge", () => {
     fs.renameSync(b.library, copy);
     const uuids = read(a.library).map((item: { custom: { uuid: string } }) => item.custom.uuid);
 
-    await run(a, "conflicts", "merge");
+    await run(a, "conflicts", "merge", "--yes");
 
     const merged = read(a.library);
     expect(merged.map(({ title }: { title: string }) => title)).toEqual(["From A", "From B"]);
@@ -323,7 +323,7 @@ describe("ref conflicts merge", () => {
 
     // No backup here: two-way
     expect((await ref(a, "conflicts", "merge")).code).toBe(2);
-    await run(a, "conflicts", "merge", "--prefer", "copy");
+    await run(a, "conflicts", "merge", "--yes", "--prefer", "copy");
 
     expect(read(a.library).map(({ title }: { title: string }) => title)).toEqual([
       "Title a",
@@ -339,11 +339,16 @@ describe("ref conflicts merge", () => {
       fs.renameSync(b.library, copy);
 
       const [merge, update] = await Promise.all([
-        ref(a, "conflicts", "merge"),
+        ref(a, "conflicts", "merge", "--yes"),
         ref(a, "update", "b", "--set", "note=Meanwhile"),
       ]);
 
-      expect([merge.code, update.code], merge.stderr + update.stderr).toEqual([0, 0]);
+      expect(update.code, update.stderr).toBe(0);
+      if (merge.code !== 0) {
+        // Between the plan and the write: the merge would no longer do what the plan shows
+        expect([merge.code, merge.stderr]).toEqual([1, expect.stringContaining("after the merge")]);
+        await run(a, "conflicts", "merge", "--yes");
+      }
       expect(read(a.library)).toMatchObject([
         { title: "From A" },
         { title: "From B", note: "Meanwhile" },

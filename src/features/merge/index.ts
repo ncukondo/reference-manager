@@ -6,7 +6,9 @@
 export type {
   AddedReference,
   AttachmentDifference,
+  DroppedValue,
   FieldConflict,
+  FilledValue,
   KeptAttachment,
   KeptElement,
   KeptReference,
@@ -22,5 +24,5 @@ export type {
   UpdatedReference,
 } from "./types.js";
 
-export { mergeLibraries, openConflicts } from "./merge-libraries.js";
+export { hasDrops, mergeLibraries, openConflicts } from "./merge-libraries.js";
 export { IdTakenTwiceError, RepeatedIdentifierError } from "./match.js";
