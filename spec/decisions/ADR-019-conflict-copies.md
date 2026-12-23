@@ -271,7 +271,7 @@ A field is a top-level CSL field, or one key of `custom`.
 | Changed on both to different values | **Conflict** (below) |
 | `custom.tags`, the file list of `custom.attachments` | Set merge: additions and removals of both sides apply. In doubt, as above, all that either side has stays, reported |
 | Tags or files only in another order | No difference |
-| `custom.check` | The later `checked_at`, never a conflict: another `ref check` gives it again |
+| `custom.check` | The later `checked_at`, never a conflict: another `ref check` gives it again. What only the other one has found is listed ("Before writing") |
 | `custom.superseded_by`, `superseded_reason`, `superseded_at` | One field |
 | `custom.uuid`, `custom.created_at` | Unchanged. `custom.timestamp`: the later of the two |
 | Reference added on one side | Added. If its `id` is taken by another uuid, it gets a new id as in `add` (its attachment folder keeps its recorded name); reported |
@@ -303,7 +303,8 @@ The base can be wrong, and the merge cannot know. So the user must be able to no
   what is taken instead. This is found by comparing both versions with the result, not from the reasons of the merge. The
   library's value is as often the one dropped as the copy's. What drops nothing is listed apart from it; where only the
   time differs, the number is enough. So it is for `custom.check`, or the changes of users would be lost among those of
-  one `ref check`; but a finding such as a retraction that the later record lacks is listed.
+  one `ref check`; but a finding such as a retraction, or a notice, that the later record lacks is listed: the later
+  check need not have looked for it. One about the metadata is not, if the result has the fields corrected.
 - Characters that differ between two values that look the same are given by number.
 - **Terminal**: the plan is confirmed before the write; the default is no. `--yes` skips the question.
 - **Not a terminal, or `-o json`**: if something is dropped, nothing is written, **exit 2**, unless `--yes` is given.

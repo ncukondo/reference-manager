@@ -4,7 +4,7 @@
 
 Step 1 finds conflict copies. This step merges them where no question is needed: the merge engine, the choice of the
 common ancestor, `ref conflicts merge` with `--dry-run`, `--prefer`, `--base` and `--no-base`, and exit code 2 for conflicts
-without a decision. Questions in a terminal come in step 3. It is merged after 0.40.0 is released.
+without a decision. Questions in a terminal come in step 3.
 
 ## Decisions
 
@@ -38,6 +38,8 @@ without a decision. Questions in a terminal come in step 3. It is merged after 0
 - [x] Third review of #202: an older backup with any other value makes a conflict; the plan shows all that is dropped, and
   the merge asks or needs `--yes`
 - [x] Fourth review of #202: records of `ref check`, tags in another order, and values that are long or look the same in the plan
+- [x] With 0.40.0: findings and notices of `ref check` that the later record lacks, also if that check failed, was run with
+  `--no-metadata`, or was of another DOI or PMID
 - [x] Two simulated PCs as e2e test and in `test-fixtures/test-conflict-copies.sh`
 
 ## Completion Checklist

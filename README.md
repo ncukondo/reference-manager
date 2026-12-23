@@ -927,7 +927,7 @@ ref conflicts set-aside   # move copies that hold nothing new out of the folder
 
   Something that one side removed can also come back.
 - To undo a merge, restore the backup that `merge` names at the end (see [Backups](#backups)). The copy stays in the folder. To merge it again, run `ref conflicts ignore --undo` with its name first (`merge` gives the command, too).
-- What `ref check` has recorded is no conflict: the later check is taken, and the plan has only the number. If the earlier one had found something that the later one had not, such as a retraction, the plan names the reference; run `ref check` on it again.
+- What `ref check` has recorded is no conflict: the later check is taken, and the plan has only the number. If the earlier one had found something that the later one had not, such as a retraction, a withdrawal or a correction, the plan lists it as dropped. The later check may only have missed it, because a service did not answer or `--no-metadata` was given: after the merge, check the reference again with `ref check --days 0 <id>` (without `--days 0`, a recently checked reference is skipped).
 - Several copies are merged one after another. Each plan is for the library as the copies before it leave it.
 - A merged copy stays in the folder but is not named again until it changes. Move it away with `set-aside` and its name. To discard a copy with changes without merging it, add `--force`.
 - `merge` without a file name takes every copy with changes. **First ignore other libraries that you keep in the folder (below)**: references that such a file does not have look as if they had been removed.
