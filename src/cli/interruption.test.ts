@@ -90,6 +90,26 @@ describe("interruption", () => {
     expect(others).toBe((listenersBefore[0] ?? 0) + 1);
   });
 
+  describe("renewInterruptionHandlers", () => {
+    it("registers the handlers again, once each", () => {
+      const added = vi.spyOn(process, "on");
+      const before = countListeners();
+      interruption.renewInterruptionHandlers();
+      expect(added.mock.calls.map(([signal]) => signal)).toEqual(signals);
+      expect(countListeners()).toEqual(before);
+
+      process.emit("SIGINT", "SIGINT");
+      expect(interruption.interruptionSignal.aborted).toBe(true);
+    });
+
+    it("leaves the second signal to Node also if the first has arrived", async () => {
+      process.emit("SIGINT", "SIGINT");
+      await new Promise((resolve) => setImmediate(resolve));
+      interruption.renewInterruptionHandlers();
+      expect(countListeners()).toEqual(listenersBefore);
+    });
+  });
+
   describe("ignoringKeyboardInterruptions", () => {
     it("ignores SIGINT until the program has ended", async () => {
       const result = await interruption.ignoringKeyboardInterruptions(async () => {

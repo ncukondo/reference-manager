@@ -14,7 +14,7 @@ import type {
 import { openConflicts } from "../../features/merge/index.js";
 import { toVisibleLine } from "../../utils/printable.js";
 import { PromptCancelledError } from "../helpers.js";
-import { interruptionSignal } from "../interruption.js";
+import { interruptionSignal, renewInterruptionHandlers } from "../interruption.js";
 import { describeConflict } from "./conflicts-merge-values.js";
 
 const MAX_TITLE_LENGTH = 60;
@@ -64,6 +64,7 @@ async function ask(message: string, options: SelectOption<Answer>[]): Promise<An
   // The question before stays on the screen
   process.stdout.write("\n");
   const answer = await runSelectPrompt(message, options);
+  renewInterruptionHandlers();
   if (answer.type !== "selected") throw new PromptCancelledError();
   return answer.value;
 }

@@ -38,6 +38,18 @@ export function stopHandlingInterruptions(): void {
   process.off("SIGTERM", interrupt);
 }
 
+/**
+ * Handle interruptions again after a question of Ink, unless one has arrived already. When any listener of a
+ * signal is removed, Bun (1.3.10) stops listening for the signal although this one is still registered: Ctrl+C
+ * would end the process without a word.
+ */
+export function renewInterruptionHandlers(): void {
+  const listeners: unknown[] = process.listeners("SIGINT");
+  if (!listeners.includes(interrupt)) return;
+  stopHandlingInterruptions();
+  handleInterruptions();
+}
+
 /** Give signals that arrived while the process was blocked the time to be reported. */
 async function reportPendingSignals(): Promise<void> {
   // Two, as the first can come before the event loop polls again
