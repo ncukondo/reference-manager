@@ -46,8 +46,8 @@ def main():
         nonlocal raw, is_open
         end = time.monotonic() + seconds
         while is_open:
-            left = end - time.monotonic()
-            if left < 0 or not select.select([fd], [], [], left)[0]:
+            left = max(0, end - time.monotonic())
+            if not select.select([fd], [], [], left)[0]:
                 return
             try:
                 data = os.read(fd, 65536)
@@ -55,14 +55,21 @@ def main():
                 data = b""
             is_open = data != b""
             raw += data
-            if seconds == 0:
+            if left == 0:
                 return
+
+    def press(keys):
+        try:
+            os.write(fd, keys.encode())
+        except OSError:
+            pass  # The program has ended. read() notices it, and keeps what is still to be read
 
     def text():
         return CONTROL.sub("", raw.decode("utf-8", "replace"))
 
     error = None
     longest_pause = 0
+    pause = None
     for step in steps:
         if "wait" in step:
             end = time.monotonic() + TIMEOUT
@@ -75,15 +82,21 @@ def main():
                 break
             seen += text()[seen:].index(step["wait"]) + len(step["wait"])
         elif "send" in step:
-            os.write(fd, step["send"].encode())
+            press(step["send"])
         elif "hold" in step:
-            end = time.monotonic() + step["seconds"]
-            last = time.monotonic()
-            while time.monotonic() < end and is_open:
-                longest_pause = max(longest_pause, time.monotonic() - last)
-                last = time.monotonic()
-                os.write(fd, step["hold"].encode())
-                read(1 / 30)
+            start = last = time.monotonic()
+            while time.monotonic() < start + step["seconds"] and is_open:
+                began = time.monotonic()
+                press(step["hold"])
+                pressed = time.monotonic()
+                if pressed - last > longest_pause:
+                    longest_pause = pressed - last
+                    # Whether the terminal did not take the key, or this program was late
+                    pause = {"after": round(began - start, 3), "blocked": round(pressed - began, 3)}
+                last = pressed
+                # Without sleeping: macOS makes short sleeps of a program in the background much longer
+                while time.monotonic() < pressed + 1 / 30 and is_open:
+                    read(0)
         elif "signal" in step:
             os.kill(pid, signal.Signals[step["signal"]])
         elif "sleep" in step:
@@ -96,7 +109,7 @@ def main():
         os.kill(pid, signal.SIGKILL)
     status = os.waitpid(pid, 0)[1]
     result = {"code": os.waitstatus_to_exitcode(status), "output": text(), "error": error}
-    print(json.dumps({**result, "longestPause": longest_pause}))
+    print(json.dumps({**result, "longestPause": longest_pause, "pause": pause}))
 
 
 main()

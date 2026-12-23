@@ -62,25 +62,39 @@ const titles = () =>
 const items = (from: string, timestamp?: string) =>
   ["a", "b", "c"].map((id) => reference(id, from ? { title: `${from} ${id}` } : {}, timestamp));
 
-function merge(steps: Step[], ...options: string[]) {
+interface Ended {
+  code: number;
+  output: string;
+  /** A text did not appear, or the program did not end */
+  error: string | null;
+  longestPause: number;
+  /** When the longest pause was, and for how long the terminal did not take the key, in seconds */
+  pause: { after: number; blocked: number } | null;
+}
+
+function run(steps: Step[]): Ended {
   const output = execFileSync(
     "python3",
     [
       path.resolve("test-fixtures/pseudo-terminal.py"),
       JSON.stringify(steps),
       ...runtime,
-      ...["conflicts", "merge", "--base", path.join(directory, "base.json"), ...options],
+      ...["conflicts", "merge", "--base", path.join(directory, "base.json")],
       ...["--config", path.join(root, "config.toml"), "--library", libraryPath()],
       ...["--backup-dir", path.join(directory, "backups")],
     ],
     // Ink draws nothing until the end if it takes the terminal for that of a CI
     { env: { ...isolateFrom(directory), CI: "false", TERM: "xterm-256color" }, encoding: "utf-8" }
   );
-  const result: { code: number; output: string; error: string | null; longestPause: number } =
-    JSON.parse(output);
-  expect(result.error, result.output).toBeNull();
-  return result;
+  return JSON.parse(output);
 }
+
+function expectNoError(ended: Ended): Ended {
+  expect(ended.error, ended.output).toBeNull();
+  return ended;
+}
+
+const merge = (steps: Step[]) => expectNoError(run(steps));
 
 /** All three titles are conflicts */
 function writeFiles(): void {
@@ -96,12 +110,12 @@ function writeFiles(): void {
  * (`ENTER_GUARD`), which tells nothing about `ref`. Then it is done again with new files.
  */
 function mergeHoldingKey(context: TestContext, steps: Step[]) {
-  const pauses: number[] = [];
+  const pauses: string[] = [];
   while (pauses.length < 5) {
     if (pauses.length > 0) writeFiles();
-    const result = merge(steps);
-    if (result.longestPause * 1000 < LONGEST_REPEAT) return result;
-    pauses.push(result.longestPause);
+    const result = run(steps);
+    if (result.longestPause * 1000 < LONGEST_REPEAT) return expectNoError(result);
+    pauses.push(`${result.longestPause} ${JSON.stringify(result.pause)}`);
   }
   console.warn(`Skipped: too busy to hold a key; longest pauses in s: ${pauses.join(", ")}`);
   return context.skip();
