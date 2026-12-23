@@ -55,8 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`ref check --fix` goes on after Enter** (#204). Enter and Esc did nothing, and Ctrl-C then applied the last
   choice. Now Enter applies the choice and goes on to the next finding, and Esc skips the finding. Ctrl-C ends
   `--fix` without applying anything more; what was applied before stays, and the summary is shown
-  - After a reference was removed, its other findings are no longer asked
-  - The same for `ref duplicates --fix`, which had the same defect
+  - After a reference was removed, its other findings are no longer asked, and each reference is asked about once
+  - Enter is ignored for a moment after a question appears, so that a held key does not answer the next one
+  - The summary counts fixes that could not be applied (`not applied`)
+  - A fix changes or removes the reference that was shown, even if its id occurs twice or was given to another
+    reference meanwhile. References with the same id are shown with their titles
+  - The same for `ref duplicates --fix`, which had the same defects: with two references of the same id, it could mark
+    the one chosen to keep. If a group cannot be saved, it shows the summary and exits with 1 (was 4)
 - **One RIS record is one reference** (#190): a record with an empty `TY` was merged into the one before it, or made
   the whole file fail
   - Each record is read on its own. One that cannot be read (such as one with two `PY`) is reported with its number

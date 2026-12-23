@@ -29,4 +29,4 @@ then applies the choice. After a reference was removed, `--fix` still asks about
 
 - [x] Unit tests, lint, typecheck and build pass; driven once in a pseudo-terminal with replaced services
 - [x] Spec and CHANGELOG.md updated
-- [ ] PR created
+- [x] PR created
