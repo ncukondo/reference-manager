@@ -3,14 +3,13 @@
  */
 
 import { normalize } from "../search/normalizer.js";
-
-type AuthorName = { family?: string; given?: string; literal?: string };
+import { type AuthorName, toPlainText } from "./notation.js";
 
 /**
  * Tokenize a title into a set of normalized words.
  */
 function titleToWordSet(title: string): Set<string> {
-  const normalized = normalize(title);
+  const normalized = normalize(toPlainText(title));
   if (normalized === "") return new Set();
   return new Set(normalized.split(" "));
 }
@@ -52,9 +51,9 @@ function extractFamilyNames(authors: AuthorName[]): Set<string> {
   const families = new Set<string>();
   for (const author of authors) {
     if (author.literal) {
-      families.add(normalize(author.literal));
+      families.add(normalize(toPlainText(author.literal)));
     } else if (author.family) {
-      families.add(normalize(author.family));
+      families.add(normalize(toPlainText(author.family)));
     }
   }
   return families;
