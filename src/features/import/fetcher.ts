@@ -25,6 +25,7 @@ import {
   jalcToCsl,
   normalizeDoiRecord,
 } from "./doi-records.js";
+import { readOrganizations } from "./organizations.js";
 import { getRateLimiter } from "./rate-limiter.js";
 import { REQUEST_TIMEOUT_MS, errorMessage, isRecord, isTimeout, requestError } from "./request.js";
 
@@ -145,7 +146,7 @@ function parseRawItems(rawItems: unknown[]): {
   const validationErrors = new Map<string, string>();
 
   for (const rawItem of rawItems) {
-    const parseResult = FetchedCslItemSchema.safeParse(rawItem);
+    const parseResult = FetchedCslItemSchema.safeParse(readOrganizations(rawItem));
     if (parseResult.success) {
       const pmid = extractPmidFromId(parseResult.data.id);
       if (pmid) {
@@ -269,7 +270,7 @@ function validateFetchedItem(
   service: string,
   id?: string
 ): FetchResult {
-  const parseResult = FetchedCslItemSchema.safeParse(raw);
+  const parseResult = FetchedCslItemSchema.safeParse(readOrganizations(raw));
   if (!parseResult.success) {
     const heading = `The record of ${subject} from ${service} is not valid CSL-JSON`;
     return {
@@ -515,6 +516,8 @@ export async function fetchDoi(doi: string, contact: ContactOptions = {}): Promi
     // citation-js keeps one User-Agent for all its requests: set it for this one
     util.setUserAgent(buildUserAgent(contact.email));
     const cite = await Cite.async(doi);
+    // Before `get`, which drops a name without `family`, `given` and `literal`
+    cite.data = cite.data.map(readOrganizations);
     const rawItems = cite.get({ format: "real", type: "json" });
 
     if (!rawItems || !Array.isArray(rawItems) || rawItems.length === 0) {

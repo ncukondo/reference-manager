@@ -6,12 +6,9 @@
  */
 
 import type { CslItem } from "../../core/csl-json/types.js";
+import { isRecord } from "./request.js";
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function nonEmptyString(value: unknown): string | undefined {
+export function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
 
@@ -191,11 +188,11 @@ function jalcType(data: Record<string, unknown>): string | undefined {
 
 function jalcAuthors(creators: unknown, language: string | undefined): CslItem["author"] {
   if (!Array.isArray(creators)) return undefined;
-  const authors = creators.filter(isRecord).flatMap((creator) => {
+  const authors = creators.filter(isRecord).flatMap((creator): NonNullable<CslItem["author"]> => {
     const name = pickByLanguage(creator.names, language);
     const family = nonEmptyString(name?.last_name);
-    if (!family) return [];
     const given = nonEmptyString(name?.first_name);
+    if (!family) return given ? [{ literal: given }] : [];
     return [given ? { family, given } : { family }];
   });
   return authors.length > 0 ? authors : undefined;

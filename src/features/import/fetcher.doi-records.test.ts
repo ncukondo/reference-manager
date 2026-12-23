@@ -33,7 +33,7 @@ import { getRateLimiter, resetRateLimiters } from "./rate-limiter.js";
 
 /** citation-js answers with this record (content negotiation at doi.org succeeded) */
 function citationJsReturns(item: unknown): void {
-  mockCiteAsync.mockResolvedValueOnce({ get: () => [item] });
+  mockCiteAsync.mockResolvedValueOnce({ data: [item], get: () => [item] });
 }
 
 /** citation-js fails, as when doi.org answers 500 */
