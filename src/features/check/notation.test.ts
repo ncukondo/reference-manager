@@ -106,6 +106,17 @@ describe("container-title", () => {
       ["Bone Joint J", "The Bone & Joint Journal"],
       ["Q J Exp Psychol", "Quarterly Journal of Experimental Psychology"],
       ["S Afr Med J", "South African Medical Journal"],
+      ["Example Q.", "The Example Quarterly"],
+      ["Hum. Resour. Dev. Q.", "Human Resource Development Quarterly"],
+      ["Med. Clin. N. Am.", "Medical Clinics of North America"],
+      // Only two letters are left out
+      ["Lancet Digit Health", "The Lancet Digital Health"],
+      ["Glob Pediatr Health", "Global Pediatric Health"],
+      ["JMIR Ment Health", "JMIR Mental Health"],
+      // A trademark at the end
+      ["Example Medicine", "Example Medicine\u2122"],
+      ["Ex. Med.", "Example Medicine<sup>&reg;</sup>"],
+      ["Example Medicine", "Example Medicine\u00ae (Basel)"],
       // A subtitle in the form of the NLM
       ["Example Medicine", "Example medicine : official journal of the Example Society"],
       ["Ex. Med.", "Example medicine : official journal of the Example Society"],
@@ -142,7 +153,12 @@ describe("container-title", () => {
       ["Med R", "Medical Royal"],
       ["Med N", "Medical New"],
       ["Med Z", "Medizinische Zeitschrift"],
-      // Another ending only
+      ["Example Q Health", "Example Quarterly Health"],
+      ["Example N Health", "Example North Health"],
+      ["Example N", "Example North"],
+      // A plural or one more letter only
+      ["Rheumatic Disease Clinics", "Rheumatic Diseases Clinics"],
+      ["Example Process", "Example Processes"],
       ["Medical Science", "Medical Sciences"],
       ["Journal of Medical Science", "The Journal of Medical Sciences"],
       ["European Journal of Pain", "European Journal of Paint"],

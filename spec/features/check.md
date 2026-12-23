@@ -232,7 +232,7 @@ written, and real updates were lost among them (#209). So such a difference is *
 | Field | Only notation | Real differences, for example |
 |-------|---------------|-------------------------------|
 | `title`, `container-title`, names | Case; kinds of hyphens and dashes, quotation marks and spaces; Unicode form (NFKC), invisible characters; HTML entities; tags such as `<i>`, `<sub>`, `<jats:italic>`, `<mml:mi>` and the spaces around them; spaces next to punctuation; punctuation at the end | Accents (`Müller`, `Muller`); a missing hyphen; a space between two letters; `and` and `&` in a title; `Part I` and `Part II`; a superscript number after a digit (`10²`, `10<sup>2</sup>`) and the same digits without it (`102`) |
-| `container-title` | One abbreviates the other: each word of the short one begins a word of the long one, in order, and only words such as "of", "the" and "and" are left out. `&` is "and". Only one has a subtitle after a colon with a space before it, as the NLM writes it (`Example medicine : a journal`), or the place of publication in parentheses at the end (`Cancers (Basel)`) | `Journal A` and `Journal A: Section B`; other text in both parentheses; `J Clin Med` and `J Clin Medicine Res`; `Natl` and `National`; the exceptions below |
+| `container-title` | One abbreviates the other: each word of the short one begins a word of the long one, in order, and only words such as "of", "the" and "and" are left out. `&` is "and". Only one has a subtitle after a colon with a space before it, as the NLM writes it (`Example medicine : a journal`), or the place of publication in parentheses at the end (`Cancers (Basel)`), or `™` or `®` at the end | `Journal A` and `Journal A: Section B`; other text in both parentheses; `J Clin Med` and `J Clin Medicine Res`; `Natl` and `National`; the exceptions below |
 | `author` | An initial and the name (`Megan J`, `M. J.`, `MJ`); dots after initials; hyphen or space in a given name; the initials after the family name in one field (`Good T.L.` as `family` or `literal`, and `Good`, `Thomas Lee`) | Another number or order of authors; a missing given name or middle initial; `Meg` and `Megan` |
 | `issued` | One is the other with less detail (`2016-7`, `2016-7-1`); the dates of the electronic and the printed version (see below) | Another year, month or day |
 | `page` | Case; a last page that is written short (`123-9`, `S12-19`); spaces around the dash; one page as a range (`1`, `1-1`); the remote record has only the first page (`581-587` locally, `581` remotely) | `e123` and `123`; `123` locally and `123-129` remotely |
@@ -252,10 +252,11 @@ language (`(A)`, `(1985)`, `(Section A)`, `(Online)`, `(Clin Res Ed)`), which ca
 | Letter | Word | Where |
 |--------|------|-------|
 | `J` | Journal | anywhere |
-| `Q` | Quarterly | before "Journal" |
+| `Q` | Quarterly | before "Journal", or at the end |
 | `Z` | Zeitschrift | at the beginning |
 | `R` | Royal | before "Society", "College", "Academy" |
 | `N` | New | before "England", "Zealand", "York"; `Z` and `Y` after it |
+| `N` | North | before "America(n)" |
 | `S`, `E`, `W` | South, East, West | before "Africa(n)" |
 | `U S` | United States | together |
 
@@ -263,7 +264,8 @@ Not taken for an abbreviation of a journal title, as several journals can be mea
 
 - An acronym (`BMJ`, `J A P`): Journal of Applied Physics, Physiology, Psychology, ...
 - A title of one word: `Cancer` and `Cancers`, `Age` and `Ageing` are different journals, and titles of one word are not abbreviated
-- Words that differ only in one or two letters at the end, if nothing else is shortened: `Medical Science` and `Medical Sciences`
+- Words that differ only in a plural (`s`, `es`) or one letter at the end, if nothing else is shortened: `Medical Science` and
+  `Medical Sciences`. `Ment` for `Mental` is an abbreviation
 - A word with digits, or in Chinese, Japanese or Korean, which must be equal
 
 Known limits, as there is no list of journals: a short stem fits several words, so `J Phys` is taken for both Journal of

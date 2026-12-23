@@ -33,11 +33,13 @@ export function toPlainText(text: string): string {
   return decodeKeywordEntities(text).replace(TAG_IN_WORD, "").replace(TAG, " ");
 }
 
-function trimPunctuationAtEnd(text: string): string {
+function trimAtEnd(text: string, character: RegExp): string {
   let end = text.length;
-  while (end > 0 && PUNCTUATION_OR_SPACE.test(text.charAt(end - 1))) end--;
+  while (end > 0 && character.test(text.charAt(end - 1))) end--;
   return text.slice(0, end);
 }
+
+const trimPunctuationAtEnd = (text: string) => trimAtEnd(text, PUNCTUATION_OR_SPACE);
 
 /** A text in one notation, with `MARK` for each tag, and any white space */
 function fold(text: string): string {
@@ -116,12 +118,20 @@ function wordsOf(title: string): string[] {
  * What a single letter stands for in a journal title, and next to which word if it is not certain alone.
  * Any other letter is only itself, as it can name a series: `Physical Review A` is not `... Applied`
  */
-const LETTERS: { letter: string; word: RegExp; before?: RegExp; after?: RegExp; first?: true }[] = [
+const LETTERS: {
+  letter: string;
+  word: RegExp;
+  before?: RegExp;
+  after?: RegExp;
+  at?: "start" | "end";
+}[] = [
   { letter: "j", word: /^(?:journal|jornal)$/ },
   { letter: "q", word: /^quarterly$/, before: /^journal$/ },
-  { letter: "z", word: /^zeitschrift$/, first: true },
+  { letter: "q", word: /^quarterly$/, at: "end" },
+  { letter: "z", word: /^zeitschrift$/, at: "start" },
   { letter: "r", word: /^royal$/, before: /^(?:society|college|academy)$/ },
   { letter: "n", word: /^new$/, before: /^(?:england|zealand|york)$/ },
+  { letter: "n", word: /^north$/, before: /^american?$/ },
   { letter: "z", word: /^zealand$/, after: /^new$/ },
   { letter: "y", word: /^york$/, after: /^new$/ },
   { letter: "s", word: /^south$/, before: /^african?$/ },
@@ -137,12 +147,12 @@ function standsFor(short: string, long: string[], at: number): boolean {
   if (short === word) return true;
   if ([...short].length === 1) {
     return LETTERS.some(
-      ({ letter, word: whole, before, after, first }) =>
+      ({ letter, word: whole, before, after, at: place }) =>
         letter === short &&
         whole.test(word) &&
         (!before || before.test(long[at + 1] ?? "")) &&
         (!after || after.test(long[at - 1] ?? "")) &&
-        (!first || at === 0)
+        (!place || at === (place === "start" ? 0 : long.length - 1))
     );
   }
   return word.startsWith(short) && !/\p{N}/u.test(short) && !WHOLE_WORD_SCRIPT.test(short);
@@ -178,15 +188,27 @@ function isAbbreviation(short: string[], long: string[]): boolean {
   if (!pairs || pairs.length === 0) return false;
   const shortened = pairs.filter(({ word, whole }) => word !== whole);
   if (shortened.length === 0) return true;
-  // Another ending is no abbreviation: `Medical Science` and `Medical Sciences` can be two journals
-  if (shortened.every(({ word, whole }) => whole.length - word.length <= 2)) return false;
+  // A plural, or one more letter, is no abbreviation: `Medical Science` and `Medical Sciences` can be two
+  // journals. `Mental` can be `Ment`, though
+  if (
+    shortened.every(({ word, whole }) => whole.length === word.length + 1 || whole === `${word}es`)
+  ) {
+    return false;
+  }
   // One word is not abbreviated (`Cancer` and `Cancers` are two journals), and single letters are an
   // acronym, which several journals can share
   const counted = pairs.filter(({ word }) => !SKIPPED_WORDS.has(word));
   return counted.length > 1 && counted.some(({ word }) => word.length > 1);
 }
 
-function isSameWording(a: string, b: string): boolean {
+/** A title without a trademark sign at its end */
+function withoutTrademark(title: string): string {
+  if (!/[\u2122\u00ae]/.test(title)) return title;
+  return trimAtEnd(toPlainText(title), /[\s.,;:!?\u2122\u00ae]/) || title;
+}
+
+function isSameWording(titleA: string, titleB: string): boolean {
+  const [a, b] = [withoutTrademark(titleA), withoutTrademark(titleB)];
   if (isSameText(a, b)) return true;
   const [wordsOfA, wordsOfB] = [wordsOf(a), wordsOf(b)];
   return isAbbreviation(wordsOfA, wordsOfB) || isAbbreviation(wordsOfB, wordsOfA);
