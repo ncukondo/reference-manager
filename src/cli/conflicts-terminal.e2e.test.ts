@@ -74,8 +74,13 @@ function merge(steps: Step[], ...options: string[]) {
     // Ink draws nothing until the end if it takes the terminal for that of a CI
     { env: { ...isolateFrom(directory), CI: "false", TERM: "xterm-256color" }, encoding: "utf-8" }
   );
-  const result: { code: number; output: string; error: string | null; longestPause: number } =
-    JSON.parse(output);
+  const result: {
+    code: number;
+    output: string;
+    error: string | null;
+    longestPause: number;
+    ending: object;
+  } = JSON.parse(output);
   expect(result.error, result.output).toBeNull();
   return result;
 }
@@ -198,10 +203,13 @@ const suite = (name: string, prepare: () => Runtime) =>
       ],
       ["Ctrl+C at the confirmation", [...answerAll, { wait: "(y/N) " }, { send: CTRL_C }]],
     ])("writes nothing after %s", (_name, steps) => {
-      const { code, output } = merge([...question(1), ...steps]);
+      const { code, output, ending } = merge([...question(1), ...steps]);
       // Together: how the process ended tells why there is no message
       const isCancelled = output.includes("Cancelled.");
-      expect({ code, isCancelled }, output).toEqual({ code: 2, isCancelled: true });
+      expect({ code, isCancelled }, `${output}\n${JSON.stringify(ending)}`).toEqual({
+        code: 2,
+        isCancelled: true,
+      });
       expect(titles()).toEqual(["A a", "A b", "A c"]);
       expect(fs.existsSync(copyPath())).toBe(true);
     });
