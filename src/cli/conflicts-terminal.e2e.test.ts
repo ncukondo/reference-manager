@@ -8,7 +8,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { type TestContext, afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   BUN,
   type Runtime,
@@ -32,6 +32,8 @@ const ENTER = "\r";
 const CTRL_C = "\x03";
 /** Longer than Enter is ignored after a question has appeared (`ENTER_GUARD`) */
 const READ = { sleep: 0.8 };
+/** Milliseconds between two repeats of a held key. Shorter than `ENTER_GUARD.afterIgnored`, as `ref` may lag too */
+const LONGEST_REPEAT = 100;
 /** The question can be read, and Ink has put the terminal into the mode in which it gets each key */
 const question = (number: number): Step[] => [
   { wait: `Conflict ${number}/3` },
@@ -74,15 +76,35 @@ function merge(steps: Step[], ...options: string[]) {
     // Ink draws nothing until the end if it takes the terminal for that of a CI
     { env: { ...isolateFrom(directory), CI: "false", TERM: "xterm-256color" }, encoding: "utf-8" }
   );
-  const result: {
-    code: number;
-    output: string;
-    error: string | null;
-    longestPause: number;
-    ending: object;
-  } = JSON.parse(output);
+  const result: { code: number; output: string; error: string | null; longestPause: number } =
+    JSON.parse(output);
   expect(result.error, result.output).toBeNull();
   return result;
+}
+
+/** All three titles are conflicts */
+function writeFiles(): void {
+  directory = path.join(root, String(++count));
+  fs.mkdirSync(directory);
+  fs.writeFileSync(path.join(directory, "base.json"), JSON.stringify(items("")));
+  fs.writeFileSync(libraryPath(), JSON.stringify(items("A", T1)));
+  fs.writeFileSync(copyPath(), JSON.stringify(items("B", T1)));
+}
+
+/**
+ * On a busy computer the helper can pause for so long between two presses that they are no held key any more
+ * (`ENTER_GUARD`), which tells nothing about `ref`. Then it is done again with new files.
+ */
+function mergeHoldingKey(context: TestContext, steps: Step[]) {
+  const pauses: number[] = [];
+  while (pauses.length < 5) {
+    if (pauses.length > 0) writeFiles();
+    const result = merge(steps);
+    if (result.longestPause * 1000 < LONGEST_REPEAT) return result;
+    pauses.push(result.longestPause);
+  }
+  console.warn(`Skipped: too busy to hold a key; longest pauses in s: ${pauses.join(", ")}`);
+  return context.skip();
 }
 
 const suite = (name: string, prepare: () => Runtime) =>
@@ -96,14 +118,7 @@ const suite = (name: string, prepare: () => Runtime) =>
       fs.rmSync(root, { recursive: true, force: true });
     });
 
-    /** All three titles are conflicts */
-    beforeEach(() => {
-      directory = path.join(root, String(++count));
-      fs.mkdirSync(directory);
-      fs.writeFileSync(path.join(directory, "base.json"), JSON.stringify(items("")));
-      fs.writeFileSync(libraryPath(), JSON.stringify(items("A", T1)));
-      fs.writeFileSync(copyPath(), JSON.stringify(items("B", T1)));
-    });
+    beforeEach(writeFiles);
 
     it("takes the answers given with the arrow keys, and merges after the confirmation", () => {
       const { code, output } = merge([
@@ -154,19 +169,21 @@ const suite = (name: string, prepare: () => Runtime) =>
       expect(titles()).toEqual(["A a", "A b", "A c"]);
     });
 
-    it("does not take a held Enter for an answer to the next questions", () => {
-      const { code, output, longestPause } = merge([
+    it("does not take a held Enter for an answer to the next question", (context) => {
+      const { code, output } = mergeHoldingKey(context, [
         ...question(1),
         READ,
         { hold: ENTER, seconds: 2 },
         ...question(2),
         { send: CTRL_C },
       ]);
-      expect(output, `longest pause: ${longestPause} s`).not.toContain("Conflict 3/3");
+      expect(output).not.toContain("Conflict 3/3");
       expect(output).toContain("Cancelled.");
       expect(code).toBe(2);
+    });
 
-      const last = merge([
+    it("does not take a held Enter for an answer to the confirmation", (context) => {
+      const { code, output } = mergeHoldingKey(context, [
         ...question(1),
         ...[1, 2, 3, 4].flatMap((): Step[] => [{ send: DOWN }, { sleep: 0.1 }]),
         { wait: "❯ The copy's value, here" },
@@ -175,7 +192,7 @@ const suite = (name: string, prepare: () => Runtime) =>
         { wait: "Merge as shown? (y/N) " },
         { send: `y${ENTER}` },
       ]);
-      expect(last.code, last.output).toBe(0);
+      expect(code, output).toBe(0);
       expect(titles()).toEqual(["B a", "B b", "B c"]);
     });
 
@@ -203,13 +220,10 @@ const suite = (name: string, prepare: () => Runtime) =>
       ],
       ["Ctrl+C at the confirmation", [...answerAll, { wait: "(y/N) " }, { send: CTRL_C }]],
     ])("writes nothing after %s", (_name, steps) => {
-      const { code, output, ending } = merge([...question(1), ...steps]);
+      const { code, output } = merge([...question(1), ...steps]);
       // Together: how the process ended tells why there is no message
       const isCancelled = output.includes("Cancelled.");
-      expect({ code, isCancelled }, `${output}\n${JSON.stringify(ending)}`).toEqual({
-        code: 2,
-        isCancelled: true,
-      });
+      expect({ code, isCancelled }, output).toEqual({ code: 2, isCancelled: true });
       expect(titles()).toEqual(["A a", "A b", "A c"]);
       expect(fs.existsSync(copyPath())).toBe(true);
     });

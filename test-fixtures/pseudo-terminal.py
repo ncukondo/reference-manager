@@ -30,16 +30,6 @@ TIMEOUT = 30
 CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[=>]|\r")
 
 
-def is_handled(pid, number):
-    """Whether the program has a handler for the signal. None if that cannot be told (only on Linux)"""
-    try:
-        with open(f"/proc/{pid}/status", encoding="utf-8") as status:
-            caught = [line.split()[1] for line in status if line.startswith("SigCgt:")]
-        return bool(int(caught[0], 16) >> (number - 1) & 1) if caught else None
-    except OSError:
-        return None
-
-
 def main():
     steps = json.loads(sys.argv[1])
     pid, fd = pty.fork()
@@ -72,7 +62,6 @@ def main():
         return CONTROL.sub("", raw.decode("utf-8", "replace"))
 
     error = None
-    handled = None
     longest_pause = 0
     for step in steps:
         if "wait" in step:
@@ -96,15 +85,7 @@ def main():
                 os.write(fd, step["hold"].encode())
                 read(1 / 30)
         elif "signal" in step:
-            number = signal.Signals[step["signal"]]
-            started = time.monotonic()
-            handled = [[0, is_handled(pid, number)]]
-            os.kill(pid, number)
-            # When the program stops or starts to handle the signal, in milliseconds after it
-            while time.monotonic() - started < 0.3:
-                now = is_handled(pid, number)
-                if now != handled[-1][1]:
-                    handled.append([round((time.monotonic() - started) * 1000, 2), now])
+            os.kill(pid, signal.Signals[step["signal"]])
         elif "sleep" in step:
             read(step["sleep"])
     if error is None:
@@ -115,8 +96,7 @@ def main():
         os.kill(pid, signal.SIGKILL)
     status = os.waitpid(pid, 0)[1]
     result = {"code": os.waitstatus_to_exitcode(status), "output": text(), "error": error}
-    ending = {"handled": handled, "rawEnd": raw[-80:].decode("utf-8", "replace")}
-    print(json.dumps({**result, "longestPause": longest_pause, "ending": ending}))
+    print(json.dumps({**result, "longestPause": longest_pause}))
 
 
 main()
