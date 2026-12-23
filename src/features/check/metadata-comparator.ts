@@ -11,6 +11,7 @@ import {
   isSameNumber,
   isSamePage,
   isSameText,
+  isWithinOneYear,
 } from "./notation.js";
 import type { FieldDiff } from "./types.js";
 
@@ -105,7 +106,24 @@ function pairOf(
   return { field, ...values, isNotation: () => isSame(local ?? "", remote ?? "") };
 }
 
+/** Whether both have a value, and it is the same but for the notation */
+const isSamePair = ({ local, remote, isNotation }: FieldPair): boolean =>
+  local !== null && remote !== null && (local === remote || isNotation());
+
+/** Whether the remote record has a value that is not that of the reference */
+const isRealDifference = (pair: FieldPair): boolean => pair.remote !== null && !isSamePair(pair);
+
 function pairFields(local: LocalMetadataFields, remote: RemoteMetadata): FieldPair[] {
+  const page = pairOf("page", local.page, remote.page, isSamePage);
+  const volume = pairOf("volume", local.volume, remote.volume, (a, b) =>
+    isSameNumber("volume", a, b)
+  );
+  const issue = pairOf("issue", local.issue, remote.issue, (a, b) => isSameNumber("issue", a, b));
+  // Then the dates can be those of the electronic and the printed version
+  const isSamePlace = () =>
+    isSamePair(volume) && [page, issue].some(isSamePair) && ![page, issue].some(isRealDifference);
+  const dates = [datePartsOf(local.issued), datePartsOf(remote.issued)] as const;
+
   return [
     pairOf("title", local.title, remote.title, isSameText),
     {
@@ -126,14 +144,14 @@ function pairFields(local: LocalMetadataFields, remote: RemoteMetadata): FieldPa
       remote: normalizeType(remote.type, true),
       isNotation: () => false,
     },
-    pairOf("page", local.page, remote.page, isSamePage),
-    pairOf("volume", local.volume, remote.volume, (a, b) => isSameNumber("volume", a, b)),
-    pairOf("issue", local.issue, remote.issue, (a, b) => isSameNumber("issue", a, b)),
+    page,
+    volume,
+    issue,
     {
       field: "issued",
       local: formatDateParts(local.issued),
       remote: formatDateParts(remote.issued),
-      isNotation: () => isSameIssued(datePartsOf(local.issued), datePartsOf(remote.issued)),
+      isNotation: () => isSameIssued(...dates) || (isWithinOneYear(...dates) && isSamePlace()),
     },
   ];
 }
@@ -149,11 +167,11 @@ export function compareMetadata(
 ): MetadataComparisonResult {
   const fieldDiffs: FieldDiff[] = [];
   const notationDiffs: FieldDiff[] = [];
-  for (const { isNotation, ...diff } of pairFields(local, remote)) {
+  for (const pair of pairFields(local, remote)) {
+    const { isNotation: _isNotation, ...diff } = pair;
     // What the remote record lacks, it cannot correct
     if (diff.remote === null || diff.local === diff.remote) continue;
-    const list = diff.local !== null && isNotation() ? notationDiffs : fieldDiffs;
-    list.push(diff);
+    (isRealDifference(pair) ? fieldDiffs : notationDiffs).push(diff);
   }
   const changedFields = fieldDiffs.map(({ field }) => field);
   const result = { changedFields, fieldDiffs, notationDiffs };

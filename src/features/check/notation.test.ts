@@ -51,6 +51,10 @@ describe("text", () => {
       ["A study.", "A study"],
       ["Does it work?", "Does it work"],
       ["soft\u00adware", "software"],
+      ["10\u00b2 cells", "10<sup>2</sup> cells"],
+      ["10\u207b\u2076 cells", "10\n <jats:sup>\u22126</jats:sup> cells"],
+      ["per cm\u00b2", "per cm2"],
+      ["per cm2", "per cm<sup>2</sup>"],
     ],
     [
       ["A study of rats", "A study of mice"],
@@ -66,6 +70,9 @@ describe("text", () => {
       ["\u533b\u5b66\u6559\u80b2", "\u533b\u5b66 \u6559\u80b2"],
       ["?", "!"],
       ["C", "C++"],
+      ["10\u00b2 cells", "102 cells"],
+      ["10<sup>6</sup> cells", "106 cells"],
+      ["10\u00b2 cells", "10\u00b3 cells"],
     ]
   );
 });
@@ -87,6 +94,28 @@ describe("container-title", () => {
       ["J Phys A", "Journal of Physics A"],
       ["Z. Psychol.", "Zeitschrift f\u00fcr Psychologie"],
       ["Psycho-Oncol", "Psycho\u2010Oncology"],
+      // Common single letters
+      ["N Engl J Med", "The New England Journal of Medicine"],
+      ["N Z Med J", "New Zealand Medical Journal"],
+      ["Ann N Y Acad Sci", "Annals of the New York Academy of Sciences"],
+      ["J R Soc Med", "Journal of the Royal Society of Medicine"],
+      ["R. Soc. Open Sci.", "Royal Society Open Science"],
+      ["Proc R Soc B", "Proceedings of the Royal Society B"],
+      ["Am J Med", "American Journal of Medicine"],
+      ["Eur Heart J", "European Heart Journal"],
+      ["Bone Joint J", "The Bone & Joint Journal"],
+      ["Q J Exp Psychol", "Quarterly Journal of Experimental Psychology"],
+      ["S Afr Med J", "South African Medical Journal"],
+      // A subtitle in the form of the NLM
+      ["Example Medicine", "Example medicine : official journal of the Example Society"],
+      ["Ex. Med.", "Example medicine : official journal of the Example Society"],
+      ["Example Medicine", "Example medicine (Oxford, England) : a journal"],
+      // The place of publication
+      ["Diagnosis", "Diagnosis (Berl)"],
+      ["Cancers", "Cancers (Basel)"],
+      ["Example Med", "Example Medicine (Hoboken, N.J.)"],
+      ["Spine", "Spine (Phila Pa 1976)"],
+      ["Example Med (Basel)", "Example Medicine (Basel)."],
     ],
     [
       ["J Clin Med", "J Clin Medicine Res"],
@@ -106,6 +135,31 @@ describe("container-title", () => {
       ["Education and Health", "Education for Health"],
       ["J Clinical Med", "Journal Clin Medicine"],
       ["\u65e5\u672c \u533b\u5b66", "\u65e5\u672c \u533b\u5b66\u6559\u80b2"],
+      // A letter that can name a series
+      ["Physical Review A", "Physical Review Applied"],
+      ["Journal of Physics C", "Journal of Physics Communications"],
+      ["Phys Rev E", "Physical Review Energy"],
+      ["Med R", "Medical Royal"],
+      ["Med N", "Medical New"],
+      ["Med Z", "Medizinische Zeitschrift"],
+      // Another ending only
+      ["Medical Science", "Medical Sciences"],
+      ["Journal of Medical Science", "The Journal of Medical Sciences"],
+      ["European Journal of Pain", "European Journal of Paint"],
+      // Subtitles in another form, or of both
+      ["Journal A", "Journal A: Section B"],
+      ["Example Medicine", "Other medicine : a journal"],
+      ["Journal A : one", "Journal A : two"],
+      // Not the place, or another one
+      ["Example Medicine (Basel)", "Example Medicine (Berlin)"],
+      ["Example Medicine (Berl)", "Example Medicine (Berlin)"],
+      ["Example Physics", "Example Physics (A)"],
+      ["Example Physics", "Example Physics (Section A)"],
+      ["Example Medicine", "Example Medicine (1985)"],
+      ["Example Medicine", "Example Medicine (Clin Res Ed)"],
+      ["Example Medicine", "Example Medicine (Online)"],
+      ["Example Medicine", "Example Medicine (English)"],
+      ["Cancer", "Cancers (Basel)"],
       // Not the beginning of the word
       ["Natl Med", "National Medicine"],
     ]
@@ -129,6 +183,13 @@ describe("author", () => {
     [[person("Garc\u00eda", "Ana")], [person("Garc&iacute;a", "Ana")]],
     [[person("Smith")], [person("Smith", " ")]],
     [[person("Example Society")], [{ literal: "Example society" }]],
+    // The initials in the field of the family name
+    [[{ literal: "Good T.L." }], [person("Good", "Thomas Lee")]],
+    [[person("Yeung S.S.")], [person("Yeung", "S. S.")]],
+    [[person("de Vries B.")], [person("de Vries", "Bram")]],
+    [[{ literal: "Good T. L." }], [person("Good", "TL")]],
+    [[{ literal: "Good TL" }], [{ literal: "Good T.L." }]],
+    [[{ literal: "Good, T.-L." }], [person("Good", "Tom-Lee")]],
   ];
   const different: [AuthorName[], AuthorName[]][] = [
     [[person("Smith", "Megan J")], [person("Smith", "M. K.")]],
@@ -144,6 +205,12 @@ describe("author", () => {
       [person("Smith", "M"), person("Jones", "A")],
       [person("Jones", "A"), person("Smith", "M")],
     ],
+    [[{ literal: "Good T.L." }], [person("Good", "Lee Thomas")]],
+    [[{ literal: "Good T.L." }], [person("Good", "Thomas")]],
+    [[{ literal: "Good T.L." }], [person("Goode", "Thomas Lee")]],
+    [[{ literal: "Good T.L." }], [person("Good")]],
+    [[{ literal: "Study Group A" }], [{ literal: "Study Group B" }]],
+    [[{ literal: "Good Thomas" }], [person("Good", "Thomas")]],
     // The whole given name, not an initial
     [[person("\u738b", "\u660e")], [person("\u738b", "\u660e\u83ef")]],
     [[person("Organization", "World Health")], [{ literal: "World Health Organization" }]],
@@ -182,11 +249,12 @@ describe("page", () => {
       ["S12-S19", "s12-s19"],
       ["S9-S10", "S9-10"],
       ["1-5, 10-12", "1-5,10-2"],
+      ["1", "1-1"],
+      ["e10", "e10-e10"],
     ],
     [
       ["e123", "123"],
       ["123-129", "123-139"],
-      ["123", "123-129"],
       ["129-3", "129-133"],
       ["12-19", "112-119"],
       ["12 34", "1234"],
@@ -194,6 +262,20 @@ describe("page", () => {
       ["1-5", "1-5, 10-12"],
     ]
   );
+});
+
+describe("the first page only", () => {
+  it.each([
+    ["581-587", "581", true],
+    ["S581-7", "S581", true],
+    ["581", "581-587", false],
+    ["581-587", "587", false],
+    ["581-587", "58", false],
+    ["581-0", "581", false],
+    ["581-587, 590", "581", false],
+  ])("is nothing new in the remote record: %j and %j are the same: %s", (local, remote, same) => {
+    expect(isSamePage(local, remote)).toBe(same);
+  });
 });
 
 describe.each(["volume", "issue"] as const)("%s", (field) => {

@@ -261,6 +261,46 @@ describe("compareMetadata", () => {
       expect(result.classification).toBe("metadata_outdated");
     });
 
+    it.each([
+      ["volume and page", {}, {}, true],
+      ["volume and issue", { page: undefined, issue: "2" }, { page: undefined, issue: "02" }, true],
+      ["two years apart", { issued: { "date-parts": [[2014, 12]] } }, {}, false],
+      ["another volume", { volume: "12" }, {}, false],
+      ["no volume", { volume: undefined }, {}, false],
+      ["no remote volume", {}, { volume: undefined }, false],
+      ["neither page nor issue", { page: undefined }, { page: undefined }, false],
+      ["another page", { issue: "2", page: "5-9" }, { issue: "2" }, false],
+      ["another issue", { issue: "3" }, { issue: "2" }, false],
+      ["no local page", { issue: "2", page: undefined }, { issue: "2" }, false],
+    ])("can be the dates of two versions: %s", (_name, ofLocal, ofRemote, isNotation) => {
+      const base = { title: "Title", volume: "13", page: "1-9" };
+      const result = compareMetadata(
+        { ...base, issued: { "date-parts": [[2015, 12, 20]] }, ...ofLocal } as never,
+        { ...base, issued: { "date-parts": [[2016, 3]] }, ...ofRemote } as never
+      );
+      expect(result.changedFields.includes("issued")).toBe(!isNotation);
+      expect(result.notationDiffs.some(({ field }) => field === "issued")).toBe(isNotation);
+    });
+
+    it("do not make a mismatch of authors with their initials in one field", () => {
+      const single = {
+        title: "Title",
+        author: [{ literal: "Good T.L." }, { family: "Yeung S.S." }],
+      };
+      const good = { family: "Good", given: "Thomas Lee" };
+      const compareWith = (...author: RemoteMetadata["author"] & object) =>
+        compareMetadata(single, { title: "Title", author }).classification;
+      expect(compareWith(good, { family: "Yeung", given: "S. S." })).toBe("no_change");
+      expect(compareWith(good)).toBe("metadata_outdated");
+      expect(
+        compareWith({ family: "Good", given: "Arthur" }, { family: "Yeung", given: "Ben" })
+      ).toBe("metadata_mismatch");
+      const groups = [{ literal: "Study Group A" }, { literal: "Study Group B" }] as const;
+      expect(compareMetadata({ author: [groups[0]] }, { author: [groups[1]] }).classification).toBe(
+        "metadata_mismatch"
+      );
+    });
+
     it("do not hide a wrong registration", () => {
       const other = { ...remote, title: "A review of <i>dementia</i> care" };
       expect(compareMetadata(local, other)).toMatchObject({

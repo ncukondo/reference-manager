@@ -231,19 +231,43 @@ written, and real updates were lost among them (#209). So such a difference is *
 
 | Field | Only notation | Real differences, for example |
 |-------|---------------|-------------------------------|
-| `title`, `container-title`, names | Case; kinds of hyphens and dashes, quotation marks and spaces; Unicode form (NFKC), invisible characters; HTML entities; tags such as `<i>`, `<sub>`, `<jats:italic>`, `<mml:mi>` and the spaces around them; spaces next to punctuation; punctuation at the end | Accents (`Müller`, `Muller`); a missing hyphen; a space between two letters; `and` and `&` in a title; `Part I` and `Part II` |
-| `container-title` | One abbreviates the other: each word of the short one begins a word of the long one, in order, and only words such as "of", "the" and "and" are left out. `&` is "and" | `J Clin Med` and `J Clin Medicine Res`; `Natl` and `National`; the exceptions below |
-| `author` | An initial and the name (`Megan J`, `M. J.`, `MJ`); dots after initials; hyphen or space in a given name | Another number or order of authors; a missing given name or middle initial; `Meg` and `Megan` |
-| `issued` | One is the other with less detail (`2016-7`, `2016-7-1`) | Another year, month or day |
-| `page` | Case; a last page that is written short (`123-9`, `S12-19`); spaces around the dash | `e123` and `123`; `123` and `123-129` |
+| `title`, `container-title`, names | Case; kinds of hyphens and dashes, quotation marks and spaces; Unicode form (NFKC), invisible characters; HTML entities; tags such as `<i>`, `<sub>`, `<jats:italic>`, `<mml:mi>` and the spaces around them; spaces next to punctuation; punctuation at the end | Accents (`Müller`, `Muller`); a missing hyphen; a space between two letters; `and` and `&` in a title; `Part I` and `Part II`; a superscript number after a digit (`10²`, `10<sup>2</sup>`) and the same digits without it (`102`) |
+| `container-title` | One abbreviates the other: each word of the short one begins a word of the long one, in order, and only words such as "of", "the" and "and" are left out. `&` is "and". Only one has a subtitle after a colon with a space before it, as the NLM writes it (`Example medicine : a journal`), or the place of publication in parentheses at the end (`Cancers (Basel)`) | `Journal A` and `Journal A: Section B`; other text in both parentheses; `J Clin Med` and `J Clin Medicine Res`; `Natl` and `National`; the exceptions below |
+| `author` | An initial and the name (`Megan J`, `M. J.`, `MJ`); dots after initials; hyphen or space in a given name; the initials after the family name in one field (`Good T.L.` as `family` or `literal`, and `Good`, `Thomas Lee`) | Another number or order of authors; a missing given name or middle initial; `Meg` and `Megan` |
+| `issued` | One is the other with less detail (`2016-7`, `2016-7-1`); the dates of the electronic and the printed version (see below) | Another year, month or day |
+| `page` | Case; a last page that is written short (`123-9`, `S12-19`); spaces around the dash; one page as a range (`1`, `1-1`); the remote record has only the first page (`581-587` locally, `581` remotely) | `e123` and `123`; `123` locally and `123-129` remotely |
 | `volume`, `issue` | Case; the label (`Volume 13`, `No. 3`); leading zeros | `13` and `31`; `1` and `1-2` |
 | `type` | None | |
+
+**Two dates of one version**: the dates of the electronic and the printed version are often a year apart. Dates are taken for
+these if the years differ by at most one, and it is certain that the references are of the same place: both have the volume, and it is the same;
+both have the page or the issue, and it is the same; and neither page nor issue is a real difference.
+
+**Text in parentheses** counts as the place unless it has no words of letters, is one letter, or names a part, edition, subject or
+language (`(A)`, `(1985)`, `(Section A)`, `(Online)`, `(Clin Res Ed)`), which can be another journal.
+
+**Single letters** in a journal title are only the same letter, as they can name a series (`Physical Review A` is not
+`Physical Review Applied`), except these:
+
+| Letter | Word | Where |
+|--------|------|-------|
+| `J` | Journal | anywhere |
+| `Q` | Quarterly | before "Journal" |
+| `Z` | Zeitschrift | at the beginning |
+| `R` | Royal | before "Society", "College", "Academy" |
+| `N` | New | before "England", "Zealand", "York"; `Z` and `Y` after it |
+| `S`, `E`, `W` | South, East, West | before "Africa(n)" |
+| `U S` | United States | together |
 
 Not taken for an abbreviation of a journal title, as several journals can be meant and there is no list of journals:
 
 - An acronym (`BMJ`, `J A P`): Journal of Applied Physics, Physiology, Psychology, ...
 - A title of one word: `Cancer` and `Cancers`, `Age` and `Ageing` are different journals, and titles of one word are not abbreviated
+- Words that differ only in one or two letters at the end, if nothing else is shortened: `Medical Science` and `Medical Sciences`
 - A word with digits, or in Chinese, Japanese or Korean, which must be equal
+
+Known limits, as there is no list of journals: a short stem fits several words, so `J Phys` is taken for both Journal of
+Physics and Journal of Physiology, and `Medical Care` for Medical Careers. A superscript in MathML (`<mml:msup>`) is read like plain digits.
 
 Their number is told once for the run, in the text output after the summary and in the JSON output (`notationDifferences`).
 It also counts such differences of references that have findings. They are not saved.
@@ -274,7 +298,8 @@ the same name stored as a `family` name without a given name. Names are read as 
 Organizations): an entry with a `family` name is a person, also if it has a `name`. A list with one author without a
 name (`[{}]`), stored by an earlier version, is compared as no author (#205).
 
-Entities and tags are left out of the words. A title, or authors, that differ only in notation never make a mismatch.
+Entities and tags are left out of the words. A name with its initials in one field (`Good T.L.`) counts as the family name
+if the first initial is the same, too. A title, or authors, that differ only in notation never make a mismatch.
 
 **Overall classification**, of the real differences only:
 - Title mismatched OR author mismatched → `metadata_mismatch`

@@ -19,7 +19,11 @@ const TAG_IN_WORD = toTagPattern(`(?:jats:)?(?:sub|sup)|(?:mml:)?(?:${MATH_TAGS}
 
 const DASHES = /[\p{Pd}\u2212\u2043]+/gu;
 const QUOTES = /["'`\u00b4\u2018-\u201f\u2032\u2039\u203a\u02b9\u02bc\u00ab\u00bb]/g;
-const PUNCTUATION_AT_END = /[\s.,;:!?\u3001\u3002]+$/;
+const PUNCTUATION_OR_SPACE = /[\s.,;:!?\u3001\u3002]/;
+/** A superscript number after a digit, which is not the same without it: `10\u00b2`, `10<sup>6</sup>` */
+const EXPONENT_TAG =
+  /(\d)\s*<(?:jats:)?sup(?:\s[^<>]*)?>\s*([+\u2212\p{Pd}]?\d+)\s*<\/(?:jats:)?sup>/giu;
+const EXPONENT_CHARACTERS = /(\d)([\u207a\u207b]?[\u00b2\u00b3\u00b9\u2070\u2074-\u2079]+)/g;
 /** Scripts in which one character can be a word or a name */
 const WHOLE_WORD_SCRIPT =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
@@ -29,10 +33,18 @@ export function toPlainText(text: string): string {
   return decodeKeywordEntities(text).replace(TAG_IN_WORD, "").replace(TAG, " ");
 }
 
+function trimPunctuationAtEnd(text: string): string {
+  let end = text.length;
+  while (end > 0 && PUNCTUATION_OR_SPACE.test(text.charAt(end - 1))) end--;
+  return text.slice(0, end);
+}
+
 /** A text in one notation, with `MARK` for each tag, and any white space */
 function fold(text: string): string {
   const folded = decodeKeywordEntities(text)
     .replaceAll(MARK, "")
+    .replace(EXPONENT_TAG, "$1^$2")
+    .replace(EXPONENT_CHARACTERS, "$1^$2")
     .replace(TAG, MARK)
     // Before NFKC, which makes a space and an accent of an acute
     .replace(QUOTES, "'")
@@ -44,7 +56,7 @@ function fold(text: string): string {
     .toLowerCase()
     .replaceAll("\u03c2", "\u03c3");
   // A text of punctuation only stays
-  return folded.replace(PUNCTUATION_AT_END, "") || folded;
+  return trimPunctuationAtEnd(folded) || folded;
 }
 
 /** The characters of a text without the white space, and where that was: before which character */
@@ -100,42 +112,147 @@ function wordsOf(title: string): string[] {
     .filter(Boolean);
 }
 
-/** Whether a word is the other or, unless it has digits or is of a script without letters, begins it */
-function beginsWord(short: string, long: string): boolean {
-  if (short === long) return true;
-  return long.startsWith(short) && !/\p{N}/u.test(short) && !WHOLE_WORD_SCRIPT.test(short);
+/**
+ * What a single letter stands for in a journal title, and next to which word if it is not certain alone.
+ * Any other letter is only itself, as it can name a series: `Physical Review A` is not `... Applied`
+ */
+const LETTERS: { letter: string; word: RegExp; before?: RegExp; after?: RegExp; first?: true }[] = [
+  { letter: "j", word: /^(?:journal|jornal)$/ },
+  { letter: "q", word: /^quarterly$/, before: /^journal$/ },
+  { letter: "z", word: /^zeitschrift$/, first: true },
+  { letter: "r", word: /^royal$/, before: /^(?:society|college|academy)$/ },
+  { letter: "n", word: /^new$/, before: /^(?:england|zealand|york)$/ },
+  { letter: "z", word: /^zealand$/, after: /^new$/ },
+  { letter: "y", word: /^york$/, after: /^new$/ },
+  { letter: "s", word: /^south$/, before: /^african?$/ },
+  { letter: "e", word: /^east$/, before: /^african?$/ },
+  { letter: "w", word: /^west$/, before: /^african?$/ },
+  { letter: "u", word: /^united$/, before: /^states$/ },
+  { letter: "s", word: /^states$/, after: /^united$/ },
+];
+
+/** Whether a word is the one at `at` of the long title, or an abbreviation of it: its beginning */
+function standsFor(short: string, long: string[], at: number): boolean {
+  const word = long[at] ?? "";
+  if (short === word) return true;
+  if ([...short].length === 1) {
+    return LETTERS.some(
+      ({ letter, word: whole, before, after, first }) =>
+        letter === short &&
+        whole.test(word) &&
+        (!before || before.test(long[at + 1] ?? "")) &&
+        (!after || after.test(long[at - 1] ?? "")) &&
+        (!first || at === 0)
+    );
+  }
+  return word.startsWith(short) && !/\p{N}/u.test(short) && !WHOLE_WORD_SCRIPT.test(short);
+}
+
+interface WordPair {
+  word: string;
+  whole: string;
 }
 
 /**
- * Whether each word of the short title begins a word of the long one, in order, and only words such as
- * "of" are left out.
+ * The words of the short title with those of the long one that they stand for, in order; undefined if there
+ * is another word than "of" and the like that has none.
  */
-function isAbbreviation(short: string[], long: string[]): boolean {
-  const pairs: [string, string][] = [];
-  const rest = [...long];
-  for (const [index, word] of short.entries()) {
-    while (rest[0] !== undefined && rest[0] !== word && SKIPPED_WORDS.has(rest[0])) rest.shift();
-    const next = rest[0];
-    if (next !== undefined && beginsWord(word, next)) {
-      pairs.push([word, next]);
-      rest.shift();
-    } else if (index > 0 || word !== "the") {
-      return false;
-    }
+function pairWords(short: string[], long: string[]): WordPair[] | undefined {
+  const pairs: WordPair[] = [];
+  let at = 0;
+  // The long title may lack the article
+  const words = short[0] === "the" && long[0] !== "the" ? short.slice(1) : short;
+  for (const word of words) {
+    while (long[at] !== word && SKIPPED_WORDS.has(long[at] ?? "")) at++;
+    const whole = long[at];
+    if (whole === undefined || !standsFor(word, long, at)) return undefined;
+    pairs.push({ word, whole });
+    at++;
   }
-  if (rest.length > 0 || pairs.length === 0) return false;
-  if (pairs.every(([word, whole]) => word === whole)) return true;
-  // One word is not abbreviated (`Cancer` and `Cancers` are two journals), and single letters are an
-  // acronym, which several journals can share
-  const counted = pairs.filter(([word]) => !SKIPPED_WORDS.has(word));
-  return counted.length > 1 && counted.some(([word]) => word.length > 1);
+  return at === long.length ? pairs : undefined;
 }
 
-/** As `isSameText`, or one is an abbreviation of the other, such as `Med. Teach.` */
-export function isSameContainerTitle(a: string, b: string): boolean {
+/** Whether the short title is the long one with abbreviated words, or without words such as "of" */
+function isAbbreviation(short: string[], long: string[]): boolean {
+  const pairs = pairWords(short, long);
+  if (!pairs || pairs.length === 0) return false;
+  const shortened = pairs.filter(({ word, whole }) => word !== whole);
+  if (shortened.length === 0) return true;
+  // Another ending is no abbreviation: `Medical Science` and `Medical Sciences` can be two journals
+  if (shortened.every(({ word, whole }) => whole.length - word.length <= 2)) return false;
+  // One word is not abbreviated (`Cancer` and `Cancers` are two journals), and single letters are an
+  // acronym, which several journals can share
+  const counted = pairs.filter(({ word }) => !SKIPPED_WORDS.has(word));
+  return counted.length > 1 && counted.some(({ word }) => word.length > 1);
+}
+
+function isSameWording(a: string, b: string): boolean {
   if (isSameText(a, b)) return true;
   const [wordsOfA, wordsOfB] = [wordsOf(a), wordsOf(b)];
   return isAbbreviation(wordsOfA, wordsOfB) || isAbbreviation(wordsOfB, wordsOfA);
+}
+
+/** A title and what is in the parentheses at its end */
+function splitParentheses(title: string): { title: string; inside?: string } {
+  const text = trimPunctuationAtEnd(title);
+  if (!/[)\uff09]$/.test(text)) return { title };
+  const start = Math.max(text.lastIndexOf("("), text.lastIndexOf("\uff08"));
+  const before = text.slice(0, Math.max(start, 0));
+  return before.trim() ? { title: before, inside: text.slice(start + 1, -1) } : { title };
+}
+
+/** Words that tell a part or edition of a journal, not its place */
+const PART_WORD =
+  /^(?:sections?|sect|series|ser|parts?|suppl\p{L}*|ed|edn|edition|online|print|internet|electronic|web)$/u;
+/** What the text in parentheses begins with if it is a subject or a language */
+const SUBJECT_WORD =
+  /^(?:sci|sciences?|research|res|clin|clinical|med|medical|medicine|bio\p{L}*|phys|physics|physical|chem\p{L}*|math\p{L}*|engineering|appl|applied|gen|general|theor\p{L}*|engl?|english|french|german|spanish|russian|chinese|japanese)$/u;
+
+/** Whether a text in parentheses can be the place of publication, as in `Cancers (Basel)` */
+function isPlace(inside: string): boolean {
+  const words = wordsOf(inside);
+  const [first = ""] = words;
+  return (
+    first.length > 1 &&
+    /^\p{L}+$/u.test(first) &&
+    !WHOLE_WORD_SCRIPT.test(inside) &&
+    !SUBJECT_WORD.test(first) &&
+    !words.some((word) => PART_WORD.test(word))
+  );
+}
+
+/** Whether two titles are the same, also if one of them has its place in parentheses */
+function isSameWithoutPlace(a: string, b: string): boolean {
+  const [ofA, ofB] = [splitParentheses(a), splitParentheses(b)];
+  const [inA, inB] = [ofA.inside, ofB.inside];
+  if (inA !== undefined && inB !== undefined) {
+    return isSameText(inA, inB) && isSameWording(ofA.title, ofB.title);
+  }
+  const inside = inA ?? inB;
+  if (inside !== undefined && isPlace(inside)) return isSameWording(ofA.title, ofB.title);
+  return isSameWording(a, b);
+}
+
+/** The title before ` : `, with which the NLM adds a subtitle; undefined if there is none */
+function withoutSubtitle(title: string): string | undefined {
+  const colon = title.search(/\s[:\uff1a]/);
+  const main = title.slice(0, Math.max(colon, 0));
+  // Not one inside of parentheses
+  const isOpen = main.lastIndexOf("(") > main.lastIndexOf(")");
+  return main.trim() && !isOpen ? main : undefined;
+}
+
+/**
+ * As `isSameText`, or one is an abbreviation of the other, such as `Med. Teach.`, or only one has a
+ * subtitle in the form of the NLM, or a place in parentheses.
+ */
+export function isSameContainerTitle(a: string, b: string): boolean {
+  const [ofA, ofB] = [decodeKeywordEntities(a), decodeKeywordEntities(b)];
+  if (isSameWithoutPlace(ofA, ofB)) return true;
+  const [mainOfA, mainOfB] = [withoutSubtitle(ofA), withoutSubtitle(ofB)];
+  if (mainOfA !== undefined && mainOfB === undefined) return isSameWithoutPlace(mainOfA, ofB);
+  if (mainOfB !== undefined && mainOfA === undefined) return isSameWithoutPlace(ofA, mainOfB);
+  return false;
 }
 
 /** The names in a given name; `MJ` can also be two initials */
@@ -143,7 +260,7 @@ function readGivenName(given: string): string[][] {
   const names = fold(given)
     .split(/[\s.\-\uE000]+/)
     .filter(Boolean);
-  return /^\p{Lu}{2,3}$/u.test(given.trim()) ? [names, [...(names[0] ?? "")]] : [names];
+  return /^\p{Lu}{2,3}\.?$/u.test(given.trim()) ? [names, [...(names[0] ?? "")]] : [names];
 }
 
 function isInitialOf(initial: string, name: string): boolean {
@@ -162,17 +279,49 @@ function isSameGivenName(a: string, b: string): boolean {
   return readGivenName(a).some((ofA) => readGivenName(b).some((ofB) => isSame(ofA, ofB)));
 }
 
-/** Whether the same authors are given in the same order. An organization can be a `literal` or a `family` */
+/** More words of initials are not looked for */
+const MAX_INITIALS = 4;
+
+type FullName = { family: string; given: string };
+
+/** An author as a family and a given name. An organization can be a `literal` or a `family` */
+const fullNameOf = ({ literal, family, given }: AuthorName): FullName =>
+  literal ? { family: literal, given: "" } : { family: family ?? "", given: given ?? "" };
+
+/**
+ * How an author whose whole name is in one field can be read as a family name and initials: `Good T.L.`, and
+ * `Li T.` and `Good T L` in more than one way. Empty for a name in two fields, or without initials.
+ */
+export function splitInitials(author: AuthorName): FullName[] {
+  const { family, given } = fullNameOf(author);
+  if (given.trim()) return [];
+  const words = toPlainText(family).trim().split(/\s+/);
+  const names: FullName[] = [];
+  const least = Math.max(1, words.length - MAX_INITIALS);
+  for (let at = words.length - 1; at >= least; at--) {
+    if (!/^(?:\p{Lu}\.?-?){1,3}$/u.test(words[at] ?? "")) break;
+    names.push({ family: words.slice(0, at).join(" "), given: words.slice(at).join(" ") });
+  }
+  return names;
+}
+
+const isSameName = (a: FullName, b: FullName): boolean =>
+  isSameText(a.family, b.family) && isSameGivenName(a.given, b.given);
+
+function isSameAuthor(a: AuthorName, b: AuthorName): boolean {
+  if (isSameName(fullNameOf(a), fullNameOf(b))) return true;
+  const [splitA, splitB] = [splitInitials(a), splitInitials(b)];
+  if (splitA.length === 0 && splitB.length === 0) return false;
+  const [namesOfA, namesOfB] = [
+    [fullNameOf(a), ...splitA],
+    [fullNameOf(b), ...splitB],
+  ];
+  return namesOfA.some((nameOfA) => namesOfB.some((nameOfB) => isSameName(nameOfA, nameOfB)));
+}
+
+/** Whether the same authors are given in the same order */
 export function isSameAuthors(a: AuthorName[], b: AuthorName[]): boolean {
-  if (a.length !== b.length) return false;
-  return a.every((author, i) => {
-    const other = b[i] ?? {};
-    const givenOf = ({ literal, given }: AuthorName) => (literal ? "" : (given ?? ""));
-    return (
-      isSameText(author.literal || author.family || "", other.literal || other.family || "") &&
-      isSameGivenName(givenOf(author), givenOf(other))
-    );
-  });
+  return a.length === b.length && a.every((author, i) => isSameAuthor(author, b[i] ?? {}));
 }
 
 /** Whether one date is the other, or the same with less detail. The parts are year, month and day */
@@ -181,27 +330,46 @@ export function isSameIssued(a: unknown[], b: unknown[]): boolean {
   return length > 0 && a.slice(0, length).every((part, i) => Number(part) === Number(b[i]));
 }
 
-/** `123-9` as `123-129` */
-function completeLastPage(range: string): string {
-  const [, prefix = "", first = "", lastPrefix = "", last = ""] =
-    /^(\D*)(\d+)-(\D*)(\d+)$/.exec(range) ?? [];
-  if (last === "" || (lastPrefix !== "" && lastPrefix !== prefix)) return range;
-  const whole = first.slice(0, Math.max(0, first.length - last.length)) + last;
-  if (Number(whole) < Number(first)) return range;
-  return `${prefix}${first}-${prefix}${whole}`;
+/**
+ * Whether two dates are at most a year apart, as those of the electronic and the printed version. Only for
+ * references that are known to be in the same volume.
+ */
+export function isWithinOneYear(a: unknown[], b: unknown[]): boolean {
+  return a.length > 0 && b.length > 0 && Math.abs(Number(a[0]) - Number(b[0])) <= 1;
 }
 
-/** Whether pages differ at most in the kind of dash, case, or a last page that is written short */
-export function isSamePage(a: string, b: string): boolean {
-  const [ofA, ofB] = [a, b].map((page) =>
-    fold(page)
-      .trim()
-      .replace(/\s*([-,])\s*/g, "$1")
-      .split(",")
-      .map(completeLastPage)
-      .join(",")
-  );
-  return ofA === ofB;
+/** The first and last page of a range, also of one that is written short: `123-9` */
+function readRange(pages: string): { first: string; last: string } | undefined {
+  const [, prefix = "", first = "", lastPrefix = "", last = ""] =
+    /^(\D*)(\d+)-(\D*)(\d+)$/.exec(pages) ?? [];
+  if (last === "" || (lastPrefix !== "" && lastPrefix !== prefix)) return undefined;
+  const whole = first.slice(0, Math.max(0, first.length - last.length)) + last;
+  if (Number(whole) < Number(first)) return undefined;
+  return { first: prefix + first, last: prefix + whole };
+}
+
+/** Pages in one notation, each range complete, and one of a single page as this page */
+function foldPages(pages: string): string {
+  return fold(pages)
+    .replace(/\s+/g, " ")
+    .replace(/ ?([-,]) ?/g, "$1")
+    .trim()
+    .split(",")
+    .map((part) => {
+      const range = readRange(part);
+      if (!range) return part;
+      return range.first === range.last ? range.first : `${range.first}-${range.last}`;
+    })
+    .join(",");
+}
+
+/**
+ * Whether pages differ at most in the kind of dash, case, or a last page that is written short, or the
+ * remote record has only the first page, which tells nothing new.
+ */
+export function isSamePage(local: string, remote: string): boolean {
+  const [ofLocal, ofRemote] = [foldPages(local), foldPages(remote)];
+  return ofLocal === ofRemote || readRange(ofLocal)?.first === ofRemote;
 }
 
 const NUMBER_LABELS = {

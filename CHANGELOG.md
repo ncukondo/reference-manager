@@ -43,7 +43,8 @@ Breaking changes, each described below:
 ### Changed
 
 - **`ref check` does not report differences that are only notation** (#209), such as `Med. Teach.` and `Medical Teacher`,
-  `Megan J` and `M. J.`, upper and lower case, `<i>` tags, kinds of dashes, `2016-7` and `2016-7-1`, `13` and `Volume 13`. They
+  `Megan J` and `M. J.`, upper and lower case, `<i>` tags, kinds of dashes, `2016-7` and `2016-7-1`, `13` and `Volume 13`,
+  `Cancers` and `Cancers (Basel)`, `Good T.L.` in one field, the dates of the electronic and the printed version. They
   make neither `[OUTDATED]` nor `[MISMATCH]`. A line after the summary has their number, and so has the JSON
   output (`notationDifferences`, for each result and in `summary`)
   - `metadata_outdated` and `metadata_mismatch` that earlier versions saved for such differences go with the next check of the
