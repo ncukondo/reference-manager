@@ -353,12 +353,31 @@ describe("a change of the reference while it is checked", () => {
     for (const checked_at of [daysAgo(0), daysAgo(0.5)]) {
       reference({ DOI }, previous());
       const theirs = { ...previous(byCrossref), checked_at };
-      const { notSaved } = await checkDuring(crossref.clean, { check: theirs });
-      expect(notSaved).toBeUndefined();
+      const { results, notSaved } = await checkDuring(crossref.clean, { check: theirs });
+      // The output of this check does not have it, so it says that the library does
+      expect(results).toMatchObject([{ status: "ok", findings: [] }]);
+      expect(notSaved).toEqual([
+        {
+          id: "ref",
+          kept: ["retracted"],
+          reason:
+            "Another check saved a finding meanwhile (retracted), which stays in the library. Check again with `--days 0`",
+        },
+      ]);
       expect(saved()).toMatchObject({
         status: "retracted",
         findings: [{ ...byCrossref, kept_from: checked_at }],
       });
+    }
+  });
+
+  it("by another check with the same finding, or none: nothing to say", async () => {
+    for (const theirs of [previous(byCrossref), previous()]) {
+      reference({ DOI }, previous());
+      const check = { ...theirs, checked_at: daysAgo(0) };
+      const { notSaved } = await checkDuring(crossref.retracted, { check });
+      expect(notSaved).toBeUndefined();
+      expect(savedTypes()).toEqual(["retracted"]);
     }
   });
 
@@ -454,4 +473,103 @@ it("copes with a hand-edited check", async () => {
   const result = await check({ crossref: down }, {});
   expect(result?.findings).toMatchObject([{ type: "metadata_outdated", details: {} }]);
   expect(result?.findings[0]?.details).toEqual({});
+});
+
+describe("the update types of Crossref (#199)", () => {
+  const updatedBy = (...types: string[]) =>
+    record({ "updated-by": types.map((type) => ({ type, DOI: `10.1234/${type}` })) });
+  const correction = {
+    type: "correction",
+    message: "Correction published",
+    doi: "10.1234/correction",
+  };
+
+  it("saves a withdrawal, keeps it when Crossref fails, and drops it when Crossref answers", async () => {
+    reference({ DOI });
+    await check({ crossref: updatedBy("correction", "withdrawal") });
+    const withdrawn = {
+      type: "withdrawn",
+      message: "This article was withdrawn",
+      details: { retraction_doi: "10.1234/withdrawal" },
+      sources: { crossref: DOI },
+    };
+    expect(saved()).toEqual({
+      checked_at: expect.any(String),
+      identifiers: { DOI },
+      status: "withdrawn",
+      findings: [withdrawn],
+      notices: [correction],
+    });
+
+    const kept = await check({ crossref: down });
+    expect(kept).toMatchObject({
+      status: "warning",
+      findings: [{ type: "withdrawn", keptFrom: expect.any(String) }],
+      notices: [correction],
+    });
+    expect(saved()).toMatchObject({ status: "withdrawn", notices: [correction] });
+
+    expect((await check({ crossref: crossref.clean }))?.status).toBe("ok");
+    expect(saved()).not.toHaveProperty("notices");
+    expect(savedTypes()).toEqual([]);
+  });
+
+  it("saves the kind of a new version, and reads it again", async () => {
+    reference({ DOI });
+    await check({ crossref: updatedBy("new_edition") });
+    expect(saved()?.findings[0]?.details).toEqual({
+      new_doi: "10.1234/new_edition",
+      update_type: "new_edition",
+    });
+    const kept = await check({ crossref: down });
+    expect(kept?.findings[0]?.details).toEqual({
+      newDoi: "10.1234/new_edition",
+      updateType: "new_edition",
+    });
+  });
+
+  it("saves ok with notices, and --days applies", async () => {
+    reference({ DOI });
+    await check({ crossref: updatedBy("correction") });
+    expect(saved()).toMatchObject({ status: "ok", findings: [], notices: [correction] });
+    expect((await check({}, {}))?.status).toBe("skipped");
+  });
+
+  it("adds what can be read to the notices of the previous check if the rest cannot", async () => {
+    reference({ DOI });
+    await check({ crossref: updatedBy("correction") });
+    const erratum = { type: "erratum", DOI: "10.1234/erratum" };
+    const again = { type: "correction", DOI: "10.1234/CORRECTION" };
+    const result = await check({ crossref: record({ "updated-by": [erratum, again, null] }) });
+    expect(result?.status).toBe("unverified");
+    expect(result?.notices?.map(({ type }) => type)).toEqual(["erratum", "correction"]);
+  });
+
+  it("drops the notices of another DOI", async () => {
+    reference({ DOI });
+    await check({ crossref: updatedBy("correction") });
+    reference({ DOI: "10.1234/b" }, saved());
+    expect(await check({ crossref: down })).not.toHaveProperty("notices");
+  });
+
+  it("reads notices of another form in a file edited by hand as none", async () => {
+    for (const notices of ["text", [null, { type: "correction" }, { message: 1, type: "x" }]]) {
+      reference({ DOI }, { ...previous(), identifiers: { DOI }, notices } as Check);
+      expect(await check({ crossref: down })).not.toHaveProperty("notices");
+    }
+  });
+
+  it("clears the retraction that 0.39.0 saved for the notice of a retraction", async () => {
+    reference({ DOI }, previous(legacy));
+    const notice = record({ "update-to": [{ type: "retraction", DOI: "10.1234/retracted" }] });
+    expect((await check({ crossref: notice }))?.status).toBe("ok");
+    expect(saved()).toMatchObject({ status: "ok", findings: [] });
+  });
+
+  it("keeps the retraction of PubMed beside a withdrawal in Crossref", async () => {
+    reference({ DOI, PMID }, previous(byPubmed));
+    await check({ crossref: updatedBy("withdrawal"), pubmed: down });
+    expect(savedTypes()).toEqual(["withdrawn", "retracted"]);
+    expect(saved()?.status).toBe("retracted");
+  });
 });

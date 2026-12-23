@@ -5,6 +5,9 @@
 export type CheckStatus =
   | "ok"
   | "retracted"
+  | "withdrawn"
+  | "removed"
+  | "partially_retracted"
   | "concern"
   | "version_changed"
   | "metadata_mismatch"
@@ -16,9 +19,12 @@ export interface CheckFinding {
   type: CheckStatus;
   message: string;
   details?: {
+    /** The notice of a retraction, withdrawal, removal or expression of concern, and its date */
     retractionDoi?: string;
     retractionDate?: string;
     newDoi?: string;
+    /** `new_version` or `new_edition`; absent if `newDoi` is the published version of a preprint */
+    updateType?: string;
     updatedFields?: string[];
     fieldDiffs?: Array<{
       field: string;
@@ -35,7 +41,17 @@ export interface CheckFinding {
   keptFrom?: string;
 }
 
-/** The text of a finding of PubMed, which gives no details */
+/** An update that is worth knowing, but no problem of the reference, such as a correction (#199) */
+export interface CheckNotice {
+  /** Crossref's update type: `correction`, `erratum`, ..., or one that is not known here */
+  type: string;
+  message: string;
+  /** The DOI of the notice */
+  doi?: string;
+  date?: string;
+}
+
+/** The text of a finding of PubMed, which gives no details. `concern` only in checks saved before #199 */
 export const PUBMED_MESSAGES: { [type in CheckStatus]?: string } & Record<
   "retracted" | "concern",
   string
@@ -73,6 +89,8 @@ export interface CheckResult {
    */
   status: "ok" | "warning" | "unverified" | "skipped";
   findings: CheckFinding[];
+  /** They do not change the status. Absent if there are none */
+  notices?: CheckNotice[];
   /** Absent if all was checked */
   unverified?: Unverified[];
   checkedAt: string;

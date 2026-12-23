@@ -70,7 +70,7 @@ describe("queryPubmed", () => {
     expect(result.isRetracted).toBe(false);
   });
 
-  it("should detect retraction notice", async () => {
+  it("should not take the notice of a retraction for a retracted article (#199)", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
@@ -88,7 +88,7 @@ describe("queryPubmed", () => {
 
     expect(result.success).toBe(true);
     if (!result.success) return;
-    expect(result.isRetracted).toBe(true);
+    expect(result.isRetracted).toBe(false);
   });
 
   it("should handle fetch errors", async () => {
@@ -187,28 +187,6 @@ describe("queryPubmed", () => {
     expect(await queryPubmed("12345678")).toEqual({
       success: true,
       isRetracted: false,
-      hasConcern: false,
     });
-  });
-
-  it("should detect expression of concern via pubtype", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
-        result: {
-          "12345678": {
-            uid: "12345678",
-            pubtype: ["Journal Article", "Expression of Concern"],
-            title: "Article with Concern",
-          },
-        },
-      }),
-    });
-
-    const result = await queryPubmed("12345678");
-
-    expect(result.success).toBe(true);
-    if (!result.success) return;
-    expect(result.hasConcern).toBe(true);
   });
 });
