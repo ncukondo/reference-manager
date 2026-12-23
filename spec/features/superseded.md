@@ -159,7 +159,8 @@ not reported again on the next.
 
 TTY only, matching `check --fix`: which record to keep is a judgement call, and there is no safe
 default to apply unattended. Each group is presented with its members, one pre-selected as the
-suggestion, plus a skip option. The suggestion ranks by metadata completeness first, then later
+suggestion, plus a skip option. Enter goes on to the next group, Esc skips the group, and Ctrl-C ends
+`--fix` and keeps what was marked before (`check.md`, "Answering"). The suggestion ranks by metadata completeness first, then later
 publication year — that ordering is what separates an online-first record from its version of
 record, which is the one that gained volume, issue and page numbers.
 

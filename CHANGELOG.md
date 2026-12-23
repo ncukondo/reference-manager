@@ -52,6 +52,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Corrections, errata, addenda, clarifications and update types that `ref` does not know are shown as notices
     under the reference. They change neither its status nor the exit code. `-o json` and `custom.check` have them
     in `notices`
+- **`ref check --fix` goes on after Enter** (#204). Enter and Esc did nothing, and Ctrl-C then applied the last
+  choice. Now Enter applies the choice and goes on to the next finding, and Esc skips the finding. Ctrl-C ends
+  `--fix` without applying anything more; what was applied before stays, and the summary is shown
+  - After a reference was removed, its other findings are no longer asked
+  - The same for `ref duplicates --fix`, which had the same defect
 - **One RIS record is one reference** (#190): a record with an empty `TY` was merged into the one before it, or made
   the whole file fail
   - Each record is read on its own. One that cannot be read (such as one with two `PY`) is reported with its number

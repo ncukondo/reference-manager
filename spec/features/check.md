@@ -554,6 +554,18 @@ Default `--fix` behavior updates all changed fields at once. Individual field se
 
 Non-TTY: `--fix` exits with error.
 
+### Answering
+
+The findings are asked one after the other:
+
+- Enter applies the chosen action and goes on to the next finding
+- Esc skips this finding only
+- Ctrl-C ends `--fix`. This finding and those after it are left as they are, what was applied before stays, and
+  the summary says so. The exit code is 0
+- After a reference was removed, its other findings are not asked
+
+`duplicates --fix` handles the keys in the same way. See: `src/features/interactive/select-prompt.ts`
+
 ### Writing the Fixes
 
 Each fix is one write, computed from the reference as it is then (ADR-018, section 3):
