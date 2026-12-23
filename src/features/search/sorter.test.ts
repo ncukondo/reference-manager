@@ -399,4 +399,15 @@ describe("sortResults", () => {
       expect(results.map((r) => r.reference.id)).toEqual(originalOrder);
     });
   });
+
+  it("should sort an organization by its name among the first authors (#187)", () => {
+    const withAuthor = (id: string, author: CslItem["author"]) =>
+      createSearchResult({ reference: { ...createReference(id, "T", 2020), author } });
+    const sorted = sortResults([
+      withAuthor("z", [{ family: "Zeta" }]),
+      withAuthor("w", [{ literal: "World Health Organization" }]),
+      withAuthor("a", [{ family: "Alpha" }]),
+    ]);
+    expect(sorted.map(({ reference }) => reference.id)).toEqual(["a", "w", "z"]);
+  });
 });

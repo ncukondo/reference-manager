@@ -26,15 +26,15 @@
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] RIS record splitting: CRLF, no `ER`, `ER` with and without trailing space, text before the first record,
+- [x] RIS record splitting: CRLF, no `ER`, `ER` with and without trailing space, text before the first record,
       wrapped lines, the examples of #190 with and without dates
-- [ ] Failures per record, reported by `ref add` (text, JSON, exit code)
-- [ ] Empty and unknown types with a warning
-- [ ] NBIB: number of entries and records agree
-- [ ] BibTeX: U+3000 in title, author, journal, note, keywords; a Japanese export as sample (made-up data)
+- [x] Failures per record, reported by `ref add` (text, JSON, exit code)
+- [x] Empty and unknown types with a warning
+- [x] NBIB: number of entries and records agree
+- [x] BibTeX: U+3000 in title, author, journal, note, keywords; a Japanese export as sample (made-up data)
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
-- [ ] PR created
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
+- [x] PR created

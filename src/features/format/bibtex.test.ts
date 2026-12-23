@@ -111,6 +111,35 @@ describe("BibTeX Output Formatter", () => {
       expect(result).toContain("author = {Smith, John and Doe, Alice}");
     });
 
+    it("should write organizations in braces, also among persons and editors (#187)", () => {
+      const names = [{ literal: "World Health Organization" }, { family: "Doe", given: "Alice" }];
+      const result = formatBibtex([{ ...book, author: names, editor: names }]);
+
+      expect(result).toContain("author = {{World Health Organization} and Doe, Alice}");
+      expect(result).toContain("editor = {{World Health Organization} and Doe, Alice}");
+    });
+
+    it("should write particles and suffixes of authors and editors (#187)", () => {
+      const names = [
+        { family: "Berg", given: "Jan", "non-dropping-particle": "van der" },
+        { family: "Humboldt", given: "Alex", "dropping-particle": "von" },
+        { family: "King", given: "Ann", suffix: "Jr" },
+        { family: "King", suffix: "Jr" },
+      ];
+      const expected = "{van der Berg, Jan and von Humboldt, Alex and King, Jr, Ann and King, Jr,}";
+      const result = formatBibtex([{ ...book, author: names, editor: names }]);
+
+      expect(result).toContain(`author = ${expected}`);
+      expect(result).toContain(`editor = ${expected}`);
+    });
+
+    it("should write a family name alone as it is, also with a comma or 'and' (#187)", () => {
+      const author = [{ family: "Example, Group" }, { family: "Rock and Roll" }];
+      expect(formatBibtex([{ ...book, author }])).toContain(
+        "author = {Example, Group and Rock and Roll}"
+      );
+    });
+
     it("should format single author", () => {
       const result = formatBibtex([book]);
 
