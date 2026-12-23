@@ -78,6 +78,7 @@ interface AddJsonOutput {
     title: string;         // Title
     idChanged?: boolean;   // True if ID was changed due to collision
     originalId?: string;   // Original ID before collision resolution
+    warnings?: string[];   // How it was imported (RIS record without a type, URL that could not be archived)
     item?: CslItem;        // Full CSL-JSON (--full only)
   }>;
 

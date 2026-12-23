@@ -57,7 +57,7 @@ export interface AddedItem {
   idChanged?: boolean;
   /** Original ID from source file before collision resolution */
   originalId?: string;
-  /** Warnings from URL import (e.g., content extraction issues, save failures) */
+  /** Warnings of the import (e.g. a RIS record without a type, a page that could not be archived) */
   warnings?: string[];
 }
 
@@ -125,8 +125,11 @@ export async function addReferences(
     } else if (outcome.type === "skipped") {
       skipped.push(outcome.item);
     } else {
-      // URL import data: collect warnings and save attachments (best-effort)
+      // Warnings of the import, and URL import data: save attachments (best-effort)
       const result = results[i];
+      if (result?.success && result.warnings) {
+        outcome.item.warnings = [...result.warnings];
+      }
       if (result?.success && result.urlData) {
         await handleUrlData(outcome.item, result.urlData, library, options.attachmentsDirectory);
       }
@@ -147,7 +150,7 @@ async function handleUrlData(
   attachmentsDirectory: string | undefined
 ): Promise<void> {
   if (urlData.warnings.length > 0) {
-    addedItem.warnings = [...urlData.warnings];
+    addedItem.warnings = [...(addedItem.warnings ?? []), ...urlData.warnings];
   }
 
   if (attachmentsDirectory) {

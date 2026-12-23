@@ -40,13 +40,24 @@ declare module "@citation-js/core" {
     templates: TemplateConfig;
   }
 
+  interface BibtexConfig {
+    constants: {
+      /** LaTeX commands with arguments; each function has one parameter per argument */
+      argumentCommands: Record<string, (...args: string[]) => string>;
+      formattingCommands: Record<string, string | undefined>;
+    };
+  }
+
   interface Plugins {
     config: {
       get(plugin: "@csl"): CSLConfig;
+      get(plugin: "@bibtex"): BibtexConfig;
     };
     input: {
-      /** Run a single step of the parsing chain */
-      chainLink(input: unknown): unknown;
+      /** Run the parser of a type, a single step of the parsing chain */
+      data(input: unknown, type: string): unknown;
+      /** Type of an input, guessed from it */
+      type(input: unknown): string;
     };
   }
 

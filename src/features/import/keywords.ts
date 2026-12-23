@@ -17,7 +17,7 @@ const COMMA_PLACEHOLDER = "\uE000";
 const BIBTEX_KEYWORD_TOKEN = /\\.|[{},;]/gs;
 
 /** Start of a RIS line that carries a tag (same rule as @citation-js/plugin-ris) */
-const RIS_TAG_PATTERN = /^([A-Z][A-Z0-9]) {2}-(?: |$)/;
+export const RIS_TAG_PATTERN = /^([A-Z][A-Z0-9]) {2}-(?: |$)/;
 
 /** A named entity, or a decimal or hexadecimal character reference */
 const ENTITY_PATTERN = /&(?:([A-Za-z][A-Za-z0-9]*)|#(\d+)|#[xX]([0-9a-fA-F]+));/g;
