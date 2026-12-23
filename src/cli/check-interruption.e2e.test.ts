@@ -189,6 +189,25 @@ function describeInterruption(getCli: () => Runtime) {
     expect(checkedIds()).toHaveLength(7);
   });
 
+  it.each([["json"], ["text"]])(
+    "tells on stderr that the results could not be saved, also without a reader: %s",
+    async (format) => {
+      const before = fs.readFileSync(library, "utf-8");
+      // The lock directory cannot be a file
+      const env = { REFERENCE_MANAGER_LOCK_DIR: library };
+      const check = startCheck(7, "hang", ["-o", format], getCli(), env);
+      await check.waitFor("TEST: held");
+      check.child.stdout?.destroy();
+      check.child.kill("SIGINT");
+      const { code, stderr } = await check.closed;
+
+      expect(stderr.match(/^Error: .*lock/gm)).toHaveLength(1);
+      expect(stderr).not.toContain("EPIPE");
+      expect(code).toBe(1);
+      expect(fs.readFileSync(library, "utf-8")).toBe(before);
+    }
+  );
+
   it.skipIf(!hasPseudoTerminal)(
     "shows the progress and the wait in a terminal, and ends the wait",
     async () => {

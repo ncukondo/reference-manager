@@ -79,7 +79,10 @@ class RateLimiterImpl implements RateLimiter {
   private _pausedUntil = 0;
   private _pending: Promise<void> = Promise.resolve();
 
-  constructor(requestsPerSecond: number) {
+  constructor(
+    requestsPerSecond: number,
+    private readonly onPaused: (until: number) => void
+  ) {
     this.requestsPerSecond = requestsPerSecond;
     this.intervalMs = 1000 / requestsPerSecond;
   }
@@ -106,6 +109,7 @@ class RateLimiterImpl implements RateLimiter {
 
   private async _acquireInternal(signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
+    if (this._pausedUntil > Date.now()) this.onPaused(this._pausedUntil);
     // Again after each wait: a pause can have begun meanwhile
     for (let wait = this._waitTime(); wait > 0; wait = this._waitTime()) {
       await delay(wait, signal);
@@ -144,8 +148,26 @@ const limiters = new Map<ApiType, RateLimiter>();
  */
 export function createRateLimiter(options: {
   requestsPerSecond: number;
+  /** Called when a request has to wait for the end of a pause, given as `Date.now()` */
+  onPaused?: (until: number) => void;
 }): RateLimiter {
-  return new RateLimiterImpl(options.requestsPerSecond);
+  return new RateLimiterImpl(options.requestsPerSecond, options.onPaused ?? (() => {}));
+}
+
+type PauseListener = (api: ApiType, until: number) => void;
+let pauseListener: PauseListener | undefined;
+
+/**
+ * Tell when a request has to wait for a service that refused others before, while `run` runs. For
+ * requests of which nothing else shows that they wait, as those of `ref check --fix`.
+ */
+export async function tellingPauses<T>(listener: PauseListener, run: () => Promise<T>): Promise<T> {
+  pauseListener = listener;
+  try {
+    return await run();
+  } finally {
+    pauseListener = undefined;
+  }
 }
 
 /**
@@ -161,7 +183,10 @@ export function getRateLimiter(api: ApiType, config: RateLimiterConfig): RateLim
   }
 
   const requestsPerSecond = getRequestsPerSecond(api, config);
-  const limiter = createRateLimiter({ requestsPerSecond });
+  const limiter = createRateLimiter({
+    requestsPerSecond,
+    onPaused: (until) => pauseListener?.(api, until),
+  });
   limiters.set(api, limiter);
 
   return limiter;

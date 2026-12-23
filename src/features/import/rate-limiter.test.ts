@@ -5,6 +5,7 @@ import {
   createRateLimiter,
   getRateLimiter,
   resetRateLimiters,
+  tellingPauses,
 } from "./rate-limiter.js";
 
 describe("RateLimiter", () => {
@@ -236,6 +237,26 @@ describe("RateLimiter", () => {
       const times = sendRequests(limiter, 1);
       await vi.advanceTimersByTimeAsync(5000);
       expect(times).toEqual([3000]);
+    });
+
+    it("are told while a listener is set, for the requests that wait for them", async () => {
+      const limiter = getRateLimiter("crossref", {});
+      const told: unknown[] = [];
+      const until = Date.now() + 5000;
+      const running = tellingPauses(
+        (...args) => told.push(args),
+        async () => {
+          await limiter.acquire();
+          limiter.pauseUntil(until);
+          await limiter.acquire();
+        }
+      );
+      await vi.advanceTimersByTimeAsync(6000);
+      await running;
+      limiter.pauseUntil(Date.now() + 5000);
+      limiter.acquire();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(told).toEqual([["crossref", until]]);
     });
 
     it("gives up a turn when its signal is aborted, and keeps the others", async () => {

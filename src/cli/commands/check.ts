@@ -6,6 +6,8 @@ import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
 import { findingLabel, mostSevereType } from "../../features/check/finding-types.js";
 import type { FixInteractionResult } from "../../features/check/fix-interaction.js";
 import type { CheckFinding, CheckNotice, CheckResult } from "../../features/check/types.js";
+import type { ApiType } from "../../features/import/rate-limiter.js";
+import { type RequestService, SERVICE_NAMES } from "../../features/import/request-run.js";
 import {
   type Selection,
   identifiersOfSelected,
@@ -25,7 +27,7 @@ import {
   setExitCodeAfterSave,
 } from "../helpers.js";
 import { savingOnInterruption, untilNextSignalEnds } from "../interruption.js";
-import { createProgressLine } from "../progress-line.js";
+import { createProgressLine, formatPause } from "../progress-line.js";
 
 export interface CheckCommandOptions {
   identifiers: string[];
@@ -108,8 +110,8 @@ async function executeInterruptibly(
   config: Config
 ): Promise<{ result: CheckCommandResult; isInterrupted: boolean }> {
   const line = config.logLevel === "silent" ? undefined : createProgressLine(process.stderr);
+  let signal: AbortSignal | undefined;
   try {
-    let signal: AbortSignal | undefined;
     const result = await savingOnInterruption((stop) => {
       signal = stop;
       const end = () => {
@@ -125,21 +127,32 @@ async function executeInterruptibly(
       });
     });
     return { result, isInterrupted: signal?.aborted === true };
+  } catch (error) {
+    throw signal?.aborted ? new FailedAfterInterruptionError(error) : error;
   } finally {
     line?.remove();
   }
 }
 
+/** The results of checks that were stopped could not be saved */
+class FailedAfterInterruptionError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "FailedAfterInterruptionError";
+  }
+}
+
 /**
  * After Ctrl+C in a pipeline: the terminal has sent it to the reader of the output as well, so that
- * the report may not be written any more. That is no error; the exit code tells about the interruption.
+ * the report may not be written any more. That is no error; the exit code tells about the interruption,
+ * or about what failed after it.
  */
 function ignoreClosedOutput(): void {
   const code = process.exitCode;
   for (const stream of [process.stdout, process.stderr]) {
     stream.on("error", (error: NodeJS.ErrnoException) => {
       if (error.code !== "EPIPE") throw error;
-      process.exitCode = code;
+      if (process.exitCode === ExitCode.SUCCESS) process.exitCode = code;
     });
   }
 }
@@ -414,9 +427,18 @@ export async function handleCheckAction(
     }
     setExitCode(refsToFix ? await repair(result, refsToFix, context, config) : ExitCode.SUCCESS);
   } catch (error) {
-    outputCheckError(error, outputFormat);
-    setExitCode(ExitCode.ERROR);
+    reportFailure(error, outputFormat);
   }
+}
+
+function reportFailure(error: unknown, outputFormat: "text" | "json"): void {
+  const isAfterInterruption = error instanceof FailedAfterInterruptionError;
+  // The reader of stdout can have ended with the same Ctrl+C
+  if (isAfterInterruption && outputFormat === "json") outputCheckError(error, "text");
+  outputCheckError(error, outputFormat);
+  setExitCode(ExitCode.ERROR);
+  // The exit code of the interruption would say that the results are saved
+  if (isAfterInterruption) process.exitCode = ExitCode.ERROR;
 }
 
 /**
@@ -430,16 +452,29 @@ async function repair(
   config: Config
 ): Promise<number> {
   const { runFixInteraction } = await import("../../features/check/fix-interaction.js");
-  const fixResult = await runFixInteraction(
-    result.results,
-    context.library,
-    (checkResult: CheckResult) => itemOfResult(allRefs, checkResult),
-    allRefs,
-    getAttachmentLocations(config),
-    config.email !== undefined ? { email: config.email } : {}
+  const { tellingPauses } = await import("../../features/import/rate-limiter.js");
+  const fixResult = await tellingPauses(
+    (api, until) => writePause(api, until, config),
+    () =>
+      runFixInteraction(
+        result.results,
+        context.library,
+        (checkResult: CheckResult) => itemOfResult(allRefs, checkResult),
+        allRefs,
+        getAttachmentLocations(config),
+        config.email !== undefined ? { email: config.email } : {}
+      )
   );
   process.stderr.write(`\n${formatFixSummary(fixResult)}\n`);
   return fixResult.error ? ExitCode.ERROR : ExitCode.SUCCESS;
+}
+
+/** Tell that a fix waits for a service that refused requests of the checks. */
+function writePause(api: ApiType, until: number, config: Config): void {
+  if (!process.stderr.isTTY || config.logLevel === "silent") return;
+  const service = api in SERVICE_NAMES ? SERVICE_NAMES[api as RequestService] : api;
+  const text = formatPause(service, until, Date.now());
+  if (text) process.stderr.write(`  ${text}\n`);
 }
 
 /**

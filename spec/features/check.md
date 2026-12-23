@@ -275,7 +275,9 @@ is answered with 429 or 503 is sent again:
   answer, also 404, starts the count again; a 5xx other than 503 and a timeout do not. So does a gap of 2 minutes
   without a refusal: a service that is asked rarely, such as doi.org, has not refused everything for that long. The other
   services are still asked
-- Not for the requests of `--fix` and of `ref add`, which are sent once: there the user waits, and can repeat the command
+- Not for the requests of `--fix` and of `ref add`, which are sent once: there the user waits, and can repeat the command.
+  A request of `--fix` waits for the rest of a pause from the checks, though, and says so in a terminal:
+  `Waiting 20 s for Crossref, which refused requests`
 
 See: `src/features/import/request-run.ts`
 
@@ -316,6 +318,8 @@ Ctrl+C (or SIGTERM) during the checks keeps what they have found (#210):
 - A first Ctrl+C while the library is being written without an earlier one is noticed only when that is done
 - If the reader of the output has ended, as in `ref check -o json | cat`, where it gets the Ctrl+C too, the report
   is lost without an error. The results are saved, and the exit code is 130
+- If the results cannot be saved after an interruption, that is an error with exit code 1. It is written to stderr, also
+  with `-o json`, as the reader of stdout may have ended
 - Ctrl+C in the questions of `--fix`: see Answering
 
 **Results are not saved at intervals**: each write makes a backup, and new backups push out older ones. `ref conflicts

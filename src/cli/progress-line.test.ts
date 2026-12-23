@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type ProgressTerminal, createProgressLine, formatProgress } from "./progress-line.js";
+import {
+  type ProgressTerminal,
+  createProgressLine,
+  formatPause,
+  formatProgress,
+} from "./progress-line.js";
 
 /** A terminal line: what is on it after all that was written */
 class LineTerminal implements ProgressTerminal {
@@ -111,6 +116,13 @@ describe("createProgressLine (#210)", () => {
     vi.stubEnv("TERM", "dumb");
     expect(createProgressLine(terminal)).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    [20_000, "Waiting 20 s for Crossref, which refused requests"],
+    [900, undefined],
+  ])("tells the wait of a fix for %i ms", (until, text) => {
+    expect(formatPause("Crossref", until, 0)).toBe(text);
   });
 
   it.each([

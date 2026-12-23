@@ -60,6 +60,12 @@ export function createProgressLine(terminal: ProgressTerminal): ProgressLine | u
   };
 }
 
+/** The line about a request of `--fix` that waits for a service, or undefined if it is hardly noticed */
+export function formatPause(service: string, until: number, now: number): string | undefined {
+  const seconds = Math.ceil((until - now) / 1000);
+  return seconds > 1 ? `Waiting ${seconds} s for ${service}, which refused requests` : undefined;
+}
+
 export function formatProgress(progress: CheckProgress, elapsedMs: number, now: number): string {
   const { checked, total, waiting } = progress;
   const text = `Checking ${checked}/${total}`;

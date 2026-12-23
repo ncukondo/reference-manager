@@ -197,6 +197,28 @@ describe("a long run of checks (#210)", () => {
       expect(library.saves).toBe(0);
     });
 
+    it("waits before the save, and again under the lock before the library is written", async () => {
+      library = new InMemoryLibrary(references(2));
+      let isUnderLock = false;
+      const write = library.write.bind(library);
+      vi.spyOn(library, "write").mockImplementation((change, steps) => {
+        isUnderLock = true;
+        return write(change, steps);
+      });
+      const waits: { isUnderLock: boolean; saves: number }[] = [];
+      const beforeSave = async () => {
+        waits.push({ isUnderLock, saves: library.saves });
+      };
+      const running = start({ beforeSave });
+      await vi.advanceTimersByTimeAsync(5000);
+      await running;
+      expect(waits).toEqual([
+        { isUnderLock: false, saves: 0 },
+        { isUnderLock: true, saves: 0 },
+      ]);
+      expect(library.saves).toBe(1);
+    });
+
     it("writes nothing with save: false", async () => {
       library = new InMemoryLibrary(references(100));
       const running = start({ save: false });
