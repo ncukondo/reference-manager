@@ -309,6 +309,14 @@ describe("prompts with REF_SKIP_TTY_CHECK and a stdin without ref()", () => {
     await expect(askChoice("Which?", choices, 1)).resolves.toBe("b");
   });
 
+  it("askConfirmation should end without an answer once its signal is aborted", async () => {
+    useStdin("");
+    const controller = new AbortController();
+    const confirmed = askConfirmation("Apply?", controller.signal);
+    controller.abort();
+    await expect(confirmed).rejects.toBeInstanceOf(PromptCancelledError);
+  });
+
   it("askConfirmation and askChoice should throw PromptCancelledError without an answer", async () => {
     await useEndedStdin();
     await expect(askConfirmation("Apply?")).rejects.toBeInstanceOf(PromptCancelledError);

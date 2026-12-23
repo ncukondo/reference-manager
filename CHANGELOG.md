@@ -14,11 +14,13 @@ Breaking changes, each described below:
 
 ### Added
 
-- **`ref conflicts merge`** (#136, ADR-019, second step) merges conflict copies of sync clients into the library.
+- **`ref conflicts merge`** (#136, ADR-019) merges conflict copies of sync clients into the library.
   It finds the last state that both computers had among the backups and keeps the changes of both: different
   fields of one reference, tags, attachment entries, additions and removals
-  - A field that both computers changed to different values is a conflict: both values are shown, nothing is
-    written, and the exit code is 2. `--prefer library` or `--prefer copy` decides all conflicts
+  - A field that both computers changed to different values is a conflict: both values are shown. In a terminal, `merge`
+    asks about each: the library's value, the copy's (also for all that follow), or leave the whole reference as it is.
+    Then it shows the plan with your answers. Ctrl+C or Esc cancels, and nothing is written. Without a terminal, or with
+    `-o json`, nothing is written, and the exit code is 2. `--prefer library` or `--prefer copy` decides all conflicts
   - The plan lists every value, tag, attachment entry and reference of either version that is dropped, and what is taken
     instead. In a terminal, the merge asks before it writes. Without one, or with `-o json`, it exits with 2 if something is
     dropped, unless `--yes` is given. At the end it names the backup that undoes the merge
@@ -35,8 +37,11 @@ Breaking changes, each described below:
     value was set back to an earlier one, the wrong value can be taken, and only the plan shows it (see the README)
   - A reference that one side removed and the other changed stays. Works added on both computers stay as two
     references and are listed as likely duplicates
-  - A merged copy is not named or merged again until it changes, and `ref conflicts set-aside <file>` takes it
-    without `--force`. `ref conflicts` and its JSON (`merged`) show it
+  - After its merge, a copy is moved out of the library's folder into the backup directory, as by `ref conflicts
+    set-aside`, and its path is given (`setAside` in the JSON). With `--keep` it stays, but is not named or merged again
+    until it changes; `ref conflicts` and its JSON (`merged`) show it. A copy that changed during the merge stays, too
+  - To undo a merge, `merge` names all steps at its end: restore the backup, put the copies back, tell `ref` with `ref
+    conflicts ignore --undo <file>`, and merge again, with the same questions and result
 - Shell completion offers the options of subcommands, such as `ref conflicts merge --<TAB>`, and the values of
   `--prefer`
 
@@ -58,7 +63,8 @@ Breaking changes, each described below:
   `MergeResult` have other fields. To move:
   - `threeWayMerge(base, local, remote, options)` is now `mergeLibraries({ base, library, copy }, options)`. Each
     version is an object with `items`; without `base` it merges two-way
-  - The option `prefer` is `decide`, a function that gives `"library"`, `"copy"` or `undefined` for each conflict
+  - The option `prefer` is `decide`, a function that gives `"library"`, `"copy"`, `"leave"` (leave the whole reference as
+    it is in the library; see `leftReferences` in the result) or `undefined` for each conflict
   - In the result, `merged` is `items`, `localOnly` is `onlyInLibrary`, `remoteOnly` is `added`, `deletedInLocal` is
     `omitted`, and `deletedInRemote` is `removed`. `conflicts` has one entry for each field, with `library`, `copy`
     and `resolution` for `local`, `remote` and `resolved`. There is no `status`

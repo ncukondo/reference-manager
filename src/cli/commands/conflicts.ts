@@ -15,7 +15,7 @@ import {
 } from "../../features/conflict-copies/find.js";
 import { setAsideConflictCopy } from "../../features/conflict-copies/set-aside.js";
 import { displayWidth, padEndToWidth } from "../../utils/display-width.js";
-import { toVisible, toVisibleJson, toVisibleLine } from "../../utils/printable.js";
+import { asSentence, toVisible, toVisibleJson, toVisibleLine } from "../../utils/printable.js";
 import { ExitCode, exitWithError, loadConfigWithOverrides, setExitCode } from "../helpers.js";
 import { interruptionSignal } from "../interruption.js";
 
@@ -192,7 +192,15 @@ function formatAdvice(copies: ConflictCopy[]): string[] {
       "holds, and set it aside with --force when you no longer need it."
     );
   }
-  if (copies.some((copy) => copy.verdict === "known-state")) {
+  if (copies.some((copy) => copy.mergeRecorded && !copy.merged)) {
+    lines.push(
+      "",
+      "A copy that was merged before is not in the library now: the library is as it was before that",
+      "merge. To be able to merge it again: ref conflicts ignore --undo <file>"
+    );
+  }
+  // One that was merged may be one only because of the merge
+  if (copies.some((copy) => copy.verdict === "known-state" && !copy.mergeRecorded)) {
     lines.push(
       "",
       "A copy in a known state holds a state that the library has had on this computer, so",
@@ -368,25 +376,37 @@ export function refuseWithoutLibrary(context: ConflictsContext): boolean {
   return true;
 }
 
+/**
+ * Move a copy out of the library's folder, and forget what was known of its name.
+ * @returns where it is now
+ * @throws if it is not the copy that was listed, or cannot be moved. It is kept then
+ */
+export async function setAside(copy: ConflictCopy, context: ConflictsContext): Promise<string> {
+  const { config } = context;
+  const { path } = await setAsideConflictCopy(copy, {
+    libraryPath: config.library,
+    backupDirectory: config.backup.directory,
+    maxAgeDays: config.backup.maxAgeDays,
+  });
+  await forgetConflictCopy(copy, context.findOptions).catch((error: unknown) => {
+    // A new copy under the name would not be told about if it was ignored
+    const reason = messageOf(error);
+    process.stderr.write(
+      `Warning: what ref knew of ${nameOf(copy)}, such as a mark to ignore it, could not be removed: ${asSentence(reason)} Once a new copy has that name, run: ${suggestCommand("ref conflicts ignore --undo", copy.name)}\n`
+    );
+  });
+  return path;
+}
+
+export const formatSetAside = (copy: ConflictCopy, path: string) =>
+  `Set aside ${nameOf(copy)}: ${toVisibleLine(path)}`;
+
 /** @returns whether all were set aside */
 async function setAsideAll(copies: ConflictCopy[], context: ConflictsContext): Promise<boolean> {
-  const { config } = context;
   let isComplete = true;
   for (const copy of copies) {
     try {
-      const { path } = await setAsideConflictCopy(copy, {
-        libraryPath: config.library,
-        backupDirectory: config.backup.directory,
-        maxAgeDays: config.backup.maxAgeDays,
-      });
-      process.stdout.write(`Set aside ${nameOf(copy)}: ${toVisibleLine(path)}\n`);
-      await forgetConflictCopy(copy.name, context.findOptions).catch((error: unknown) => {
-        // A new copy under the name would not be told about if it was ignored
-        const reason = messageOf(error);
-        process.stderr.write(
-          `Warning: what ref knew of ${nameOf(copy)}, such as a mark to ignore it, could not be removed: ${reason}. Once a new copy has that name, run: ${suggestCommand("ref conflicts ignore --undo", copy.name)}\n`
-        );
-      });
+      process.stdout.write(`${formatSetAside(copy, await setAside(copy, context))}\n`);
     } catch (error) {
       isComplete = false;
       const reason = messageOf(error);
@@ -429,7 +449,20 @@ function refuseClientNames(copies: ConflictCopy[]): boolean {
   return refused.length > 0;
 }
 
-function describeIgnoring(name: string, options: { undo?: boolean; byName?: boolean }): string {
+function describeIgnoring(
+  copy: ConflictCopy,
+  options: { undo?: boolean; byName?: boolean },
+  undone: "restored" | "changed" | undefined
+): string {
+  const name = nameOf(copy);
+  if (options.undo && (copy.mergeRecorded || undone)) {
+    // Told too early, it does not cover what the library was until the restoring
+    const more =
+      undone === "changed"
+        ? " If you have not yet restored the backup from before the merge, do that, and then run this command again."
+        : "";
+    return `${name} no longer counts as merged, and can be merged again.${more}`;
+  }
   if (options.undo) return `No longer ignoring ${name}.`;
   return options.byName
     ? `Ignoring ${name} by name, whatever its content.`
@@ -445,14 +478,21 @@ export async function handleConflictsIgnoreAction(
     const context = await loadContext(globalOpts);
     if (refuseWithoutLibrary(context)) return;
     const copies = await selectCopies(files, context);
-    if (!copies) return;
+    if (!copies) {
+      if (options.undo) {
+        process.stderr.write(
+          "To merge a copy again that was set aside after its merge, first decompress it back into the folder of the library (see 'ref conflicts merge' in the README), and then run this command again.\n"
+        );
+      }
+      return;
+    }
     if (options.byName && !options.undo && refuseClientNames(copies)) return;
     for (const copy of copies) {
-      await ignoreConflictCopy(copy, context.findOptions, {
+      const { undone } = await ignoreConflictCopy(copy, context.findOptions, {
         undo: options.undo === true,
         byName: options.byName === true,
       });
-      process.stdout.write(`${describeIgnoring(nameOf(copy), options)}\n`);
+      process.stdout.write(`${describeIgnoring(copy, options, undone)}\n`);
     }
     setExitCode(ExitCode.SUCCESS);
   } catch (error) {

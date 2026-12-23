@@ -176,6 +176,12 @@ function findNewSuccessorProblems(before: CslItem[], after: CslItem[]): Successo
   return [...problems.values()];
 }
 
+/** What the merge of the fields of one reference has to report */
+type FieldReports = Pick<
+  MergeResult,
+  "conflicts" | "attachmentDifferences" | "keptAttachments" | "keptElements"
+> & { isLeft: boolean };
+
 class Merge {
   readonly entries: Entry[] = [];
   readonly result: MergeResult = {
@@ -197,6 +203,7 @@ class Merge {
     checks: [],
     timeOnly: [],
     otherIdentity: [],
+    leftReferences: [],
     conflicts: [],
   };
 
@@ -253,8 +260,14 @@ class Merge {
   ): CslItem {
     const later = laterSide(library, copy);
     const [ofBase, ofLibrary, ofCopy] = [fieldsOf(base), fieldsOf(library), fieldsOf(copy)];
-    const mergeOne = this.createFieldMerge(uuid, base, library, copy);
-    const conflictsBefore = this.result.conflicts.length;
+    const reports: FieldReports = {
+      conflicts: [],
+      attachmentDifferences: [],
+      keptAttachments: [],
+      keptElements: [],
+      isLeft: false,
+    };
+    const mergeOne = this.createFieldMerge(uuid, base, { library, copy }, reports);
     const merged = new Map<string, unknown>();
     for (const field of new Set([...ofLibrary.keys(), ...ofCopy.keys()])) {
       const values = {
@@ -272,19 +285,41 @@ class Merge {
         merged.set(field, mergeOne(field, values));
       }
     }
-    const item = itemOf(merged);
-    const conflicts = this.result.conflicts.slice(conflictsBefore);
-    this.reportChoices({ uuid, id: library.id }, { library, copy }, item, conflicts);
-    this.reportCheck({ uuid, id: library.id }, { library, copy }, item);
+    const reference = { uuid, id: library.id };
+    const item = reports.isLeft ? library : itemOf(merged);
+    const conflicts = this.reportFields(reference, reports);
+    this.reportChoices(reference, { library, copy }, item, conflicts);
+    this.reportCheck(reference, { library, copy }, item, reports.isLeft);
     return isEqual(item, library) ? library : item;
+  }
+
+  /** @returns The conflicts of the reference: all settled if it is left as it is */
+  private reportFields(reference: MergedReference, reports: FieldReports): FieldConflict[] {
+    const { result } = this;
+    const conflicts = reports.isLeft
+      ? reports.conflicts.map((conflict) => ({ ...conflict, resolution: "library" as const }))
+      : reports.conflicts;
+    result.conflicts.push(...conflicts);
+    if (reports.isLeft) {
+      // The rest tells of what the merge has joined, and it has joined nothing
+      result.leftReferences.push({ ...reference });
+      return conflicts;
+    }
+    result.attachmentDifferences.push(...reports.attachmentDifferences);
+    result.keptAttachments.push(...reports.keptAttachments);
+    result.keptElements.push(...reports.keptElements);
+    return conflicts;
   }
 
   private reportCheck(
     reference: MergedReference,
     { library, copy }: Record<MergeSide, CslItem>,
-    merged: CslItem
+    merged: CslItem,
+    isLeft: boolean
   ): void {
-    const takenFrom = chooseCheck({ library: library.custom?.check, copy: copy.custom?.check });
+    const takenFrom = isLeft
+      ? "library"
+      : chooseCheck({ library: library.custom?.check, copy: copy.custom?.check });
     const [by, checked] = takenFrom === "copy" ? [copy, library] : [library, copy];
     const [taken, dropped] = [by.custom?.check, checked.custom?.check];
     if (isEqual(taken, dropped)) return;
@@ -326,11 +361,11 @@ class Merge {
   private createFieldMerge(
     uuid: string,
     base: CslItem | undefined,
-    library: CslItem,
-    copy: CslItem
+    { library, copy }: Record<MergeSide, CslItem>,
+    fieldReports: FieldReports
   ) {
     const id = library.id;
-    const { attachmentDifferences, keptAttachments } = this.result;
+    const { attachmentDifferences, keptAttachments, keptElements } = fieldReports;
     const later = laterSide(library, copy);
     const isUncertain = this.history.createDoubt(base, library, copy);
     const olderStates = (base && this.options.otherStates?.get(uuid)) ?? [];
@@ -345,37 +380,40 @@ class Merge {
       const isDoubtful =
         !isSameValue(field, values.library, values.copy) &&
         (isUncertain(values) || mayBeUnseen(field, values, olderStates));
-      if (isDoubtful && !isList(field)) return this.resolve({ ...conflict, isUncertain: true });
+      if (isDoubtful && !isList(field)) {
+        return this.resolve({ ...conflict, isUncertain: true }, fieldReports);
+      }
       // A list in doubt is joined, as without a base
       const known = isDoubtful ? { ...values, base: undefined } : values;
       const outcome = mergeField(field, known, hasBase && !isDoubtful, reports);
-      if (outcome === "conflict") return this.resolve(conflict);
-      if (isDoubtful && isList(field)) this.reportKept({ uuid, id }, field, values, outcome.value);
+      if (outcome === "conflict") return this.resolve(conflict, fieldReports);
+      if (isDoubtful && isList(field)) {
+        const kept = this.findKept(field, values, outcome.value);
+        keptElements.push(...kept.map((element) => ({ uuid, id, ...element })));
+      }
       return outcome.value;
     };
   }
 
-  /** Tags and files that would have been removed if there were no doubt */
-  private reportKept(
-    reference: MergedReference,
-    field: ListField,
-    values: FieldValues,
-    result: unknown
-  ): void {
+  /** @returns Tags and files that would have been removed if there were no doubt */
+  private findKept(field: ListField, values: FieldValues, result: unknown) {
     const [base, library, copy] = [values.base, values.library, values.copy].map((value) =>
       partsOf(field, value)
     ) as [Parts, Parts, Parts];
-    for (const name of partsOf(field, result).keys()) {
-      if (!base.has(name) || (library.has(name) && copy.has(name))) continue;
-      const missingFrom = library.has(name) ? "copy" : "library";
-      this.result.keptElements.push({ ...reference, field, name, missingFrom });
-    }
+    return [...partsOf(field, result).keys()]
+      .filter((name) => base.has(name) && !(library.has(name) && copy.has(name)))
+      .map((name) => {
+        const missingFrom: MergeSide = library.has(name) ? "copy" : "library";
+        return { field, name, missingFrom };
+      });
   }
 
   /** @returns The value of the side decided for; that of the library if there is no decision */
-  private resolve(conflict: FieldConflict): unknown {
-    const resolution = this.options.decide?.(conflict);
-    this.result.conflicts.push({ ...conflict, ...(resolution && { resolution }) });
+  private resolve(conflict: FieldConflict, reports: FieldReports): unknown {
+    const decision = reports.isLeft ? "leave" : this.options.decide?.(conflict);
+    if (decision === "leave") reports.isLeft = true;
+    const resolution = decision === "leave" ? "library" : decision;
+    reports.conflicts.push({ ...conflict, ...(resolution && { resolution }) });
     return resolution === "copy" ? conflict.copy : conflict.library;
   }
 
@@ -443,6 +481,7 @@ class Merge {
       ...result.checks,
       ...result.timeOnly,
       ...result.otherIdentity,
+      ...result.leftReferences,
     ]) {
       reference.id = finalIds.get(reference.uuid) ?? reference.id;
     }

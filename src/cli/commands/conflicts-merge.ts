@@ -10,9 +10,10 @@ import type { Library } from "../../core/library.js";
 import { findingLabel } from "../../features/check/finding-types.js";
 import {
   type ConflictCopy,
-  type FindConflictCopiesOptions,
   markConflictCopyMerged,
+  readBackups,
 } from "../../features/conflict-copies/find.js";
+import { type MergeOrigin, findOrigin } from "../../features/conflict-copies/merge-records.js";
 import {
   MergeOutdatedError,
   type MergePlan,
@@ -20,6 +21,8 @@ import {
   planMerges,
   saveMerge,
 } from "../../features/conflict-copies/merge.js";
+import { ConflictCopyChangedError } from "../../features/conflict-copies/set-aside.js";
+import { dropTypedAhead } from "../../features/interactive/typed-ahead.js";
 import type {
   CheckChoice,
   DroppedValue,
@@ -33,7 +36,7 @@ import type {
 } from "../../features/merge/index.js";
 import { hasDrops, openConflicts } from "../../features/merge/index.js";
 import { getLibraryBackupDirectory, listBackups } from "../../utils/backup.js";
-import { toVisibleJson, toVisibleLine } from "../../utils/printable.js";
+import { asSentence, toVisibleJson, toVisibleLine } from "../../utils/printable.js";
 import {
   ExitCode,
   PromptCancelledError,
@@ -43,16 +46,25 @@ import {
   isTTY,
   setExitCode,
 } from "../helpers.js";
-import { formatValue, formatValues, toOutputValue } from "./conflicts-merge-values.js";
+import { ignoreInterruptions, interruptionSignal } from "../interruption.js";
+import { askAboutConflicts } from "./conflicts-merge-questions.js";
+import {
+  describeConflict,
+  formatValue,
+  formatValues,
+  toOutputValue,
+} from "./conflicts-merge-values.js";
 import {
   type ConflictsContext,
   formatFileArgument,
+  formatSetAside,
   formatTime,
   loadContext,
   messageOf,
   nameOf,
   refuseWithoutLibrary,
   selectCopies,
+  setAside,
   suggestCommand,
 } from "./conflicts.js";
 
@@ -67,13 +79,15 @@ export interface ConflictsMergeOptions {
   isBaseContradictory?: boolean;
   /** Do not ask, and write also without a terminal if something is dropped */
   yes?: boolean;
+  /** Leave the copies beside the library after their merge */
+  keep?: boolean;
   output?: string;
 }
 
 /**
  * What is missing first; `needsAllowRemovals` and `needsYes` in the JSON tell also of the others
  *
- * - `conflicts`: needs --prefer
+ * - `conflicts`: needs --prefer, or answers in a terminal
  * - `removals`: needs --allow-removals
  * - `unconfirmed`: something is dropped, and there is no terminal to ask in: needs --yes
  * - `planned`: not saved, as with --dry-run, or because another copy cannot be merged or has failed
@@ -85,7 +99,17 @@ interface Report {
   /** Of the merge that was saved, otherwise as planned */
   result: MergeResult;
   status: Status;
+  /** Where the copy is after its merge */
+  copyNow?: CopyNow;
 }
+
+/**
+ * - `aside`: moved to `path`
+ * - `kept`: beside the library, with --keep
+ * - `stuck`: beside the library, perhaps under another name, as it could not be moved
+ * - `changed`: beside the library with another content, or gone
+ */
+type CopyNow = { type: "aside"; path: string } | { type: "kept" | "stuck" | "changed" };
 
 /** At most this many ids in an error; the plan has all */
 const MAX_LISTED = 20;
@@ -113,35 +137,32 @@ function formatBase({ base }: MergePlan): string {
 }
 
 function formatConflict(conflict: FieldConflict): string[] {
-  const { id, field, library, copy, later, isUncertain } = conflict;
-  const [ofLibrary, ofCopy] = formatValues(field, library, copy);
-  const mark = (side: MergeSide) => (later === side ? " (reference changed later)" : "");
-  return [
-    `${id} ${field}${isUncertain ? " (not certain which side changed it)" : ""}`,
-    `  library: ${ofLibrary}${mark("library")}`,
-    `  copy:    ${ofCopy}${mark("copy")}`,
-  ];
+  const [field, ...values] = describeConflict(conflict);
+  return [`${conflict.id} ${field}`, ...values];
 }
 
 const otherSide = (side: MergeSide): MergeSide => (side === "library" ? "copy" : "library");
 
-const DECIDED = "conflict, decided by --prefer";
+/** Who has decided the conflicts of a plan */
+type DecidedBy = "--prefer" | "your answer";
 
-function formatDroppedValue(value: DroppedValue): string[] {
+const describeDecision = (decidedBy: DecidedBy) => `conflict, decided by ${decidedBy}`;
+
+function formatDroppedValue(value: DroppedValue, decidedBy: DecidedBy): string[] {
   const { id, field, name, dropped, taken, droppedFrom, isConflict } = value;
   const [ofTaken, ofDropped] = formatValues(field, taken, dropped);
   const place = `${id} ${field}${name === undefined ? "" : ` ${name}`}`;
   return [
-    `${place}${isConflict ? ` (${DECIDED})` : ""}`,
+    `${place}${isConflict ? ` (${describeDecision(decidedBy)})` : ""}`,
     `  taken:   ${ofTaken} (${otherSide(droppedFrom)})`,
     `  dropped: ${ofDropped} (${droppedFrom})`,
   ];
 }
 
-function formatFilledValue(value: FilledValue): string {
+function formatFilledValue(value: FilledValue, decidedBy: DecidedBy): string {
   const { id, field, name, taken, missingFrom, isConflict } = value;
   const side = isConflict
-    ? `${otherSide(missingFrom)}; ${DECIDED}: the ${missingFrom} does not have it`
+    ? `${otherSide(missingFrom)}; ${describeDecision(decidedBy)}: the ${missingFrom} does not have it`
     : otherSide(missingFrom);
   return `${id} ${field}: ${name ?? formatValue(field, taken)} (${side})`;
 }
@@ -156,14 +177,26 @@ function formatDroppedFindings(check: CheckChoice): string {
   return `${id}: ${texts.join("; ")} (${otherSide(takenFrom)})`;
 }
 
-function formatChecksWithDrops({ checks }: MergeResult): string[] {
-  const lines = formatSection(
-    "Findings of 'ref check' that are dropped, because the later check does not have them, or was of another DOI or PMID",
-    checks.filter(
-      ({ droppedFindings, droppedNotices }) => droppedFindings.length + droppedNotices.length > 0
-    ),
-    formatDroppedFindings
+/** Whether a reference was left as it is in the library */
+const isLeft = (result: MergeResult, { uuid }: MergedReference) =>
+  result.leftReferences.some((reference) => reference.uuid === uuid);
+
+function formatChecksWithDrops(result: MergeResult): string[] {
+  const checks = result.checks.filter(
+    ({ droppedFindings, droppedNotices }) => droppedFindings.length + droppedNotices.length > 0
   );
+  const lines = [
+    ...formatSection(
+      "Findings of 'ref check' that are dropped, because the later check does not have them, or was of another DOI or PMID",
+      checks.filter((check) => !isLeft(result, check)),
+      formatDroppedFindings
+    ),
+    ...formatSection(
+      "Findings of 'ref check' that are dropped with the copy's changes of a reference that is left as it is",
+      checks.filter((check) => isLeft(result, check)),
+      formatDroppedFindings
+    ),
+  ];
   // Without --days, a recent check is not repeated
   return lines.length > 0
     ? [...lines, "    To check them again after the merge: ref check --days 0 <id>..."]
@@ -211,9 +244,16 @@ function formatChecks(result: MergeResult): string[] {
 }
 
 /** What is not in the result, of the library or of the copy */
-function formatDrops(result: MergeResult): string[] {
+function formatDrops(result: MergeResult, decidedBy: DecidedBy): string[] {
   return [
-    ...formatSection("Values that are dropped", result.droppedValues, formatDroppedValue),
+    ...formatSection(
+      "Left as they are in the library, as you chose: all that the copy has otherwise is dropped",
+      result.leftReferences,
+      idOf
+    ),
+    ...formatSection("Values that are dropped", result.droppedValues, (value) =>
+      formatDroppedValue(value, decidedBy)
+    ),
     ...formatSection(
       "Removed, because the copy does not have them, and they are unchanged in the library",
       result.removed,
@@ -234,9 +274,11 @@ function formatDrops(result: MergeResult): string[] {
 }
 
 /** What only one side has, and stays or is added */
-function formatAdditions(result: MergeResult): string[] {
+function formatAdditions(result: MergeResult, decidedBy: DecidedBy): string[] {
   return [
-    ...formatSection("Values that only one side has, kept", result.filledValues, formatFilledValue),
+    ...formatSection("Values that only one side has, kept", result.filledValues, (value) =>
+      formatFilledValue(value, decidedBy)
+    ),
     ...formatSection(
       "Added",
       result.added.filter(({ wasInBackup }) => !wasInBackup),
@@ -264,16 +306,24 @@ const SEVERAL_COPIES =
   "The copies are merged one after another. Each plan is for the library as the copies before it leave it, so one reference can be in several plans, and what one copy leaves out can come from the next.";
 
 /** What a merge would do to the library */
-export function formatMergePlan(plan: MergePlan): string {
+export function formatMergePlan(plan: MergePlan, decidedBy: DecidedBy = "--prefer"): string {
   const { result } = plan;
-  const [drops, additions] = [formatDrops(result), formatAdditions(result)];
+  const drops = formatDrops(result, decidedBy);
+  const additions = formatAdditions(result, decidedBy);
   const lines = [
     ...formatSection("Conflicts", openConflicts(result), formatConflict),
     ...drops,
     ...(drops.length > 0 && additions.length > 0 ? ["  Nothing is dropped by the following"] : []),
     ...additions,
     ...formatChecks(result),
-    ...formatCount("Another record of 'ref check', and the later one is taken", result.checks),
+    ...formatCount(
+      "Another record of 'ref check', and the later one is taken",
+      result.checks.filter((check) => !isLeft(result, check))
+    ),
+    ...formatCount(
+      "Another record of 'ref check', and that of the library stays, as the reference is left as it is",
+      result.checks.filter((check) => isLeft(result, check))
+    ),
     ...formatCount(
       "Only the time of the last change differs, and the later one is taken",
       result.timeOnly
@@ -317,10 +367,11 @@ function toJson(
     dryRun,
     // Only after a merge
     ...(backup && { backup }),
-    copies: reports.map(({ plan, result, status }) => ({
+    copies: reports.map(({ plan, result, status, copyNow }) => ({
       name: plan.copy.name,
       path: plan.copy.path,
       status,
+      ...(copyNow?.type === "aside" && { setAside: copyNow.path }),
       base: plan.base
         ? {
             path: plan.base.path,
@@ -356,13 +407,34 @@ function toJson(
 
 /** Why a copy that the user named has nothing to merge; undefined if it has */
 function describeNothingToMerge(copy: ConflictCopy): string | undefined {
+  // First: after a restored backup, a known state can be one only because of the merge
+  if (copy.mergeRecorded) {
+    return `it was merged already. If you have restored the library from a backup since, run '${suggestCommand("ref conflicts ignore --undo", copy.name)}' first`;
+  }
   if (copy.verdict === "known-state") {
     return "the library has had this content on this computer, so nothing in it is missing";
   }
-  if (copy.merged) {
-    return `it was merged already. If you have restored the library from a backup since, run '${suggestCommand("ref conflicts ignore --undo", copy.name)}' first`;
-  }
   return undefined;
+}
+
+/** @returns whether there is nothing to merge */
+function reportNothingToMerge(copy: ConflictCopy): boolean {
+  const reason = describeNothingToMerge(copy);
+  if (reason) process.stderr.write(`Nothing to merge from ${nameOf(copy)}: ${reason}.\n`);
+  return reason !== undefined;
+}
+
+/**
+ * All merged copies are reported, whatever their verdict: a known state may be one only because of the merge, and the
+ * user may want to merge them again without having told that the merge was undone.
+ */
+function chooseChangedCopies(copies: ConflictCopy[]): ConflictCopy[] {
+  return copies.filter(
+    (copy) =>
+      !(copy.mergeRecorded && reportNothingToMerge(copy)) &&
+      copy.verdict === "has-changes" &&
+      !copy.ignored
+  );
 }
 
 /**
@@ -375,9 +447,7 @@ async function chooseCopies(
 ): Promise<ConflictCopy[] | undefined> {
   const isLibraryEmpty = (await context.library?.getAll())?.length === 0;
   if (files.length === 0) {
-    return context.copies.filter(
-      (copy) => copy.verdict === "has-changes" && !copy.ignored && !copy.merged
-    );
+    return chooseChangedCopies(context.copies);
   }
   const selected = await selectCopies(files, context);
   if (!selected) return undefined;
@@ -385,9 +455,8 @@ async function chooseCopies(
   const copies: ConflictCopy[] = [];
   // Oldest first, however they were given
   for (const copy of context.copies.filter((found) => selected.includes(found))) {
-    const reason = describeNothingToMerge(copy);
-    if (reason) process.stderr.write(`Nothing to merge from ${nameOf(copy)}: ${reason}.\n`);
-    else if (copy.verdict === "has-changes") copies.push(copy);
+    if (reportNothingToMerge(copy)) continue;
+    if (copy.verdict === "has-changes") copies.push(copy);
     else if (copy.verdict === "unreadable") errors.push(`${nameOf(copy)} cannot be read.`);
     else if (isLibraryEmpty)
       errors.push(
@@ -427,7 +496,8 @@ function planAll(
   copies: ConflictCopy[],
   options: ConflictsMergeOptions,
   library: Library,
-  context: ConflictsContext
+  context: ConflictsContext,
+  review?: PlanMergesOptions["review"]
 ): Promise<MergePlan[]> {
   const { config } = context;
   const base = resolveBase(options.base, context);
@@ -438,16 +508,61 @@ function planAll(
     ...(base && { base }),
     ...(prefer && { decide: () => prefer }),
     allowRemovals: options.allowRemovals === true,
+    ...(review && { review }),
   });
 }
 
-/** The copy is not named or merged again. If that cannot be saved, a second merge finds nothing to do */
-async function rememberMerge(copy: ConflictCopy, options: FindConflictCopiesOptions) {
-  await markConflictCopyMerged(copy, options).catch((error: unknown) => {
-    process.stderr.write(
-      `Warning: ${nameOf(copy)} was merged, but this could not be recorded, so it will be named again: ${messageOf(error)}\n`
+const warnAfterMerge = (copy: ConflictCopy, text: string) =>
+  process.stderr.write(`Warning: ${nameOf(copy)} was merged, but ${text}\n`);
+
+/** @param isRecorded - Whether the copy is known as merged, so that it is not named again */
+async function moveMergedCopy(
+  copy: ConflictCopy,
+  isRecorded: boolean,
+  context: ConflictsContext
+): Promise<CopyNow> {
+  try {
+    return { type: "aside", path: await setAside(copy, context) };
+  } catch (error) {
+    const isChanged = error instanceof ConflictCopyChangedError;
+    const more =
+      isRecorded && !isChanged ? " It is not named or merged again until it changes." : "";
+    warnAfterMerge(copy, `not set aside: ${asSentence(messageOf(error))}${more}`);
+    return { type: isChanged ? "changed" : "stuck" };
+  }
+}
+
+/**
+ * Set the copy aside. It is recorded as merged before, so that it is not named or merged again if it stays
+ * or the command is ended after that. Ended before, or if the record cannot be saved, the copy is named again
+ * although the library has the merge: nothing is lost, but where the library's value was taken or the
+ * reference left, the two still differ, and the same questions come again.
+ */
+async function finishCopy(
+  copy: ConflictCopy,
+  keep: boolean,
+  merge: MergeOrigin & { result: string },
+  given: ConflictsContext
+): Promise<CopyNow> {
+  // The merge is saved: Ctrl+C must not leave it half recorded. A second one ends the command at once
+  const { signal: _signal, ...findOptions } = given.findOptions;
+  const context = { ...given, findOptions };
+  const failure = await markConflictCopyMerged(copy, context.findOptions, merge).then(
+    () => undefined,
+    (error: unknown) => messageOf(error)
+  );
+  const now: CopyNow = keep
+    ? { type: "kept" }
+    : await moveMergedCopy(copy, failure === undefined, context);
+  if (failure !== undefined && (now.type === "kept" || now.type === "stuck")) {
+    warnAfterMerge(copy, `this could not be recorded, so it will be named again: ${failure}`);
+  } else if (failure !== undefined && now.type === "aside") {
+    warnAfterMerge(
+      copy,
+      `this could not be recorded: ${asSentence(failure)} If you undo the merge, ref may take the copy for a state that the library has had, or give another result.`
     );
-  });
+  }
+  return now;
 }
 
 interface Saved {
@@ -460,9 +575,13 @@ interface Saved {
 /** Merge the copies one after another, until one fails */
 async function saveAll(
   reports: Report[],
+  keep: boolean,
   library: Library,
   context: ConflictsContext
 ): Promise<Saved> {
+  const { config } = context;
+  const directory = getLibraryBackupDirectory(config.library, config.backup.directory);
+  let origin: MergeOrigin | undefined;
   let replaced: Saved["replaced"];
   for (const report of reports) {
     let before: Saved["replaced"];
@@ -472,6 +591,8 @@ async function saveAll(
           write: (change, options) =>
             library.write((draft) => {
               before = library.getCurrentHash();
+              // One for the run: undoing it goes back to before the first copy
+              origin ??= findOrigin(before, readBackups(directory));
               return change(draft);
             }, options),
         },
@@ -484,7 +605,8 @@ async function saveAll(
     report.status = "merged";
     // Not if nothing had to be written
     if (library.getCurrentHash() !== before) replaced ??= before;
-    await rememberMerge(report.plan.copy, context.findOptions);
+    const merge = { ...(origin as MergeOrigin), result: library.getCurrentHash() ?? "" };
+    report.copyNow = await finishCopy(report.plan.copy, keep, merge, context);
   }
   return { replaced };
 }
@@ -561,24 +683,39 @@ function describeNeedOfYes(drops: string, hasConflicts: boolean): string[] {
     : [];
 }
 
+/** How the command is used, as far as it matters for what it asks and tells */
+interface Mode {
+  dryRun: boolean;
+  keep: boolean;
+  isJson: boolean;
+  /** Questions can be asked: text output in a terminal */
+  canAsk: boolean;
+  /** Without --yes, and without a terminal to confirm in */
+  withoutQuestion: boolean;
+}
+
+function describeNeedOfDecision(count: number, { canAsk, dryRun }: Mode): string {
+  if (canAsk) {
+    const when = dryRun ? "without --dry-run" : "once nothing else is missing";
+    return `${count} conflict(s) need a decision. The command asks about each of them ${when}. --prefer library or --prefer copy takes the value of that side for all of them.`;
+  }
+  return `${count} conflict(s) need a decision. Run the command again with --prefer library or --prefer copy to take the value of that side for all of them, or in a terminal, without -o json, to be asked about each. To take only some values from the copy, set these in the library with 'ref update' first, then use --prefer library.`;
+}
+
 /** Exit code 2: the user has to decide something first */
-function reportUndecided(reports: Report[], withoutQuestion: boolean): void {
+function reportUndecided(reports: Report[], mode: Mode): void {
   const count = reports.reduce((sum, { result }) => sum + openConflicts(result).length, 0);
   const removals = reports.flatMap(describeRefusedRemovals);
   const drops = describeDrops(reports);
   const lines = [
-    ...(count > 0
-      ? [
-          `${count} conflict(s) need a decision. Run the command again with --prefer library or --prefer copy to take the value of that side for all of them. To take only some values from the copy, set these in the library with 'ref update' first, then use --prefer library.`,
-        ]
-      : []),
+    ...(count > 0 ? [describeNeedOfDecision(count, mode)] : []),
     ...removals,
     ...(removals.length > 0
       ? [
           "If this is right, run the command again with --allow-removals. To keep all references of both, use --no-base. If the file is not a copy of this library, use 'ref conflicts ignore --by-name'.",
         ]
       : []),
-    ...(withoutQuestion ? describeNeedOfYes(drops, count > 0) : []),
+    ...(mode.withoutQuestion ? describeNeedOfYes(drops, count > 0) : []),
   ];
   process.stderr.write(`Nothing was changed: ${lines.join("\n")}\n`);
   setExitCode(ExitCode.CANCELLED);
@@ -602,7 +739,7 @@ function reportFailure(error: unknown, reports: Report[]): void {
   );
 }
 
-function formatMerged({ plan, result }: Report): string {
+function formatMerged({ plan, result, copyNow }: Report): string {
   const { copy } = plan;
   const counts = [
     `${result.updated.filter((reference) => !isTimeOnly(reference)).length} changed`,
@@ -611,7 +748,12 @@ function formatMerged({ plan, result }: Report): string {
   ].join(", ");
   return [
     `Merged ${nameOf(copy)} into the library: ${counts}.`,
-    `It is still beside the library, but not named again until it changes. To move it out of the folder: ${suggestCommand("ref conflicts set-aside", copy.name)}`,
+    ...(copyNow?.type === "aside" ? [formatSetAside(copy, copyNow.path)] : []),
+    ...(copyNow?.type === "kept"
+      ? [
+          `It is still beside the library, but not named again until it changes. To move it out of the folder: ${suggestCommand("ref conflicts set-aside", copy.name)}`,
+        ]
+      : []),
   ].join("\n");
 }
 
@@ -626,10 +768,28 @@ function findBackup(
 
 function describeRestore(backup: string | undefined, merged: Report[]): string[] {
   if (!backup) return ["There is no backup of the library from before the merge."];
-  const names = merged.map(({ plan }) => formatFileArgument(plan.copy.name) ?? "<file>");
+  const aside = merged.flatMap(({ plan, copyNow }) =>
+    copyNow?.type === "aside"
+      ? [`  ${toVisibleLine(copyNow.path)} -> ${toVisibleLine(plan.copy.path)}`]
+      : []
+  );
+  const names = merged.flatMap(({ plan: { copy }, copyNow }) => {
+    if (copyNow?.type === "kept" || copyNow?.type === "aside")
+      return [formatFileArgument(copy.name) ?? "<file>"];
+    // It may have got another name; 'ref conflicts' lists it
+    return copyNow?.type === "stuck" ? ["<file>"] : [];
+  });
   return [
     `To undo the merge, decompress the backup from before it over the library (see 'Backups' in the README): ${toVisibleLine(backup)}`,
-    `A copy counts as merged also after that. To be able to merge again: ref conflicts ignore --undo ${[...new Set(names)].join(" ")}`,
+    ...(aside.length > 0
+      ? ["To be able to merge again after that, decompress in the same way:", ...aside]
+      : []),
+    ...(names.length > 0
+      ? [
+          `${aside.length > 0 ? "Then" : "To be able to merge again after that,"} tell ref that the merge was undone: ref conflicts ignore --undo ${[...new Set(names)].join(" ")}`,
+          "And merge again: ref conflicts merge",
+        ]
+      : []),
   ];
 }
 
@@ -643,28 +803,59 @@ function createReport(plan: MergePlan, needsYes: boolean): Report {
   return { plan, result, status: statuses.find(([is]) => is)?.[1] ?? "planned" };
 }
 
-/** @returns Whether to write. Without a terminal that is settled already */
-async function confirmMerge(reports: Report[], canAsk: boolean): Promise<boolean> {
-  if (!canAsk || reports.length === 0) return true;
+const print = (text: string) => process.stdout.write(`${text}\n`);
+
+/**
+ * Show each plan and ask about its conflicts, copy by copy, as a plan depends on the answers about the ones
+ * before; then show all plans with the answers.
+ *
+ * @param plan - Plans the merges with the answers that `review` gives
+ * @throws PromptCancelledError if a question is not answered
+ */
+async function planWithAnswers(
+  plan: (review: PlanMergesOptions["review"]) => Promise<MergePlan[]>
+): Promise<MergePlan[]> {
+  let isRefused = false;
+  const plans = await plan(async (shown) => {
+    print(formatMergePlan(shown));
+    // The answers about an earlier copy can bring this about: then the merge stops, whatever is answered
+    if (shown.refusedRemovals) isRefused = true;
+    if (isRefused || openConflicts(shown.result).length === 0) return undefined;
+    return askAboutConflicts(shown);
+  });
+  if (!isRefused) {
+    const texts = plans.map((answered) => formatMergePlan(answered, "your answer"));
+    print(["", "With your answers:", ...texts].join("\n"));
+  }
+  return plans;
+}
+
+/**
+ * Without a terminal that is settled already
+ * @throws PromptCancelledError if the answer is not yes
+ */
+async function confirmMerge(reports: Report[]): Promise<void> {
+  if (reports.length === 0) return;
   const drops = describeDrops(reports);
   const question = drops ? `This drops ${drops}. Merge as shown?` : "Merge as shown?";
-  return askConfirmation(question).catch((error: unknown) => {
-    if (error instanceof PromptCancelledError) return false;
-    throw error;
-  });
+  // A key pressed before the question, for another one or before the plan could be read, does not answer it
+  if ((await dropTypedAhead()).isInterrupted) throw new PromptCancelledError();
+  if (interruptionSignal.aborted) throw new PromptCancelledError();
+  if (!(await askConfirmation(question, interruptionSignal))) throw new PromptCancelledError();
 }
 
 /** Save the plans, and tell what was done, or why nothing was */
 async function finishMerge(
   reports: Report[],
-  { dryRun, isJson, withoutQuestion }: Record<"dryRun" | "isJson" | "withoutQuestion", boolean>,
+  mode: Mode,
   library: Library,
   context: ConflictsContext
 ): Promise<void> {
+  const { dryRun, isJson, keep } = mode;
   // All or nothing: a later copy may depend on what is decided about an earlier one
   const isOpen = reports.some(({ status }) => status !== "planned");
   const { error, replaced }: Saved =
-    isOpen || dryRun ? {} : await saveAll(reports, library, context);
+    isOpen || dryRun ? {} : await saveAll(reports, keep, library, context);
 
   const merged = reports.filter(({ status }) => status === "merged");
   const backup = findBackup(replaced, context);
@@ -680,9 +871,40 @@ async function finishMerge(
     : lines.join("\n");
   if (text) process.stdout.write(`${text}\n`);
 
-  if (isOpen) reportUndecided(reports, withoutQuestion);
+  if (isOpen) reportUndecided(reports, mode);
   else if (error !== undefined) reportFailure(error, reports);
-  else setExitCode(ExitCode.SUCCESS);
+  else {
+    setExitCode(ExitCode.SUCCESS);
+    // Ctrl+C from here on interrupts nothing
+    if (merged.length > 0) ignoreInterruptions();
+  }
+}
+
+/** Plan the merges and show the plans; in a terminal, ask about the conflicts */
+async function planAndShow(
+  copies: ConflictCopy[],
+  options: ConflictsMergeOptions,
+  { canAsk, dryRun, isJson }: Mode,
+  library: Library,
+  context: ConflictsContext
+): Promise<MergePlan[]> {
+  const plans = await planAll(copies, options, library, context);
+  if (plans.length > 1 && !isJson) print(SEVERAL_COPIES);
+  const isAsking =
+    canAsk &&
+    !dryRun &&
+    plans.some(({ result }) => openConflicts(result).length > 0) &&
+    !plans.some(({ refusedRemovals }) => refusedRemovals);
+  if (isAsking) {
+    const plan = (review: PlanMergesOptions["review"]) =>
+      planAll(copies, options, library, context, review);
+    return planWithAnswers(plan);
+  }
+  if (!isJson) {
+    const text = plans.map((plan) => formatMergePlan(plan)).join("\n");
+    print(text || "No conflict copy with changes to merge.");
+  }
+  return plans;
 }
 
 async function mergeCopies(
@@ -691,29 +913,16 @@ async function mergeCopies(
   library: Library,
   context: ConflictsContext
 ): Promise<void> {
+  const { dryRun = false, yes = false, keep = false } = options;
   const isJson = options.output === "json";
-  const { dryRun = false, yes = false } = options;
-  const isSettled = yes || dryRun;
   const canAsk = !isJson && isTTY();
-  const needsYes = !canAsk && !isSettled;
+  const mode: Mode = { dryRun, keep, isJson, canAsk, withoutQuestion: !canAsk && !yes };
 
-  const plans = await planAll(copies, options, library, context);
-  const reports = plans.map((plan) => createReport(plan, needsYes));
-  if (!isJson) {
-    const text = [
-      ...(plans.length > 1 ? [SEVERAL_COPIES] : []),
-      ...plans.map(formatMergePlan),
-    ].join("\n");
-    process.stdout.write(`${text || "No conflict copy with changes to merge."}\n`);
-  }
+  const plans = await planAndShow(copies, options, mode, library, context);
+  const reports = plans.map((plan) => createReport(plan, mode.withoutQuestion && !dryRun));
   const isReady = reports.every(({ status }) => status === "planned");
-  if (isReady && !(await confirmMerge(reports, canAsk && !isSettled))) {
-    process.stderr.write("Cancelled.\n");
-    setExitCode(ExitCode.CANCELLED);
-    return;
-  }
-  const withoutQuestion = !canAsk && !yes;
-  await finishMerge(reports, { dryRun, isJson, withoutQuestion }, library, context);
+  if (isReady && canAsk && !yes && !dryRun) await confirmMerge(reports);
+  await finishMerge(reports, mode, library, context);
 }
 
 export async function handleConflictsMergeAction(
@@ -741,6 +950,13 @@ export async function handleConflictsMergeAction(
     if (!copies) return;
     await mergeCopies(copies, options, context.library, context);
   } catch (error) {
+    if (error instanceof PromptCancelledError) {
+      process.stderr.write("Cancelled.\n");
+      // Ctrl+C between two questions is a signal, and would give another code than at a question
+      if (process.exitCode === ExitCode.SIGINT) process.exitCode = ExitCode.CANCELLED;
+      else setExitCode(ExitCode.CANCELLED);
+      return;
+    }
     // Nothing was written: the plan could not be made
     exitWithError(messageOf(error));
   }

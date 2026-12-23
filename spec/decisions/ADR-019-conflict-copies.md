@@ -10,6 +10,10 @@ Amended 2026-12-23 with step 2 (review of #202): the choice of the common ancest
 section 3. The first rule for the ancestor lost changes without a word. Also decided by the user then: everything that a
 merge drops is shown and confirmed before the write (row 8 of the decisions, "Before writing" in section 3).
 
+Step 3 (2026-12-23) adds two answers to the questions about conflicts: one side's value for this conflict and all that
+follow in the copy. The plan is shown again with the answers before the confirmation. Each merge is recorded, and `ref
+conflicts ignore --undo` tells that it was undone (section 3, review of #211).
+
 ## Context
 
 ADR-018 keeps every change between `ref` processes of one account. Outside it (section 6): two PCs write the
@@ -286,8 +290,8 @@ The result is validated like any write (#142); a uuid or id that would occur twi
 
 #### Conflicts and asking the user
 
-- **Terminal**: after the summary, one choice per conflicting field: the library's value, the copy's, or
-  leave the reference as it is in the library. Each shows both values and the side with the later
+- **Terminal**: after the summary, one choice per conflicting field: the library's value, the copy's (each also for
+  all that follow), or leave the reference as it is in the library. Each shows both values and the side with the later
   `custom.timestamp`. Ctrl+C or no answer: `Cancelled.`, exit 2, nothing written.
 - **Not a terminal**: with conflicts and no `--prefer`, print the plan and the conflicts (stdout; `-o json`),
   write nothing, **exit 2**. No conflict file is written: it would land in the synced folder and be detected itself.
@@ -328,7 +332,10 @@ The base can be wrong, and the merge cannot know. So the user must be able to no
    Otherwise keep it and say that it changed.
 
 The backup of step 4 of a write keeps the library as it was before the merge, so one merge can be undone
-with the usual restore.
+with the usual restore. The states from the merge are then still among the backups. The user tells of the undoing with `ref
+conflicts ignore --undo <file>`: the backups from the merge until then prove nothing about this copy, and are no candidates
+for its base. For that, the verdict cache keeps a record of each merge. `ref` does not guess it from the backups: a content
+that comes back can also come from a sync client, a failed write or a removed reference.
 
 ### 4. After merging
 
@@ -345,6 +352,7 @@ merged in the verdict cache instead, and not noticed again until it changes. The
 that could not be moved, so a second run does not ask the same questions again.
 
 `set-aside` does the same without merging, and forgets the name in the verdict cache, marks included.
+The record of a merge stays (section 3): the same content counts as merged also if a sync client brings it back.
 `ignore` writes `(name, SHA-256)` to the verdict cache, and `ignore --by-name` the name, with whether the file
 was like the library then. The cache is changed under the library's lock, on its state at that time,
 so a notice and an `ignore` at the same time lose nothing.

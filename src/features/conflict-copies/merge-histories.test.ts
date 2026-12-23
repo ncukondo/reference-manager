@@ -13,10 +13,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { uuidOf } from "../../../test-fixtures/in-memory-library";
 import {
   FIELDS,
   type HistoryOptions,
   byUuid,
+  createRandom,
   findLostChanges,
   findUnshown,
   hasUniqueIds,
@@ -24,9 +26,12 @@ import {
   wasReplacedKnowingly,
 } from "../../../test-fixtures/merge-histories";
 import type { CslItem } from "../../core/csl-json/types";
+import { computeHash } from "../../utils/hash";
+import { isEqual } from "../../utils/object";
 import { differingFields, fieldsOf } from "../merge/fields";
-import { type MergeResult, mergeLibraries } from "../merge/index";
+import { type MergeDecision, type MergeResult, mergeLibraries } from "../merge/index";
 import { chooseBase } from "./base";
+import { withoutUndoneMerges } from "./merge-records";
 
 /** The fields of references on both sides that are not what the preferred side's changes over the other's give */
 function findWrongFields(
@@ -104,6 +109,49 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
       }
     }
   );
+
+  it("with random decisions, takes what was decided, and names all that is dropped", () => {
+    let left = 0;
+    for (const seed of SEEDS) {
+      const { split, library, copy } = simulateHistory(seed, { checks: seed % 2 === 0 });
+      const { pick } = createRandom(seed);
+      // With an ancestor, and without one: then there are more conflicts for each reference
+      for (const base of [{ items: split }, undefined]) {
+        const decisions = new Map<string, MergeDecision>();
+        const result = mergeLibraries(
+          { base, library: { items: library }, copy: { items: copy } },
+          {
+            decide: ({ uuid, field }) => {
+              const decision = pick(["library", "copy", "copy", "leave"] as const);
+              decisions.set(`${uuid} ${field}`, decision);
+              return decision;
+            },
+          }
+        );
+        const isLeft = (uuid: string) => decisionsOf(uuid).includes("leave");
+        const decisionsOf = (uuid: string) =>
+          [...decisions].flatMap(([key, decision]) => (key.startsWith(uuid) ? [decision] : []));
+        const sides = { library: byUuid(library), copy: byUuid(copy) };
+        const merged = byUuid(result.items);
+        const wrong = result.conflicts.filter(({ uuid, field, resolution }) => {
+          const decision = isLeft(uuid) ? "library" : decisions.get(`${uuid} ${field}`);
+          const taken = fieldsOf(merged.get(uuid)).get(field);
+          const wanted = fieldsOf(sides[resolution ?? "library"].get(uuid)).get(field);
+          return resolution !== decision || !isEqual(taken, wanted);
+        });
+        expect(wrong, `seed ${seed}`).toEqual([]);
+        for (const { uuid } of result.leftReferences) {
+          expect(merged.get(uuid), `seed ${seed}`).toEqual(sides.library.get(uuid));
+        }
+        expect(result.leftReferences.map(({ uuid }) => uuid).sort()).toEqual(
+          [...new Set(result.conflicts.map(({ uuid }) => uuid).filter(isLeft))].sort()
+        );
+        expect(findUnshown({ library, copy }, result), `seed ${seed}`).toEqual([]);
+        left += result.leftReferences.length;
+      }
+    }
+    expect(left).toBeGreaterThan(10);
+  });
 
   it("is the same from both sides, except for ids and order", () => {
     for (const seed of SEEDS) {
@@ -188,6 +236,101 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
         isSplit: history.backups[chosen]?.items === split,
       };
     }
+
+    /**
+     * @param undone - What the library was between the merge and its undoing, newest first
+     * @param isChanged - Another reference is added after the undoing
+     */
+    async function mergeAfterRestore(
+      seed: number,
+      options: HistoryOptions,
+      undone: "copy" | "copy and more",
+      isChanged: boolean
+    ) {
+      const history = simulateHistory(seed, options);
+      const { library, copy, copyTime, maxGenerations } = history;
+      const stamp = new Date(history.copyTime + 1000).toISOString();
+      const added = {
+        id: "added-later",
+        type: "book",
+        custom: { uuid: uuidOf("added-later"), created_at: stamp, timestamp: stamp },
+      } as CslItem;
+      const hashOf = (items: CslItem[]) => computeHash(JSON.stringify(items));
+      const latest = Math.max(copyTime, history.backups[0]?.time ?? 0) + HOURS;
+      const toBackup = (items: CslItem[], i: number) => {
+        const path = join(directory, `restore-${seed}-${options.copy}-${hashOf(items)}`);
+        writeFileSync(path, JSON.stringify(items));
+        return { items, time: latest + i * 1000, hash: hashOf(items).slice(0, 12), path };
+      };
+      const before = history.backups.map((backup) => ({
+        ...toBackup(backup.items, 0),
+        time: backup.time,
+      }));
+      const current = isChanged ? [...library, added] : library;
+      const others = undone === "copy" ? [copy] : [[...copy, added], copy];
+      const detour = [...others, library].reverse().map(toBackup).reverse();
+      const asFirst = isChanged ? [toBackup(library, 9)] : [];
+
+      const undoneMerge = {
+        copy: hashOf(copy),
+        library: hashOf(library),
+        result: "",
+        since: before[0]?.time ?? 0,
+        undone: latest + 5000,
+      };
+
+      const merge = async (
+        backups: (typeof before)[number][],
+        time: number,
+        records = [undoneMerge]
+      ) => {
+        const sides = { library: { items: current }, copy: { items: copy } };
+        const usable = withoutUndoneMerges(backups, records, hashOf(copy), hashOf(current));
+        const base = await chooseBase({
+          ...sides,
+          backups: usable,
+          copyTime: time,
+          maxGenerations: maxGenerations - (backups.length - usable.length),
+        });
+        const otherStates = base?.otherStates;
+        return mergeLibraries(
+          { base: base?.version, ...sides },
+          otherStates ? { otherStates } : {}
+        );
+      };
+      // The copy is written again when it is put back
+      const first = await merge([...asFirst, ...before], copyTime, []);
+      return {
+        first,
+        again: await merge([...asFirst, ...detour, ...before], copyTime),
+        putBack: await merge([...asFirst, ...detour, ...before], latest + 10_000),
+      };
+    }
+
+    it.each(
+      ofBothSides([
+        ["all there", {}],
+        ["30% missing", { backups: "some-missing" }],
+      ]).flatMap(([name, copy, options]) =>
+        (["copy", "copy and more"] as const).flatMap((undone) =>
+          [false, true].map((isChanged) => ({ name, copy, options, undone, isChanged }))
+        )
+      )
+    )(
+      "is the same after it was undone: backups $name, copy: $copy, undone: $undone, changed after: $isChanged",
+      async ({ options, undone, isChanged }) => {
+        for (const seed of SEEDS_WITH_BACKUPS) {
+          const { first, again, putBack } = await mergeAfterRestore(
+            seed,
+            options,
+            undone,
+            isChanged
+          );
+          expect(again, `seed ${seed}`).toEqual(first);
+          expect(putBack, `seed ${seed}`).toEqual(first);
+        }
+      }
+    );
 
     async function mergeAll(options: HistoryOptions) {
       const outcomes: Awaited<ReturnType<typeof mergeFromBackups>>[] = [];

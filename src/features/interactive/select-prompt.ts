@@ -2,7 +2,7 @@
  * Asks one question on a screen of its own, for commands that ask several in a row (`--fix`).
  */
 
-import { render, useApp } from "ink";
+import { render, useApp, useInput } from "ink";
 import { createElement, useRef } from "react";
 import type React from "react";
 import { restoreStdinAfterInk } from "./alternate-screen.js";
@@ -39,14 +39,20 @@ function SelectPromptApp<T>({
 }: SelectPromptAppProps<T>): React.ReactElement {
   const { exit } = useApp();
   const ignoredUntil = useRef(performance.now() + ENTER_GUARD.afterQuestion);
-  const select = (value: T): void => {
+  /** @returns Whether an Enter now does not answer. If so, the next one has to keep its distance */
+  const ignoreEnter = (): boolean => {
     const now = performance.now();
-    if (now < ignoredUntil.current) {
-      ignoredUntil.current = Math.max(ignoredUntil.current, now + ENTER_GUARD.afterIgnored);
-      return;
-    }
-    answer({ type: "selected", value });
+    if (now >= ignoredUntil.current) return false;
+    ignoredUntil.current = Math.max(ignoredUntil.current, now + ENTER_GUARD.afterIgnored);
+    return true;
   };
+  const select = (value: T): void => {
+    if (!ignoreEnter()) answer({ type: "selected", value });
+  };
+  // Repeats of a held key that arrive together, as in a slow terminal, are no Enter for `Select`
+  useInput((input) => {
+    if (/[\r\n]/.test(input)) ignoreEnter();
+  });
   const answer = (value: SelectAnswer<T>): void => {
     onAnswer(value);
     exit();
