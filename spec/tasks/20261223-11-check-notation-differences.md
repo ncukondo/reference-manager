@@ -50,4 +50,4 @@ same data. Real updates, such as page numbers added after publication, are lost 
 
 - [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
 - [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
-- [ ] PR created
+- [x] PR created
