@@ -16,6 +16,7 @@ import {
   isFulltextName,
 } from "../../features/attachments/types.js";
 import type { Selection } from "../../features/interactive/selection-target.js";
+import { differsOnlyInForm } from "../../features/operations/attachments/changed-names.js";
 import {
   type AddAttachmentResult,
   type DetachAttachmentResult,
@@ -133,6 +134,8 @@ export interface AttachSyncOptions {
   identifier: string;
   yes?: boolean;
   fix?: boolean;
+  /** Record the names that files have in the folder. Default: the value of `yes` */
+  correctNames?: boolean;
   idType?: IdentifierType;
   attachmentsDirectory: string;
   roleOverrides?: Record<string, { role: string; label?: string }>;
@@ -266,6 +269,7 @@ export async function executeAttachSync(
     attachmentsDirectory: options.attachmentsDirectory,
     ...(options.yes !== undefined && { yes: options.yes }),
     ...(options.fix !== undefined && { fix: options.fix }),
+    ...(options.correctNames !== undefined && { correctNames: options.correctNames }),
     ...(options.idType !== undefined && { idType: options.idType }),
     ...(options.roleOverrides !== undefined && { roleOverrides: options.roleOverrides }),
     ...(options.renames !== undefined && { renames: options.renames }),
@@ -456,6 +460,21 @@ function formatNewFilesSection(
 }
 
 /**
+ * A note on a missing file if the folder has files whose names differ only in letter case or Unicode
+ * form: they are not taken for the same file, but may be it
+ */
+function describeSimilarFiles(result: SyncAttachmentResult, missing: string): string {
+  const similar = (result.similarFiles ?? [])
+    .filter((s) => s.recordedAs === missing)
+    .map((s) => s.filename);
+  if (similar.length === 0) return "";
+  const isRenamed = result.addedFiles?.some((f) => similar.includes(f.renamedFrom ?? ""));
+  const names = `the folder ${isRenamed ? "had" : "has"} ${similar.join(", ")}`;
+  const verb = similar.length > 1 ? "differ" : "differs";
+  return ` (${names}, which ${verb} only in letter case or Unicode form)`;
+}
+
+/**
  * Format missing files section
  */
 function formatMissingFilesSection(result: SyncAttachmentResult, lines: string[]): void {
@@ -471,9 +490,44 @@ function formatMissingFilesSection(result: SyncAttachmentResult, lines: string[]
   lines.push(header);
 
   for (const filename of files) {
-    lines.push(`  ${filename}`);
+    lines.push(`  ${filename}${describeSimilarFiles(result, filename)}`);
   }
   lines.push("");
+}
+
+/**
+ * Format the recorded files whose names in the folder differ only in letter case or Unicode form
+ */
+function formatChangedNamesSection(result: SyncAttachmentResult, lines: string[]): void {
+  const isCorrected = result.applied && result.correctedNames !== undefined;
+  const names = (isCorrected ? result.correctedNames : result.changedNames) ?? [];
+  const count = names.length;
+  if (count === 0) return;
+
+  lines.push(
+    isCorrected
+      ? `Updated ${count} ${pluralize(count, "name")} in metadata:`
+      : `Changed ${count} ${pluralize(count, "name")} (only in letter case or Unicode form):`
+  );
+  for (const { filename, recordedAs } of names) {
+    // Names that differ only in Unicode form look the same
+    const note = differsOnlyInForm(recordedAs, filename) ? " (Unicode form)" : "";
+    lines.push(`  ${recordedAs} → ${filename}${note}`);
+  }
+  lines.push("");
+}
+
+/** The kinds of changes that a sync found */
+function changesOf(result: SyncAttachmentResult) {
+  const hasNewFiles = result.newFiles.length > 0;
+  const hasMissingFiles = result.missingFiles.length > 0;
+  const hasChangedNames = (result.changedNames ?? []).length > 0;
+  return {
+    hasNewFiles,
+    hasMissingFiles,
+    hasChangedNames,
+    hasAny: hasNewFiles || hasMissingFiles || hasChangedNames,
+  };
 }
 
 // ============================================================================
@@ -618,11 +672,10 @@ export function formatSyncPreviewWithSuggestions(
     return `Error: ${result.error}`;
   }
 
-  const hasNewFiles = result.newFiles.length > 0;
-  const hasMissingFiles = result.missingFiles.length > 0;
+  const { hasNewFiles, hasMissingFiles, hasChangedNames, hasAny } = changesOf(result);
   const hasRenames = Object.keys(renames).length > 0;
 
-  if (!hasNewFiles && !hasMissingFiles) {
+  if (!hasAny) {
     return "Already in sync.";
   }
 
@@ -637,10 +690,11 @@ export function formatSyncPreviewWithSuggestions(
     lines.push("");
   }
 
+  formatChangedNamesSection(result, lines);
   formatMissingFilesSection(result, lines);
 
   const argument = asArgument(identifier, isUuid);
-  if (hasNewFiles) {
+  if (hasNewFiles || hasChangedNames) {
     lines.push(`To apply: ref attach sync ${argument} --yes`);
   }
   if (hasRenames) {
@@ -651,6 +705,21 @@ export function formatSyncPreviewWithSuggestions(
   }
 
   return lines.join("\n").trimEnd();
+}
+
+/** Say which flags make the changes that were not made */
+function formatSyncHints(result: SyncAttachmentResult, isAdded: boolean, lines: string[]): void {
+  const { hasNewFiles, hasMissingFiles, hasChangedNames } = changesOf(result);
+  const withYes = [
+    ...(hasNewFiles && !isAdded ? ["add new files"] : []),
+    ...(hasChangedNames && !result.correctedNames ? ["update the names in metadata"] : []),
+  ];
+  if (withYes.length > 0) {
+    lines.push(`Run with --yes to ${withYes.join(" and ")}`);
+  }
+  if (hasMissingFiles && result.removedFiles === undefined) {
+    lines.push("Run with --fix to remove missing files from metadata");
+  }
 }
 
 /**
@@ -669,10 +738,7 @@ export function formatAttachSyncOutput(
     return `Error: ${result.error}`;
   }
 
-  const hasNewFiles = result.newFiles.length > 0;
-  const hasMissingFiles = result.missingFiles.length > 0;
-
-  if (!hasNewFiles && !hasMissingFiles) {
+  if (!changesOf(result).hasAny) {
     return "Already in sync.";
   }
 
@@ -680,6 +746,7 @@ export function formatAttachSyncOutput(
   const isAdded = result.applied && yes;
   const lines: string[] = [];
   formatNewFilesSection(result, isAdded, lines);
+  formatChangedNamesSection(result, lines);
   formatMissingFilesSection(result, lines);
 
   // The sections above end with a blank line
@@ -691,12 +758,7 @@ export function formatAttachSyncOutput(
     lines.push("(dry-run: no changes made)");
   }
   if (!hasHints) return lines.join("\n").trimEnd();
-  if (hasNewFiles && !isAdded) {
-    lines.push("Run with --yes to add new files");
-  }
-  if (hasMissingFiles && result.removedFiles === undefined) {
-    lines.push("Run with --fix to remove missing files from metadata");
-  }
+  formatSyncHints(result, isAdded, lines);
 
   return lines.join("\n").trimEnd();
 }
@@ -911,7 +973,7 @@ function buildPreviewFiles(
  * Sync new files with interactive role assignment prompt.
  * Shared logic for both `attach open` and `attach sync` interactive flows.
  *
- * Flow: dry-run → prompt for unknown roles → show preview → confirm → apply
+ * Flow: dry-run → ask about changed names → prompt for unknown roles → show preview → confirm → apply
  */
 export async function syncNewFilesWithRolePrompt(
   identifier: string,
@@ -934,10 +996,13 @@ export async function syncNewFilesWithRolePrompt(
     return;
   }
 
-  if (dryRunResult.newFiles.length === 0) {
+  const { hasNewFiles, hasChangedNames } = changesOf(dryRunResult);
+  if (!hasNewFiles && !hasChangedNames) {
     process.stderr.write("No new files detected.\n");
     return;
   }
+
+  const shouldCorrect = hasChangedNames && (await askToCorrectNames(dryRunResult));
 
   // Prompt for role assignment on unknown files
   const roleOverrides = await promptForUnknownRoles(
@@ -950,12 +1015,13 @@ export async function syncNewFilesWithRolePrompt(
   const acceptedRenames = await promptForRenames(renameMap);
 
   // Build and show preview
-  const previewFiles = buildPreviewFiles(dryRunResult.newFiles, roleOverrides);
-  showFilePreview(previewFiles, acceptedRenames);
+  if (hasNewFiles) {
+    showFilePreview(buildPreviewFiles(dryRunResult.newFiles, roleOverrides), acceptedRenames);
+  }
 
   // Confirm
-  const shouldApply = await askConfirmation("\nAdd new files to metadata?");
-  if (!shouldApply) {
+  const shouldAdd = hasNewFiles && (await askConfirmation("\nAdd new files to metadata?"));
+  if (!shouldAdd && !shouldCorrect) {
     process.stderr.write("No changes made.\n");
     return;
   }
@@ -967,10 +1033,11 @@ export async function syncNewFilesWithRolePrompt(
     {
       identifier,
       attachmentsDirectory,
-      yes: true,
+      yes: shouldAdd,
+      correctNames: shouldCorrect,
       ...(idType && { idType }),
-      ...(hasOverrides && { roleOverrides }),
-      ...(hasRenames && { renames: acceptedRenames }),
+      ...(shouldAdd && hasOverrides && { roleOverrides }),
+      ...(shouldAdd && hasRenames && { renames: acceptedRenames }),
     },
     context
   );
@@ -1347,6 +1414,14 @@ async function askToRemoveMissing(dryRunResult: SyncAttachmentResult): Promise<b
   return askConfirmation("Remove missing files from metadata?");
 }
 
+/** Show the names that changed only in case or form, and ask whether to record them (TTY). */
+async function askToCorrectNames(dryRunResult: SyncAttachmentResult): Promise<boolean> {
+  const lines: string[] = [];
+  formatChangedNamesSection({ ...dryRunResult, applied: false }, lines);
+  process.stderr.write(`${lines.join("\n").trimEnd()}\n`);
+  return askConfirmation("Update these names in metadata?");
+}
+
 /**
  * A question of the sync steps ended without an answer (Ctrl+D, Ctrl+C): nothing was changed, and the
  * command ends as `remove` does.
@@ -1377,16 +1452,16 @@ async function runInteractiveSyncMode(
   const dryRunResult = await executeAttachSync(dryRunOptions, context);
 
   // Check if there are any changes to apply
-  const hasNewFiles = dryRunResult.newFiles.length > 0;
-  const hasMissingFiles = dryRunResult.missingFiles.length > 0;
+  const { hasNewFiles, hasMissingFiles, hasChangedNames, hasAny } = changesOf(dryRunResult);
 
-  if (!dryRunResult.success || (!hasNewFiles && !hasMissingFiles)) {
+  if (!dryRunResult.success || !hasAny) {
     process.stderr.write(`${formatAttachSyncOutput(dryRunResult)}\n`);
     return;
   }
 
   // First whether to remove the missing files: a missing fulltext that is removed leaves its role free
   const shouldApplyFix = hasMissingFiles && (await askToRemoveMissing(dryRunResult));
+  const shouldCorrect = hasChangedNames && (await askToCorrectNames(dryRunResult));
 
   // Prompt for role assignment on unknown files (TTY)
   const roleOverrides = await promptForUnknownRoles(
@@ -1401,13 +1476,18 @@ async function runInteractiveSyncMode(
   // Build preview with overrides applied
   const previewFiles = buildPreviewFiles(dryRunResult.newFiles, roleOverrides);
   if (hasNewFiles) {
-    const previewResult = { ...dryRunResult, newFiles: previewFiles, missingFiles: [] };
+    const previewResult = {
+      ...dryRunResult,
+      newFiles: previewFiles,
+      missingFiles: [],
+      changedNames: [],
+    };
     process.stderr.write(`${formatSyncPreview(previewResult)}\n`);
   }
 
   const shouldApplyNew = hasNewFiles && (await askConfirmation("Add new files to metadata?"));
 
-  if (!shouldApplyNew && !shouldApplyFix) {
+  if (!shouldApplyNew && !shouldApplyFix && !shouldCorrect) {
     process.stderr.write("No changes made.\n");
     return;
   }
@@ -1419,6 +1499,7 @@ async function runInteractiveSyncMode(
     attachmentsDirectory,
     ...(shouldApplyNew && { yes: true }),
     ...(shouldApplyFix && { fix: true }),
+    correctNames: shouldCorrect,
     ...(idType && { idType }),
     ...(shouldApplyNew && Object.keys(roleOverrides).length > 0 && { roleOverrides }),
     ...(shouldApplyNew && hasRenames && { renames: acceptedRenames }),
