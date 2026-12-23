@@ -359,6 +359,7 @@ describe("a change of the reference while it is checked", () => {
       expect(notSaved).toEqual([
         {
           id: "ref",
+          kept: ["retracted"],
           reason:
             "Another check saved a finding meanwhile (retracted), which stays in the library. Check again with `--days 0`",
         },

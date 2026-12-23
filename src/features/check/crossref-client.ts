@@ -1,3 +1,4 @@
+import { doiKey as toDoiKey } from "../duplicate/detector.js";
 import { buildUserAgent, contactAddress } from "../import/contact.js";
 import { normalizeDoi } from "../import/normalizer.js";
 import { getRateLimiter } from "../import/rate-limiter.js";
@@ -125,7 +126,10 @@ function toUpdateInfo(entry: unknown): CrossrefUpdateInfo | undefined {
 }
 
 /** DOI to compare by */
-const doiKey = (doi: string | undefined) => normalizeDoi(doi ?? "").toLowerCase();
+const doiKey = (doi: string | undefined) => toDoiKey((doi ?? "").trim());
+
+/** A DOI in its plain form; with an encoded slash it is not known which DOI is meant */
+const DOI_PATTERN = /^10\.\d{4,}\/(?!.*%2f)\S+$/i;
 
 /**
  * Extract the updates of the work of a Crossref message, without duplicates. `updated-by` names them.
@@ -141,34 +145,38 @@ function extractUpdates(
   updates: CrossrefUpdateInfo[];
   complete: boolean;
 } {
-  const own = new Set([doi, String(message.DOI ?? "")].map(doiKey));
+  const own = new Set([doi, String(message.DOI ?? "")].map(doiKey).filter(Boolean));
   const fields = [message["updated-by"] ?? [], message["update-to"] ?? []];
   const [updatedBy = [], updateTo = []] = fields.map((f) => (Array.isArray(f) ? f : []));
 
-  const isOfOther = (entry: unknown) =>
-    isRecord(entry) && typeof entry.DOI === "string" && !own.has(doiKey(entry.DOI));
-  const inPlace = updateTo.filter((entry) => !isOfOther(entry)).map(toUpdateInfo);
-  const entries = [
-    ...updatedBy.map(toUpdateInfo),
-    // Without a DOI it is not known whom it is about
-    ...inPlace.map((update) => (update?.doi ? update : undefined)),
-  ];
+  const inPlace = updateTo.flatMap((entry) => {
+    const target = isRecord(entry) && typeof entry.DOI === "string" ? doiKey(entry.DOI) : "";
+    if (own.has(target)) return [toUpdateInfo(entry)];
+    // Of another work; without a readable DOI it is not known whom it is about
+    return DOI_PATTERN.test(target) ? [] : [undefined];
+  });
+  const entries = [...updatedBy.map(toUpdateInfo), ...inPlace];
 
   const updates = new Map<string, CrossrefUpdateInfo>();
   for (const update of entries) {
     if (!update) continue;
     const key = `${update.type}:${doiKey(update.doi)}`;
     const isInPlace = update.doi !== undefined && own.has(doiKey(update.doi));
-    // The first entry counts; another one may have a date that it lacks
-    updates.set(key, { ...update, ...updates.get(key), ...(isInPlace && { isInPlace }) });
+    const known = updates.get(key);
+    // The first entry counts, with the most precise date of all
+    const [date] = [known?.date ?? "", update.date ?? ""].sort((a, b) => b.length - a.length);
+    updates.set(key, {
+      ...update,
+      ...known,
+      ...(date && { date }),
+      ...(isInPlace && { isInPlace }),
+    });
   }
   return {
     updates: [...updates.values()],
     complete: fields.every(Array.isArray) && !entries.includes(undefined),
   };
 }
-
-const DOI_PATTERN = /^10\.\d{4,}\/\S+$/;
 
 /** The DOI of a related work; `other` if it has another identifier, undefined if it cannot be read */
 function relatedDoi(entry: unknown): { doi: string } | "other" | undefined {

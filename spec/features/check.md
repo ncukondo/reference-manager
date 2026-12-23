@@ -144,7 +144,8 @@ Crossref links a work and the notice about it in both records (#199):
   retraction notice in the library is not reported as retracted
 - A work can also be updated under its own DOI, which Crossref discourages. Then `update-to` names the DOI of the
   record itself (compared without regard to case and notation), and is read like `updated-by`
-- An `update-to` entry without a DOI is unreadable: it is not known whom it is about
+- An `update-to` entry without a readable DOI (missing, `n/a`, with an encoded slash, ...) is unreadable: it is not
+  known whom it is about
 
 ```json
 {
@@ -179,7 +180,7 @@ output and `custom.check` as `notices`.
 An unknown type is a notice even if its name speaks of a retraction, such as `retraction_and_replacement`.
 
 The same type and DOI from the publisher and from Retraction Watch, or in both fields, is one update, with the
-date of whichever entry has one. A date is shown as far as it is known: `on 2024-06-01`, `in 2024`.
+most precise of the dates. A date is shown as far as it is known: `on 2024-06-01`, `in 2024`.
 
 **Published version of a preprint**: the record of a preprint names it in a relation, not as an update:
 `"relation": { "is-preprint-of": [{ "id-type": "doi", "id": "10.5678/published" }] }`. It is a finding
@@ -573,7 +574,8 @@ Each fix is one write, computed from the reference as it is then (ADR-018, secti
 results of a reference that was removed or got another DOI or PMID since the check began, or of one that is not
 certain, are not saved. The text
 output lists them (`Not saved: the result of 1 reference`, then `  <id>: <reason>`); JSON has them in `notSaved`.
-A result that was saved together with a finding of another check that it does not show is listed there, too.
+A result that was saved beside a finding of another check that it does not show is listed there, too, with the
+types in `kept`; the text output has it under `Saved beside a finding of another check`.
 The exit code stays 0: the check itself ran and its results are shown, and the reasons say what to do. Unlike
 `--fix`, nothing the user chose was lost.
 

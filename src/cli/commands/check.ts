@@ -14,7 +14,7 @@ import type {
   CheckOperationOptions,
   CheckOperationResult,
 } from "../../features/operations/check.js";
-import { toPrintableLine } from "../../utils/printable.js";
+import { toPrintable, toPrintableLine } from "../../utils/printable.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
@@ -251,13 +251,25 @@ function formatRepeated(repeated: NonNullable<CheckOperationResult["repeated"]>)
   ];
 }
 
-/** Results that could not be saved into their references, and why. */
+/** Results that could not be saved into their references, or only beside another finding, and why. */
 function formatNotSaved(notSaved: NonNullable<CheckOperationResult["notSaved"]>): string[] {
-  if (notSaved.length === 0) return [];
-  const references = notSaved.length === 1 ? "reference" : "references";
+  const list = (heading: string, entries: typeof notSaved) => {
+    if (entries.length === 0) return [];
+    const references = entries.length === 1 ? "reference" : "references";
+    return [
+      `${heading}: the result of ${entries.length} ${references}`,
+      ...entries.map(({ id, reason }) => `  ${id}: ${reason}`),
+    ];
+  };
   return [
-    `Not saved: the result of ${notSaved.length} ${references}`,
-    ...notSaved.map(({ id, reason }) => `  ${id}: ${reason}`),
+    ...list(
+      "Not saved",
+      notSaved.filter(({ kept }) => !kept)
+    ),
+    ...list(
+      "Saved beside a finding of another check",
+      notSaved.filter(({ kept }) => kept)
+    ),
   ];
 }
 
@@ -371,12 +383,13 @@ export function formatFixSummary(result: FixInteractionResult): string {
   const removed = result.removed.length > 0 ? `, ${result.removed.length} removed` : "";
   const summary = `Fix summary: ${result.applied} applied, ${result.skipped} skipped${removed}`;
   if (!result.error) return summary;
-  if (result.applied === 0) return `${summary}\nStopped: ${result.error}. No fix was saved.`;
+  const error = toPrintable(result.error);
+  if (result.applied === 0) return `${summary}\nStopped: ${error}. No fix was saved.`;
   const saved =
     result.applied === 1
       ? "The 1 fix applied before was saved"
       : `The ${result.applied} fixes applied before were saved`;
-  return `${summary}\nStopped: ${result.error}. ${saved}; the others were not.`;
+  return `${summary}\nStopped: ${error}. ${saved}; the others were not.`;
 }
 
 /**
@@ -456,7 +469,7 @@ function outputCheckError(error: unknown, format: string): void {
   if (format === "json") {
     process.stdout.write(`${JSON.stringify({ error: message })}\n`);
   } else {
-    process.stderr.write(`Error: ${message}\n`);
+    process.stderr.write(`Error: ${toPrintable(message)}\n`);
   }
 }
 

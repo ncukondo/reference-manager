@@ -32,6 +32,8 @@ export interface CheckOperationOptions {
 export interface UnsavedCheckResult {
   id: string;
   reason: string;
+  /** Set if it was saved, but beside findings of these types of another check, which it does not show */
+  kept?: string[];
 }
 
 /**
@@ -267,7 +269,7 @@ async function saveAllResults(
       const others = typesNotShown(merged, shown);
       if (others.length > 0) {
         const reason = `Another check saved a finding meanwhile (${others.join(", ")}), which stays in the library. Check again with \`--days 0\``;
-        notSaved.push({ id: item.id, reason });
+        notSaved.push({ id: item.id, reason, kept: others });
       }
     }
     return notSaved;

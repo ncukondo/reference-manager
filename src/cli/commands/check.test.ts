@@ -735,6 +735,24 @@ describe("check command", () => {
         "  a: It was removed meanwhile",
       ]);
     });
+
+    it("should not be called unsaved if only a finding of another check stays beside them", () => {
+      const output = formatCheckTextOutput({
+        results: [],
+        notSaved: [
+          { id: "a", kept: ["retracted"], reason: "Another check saved a finding meanwhile" },
+          { id: "b", reason: "It was removed meanwhile" },
+        ],
+        summary: { total: 2, ok: 2, warnings: 0, unverified: 0, skipped: 0 },
+      });
+      expect(output.split("\n").slice(-4)).toEqual([
+        "Not saved: the result of 1 reference",
+        "  b: It was removed meanwhile",
+        "Saved beside a finding of another check: the result of 1 reference",
+        "  a: Another check saved a finding meanwhile",
+      ]);
+    });
+
     it("should name the ids and uuids that several references have, at the end", () => {
       const output = formatCheckTextOutput({
         results: [],
@@ -766,6 +784,11 @@ describe("check command", () => {
 
   describe("formatFixSummary", () => {
     const counts = { totalFindings: 3, applied: 1, skipped: 1, removed: [] };
+
+    it("should show the error as printable text", () => {
+      const summary = formatFixSummary({ ...counts, applied: 0, error: "a\u001b[2Jb" });
+      expect(summary).toContain("\nStopped: a[2Jb. No fix was saved.");
+    });
 
     it("should count the fixes", () => {
       expect(formatFixSummary({ ...counts, removed: ["a"] })).toBe(

@@ -553,6 +553,7 @@ describe("queryCrossref", () => {
       ["the same DOI", "10.1234/test"],
       ["the DOI in another case", "10.1234/TEST"],
       ["the DOI as a URL", "https://doi.org/10.1234/test"],
+      ["the DOI with a scheme", "doi:10.1234/test"],
     ])("should read an update of the work under its own DOI: %s", async (_name, doi) => {
       const own = { type: "retraction", DOI: doi };
       const other = { type: "retraction", DOI: "10.1234/other" };
@@ -574,6 +575,40 @@ describe("queryCrossref", () => {
         const result = await query({ "update-to": field });
         expect(result.updates).toEqual([]);
         expect(result.updatesError).toContain("unreadable updates");
+      }
+    });
+
+    it.each([
+      "",
+      "  ",
+      "n/a",
+      "doi.org/10.1234/test",
+      "https://www.doi.org/10.1234/test",
+      "https://doi.org/10.1234%2Ftest",
+      "10.1234/a%2Fb",
+      ["10.1234/test"],
+      123,
+      { id: "10.1234/test" },
+    ])("should neither ignore nor take for its own the unreadable DOI %j", async (doi) => {
+      for (const DOI of ["10.1234/test", undefined]) {
+        const fields = { DOI, title: ["Title"], "update-to": [{ type: "retraction", DOI: doi }] };
+        const result = await query(fields);
+        expect(result.updates).toEqual([]);
+        expect(result.updatesError).toContain("unreadable updates");
+      }
+    });
+
+    it("should take the more precise of two dates of one update", async () => {
+      const entry = (...parts: number[]) => ({
+        type: "retraction",
+        updated: { "date-parts": [parts] },
+      });
+      for (const entries of [
+        [entry(2024), entry(2024, 6, 1)],
+        [entry(2024, 6, 1), entry(2024)],
+      ]) {
+        const { updates } = await query({ "updated-by": entries });
+        expect(updates).toEqual([{ type: "retraction", date: "2024-06-01" }]);
       }
     });
 
