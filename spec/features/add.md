@@ -53,7 +53,8 @@ NBIB is the tagged MEDLINE format exported from PubMed's "Send to: Citation mana
 **Note**: NBIB and RIS share similar tagged structure. Some MEDLINE-specific fields may not be fully preserved during conversion to CSL-JSON.
 
 Each entry becomes one reference. A blank line ends an entry, and so does a second `PMID`, unless
-it is empty or repeats the line above it (#187):
+it is empty or repeats the line above it (#187). So an entry that begins with an empty `PMID`, without a blank line
+before it, is read as a part of the entry above:
 
 | NBIB | CSL-JSON | Rule |
 |------|----------|------|
@@ -237,7 +238,9 @@ and one of several words in RIS as a literal; that is kept except as follows:
 - BibTeX output (`ref export -o bibtex`) writes a `literal` in braces, in `author` and `editor`, so that it is
   read back as one. Values are not escaped, as in the other fields: inner braces are lost, `--` becomes a dash and `~`
   a space, and an unbalanced brace, a single `$` or a backslash at the end makes the file unreadable. A `family` name
-  with a space and without a given name is written without braces, and read back as "given family"
+  with a space and without a given name is written without braces, and read back as "given family".
+  Particles and suffixes are written too, with a space after every particle, also after one that ends in an
+  apostrophe or a hyphen (`d' Aquino`, `Al- Sheikh`)
 - White space at the ends of a name is no part of it
 
 References in the library are not changed. An organization stored as a `family` name by an earlier version gets the
