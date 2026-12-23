@@ -730,7 +730,7 @@ describe("findConflictCopies", () => {
       if (!copy) throw new Error("no copy");
       await ignoreConflictCopy(copy, options(), { byName: true });
 
-      await forgetConflictCopy("library-PC.json", options());
+      await forgetConflictCopy(copy, options());
 
       // A new copy under the reused name
       writeFileSync(path, serialize([item("a", "uuid-a", "New")]));

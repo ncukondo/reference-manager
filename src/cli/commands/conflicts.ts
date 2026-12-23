@@ -380,7 +380,7 @@ async function setAsideAll(copies: ConflictCopy[], context: ConflictsContext): P
         maxAgeDays: config.backup.maxAgeDays,
       });
       process.stdout.write(`Set aside ${nameOf(copy)}: ${toVisibleLine(path)}\n`);
-      await forgetConflictCopy(copy.name, context.findOptions).catch((error: unknown) => {
+      await forgetConflictCopy(copy, context.findOptions).catch((error: unknown) => {
         // A new copy under the name would not be told about if it was ignored
         const reason = messageOf(error);
         process.stderr.write(

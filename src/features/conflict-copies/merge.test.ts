@@ -16,6 +16,7 @@ import { Library } from "../../core/library";
 import {
   type ConflictCopy,
   findConflictCopies,
+  forgetConflictCopy,
   ignoreConflictCopy,
   markConflictCopyMerged,
 } from "./find";
@@ -379,5 +380,55 @@ describe("merging a conflict copy", () => {
     await markConflictCopyMerged(copy, find);
     writeFileSync(copy.path, JSON.stringify([reference("a", { title: "New copy" })]));
     expect(await findCopies()).toMatchObject([{ merged: false }]);
+  });
+
+  it("is remembered also under the name by which a set-aside that stopped has left the copy", async () => {
+    await update("B", "b", { title: "From B" });
+    const copy = await conflict();
+    const find = await findOptions();
+    await markConflictCopyMerged(copy, find);
+    const heldPath = join(directory, "cloud", "library-PCB.set-aside-4242-1766395000000.json");
+    renameSync(copy.path, heldPath);
+    const [held] = await findCopies();
+    if (!held) throw new Error("no copy");
+    expect(held).toMatchObject({ path: heldPath, merged: true });
+
+    await ignoreConflictCopy(held, find, { undo: true });
+    expect(await findCopies()).toMatchObject([{ merged: false }]);
+
+    // Set aside, and brought back under its own name to be merged again
+    await markConflictCopyMerged(copy, find);
+    renameSync(heldPath, copy.path);
+    await forgetConflictCopy(held, find);
+    expect(await findCopies()).toMatchObject([{ merged: false }]);
+  });
+
+  it("asks about each plan in turn, and plans the next copy with the decisions", async () => {
+    await update("A", "a", { title: "From A" });
+    await update("A", "b", { title: "From A" });
+    const items = read(pcB).map((item) => ({ ...item, title: "From B" }));
+    writeFileSync(pcB, JSON.stringify([items[0], items[1], reference("c")]));
+    const first = await conflict("library-1.json");
+    writeFileSync(
+      pcB,
+      JSON.stringify([{ ...items[0], title: "From C" }, reference("b"), reference("c")])
+    );
+    const second = await conflict("library-2.json");
+    const library = await openA();
+    const seen: unknown[][] = [];
+    const plans = await planMerges(library, [first, second], {
+      ...options(),
+      review: async ({ copy, result }) => {
+        seen.push([copy.name, ...result.conflicts.map((c) => [c.id, c.library, c.copy])]);
+        return ({ id }) => (id === "a" ? "copy" : "leave");
+      },
+    });
+    expect(seen).toEqual([
+      ["library-1.json", ["a", "From A", "From B"], ["b", "From A", "From B"]],
+      ["library-2.json", ["a", "From B", "From C"]],
+    ]);
+
+    for (const plan of plans) expect(await saveMerge(library, plan)).toEqual(plan.result);
+    expect(titles()).toEqual({ a: "From C", b: "From A", c: "Title c" });
   });
 });

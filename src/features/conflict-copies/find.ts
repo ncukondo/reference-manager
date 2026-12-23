@@ -21,7 +21,7 @@ import {
   resolveLibraryPath,
 } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
-import { isClientMarkedName, isConflictCopyName } from "./names";
+import { isClientMarkedName, isConflictCopyName, originalNameOf } from "./names";
 import { type LibraryKeys, compareWithLibrary, getLibraryKeys } from "./similarity";
 
 /**
@@ -346,13 +346,27 @@ async function judgeCandidate(
   return { hash, ...(await judge.judge(content, hash, candidate.clientMarked)) };
 }
 
+/** The names under which a merge of a file can be recorded: also the one it had before `set-aside` held it */
+const namesOf = (name: string) => new Set([name, originalNameOf(name)]);
+
+/** Forget that this content was merged, under any name of the file */
+function removeMergedMark(cache: Cache, { name, hash }: Pick<ConflictCopy, "name" | "hash">): void {
+  for (const recorded of namesOf(name)) {
+    const entry = cache[recorded];
+    if (entry?.mergedHash !== hash) continue;
+    const { mergedHash: _merged, ...rest } = entry;
+    cache[recorded] = rest;
+  }
+}
+
 /** The copy as found, and what the cache keeps of it */
 function describeCopy(
   candidate: Candidate,
-  known: CacheEntry | undefined,
+  cache: Cache,
   judged: Judgement & { hash: string }
 ): { copy: ConflictCopy; entry: CacheEntry } {
   const { hash, verdict, cacheable, likeLibrary } = judged;
+  const known = cache[candidate.name];
   // A name mark is for another library; a file that has come to hold most of this one may be a copy
   // under a reused name, such as OneDrive's library-<computer>.json
   const nameMarkLapsed =
@@ -366,7 +380,7 @@ function describeCopy(
       ignored: ignoredByName || known?.ignoredHash === hash,
       ignoredByName,
       nameMarkLapsed,
-      merged: known?.mergedHash === hash,
+      merged: [...namesOf(candidate.name)].some((name) => cache[name]?.mergedHash === hash),
       likeLibrary,
     },
     entry: {
@@ -414,7 +428,7 @@ export async function findConflictCopies(
       if (known) next[candidate.name] = known;
       continue;
     }
-    const { copy, entry } = describeCopy(candidate, known, judged);
+    const { copy, entry } = describeCopy(candidate, cache, judged);
     copies.push(copy);
     next[candidate.name] = entry;
   }
@@ -547,6 +561,7 @@ export async function ignoreConflictCopy(
     if (flags.undo) {
       // All marks go, with or without byName. That of a merge too: it may have been undone by
       // restoring a backup
+      removeMergedMark(cache, copy);
     } else if (flags.byName) {
       // Renewed if it lapsed: the user has seen that it holds most of the library
       const { ignoredLikeLibrary: _like, ...kept } = takeMarks(saved);
@@ -584,11 +599,12 @@ export async function markConflictCopyMerged(
  * @throws if the cache cannot be changed
  */
 export async function forgetConflictCopy(
-  name: string,
+  copy: Pick<ConflictCopy, "name" | "hash">,
   options: FindConflictCopiesOptions
 ): Promise<void> {
   await updateCache(getCachePath(options), options, (cache) => {
-    delete cache[name];
+    removeMergedMark(cache, copy);
+    delete cache[copy.name];
     return cache;
   });
 }
