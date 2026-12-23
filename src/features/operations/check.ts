@@ -62,6 +62,8 @@ export interface CheckOperationResult {
     /** Not fully checked, and without findings; those with findings count as warnings */
     unverified: number;
     skipped: number;
+    /** Fields of all results that are only written in another way than remotely: no findings (#209) */
+    notationDifferences: number;
   };
 }
 
@@ -342,5 +344,6 @@ function computeSummary(results: CheckResult[]): CheckOperationResult["summary"]
     warnings: results.filter((r) => r.status === "warning").length,
     unverified: results.filter((r) => r.status === "unverified").length,
     skipped: results.filter((r) => r.status === "skipped").length,
+    notationDifferences: results.reduce((n, r) => n + (r.notationDiffs?.length ?? 0), 0),
   };
 }

@@ -123,11 +123,11 @@ describe("compareMetadata", () => {
       expect(result.classification).toBe("metadata_outdated");
     });
 
-    it("should classify as metadata_outdated when issued date changes", () => {
+    it("should take a date with less detail for notation, and another month for outdated", () => {
       const local = {
         title: "A Study of Machine Learning",
         author: [{ family: "Smith" }],
-        issued: { "date-parts": [[2024]] },
+        issued: { "date-parts": [[2024, 5]] },
       };
       const remote: RemoteMetadata = {
         title: "A Study of Machine Learning",
@@ -138,6 +138,12 @@ describe("compareMetadata", () => {
       const result = compareMetadata(local, remote);
       expect(result.classification).toBe("metadata_outdated");
       expect(result.changedFields).toContain("issued");
+
+      local.issued = { "date-parts": [[2024]] };
+      expect(compareMetadata(local, remote)).toMatchObject({
+        classification: "no_change",
+        notationDiffs: [{ field: "issued", local: "2024", remote: "2024-6-15" }],
+      });
     });
   });
 
@@ -201,6 +207,74 @@ describe("compareMetadata", () => {
     });
   });
 
+  describe("differences only in notation (#209)", () => {
+    const local = {
+      title: "Nosological entities?: Kraepelin's view of <i>dementia praecox</i>",
+      author: [{ family: "Smith", given: "Megan J" }],
+      "container-title": "Med. Teach.",
+      page: "123-9",
+      volume: "13",
+      issue: "2",
+      issued: { "date-parts": [[2016, 7]] },
+    };
+    const remote: RemoteMetadata = {
+      title: "NOSOLOGICAL ENTITIES ?: KRAEPELIN \u2019 S VIEW OF DEMENTIA PRAECOX.",
+      author: [{ family: "SMITH", given: "M. J." }],
+      containerTitle: "Medical Teacher",
+      page: "123\u2013129",
+      volume: "Volume 13",
+      issue: "02",
+      issued: { "date-parts": [[2016, 7, 1]] },
+    };
+    const fields = ["title", "author", "container-title", "page", "volume", "issue", "issued"];
+
+    it("are no change, and are given apart", () => {
+      const result = compareMetadata(local, remote);
+      expect(result).toMatchObject({
+        classification: "no_change",
+        changedFields: [],
+        fieldDiffs: [],
+      });
+      expect(result.notationDiffs.map(({ field }) => field)).toEqual(fields);
+      expect(result.notationDiffs[2]).toEqual({
+        field: "container-title",
+        local: "Med. Teach.",
+        remote: "Medical Teacher",
+      });
+    });
+
+    it("are not among the real differences", () => {
+      const result = compareMetadata({ ...local, volume: "31", page: " " }, remote);
+      expect(result).toMatchObject({
+        classification: "metadata_outdated",
+        changedFields: ["page", "volume"],
+        fieldDiffs: [{ local: null }, { local: "31", remote: "Volume 13" }],
+      });
+      expect(result.notationDiffs).toHaveLength(5);
+    });
+
+    it("do not make a mismatch of words that are written with tags", () => {
+      const result = compareMetadata(
+        { title: "CO<sub>2</sub> and H<sub>2</sub>O" },
+        { title: "CO2 and H2O: a review" }
+      );
+      expect(result.classification).toBe("metadata_outdated");
+    });
+
+    it("do not hide a wrong registration", () => {
+      const other = { ...remote, title: "A review of <i>dementia</i> care" };
+      expect(compareMetadata(local, other)).toMatchObject({
+        classification: "metadata_mismatch",
+        changedFields: ["title"],
+      });
+      const author = [{ family: "JONES", given: "M. J." }];
+      expect(compareMetadata(local, { ...remote, author })).toMatchObject({
+        classification: "metadata_mismatch",
+        changedFields: ["author"],
+      });
+    });
+  });
+
   describe("edge cases", () => {
     it("should handle missing local fields", () => {
       const local = {
@@ -217,7 +291,7 @@ describe("compareMetadata", () => {
       expect(result.classification).toBe("metadata_outdated");
     });
 
-    it("should handle missing remote metadata fields", () => {
+    it("should not report a field that only the remote record lacks (#209)", () => {
       const local = {
         title: "A Study of Machine Learning",
         author: [{ family: "Smith" }],
@@ -228,9 +302,18 @@ describe("compareMetadata", () => {
         author: [{ family: "Smith" }],
       };
 
-      // Remote missing page → page diff
-      const result = compareMetadata(local, remote);
-      expect(result.changedFields).toContain("page");
+      const noDifference = {
+        classification: "no_change",
+        changedFields: [],
+        fieldDiffs: [],
+        notationDiffs: [],
+      };
+      expect(compareMetadata(local, remote)).toEqual(noDifference);
+      // As Crossref gives no date, and a blank value
+      const blank = { ...remote, page: " ", issued: { "date-parts": [[null]] } };
+      expect(
+        compareMetadata({ ...local, issued: { "date-parts": [[2024]] } }, blank as never)
+      ).toEqual(noDifference);
     });
 
     it("should return no_change when both have minimal matching data", () => {

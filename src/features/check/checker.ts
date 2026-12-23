@@ -1,5 +1,6 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { RemoteMetadata } from "./crossref-client.js";
+import type { MetadataComparisonResult } from "./metadata-comparator.js";
 import type { PubmedResult } from "./pubmed-client.js";
 import { PUBMED_MESSAGES } from "./types.js";
 import type {
@@ -8,6 +9,7 @@ import type {
   CheckPart,
   CheckResult,
   CheckSource,
+  FieldDiff,
   Unverified,
 } from "./types.js";
 import {
@@ -30,6 +32,7 @@ interface SourceResult {
   source: CheckSource;
   findings: CheckFinding[];
   notices?: CheckNotice[];
+  notationDiffs?: FieldDiff[];
   /** What the source should have checked, but did not */
   unverified: Unverified[];
   /** Whether it checked anything */
@@ -60,11 +63,13 @@ export async function checkReference(item: CslItem, config?: CheckConfig): Promi
 
   const findings = mergeFindings(results, { crossref: item.DOI ?? "", pubmed: item.PMID ?? "" });
   const notices = results.flatMap((result) => result.notices ?? []);
+  const notationDiffs = results.flatMap((result) => result.notationDiffs ?? []);
   const unverified = results.flatMap((result) => result.unverified);
   return {
     ...reference,
     status: findings.length > 0 ? "warning" : unverified.length > 0 ? "unverified" : "ok",
     findings,
+    ...(notationDiffs.length > 0 && { notationDiffs }),
     ...(notices.length > 0 && { notices }),
     ...(unverified.length > 0 && { unverified }),
     checkedAt,
@@ -151,32 +156,25 @@ async function explainUnknownDoi(doi: string, parts: CheckPart[]): Promise<Unver
   return otherAgency(parts, answer.ra);
 }
 
-/** Compare the metadata and add the finding. If that fails, the findings until now are kept. */
+/** Compare the metadata and add the finding, and apart from it what differs only in notation. If that fails, the findings until now are kept. */
 async function addMetadataComparison(
   result: SourceResult,
   item: CslItem,
   metadata: RemoteMetadata
 ): Promise<void> {
   try {
-    const finding = await compareItemMetadata(item, metadata);
+    const { compareMetadata } = await import("./metadata-comparator.js");
+    const comparison = compareMetadata(extractLocalMetadata(item), metadata);
+    const finding = toMetadataFinding(comparison);
     if (finding) result.findings.push(finding);
+    result.notationDiffs = comparison.notationDiffs;
   } catch (error) {
     result.unverified.push(checkFailed(["metadata"], error));
   }
 }
 
-/**
- * Compare item metadata against Crossref metadata.
- */
-async function compareItemMetadata(
-  item: CslItem,
-  remoteMetadata: RemoteMetadata
-): Promise<CheckFinding | null> {
-  const { compareMetadata } = await import("./metadata-comparator.js");
-
-  const local = extractLocalMetadata(item);
-  const comparison = compareMetadata(local, remoteMetadata);
-
+/** The finding of a comparison; null if there is no real difference */
+function toMetadataFinding(comparison: MetadataComparisonResult): CheckFinding | null {
   if (comparison.classification === "no_change") return null;
 
   const type = comparison.classification;
