@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Manual verification for conflict copies made by sync clients (#136, ADR-019 steps 1 and 2).
+# Manual verification for conflict copies made by sync clients (#136, ADR-019).
 # Two computers are simulated in temporary folders: a sync conflict is a file renamed beside the
 # library. No cloud drive is used.
 # Usage: ./test-fixtures/test-conflict-copies.sh
@@ -70,6 +70,28 @@ expect_exit() {
     PASS=$((PASS + 1))
   else
     echo "  FAIL: $desc (exit $code, expected $expected)"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
+expect_file() {
+  local desc="$1" file="$2"
+  if [[ -f "$file" ]]; then
+    echo "  PASS: $desc"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $desc (no $file)"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
+expect_no_file() {
+  local desc="$1" file="$2"
+  if [[ ! -e "$file" ]]; then
+    echo "  PASS: $desc"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $desc ($file is there)"
     FAIL=$((FAIL + 1))
   fi
 }
@@ -153,12 +175,13 @@ OUT="$(cli conflicts merge --dry-run 2>&1)"
 expect_contains "the plan names the common ancestor" "$OUT" "Common ancestor: backup of"
 expect_contains "the plan names the changed field" "$OUT" "Smith2020 volume: \"12\" (copy)"
 expect_not_contains "--dry-run changes nothing" "$(cat "$LIB")" '"volume"'
-expect_exit "writes without a terminal, as nothing is dropped" 0 cli conflicts merge
+expect_exit "writes without a terminal, as nothing is dropped" 0 cli conflicts merge --keep
 OUT="$(cat "$LIB")"
 expect_contains "the change of B is in the library" "$OUT" '"volume": "12"'
 expect_contains "the change of A stays" "$OUT" "Merged on A"
 ERR="$(cli show Smith2020 2>&1 >/dev/null)"
 expect_not_contains "a merged copy is not named again" "$ERR" "$NOTICE"
+expect_file "--keep leaves the copy" "$COPY"
 expect_exit "a merged copy is set aside without --force" 0 cli conflicts set-aside library-PC-B.json
 
 echo "ref conflicts merge with a conflict"
@@ -175,9 +198,48 @@ OUT="$(cli conflicts merge --prefer copy 2>/dev/null || true)"
 expect_contains "the plan names the value that is taken" "$OUT" 'taken:   "Title of B" (copy)'
 expect_contains "the plan names the value that is dropped" "$OUT" 'dropped: "Title of A" (library)'
 expect_contains "nothing was written without --yes" "$(cat "$LIB")" "Title of A"
+expect_file "the copy stays as long as nothing is written" "$COPY"
+cp "$LIB" "$TEST_DIR/before.json"
+cp "$COPY" "$TEST_DIR/copy.json"
 OUT="$(cli conflicts merge --prefer copy --yes 2>&1)"
 expect_contains "the end tells how to undo the merge" "$OUT" "To undo the merge, decompress the backup"
 expect_contains "the value of the copy is taken" "$(cat "$LIB")" "Title of B"
+expect_contains "the copy is set aside" "$OUT" "Set aside library-PC-B.json: $TEST_DIR/backups/"
+expect_no_file "it is no longer in the synced folder" "$COPY"
+
+echo "Undoing the merge as its output says, and merging again"
+BACKUP="$(sed -n "s/^To undo the merge, .* in the README): //p" <<<"$OUT")"
+STORED="$(sed -n "s/^Set aside library-PC-B.json: //p" <<<"$OUT")"
+expect_contains "it names where the copy has to go" "$OUT" "$STORED -> "
+gunzip -c "$BACKUP" > "$LIB"
+gunzip -c "$STORED" > "$COPY"
+expect_exit "the library is as before" 0 cmp "$LIB" "$TEST_DIR/before.json"
+expect_exit "so is the copy" 0 cmp "$COPY" "$TEST_DIR/copy.json"
+expect_exit "it can be merged again" 0 cli conflicts merge --prefer copy --yes
+expect_contains "with the same result" "$(cat "$LIB")" "Title of B"
+
+echo "ref conflicts merge in a terminal"
+if python3 -c "import pty" 2>/dev/null; then
+  cp "$TEST_DIR/before.json" "$LIB"
+  cp "$TEST_DIR/copy.json" "$COPY"
+  terminal() {
+    # shellcheck disable=SC2086
+    CI=false TERM=xterm-256color python3 "$SCRIPT_DIR/pseudo-terminal.py" "$1" \
+      ${CLI:-node "$PROJECT_DIR/bin/cli.js"} --config "$CONFIG" --library "$LIB" conflicts merge
+  }
+  ASK='{"wait":"Conflict 1/1"},{"wait":"Esc: cancel"},{"sleep":0.8}'
+  OUT="$(terminal "[$ASK,{\"send\":\"\u0003\"}]")"
+  expect_contains "Ctrl+C at the question cancels" "$OUT" 'Cancelled.'
+  expect_contains "with exit code 2" "$OUT" '"code": 2'
+  expect_contains "and nothing is written" "$(cat "$LIB")" "Title of A"
+  OUT="$(terminal "[$ASK,{\"send\":\"\u001b[B\"},{\"sleep\":0.2},{\"send\":\"\r\"},{\"wait\":\"(y/N)\"},{\"send\":\"y\r\"}]")"
+  expect_contains "the answer is in the plan that is confirmed" "$OUT" "decided by your answer"
+  expect_contains "it is merged" "$OUT" '"code": 0'
+  expect_contains "with the value chosen" "$(cat "$LIB")" "Title of B"
+  expect_no_file "and the copy is set aside" "$COPY"
+else
+  echo "  SKIP: no Python 3 for a pseudo terminal"
+fi
 
 echo
 echo "PASS: $PASS  FAIL: $FAIL"

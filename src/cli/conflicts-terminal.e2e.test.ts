@@ -202,6 +202,6 @@ const suite = (name: string, prepare: () => Runtime) =>
 describe.skipIf(!hasTerminal)("ref conflicts merge in a terminal", () => {
   suite("with Node", () => nodeCli);
   describe.skipIf(!BUN)("binary", () => {
-    suite("with Bun", () => buildBinary("bin/cli.js", root, "ref"));
+    suite("with Bun", () => buildBinary("src/cli/entry-bun.ts", root, "ref"));
   });
 });
