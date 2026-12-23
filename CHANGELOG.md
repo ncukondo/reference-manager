@@ -37,11 +37,22 @@ Breaking changes, each described below:
     references and are listed as likely duplicates
   - A merged copy is not named or merged again until it changes, and `ref conflicts set-aside <file>` takes it
     without `--force`. `ref conflicts` and its JSON (`merged`) show it
+- **`ref check` shows its progress, and keeps its results when stopped** (#210)
+  - In a terminal, a line such as `Checking 1234/7783 (about 12 min left)` appears after some seconds, and is removed at
+    the end. Without a terminal, or with `--quiet`, nothing changes, nor does the output on stdout
+  - Ctrl+C ends the checks, saves the results so far, and shows them with the number of references that were not
+    checked (`notChecked` in `-o json`); the exit code is 130. The next run goes on with the others. Before, all
+    results were lost. A second Ctrl+C ends the command at once
 - Shell completion offers the options of subcommands, such as `ref conflicts merge --<TAB>`, and the values of
   `--prefer`
 
 ### Changed
 
+- **`ref check` asks again when Crossref, PubMed or doi.org refuses a request for now** (#210), with status 429 or 503: up to 3 times,
+  after the time that the service names, or 1, 2 and 4 seconds. Before, such a reference was `[UNVERIFIED]` until the
+  next run. If a service asks for more than a minute, the request fails as before, and one that refuses everything
+  for 2 minutes is not asked any more in that run
+- `ref add` and `ref check` send requests to PubMed and Crossref 10% slower than these allow, so that fewer are refused (#210)
 - **BREAKING (library API): `Merge.threeWayMerge()` is replaced by `Merge.mergeLibraries()`** (#136). It follows the
   rules above and reports conflicts instead of taking the value with the later timestamp. The types of the old
   function (`ItemConflict`, `MergeStatus`, `PreferOption`) are gone, and `FieldConflict`, `MergeOptions` and

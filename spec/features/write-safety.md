@@ -83,6 +83,9 @@ command goes on. A second signal ends the process at once, which never leaves a 
 The first signal does not end the waiting for the network or for stdin. The command goes on until its write,
 which is refused, unless a second signal ends it before.
 
+`ref check` is the exception: the first signal ends its checks, and what they have found is still saved (`check.md`,
+Interrupting). The write is not interrupted by that signal then, also while it waits for the lock.
+
 While an external editor is open (`ref edit`), SIGINT belongs to the editor and is ignored.
 
 See: `src/cli/interruption.ts`

@@ -40,10 +40,10 @@ second run is needed, and stopping it loses everything, as the results are saved
 - [x] Retries with `Retry-After` and without, the limits, a service that always refuses
 - [x] Progress line, in a pseudo terminal too
 - [x] Ctrl+C: once, twice, with `--no-save`, during a wait; one backup only
-- [ ] Specs and CHANGELOG
+- [x] Specs and CHANGELOG
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
-- [ ] PR created
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
+- [x] PR created

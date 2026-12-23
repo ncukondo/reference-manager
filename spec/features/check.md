@@ -253,13 +253,67 @@ Errs on the side of `metadata_mismatch` (safer: warns the user rather than treat
 
 ### Rate Limiting
 
-Uses existing rate limiters:
+The rate limiters and their limits are those of `ref add`: see `spec/features/add.md`, Rate Limiting.
 
-| API | Rate Limit |
-|-----|------------|
-| Crossref | 50 req/sec |
-| PubMed (no API key) | 3 req/sec |
-| PubMed (with API key) | 10 req/sec |
+### Refused Requests
+
+A run over thousands of references takes long, and a service refuses some of its requests (#210). So a request that
+is answered with 429 or 503 is sent again:
+
+- Up to 3 retries, for all requests of the checks: Crossref, PubMed (both the status and the record) and doi.org's
+  doiRA. Other errors and timeouts are not retried
+- The wait is what `Retry-After` says (seconds or an HTTP date). Without it, or if it names no time to come, 1, 2 and 4
+  seconds, each up to 25% longer at random. If it asks for more than 60 seconds, the request fails at once
+- While one request waits, all others to the same service wait, too: the rate limiter is paused. A retry goes
+  through the limiter like any request. Requests that were on their way when the pause began do not add their waits
+  to it: without `Retry-After`, their wait counts from its beginning, and with it, the latest end applies
+- A request that fails after its retries is `service_failed`, as before
+- **Limit for a run**: a service that has refused at least 5 requests in succession is given up if it has answered
+  nothing for 2 minutes, or if it asks for more than 60 seconds. Its other requests are then not sent, and
+  are `service_failed` (`not sent, as Crossref kept refusing the requests before it`), so the next run asks again. An
+  answer, also 404, starts the count again; a 5xx other than 503 and a timeout do not. The other services are still asked
+- Not for the requests of `--fix` and of `ref add`, which are sent once: there the user waits, and can repeat the command
+
+See: `src/features/import/request-run.ts`
+
+## Progress
+
+While the checks run, one line on stderr is rewritten each second, and removed at the end:
+
+```
+Checking 1234/7783 (about 12 min left)
+Checking 1234/7783 (waiting 20 s for Crossref)
+```
+
+- Only if stderr is a terminal that can rewrite a line (not `TERM=dumb`), and not with `--quiet` or
+  `log_level = "silent"`. Otherwise nothing is written
+- Shown after 3 seconds, so that a short run shows nothing
+- References that are skipped as checked recently are not counted
+- stdout does not change, nor does `-o json`
+
+See: `src/cli/progress-line.ts`
+
+## Interrupting
+
+Ctrl+C (or SIGTERM) during the checks keeps what they have found (#210):
+
+- No request is sent any more, and those on their way, and waits for a service, are given up. A reference whose check was
+  not complete counts as not checked, never as `service_failed`
+- The results so far are saved in **one** write (none with `--no-save`) and reported, with the number of references
+  that were not checked: `Stopped before the end: 6549 references were not checked`, `notChecked` in JSON (absent
+  otherwise). The next run skips those that were saved, as `--days` says
+- The exit code is 130 (143 for SIGTERM). If all references had been checked already, and only the saving was
+  left, that is completed and the exit code is 0. `--fix` asks nothing after an interruption, and if there was something to
+  ask, the exit code is 130, too
+- A second Ctrl+C ends the process at once, also while the results are saved. The library file is then as before or
+  completely saved (`write-safety.md`). A signal within 0.2 seconds of the first one is taken for the same, as `npx`
+  passes on what the terminal has sent already
+- Ctrl+C in the questions of `--fix`: see Answering
+
+**Results are not saved at intervals**: each write makes a backup, and new backups push out older ones. `ref conflicts
+merge` needs those to find the last state that two computers had in common (`conflict-copies.md`).
+
+See: `src/cli/interruption.ts`, `src/features/operations/check.ts`
 
 ## Data Model
 
@@ -621,10 +675,13 @@ interface CheckOperationOptions {
   skipDays?: number;
   save?: boolean;
   metadata?: boolean;  // default: true
+  stop?: AbortSignal;  // ends the checks; what they have found is saved and returned
+  onProgress?: (progress: { checked: number; total: number; waiting?: { service: string; until: number } }) => void;
 }
 
 interface CheckOperationResult {
   results: CheckResult[];
+  notChecked?: number;  // absent if the checks were not stopped before the end
   summary: {
     total: number;
     ok: number;
@@ -647,6 +704,7 @@ check(options: CheckOperationOptions): Promise<CheckOperationResult>;
 |------|---------|
 | `0` | Success (all OK, or warnings or unverified references reported) |
 | `1` | Error (invalid input, library not readable or writable) |
+| `130`, `143` | Interrupted by Ctrl+C or SIGTERM before the end; the results so far are saved and reported |
 
 **Note**: Warnings (retraction, version change) are NOT errors. Exit code 0 even when issues are found, or when a service failed: the output says so (`unverified`).
 
@@ -688,4 +746,4 @@ ref check --all --no-metadata
 
 - Crossref REST API (direct HTTP, no additional npm packages)
 - PubMed E-utilities (existing infrastructure)
-- Existing rate limiter (`src/features/import/rate-limiter.ts`)
+- Rate limiter (`src/features/import/rate-limiter.ts`)

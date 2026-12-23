@@ -173,6 +173,17 @@ function describeInterruption(getCli: () => Runtime) {
     }
   );
 
+  it.skipIf(!hasPseudoTerminal)("asks no question of --fix after it", async () => {
+    const items = readLibrary().map((item) => ({ ...item, title: "Something else entirely" }));
+    fs.writeFileSync(library, JSON.stringify(items));
+    const terminal: Runtime = ["python3", "-c", IN_TERMINAL, "s for Crossref)", ...getCli()];
+    const { code, stdout } = await startCheck(7, "refuse", ["--fix"], terminal).closed;
+    expect(stdout).toContain("[MISMATCH] ref-6");
+    expect(stdout).not.toContain("Fix summary");
+    expect(code).toBe(130);
+    expect(checkedIds()).toHaveLength(7);
+  });
+
   it.skipIf(!hasPseudoTerminal)("shows no progress with --quiet", async () => {
     const terminal: Runtime = ["python3", "-c", IN_TERMINAL, "never", ...getCli()];
     const { code, stdout } = await startCheck(10, "hang", ["--quiet"], terminal).closed;
