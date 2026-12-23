@@ -22,7 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A saved finding, such as a retraction, stays until its source answers again: neither a failure nor a
     lesser finding of the other source removes it. It is shown with `Kept from the check of <date>`. One that
     an earlier version saved stays until at least one source has answered and none has failed
-  - If the DOI or PMID of a reference is changed while it is checked, the result is not saved, and the output says so
+  - If the DOI or PMID of a reference is changed while it is checked, the result is not saved, and the output says so.
+    It also says so if another check saved a finding meanwhile that this one does not show
   - A retraction found in PubMed is reported and saved even if Crossref failed or does not cover
     the DOI, with what could not be checked below it
   - Requests to Crossref and PubMed are given up after 10 seconds; they could wait much longer
@@ -33,6 +34,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     have `status: "unverified"` and `unverified`, too; its `status` is now that of the most severe finding.
     Findings have `sources` (who found it, asked about which DOI or PMID) and, if kept, `keptFrom`
     (`kept_from` in `custom.check`). `custom.check` has `identifiers`, the DOI and PMID that it is about. The exit code stays 0
+- **`ref check` reads all update types of Crossref** (#199). Expressions of concern, withdrawals, removals and
+  partial retractions in Crossref were ignored, so that such a reference was `[OK]`
+  - New findings `[WITHDRAWN]`, `[REMOVED]` and `[PARTIALLY RETRACTED]` (`withdrawn`, `removed`,
+    `partially_retracted` in `-o json` and `custom.check`). `--fix` offers fitting tags and notes, and to remove
+    a withdrawn or removed reference
+  - **Run `ref check --all --days 0` once** (once for this and #192): an `ok` saved by an earlier version may hide one of these
+  - A retraction notice in the library is no longer reported as retracted, neither from Crossref, which names in
+    it the article that it retracts, nor from PubMed, where the notice has a publication type of its own. The
+    next check clears the false finding
+  - `Expression of Concern` in PubMed is no longer a finding: it is the type of the notice, not of the article in
+    question. So expressions of concern are found by DOI only, not for a reference that has only a PMID
+  - Dates of which Crossref gives only the year or the month are shown that way (`in 2024`), not as January 1
+  - The published version of a preprint is found in the relation in which Crossref records it
+    (`is-preprint-of`), so `[VERSION]` appears for more preprints. New versions and editions of other works are
+    named as such (`updateType`)
+  - Corrections, errata, addenda, clarifications and update types that `ref` does not know are shown as notices
+    under the reference. They change neither its status nor the exit code. `-o json` and `custom.check` have them
+    in `notices`
 - **One RIS record is one reference** (#190): a record with an empty `TY` was merged into the one before it, or made
   the whole file fail
   - Each record is read on its own. One that cannot be read (such as one with two `PY`) is reported with its number

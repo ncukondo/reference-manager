@@ -1,4 +1,4 @@
-import type { CslItem } from "../../core/csl-json/types.js";
+import type { CslItem, SupersededReason } from "../../core/csl-json/types.js";
 import type { LibraryAccess } from "../../core/library-interface.js";
 import { type AttachmentLocations, formatAttachmentCleanup } from "../attachments/cleanup.js";
 import type { ContactOptions } from "../import/fetcher.js";
@@ -33,28 +33,80 @@ export interface FixActionResult {
   item?: CslItem;
 }
 
+/** The tag and the beginning of the note for an article that does not stand, or not wholly (#199) */
+interface RetractionWords {
+  tag: string;
+  noun: string;
+  note: string;
+}
+
+const RETRACTED: RetractionWords = { tag: "retracted", noun: "retraction", note: "RETRACTED" };
+
+function retractionWords({ type }: CheckFinding): RetractionWords {
+  switch (type) {
+    case "withdrawn":
+      return { tag: "withdrawn", noun: "withdrawal", note: "WITHDRAWN" };
+    case "removed":
+      return { tag: "removed", noun: "removal", note: "REMOVED BY PUBLISHER" };
+    case "partially_retracted":
+      return { tag: "partially-retracted", noun: "retraction", note: "PARTIALLY RETRACTED" };
+    default:
+      return RETRACTED;
+  }
+}
+
+/** What the new DOI is: of a preprint the published version, otherwise as the update says */
+function versionWords({ details }: CheckFinding): {
+  tag: string;
+  noun: string;
+  reason: SupersededReason;
+} {
+  switch (details?.updateType) {
+    case "new_version":
+      return { tag: "has-new-version", noun: "new version", reason: "other" };
+    case "new_edition":
+      return { tag: "has-new-edition", noun: "new edition", reason: "other" };
+    default:
+      return {
+        tag: "has-published-version",
+        noun: "published version",
+        reason: "published_version",
+      };
+  }
+}
+
 export function getFixActionsForFinding(finding: CheckFinding): FixAction[] {
   switch (finding.type) {
     case "retracted":
+    case "withdrawn":
+    case "removed":
+    case "partially_retracted": {
+      const { tag, noun } = retractionWords(finding);
       return [
-        { type: "add_retracted_tag", label: 'Add tag "retracted"' },
-        { type: "add_retraction_note", label: "Add note with retraction details" },
-        { type: "remove_from_library", label: "Remove from library" },
+        { type: "add_retracted_tag", label: `Add tag "${tag}"` },
+        { type: "add_retraction_note", label: `Add note with ${noun} details` },
+        // The rest of a partially retracted article still stands
+        ...(finding.type === "partially_retracted"
+          ? []
+          : [{ type: "remove_from_library" as const, label: "Remove from library" }]),
         { type: "skip", label: "Skip" },
       ];
-    case "version_changed":
+    }
+    case "version_changed": {
+      const { tag, noun } = versionWords(finding);
       return [
         // Listed first: overwriting in place changes what the existing citation key resolves
         // to, which breaks a manuscript already citing the preprint. Adding the published
         // version alongside and forwarding the old record keeps both working (#108).
         {
           type: "add_published_and_supersede",
-          label: "Add published version as a new record, supersede this one",
+          label: `Add ${noun} as a new record, supersede this one`,
         },
-        { type: "update_from_published", label: "Update metadata from published version" },
-        { type: "add_version_tag", label: 'Add tag "has-published-version"' },
+        { type: "update_from_published", label: `Update metadata from ${noun}` },
+        { type: "add_version_tag", label: `Add tag "${tag}"` },
         { type: "skip", label: "Skip" },
       ];
+    }
     case "concern":
       return [
         { type: "add_concern_tag", label: 'Add tag "expression-of-concern"' },
@@ -218,7 +270,7 @@ async function applyAddPublishedAndSupersede(
       deprecateInDraft(draft, {
         identifier: item,
         target: published,
-        reason: "published_version",
+        reason: versionWords(finding).reason,
       });
     return { published, outcome };
   });
@@ -323,10 +375,10 @@ export async function applyFixAction(
 ): Promise<FixActionResult> {
   switch (actionType) {
     case "add_retracted_tag":
-      return applyTagAction(library, item, "retracted");
+      return applyTagAction(library, item, retractionWords(finding).tag);
 
     case "add_retraction_note":
-      return applyNoteAction(library, item, "RETRACTED", finding);
+      return applyNoteAction(library, item, retractionWords(finding).note, finding);
 
     case "add_concern_tag":
       return applyTagAction(library, item, "expression-of-concern");
@@ -335,7 +387,7 @@ export async function applyFixAction(
       return applyNoteAction(library, item, "EXPRESSION OF CONCERN", finding);
 
     case "add_version_tag":
-      return applyTagAction(library, item, "has-published-version");
+      return applyTagAction(library, item, versionWords(finding).tag);
 
     case "remove_from_library":
       return applyRemoval(library, item, locations);

@@ -3,8 +3,16 @@
  * did not answer (#192). See spec/features/check.md "What Is Kept of the Previous Check".
  */
 import type { CslItem } from "../../core/csl-json/types.js";
+import { mostSevereType } from "./finding-types.js";
 import { PUBMED_MESSAGES } from "./types.js";
-import type { CheckFinding, CheckPart, CheckResult, CheckSource, Unverified } from "./types.js";
+import type {
+  CheckFinding,
+  CheckNotice,
+  CheckPart,
+  CheckResult,
+  CheckSource,
+  Unverified,
+} from "./types.js";
 import { checkFailed, isWorthRetrying, serviceFailed } from "./unverified.js";
 
 type SavedCheck = NonNullable<NonNullable<CslItem["custom"]>["check"]>;
@@ -18,22 +26,6 @@ export interface CheckedReference {
 type Identifiers = { DOI?: unknown; PMID?: unknown };
 
 const SOURCES: CheckSource[] = ["crossref", "pubmed"];
-
-/** Most severe first */
-const SEVERITY = [
-  "retracted",
-  "concern",
-  "version_changed",
-  "metadata_mismatch",
-  "metadata_outdated",
-];
-
-/** The type of the most severe finding; undefined if there is none */
-export function mostSevereType(findings: Pick<CheckFinding, "type">[]): string | undefined {
-  const rank = (type: string) =>
-    SEVERITY.includes(type) ? SEVERITY.indexOf(type) : SEVERITY.length;
-  return findings.map(({ type }) => type).sort((a, b) => rank(a) - rank(b))[0];
-}
 
 /** Convert a check result to the custom.check field of the reference that has these identifiers. */
 export function toSavedCheck(
@@ -52,6 +44,7 @@ export function toSavedCheck(
       ...(f.sources && { sources: f.sources }),
       ...(f.keptFrom !== undefined && { kept_from: f.keptFrom }),
     })),
+    ...(result.notices && { notices: result.notices }),
     ...(result.unverified && { unverified: result.unverified }),
   };
 }
@@ -80,7 +73,7 @@ export function isAboutOtherWork(saved: SavedCheck, item: CslItem): boolean {
 
 /**
  * Add to a result what the previous check says and this one could neither confirm nor refute: its
- * findings, and a failed comparison of the metadata if this check did not compare it.
+ * findings and notices, and a failed comparison of the metadata if this check did not compare it.
  */
 export function withPreviousCheck(
   result: CheckResult,
@@ -97,13 +90,43 @@ export function withPreviousCheck(
     const kept = isConcurrent ? finding : stillStanding(finding, result, checked);
     if (kept) findings = addKept(findings, kept, result, checked);
   }
+  const notices = [...(result.notices ?? []), ...keptNotices(previous, result, checked)];
   const unverified = [...(result.unverified ?? []), ...metadataFailures(previous, checked)];
   return {
     ...result,
     status: findings.length > 0 ? "warning" : unverified.length > 0 ? "unverified" : "ok",
     findings,
+    ...(notices.length > 0 && { notices }),
     ...(unverified.length > 0 && { unverified }),
   };
+}
+
+/** The notices of the previous check, if Crossref, which alone has them, did not answer about updates */
+function keptNotices(
+  previous: SavedCheck,
+  result: CheckResult,
+  checked: CheckedReference
+): CheckNotice[] {
+  const isAnswered = hasAnswered("crossref", "updates", result, checked);
+  if (isAnswered || isAboutOtherWork(previous, checked.item)) return [];
+  const keyOf = ({ type, doi }: CheckNotice) => `${type}:${doi?.toLowerCase() ?? ""}`;
+  const known = new Set(result.notices?.map(keyOf));
+  return readNotices(previous.notices).filter((notice) => !known.has(keyOf(notice)));
+}
+
+function readNotices(value: unknown): CheckNotice[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isObject).flatMap(({ type, message, doi, date }) => {
+    if (typeof type !== "string" || typeof message !== "string") return [];
+    return [
+      {
+        type,
+        message,
+        ...(typeof doi === "string" && { doi }),
+        ...(typeof date === "string" && { date }),
+      },
+    ];
+  });
 }
 
 /**

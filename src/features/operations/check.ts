@@ -28,10 +28,12 @@ export interface CheckOperationOptions {
   config?: { email?: string; pubmed?: { email?: string; apiKey?: string } };
 }
 
-/** A result that was not saved into its reference, and why. */
+/** A result that was not saved into its reference as it is, and why. */
 export interface UnsavedCheckResult {
   id: string;
   reason: string;
+  /** Set if it was saved, but beside findings of these types of another check, which it does not show */
+  kept?: string[];
 }
 
 /**
@@ -49,7 +51,7 @@ export interface RepeatedIdentifier {
 
 export interface CheckOperationResult {
   results: CheckResult[];
-  /** Results that could not be saved; absent if all were */
+  /** Results that could not be saved, or not as they are here; absent if all were */
   notSaved?: UnsavedCheckResult[];
   /** Of the whole library, not only of the checked references; absent if there are none */
   repeated?: RepeatedIdentifier[];
@@ -81,6 +83,8 @@ interface IndexedTask {
 /** What the sources said of a reference, without anything of its previous check */
 interface Answer extends CheckedReference {
   result: CheckResult;
+  /** With what is kept of the previous check: the result that the user gets */
+  shown: CheckResult;
 }
 
 export async function checkReferences(
@@ -113,11 +117,11 @@ export async function checkReferences(
   const metadata = checkConfig.metadata !== false;
   const answers = toCheck.flatMap(({ item, index }) => {
     const result = results[index];
-    return result && result.status !== "skipped" ? [{ index, item, result, metadata }] : [];
+    if (!result || result.status === "skipped") return [];
+    const shown = withPreviousCheck(result, item.custom?.check, { item, metadata });
+    results[index] = shown;
+    return [{ item, result, shown, metadata }];
   });
-  for (const { index, item, result } of answers) {
-    results[index] = withPreviousCheck(result, item.custom?.check, { item, metadata });
-  }
   const notSaved = save ? await saveAllResults(library, answers) : [];
 
   return {
@@ -232,7 +236,8 @@ function buildFailedResult(item: CslItem, error: unknown, config: CheckConfig): 
  * Save all results in one write, into the references as they are now, with the findings of the check
  * saved there that these results leave open.
  * @returns Those that could not be saved: the reference was removed or got another DOI or PMID since
- *   the check began, or it cannot be told apart from another one
+ *   the check began, or it cannot be told apart from another one. Also those saved with a finding of
+ *   another check that they do not show
  */
 async function saveAllResults(
   library: LibraryAccess,
@@ -241,7 +246,7 @@ async function saveAllResults(
   if (answers.length === 0) return [];
   return library.write((draft) => {
     const notSaved: UnsavedCheckResult[] = [];
-    for (const { item, result, metadata } of answers) {
+    for (const { item, result, shown, metadata } of answers) {
       const found = draft.findAgain(item);
       if (!found.item) {
         const reason =
@@ -257,11 +262,24 @@ async function saveAllResults(
       }
       // Only this field: the others may have changed since the item was read
       const saved = found.item.custom?.check;
-      const check = toSavedCheck(withPreviousCheck(result, saved, { item, metadata }), item);
-      draft.update(found.item, { custom: { check } } as Partial<CslItem>);
+      const merged = withPreviousCheck(result, saved, { item, metadata });
+      draft.update(found.item, {
+        custom: { check: toSavedCheck(merged, item) },
+      } as Partial<CslItem>);
+      const others = typesNotShown(merged, shown);
+      if (others.length > 0) {
+        const reason = `Another check saved a finding meanwhile (${others.join(", ")}), which stays in the library. Check again with \`--days 0\``;
+        notSaved.push({ id: item.id, reason, kept: others });
+      }
     }
     return notSaved;
   });
+}
+
+/** The types of the saved findings that the result shown to the user does not have */
+function typesNotShown(saved: CheckResult, shown: CheckResult): string[] {
+  const known = new Set(shown.findings.map(({ type }) => type));
+  return [...new Set(saved.findings.map(({ type }) => type))].filter((type) => !known.has(type));
 }
 
 /**

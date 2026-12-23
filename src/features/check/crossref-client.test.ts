@@ -72,7 +72,7 @@ describe("queryCrossref", () => {
         message: {
           DOI: "10.1234/test",
           title: ["Test Article"],
-          "update-to": [
+          "updated-by": [
             {
               type: "retraction",
               DOI: "10.1234/retraction-notice",
@@ -101,7 +101,7 @@ describe("queryCrossref", () => {
         status: "ok",
         message: {
           DOI: "10.1234/test",
-          "update-to": [
+          "updated-by": [
             {
               type: "expression-of-concern",
               DOI: "10.1234/concern-notice",
@@ -118,7 +118,7 @@ describe("queryCrossref", () => {
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.updates).toHaveLength(1);
-    expect(result.updates[0].type).toBe("expression-of-concern");
+    expect(result.updates[0].type).toBe("expression_of_concern");
   });
 
   it("should return updates when preprint has new version", async () => {
@@ -128,7 +128,7 @@ describe("queryCrossref", () => {
         status: "ok",
         message: {
           DOI: "10.1234/preprint",
-          "update-to": [
+          "updated-by": [
             {
               type: "new_version",
               DOI: "10.5678/published",
@@ -149,7 +149,7 @@ describe("queryCrossref", () => {
     expect(result.updates[0].doi).toBe("10.5678/published");
   });
 
-  it("should return empty updates when no update-to field", async () => {
+  it("should return empty updates when no updated-by field", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
@@ -219,9 +219,9 @@ describe("queryCrossref", () => {
   it("should say that the updates cannot be read, and keep those that can (#192)", async () => {
     const retraction = { type: "retraction", DOI: "10.1234/notice" };
     for (const [fields, updates] of [
-      [{ "update-to": "retraction" }, []],
+      [{ "updated-by": "retraction" }, []],
       [{ "updated-by": { type: "retraction" } }, []],
-      [{ "update-to": "text", "updated-by": [retraction] }, ["retraction"]],
+      [{ relation: "text", "updated-by": [retraction] }, ["retraction"]],
       [{ "updated-by": [null, retraction, { DOI: "10.1234/other" }] }, ["retraction"]],
     ] as const) {
       const message = { title: ["Title"], ...fields };
@@ -258,7 +258,7 @@ describe("queryCrossref", () => {
         status: "ok",
         message: {
           DOI: "10.1234/test",
-          "update-to": [
+          "updated-by": [
             {
               type: "retraction",
               DOI: "10.1234/retraction",
@@ -290,7 +290,7 @@ describe("queryCrossref", () => {
         status: "ok",
         message: {
           DOI: "10.1234/test",
-          "update-to": [
+          "updated-by": [
             {
               type: "retraction",
               DOI: "10.1234/retraction",
@@ -510,38 +510,196 @@ describe("queryCrossref", () => {
     expect(result.updates[0].date).toBe("2024-06-01");
   });
 
-  it("should combine update-to and updated-by entries", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
-        status: "ok",
-        message: {
-          DOI: "10.1234/test",
-          "update-to": [
-            {
-              type: "correction",
-              DOI: "10.1234/correction",
-              updated: { "date-parts": [[2024, 1, 1]] },
-            },
-          ],
-          "updated-by": [
-            {
-              type: "retraction",
-              DOI: "10.1234/retraction",
-              updated: { "date-parts": [[2024, 6, 1]] },
-            },
-          ],
-        },
-      }),
+  describe("direction and spelling (#199)", () => {
+    const query = async (fields: object) => {
+      const message = { DOI: "10.1234/test", ...fields };
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ message }) });
+      const result = await queryCrossref("10.1234/test");
+      if (!result.success) throw new Error(result.error);
+      return result;
+    };
+
+    it("should not take what the work updates for updates of the work itself", async () => {
+      const updated = { type: "retraction", DOI: "10.1234/retracted-article" };
+      expect(await query({ "update-to": [updated] })).toEqual({ success: true, updates: [] });
+
+      const correction = { type: "correction", DOI: "10.1234/correction" };
+      const { updates } = await query({ "update-to": [updated], "updated-by": [correction] });
+      expect(updates).toEqual([{ type: "correction", doi: "10.1234/correction" }]);
     });
 
-    const result = await queryCrossref("10.1234/test");
+    it.each([
+      ["expression_of_concern", "expression_of_concern"],
+      ["expression-of-concern", "expression_of_concern"],
+      ["Expression of Concern", "expression_of_concern"],
+      ["Partial-Retraction", "partial_retraction"],
+      [" WITHDRAWAL ", "withdrawal"],
+    ])("should read the type %s as %s", async (type, expected) => {
+      const { updates } = await query({ "updated-by": [{ type }] });
+      expect(updates).toEqual([{ type: expected }]);
+    });
 
-    expect(result.success).toBe(true);
-    if (!result.success) return;
-    expect(result.updates).toHaveLength(2);
-    expect(result.updates.map((u) => u.type)).toContain("correction");
-    expect(result.updates.map((u) => u.type)).toContain("retraction");
+    it("should take spellings of one type and DOI for one update", async () => {
+      const { updates } = await query({
+        "updated-by": [
+          { type: "expression_of_concern", DOI: "10.1234/Notice", source: "publisher" },
+          { type: "expression-of-concern", DOI: "10.1234/notice", source: "retraction-watch" },
+        ],
+      });
+      expect(updates).toEqual([{ type: "expression_of_concern", doi: "10.1234/Notice" }]);
+    });
+
+    it.each([
+      ["the same DOI", "10.1234/test"],
+      ["the DOI in another case", "10.1234/TEST"],
+      ["the DOI as a URL", "https://doi.org/10.1234/test"],
+      ["the DOI with a scheme", "doi:10.1234/test"],
+    ])("should read an update of the work under its own DOI: %s", async (_name, doi) => {
+      const own = { type: "retraction", DOI: doi };
+      const other = { type: "retraction", DOI: "10.1234/other" };
+      const updates = [{ type: "retraction", doi, isInPlace: true }];
+      expect((await query({ "update-to": [other, own] })).updates).toEqual(updates);
+
+      const both = { "updated-by": [own], "update-to": [{ ...own, DOI: "10.1234/test" }] };
+      expect((await query(both)).updates).toEqual(updates);
+    });
+
+    it("should know its own DOI if the record has another one than was asked for", async () => {
+      const own = { type: "withdrawal", DOI: "10.1234/primary" };
+      const { updates } = await query({ DOI: "10.1234/primary", "update-to": [own] });
+      expect(updates).toHaveLength(1);
+    });
+
+    it("should not guess whom an update is about that names no DOI", async () => {
+      for (const field of ["text", [{ type: "retraction" }], [null], [{ DOI: "10.1234/test" }]]) {
+        const result = await query({ "update-to": field });
+        expect(result.updates).toEqual([]);
+        expect(result.updatesError).toContain("unreadable updates");
+      }
+    });
+
+    it.each([
+      "",
+      "  ",
+      "n/a",
+      "doi.org/10.1234/test",
+      "https://www.doi.org/10.1234/test",
+      "https://doi.org/10.1234%2Ftest",
+      "10.1234/a%2Fb",
+      ["10.1234/test"],
+      123,
+      { id: "10.1234/test" },
+    ])("should neither ignore nor take for its own the unreadable DOI %j", async (doi) => {
+      for (const DOI of ["10.1234/test", undefined]) {
+        const fields = { DOI, title: ["Title"], "update-to": [{ type: "retraction", DOI: doi }] };
+        const result = await query(fields);
+        expect(result.updates).toEqual([]);
+        expect(result.updatesError).toContain("unreadable updates");
+      }
+    });
+
+    it("should take the more precise of two dates of one update", async () => {
+      const entry = (...parts: number[]) => ({
+        type: "retraction",
+        updated: { "date-parts": [parts] },
+      });
+      for (const entries of [
+        [entry(2024), entry(2024, 6, 1)],
+        [entry(2024, 6, 1), entry(2024)],
+      ]) {
+        const { updates } = await query({ "updated-by": entries });
+        expect(updates).toEqual([{ type: "retraction", date: "2024-06-01" }]);
+      }
+    });
+
+    it("should take the date from whichever of two entries of one update has it", async () => {
+      const entry = { type: "retraction", DOI: "10.1234/notice" };
+      const dated = { ...entry, updated: { "date-parts": [[2024, 6, 1]] } };
+      for (const entries of [
+        [entry, dated],
+        [dated, entry],
+      ]) {
+        const { updates } = await query({ "updated-by": entries });
+        expect(updates).toEqual([
+          { type: "retraction", doi: "10.1234/notice", date: "2024-06-01" },
+        ]);
+      }
+    });
+
+    it.each([
+      [[[2024]], "2024"],
+      [[[2024, 6]], "2024-06"],
+      [[[2024, null, 3]], "2024"],
+      [[[null]], undefined],
+      [[["2024"]], undefined],
+      [[[]], undefined],
+      [[null], undefined],
+    ])("should read the date-parts %j as %s", async (parts, date) => {
+      const update = { type: "retraction", updated: { "date-parts": parts } };
+      expect((await query({ "updated-by": [update] })).updates[0]?.date).toBe(date);
+    });
+
+    it("should not read an update with an empty type", async () => {
+      const result = await query({ "updated-by": [{ type: " ", DOI: "10.1234/x" }] });
+      expect(result.updates).toEqual([]);
+      expect(result.updatesError).toContain("unreadable updates");
+    });
+  });
+
+  describe("published version of a preprint (#199)", () => {
+    const published = (id: unknown) => ({ "id-type": "doi", id, "asserted-by": "subject" });
+    const query = async (relation: unknown) => {
+      const message = { DOI: "10.1234/preprint", type: "posted-content", relation };
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ message }) });
+      const result = await queryCrossref("10.1234/preprint");
+      if (!result.success) throw new Error(result.error);
+      return result;
+    };
+
+    it.each([
+      ["a list", { "is-preprint-of": [published("10.5678/published")] }],
+      ["one object", { "is-preprint-of": published("10.5678/published") }],
+      ["a DOI as a URL", { "is-preprint-of": [published("https://doi.org/10.5678/published")] }],
+      [
+        "an id-type in another case",
+        { "is-preprint-of": [{ "id-type": "DOI", id: "10.5678/published" }] },
+      ],
+      ["a DOI without an id-type", { "is-preprint-of": [{ id: "10.5678/published" }] }],
+      [
+        "the same DOI twice",
+        { "is-preprint-of": [published("10.5678/published"), published("10.5678/PUBLISHED")] },
+      ],
+    ])("should be read from %s", async (_name, relation) => {
+      const result = await query(relation);
+      expect(result.publishedDois).toEqual(["10.5678/published"]);
+      expect(result).not.toHaveProperty("updatesError");
+    });
+
+    it.each([
+      ["no relation", undefined],
+      ["an empty relation", {}],
+      [
+        "other relations",
+        { "has-preprint": [published("10.1/a")], "is-version-of": [published("10.1/b")] },
+      ],
+      [
+        "a relation without a DOI",
+        { "is-preprint-of": [{ "id-type": "uri", id: "https://example.com" }] },
+      ],
+    ])("should be absent with %s", async (_name, relation) => {
+      const result = await query(relation);
+      expect(result).not.toHaveProperty("publishedDois");
+      expect(result).not.toHaveProperty("updatesError");
+    });
+
+    it.each([
+      ["a text", "text"],
+      ["a relation that is a text", { "is-preprint-of": "10.5678/published" }],
+      ["neither an id-type nor a DOI", { "is-preprint-of": [{ id: "example" }] }],
+      ["a DOI that is not a text", { "is-preprint-of": [published(1)] }],
+    ])("should be unreadable from %s", async (_name, relation) => {
+      expect((await query(relation)).updatesError).toContain("unreadable updates");
+    });
   });
 
   it("should deduplicate updates with same type and DOI from different sources", async () => {
@@ -580,14 +738,14 @@ describe("queryCrossref", () => {
     expect(result.updates[0].type).toBe("retraction");
   });
 
-  it("should handle missing date in update-to entry", async () => {
+  it("should handle missing date in updated-by entry", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
         status: "ok",
         message: {
           DOI: "10.1234/test",
-          "update-to": [
+          "updated-by": [
             {
               type: "retraction",
               DOI: "10.1234/retraction",

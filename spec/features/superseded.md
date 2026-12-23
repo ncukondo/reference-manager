@@ -168,13 +168,14 @@ command itself would have refused.
 
 ## `check --fix`: preprint → published
 
-`check` detects `version_changed` from Crossref's `update-to` relation. Its fix actions are:
+`check` detects `version_changed` from the relation `is-preprint-of` of a preprint's Crossref record, and from
+the update types `new_version` and `new_edition` (reason `other`; see `check.md`). Its fix actions are:
 
 | Action | Effect |
 |--------|--------|
 | `add_published_and_supersede` | Add the published version as a **new** record, mark this one superseded by it (`published_version`) |
 | `update_from_published` | Overwrite this record's metadata in place, keeping the citation key |
-| `add_version_tag` | Tag `has-published-version` |
+| `add_version_tag` | Tag `has-published-version` (`has-new-version`, `has-new-edition`) |
 
 `add_published_and_supersede` is listed first. Overwriting in place silently changes what an
 existing citation key resolves to, so a manuscript citing the preprint ends up rendering the

@@ -470,7 +470,7 @@ Files are organized by reference in directories named `Author-Year-ID-UUID` unde
 
 ### Reference Checking
 
-Check your references for retractions, expressions of concern, preprint-to-published version changes, and metadata drift:
+Check your references for retractions, withdrawals, expressions of concern, preprint-to-published version changes, and metadata drift:
 
 ```bash
 # Check specific references
@@ -498,8 +498,11 @@ ref check --all --fix
 ```
 
 Sources queried:
-- **Crossref** (when DOI is present): Retractions, expressions of concern, version changes via `update-to` field, metadata comparison
-- **PubMed** (when PMID is present): Retraction status, expression of concern
+- **Crossref** (when DOI is present): Retractions (also partial), withdrawals, removals, expressions of concern, corrections, the published version of a preprint, new versions and editions, metadata comparison
+- **PubMed** (when PMID is present): Retraction status (not expressions of concern: these are found by DOI only)
+
+**Corrections**, errata and the like are shown as notices (`ℹ Correction published on ...`) under the
+reference and counted as `with notices`. They do not make it a warning: an article with a correction is still `[OK]`.
 
 **Metadata comparison** detects drift between local and remote records:
 - **Mismatch**: Title or author significantly differs from remote (likely wrong registration). Example: `[MISMATCH] smith-2024 — title: "Wrong Title" → "Correct Title"`

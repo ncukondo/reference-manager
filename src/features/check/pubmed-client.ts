@@ -5,7 +5,7 @@ import { REQUEST_TIMEOUT_MS, isRecord, isTimeout, requestError } from "../import
 const PUBMED_ESUMMARY_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi";
 
 export type PubmedResult =
-  | { success: true; isRetracted: boolean; hasConcern: boolean }
+  | { success: true; isRetracted: boolean }
   | {
       success: false;
       error: string;
@@ -98,12 +98,9 @@ export async function queryPubmed(
         reason: "fetch_error",
       };
     }
-    const isRetracted = pubTypes.some(
-      (t) => t === "Retracted Publication" || t === "Retraction of Publication"
-    );
-    const hasConcern = pubTypes.some((t) => t === "Expression of Concern");
-
-    return { success: true, isRetracted, hasConcern };
+    // "Retraction of Publication" ("Retraction Notice") and "Expression of Concern" are the types of
+    // the notice, not of the article that it is about (#199)
+    return { success: true, isRetracted: pubTypes.includes("Retracted Publication") };
   } catch (error) {
     return {
       success: false,
