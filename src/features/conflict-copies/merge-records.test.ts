@@ -5,6 +5,7 @@ import {
   type MergeRecord,
   addMergeRecord,
   findOrigin,
+  isBeforeMerge,
   isMergeRecorded,
   parseMergeRecords,
   undoMergeRecords,
@@ -21,7 +22,13 @@ const backups = (...states: string[]): BackupEntry[] =>
     .reverse();
 
 describe("the records of merges", () => {
-  const record: MergeRecord = { copy: "copy", library: "origin", since: 10, undone: 30 };
+  const record: MergeRecord = {
+    copy: "copy",
+    library: "origin",
+    since: 10,
+    result: "merged",
+    undone: 30,
+  };
   const left = (states: string[], library?: string, records = [record], copy = "copy") =>
     withoutUndoneMerges(backups(...states), records, copy, library)
       .map(({ path }) => path)
@@ -39,6 +46,7 @@ describe("the records of merges", () => {
     const states = ["old@5", "origin@20", "merged@21", "origin@29"];
     expect(left(states, "origin")).toEqual(["old@5"]);
     expect(left(states, "changed")).toEqual(["old@5", "origin@29"]);
+    expect(left([...states, "merged@40"], "origin")).toEqual(["old@5"]);
     expect(left(["origin@10", "merged@20"], "origin")).toEqual(["origin@10"]);
   });
 
@@ -55,10 +63,22 @@ describe("the records of merges", () => {
     ]);
   });
 
+  it("can be undone again, for what the library was until then", () => {
+    expect(undoMergeRecords([record], "copy", [], 50)).toEqual([{ ...record, undone: 50 }]);
+    expect(undoMergeRecords([record], "other", [], 50)).toEqual([record]);
+  });
+
+  it("tell if the library is as before a merge that changed it, by the hash alone", () => {
+    expect(isBeforeMerge([record], "copy", "origin")).toBe(true);
+    expect(isBeforeMerge([record], "copy", "merged")).toBe(false);
+    expect(isBeforeMerge([record], "other", "origin")).toBe(false);
+    expect(isBeforeMerge([{ ...record, result: "origin" }], "copy", "origin")).toBe(false);
+  });
+
   it("are limited, and damaged ones are left out", () => {
     let records: MergeRecord[] = [];
     for (let i = 0; i <= MAX_MERGE_RECORDS; i++) {
-      records = addMergeRecord(records, { copy: `copy ${i}`, library: "l", since: i });
+      records = addMergeRecord(records, { copy: `copy ${i}`, library: "l", since: i, result: "r" });
     }
     expect(records).toHaveLength(MAX_MERGE_RECORDS);
     expect(isMergeRecorded(records, `copy ${MAX_MERGE_RECORDS}`)).toBe(true);

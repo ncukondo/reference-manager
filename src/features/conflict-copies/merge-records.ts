@@ -19,6 +19,8 @@ export interface MergeOrigin {
 export interface MergeRecord extends MergeOrigin {
   /** SHA-256 of the copy */
   copy: string;
+  /** SHA-256 of the library after the merge of the copy */
+  result: string;
   /** When the user said that the merge was undone: backups until then prove nothing about this copy */
   undone?: number;
 }
@@ -30,10 +32,11 @@ const CLOCK_TOLERANCE_MS = 60 * 1000;
 
 const isRecord = (value: unknown): value is MergeRecord => {
   if (typeof value !== "object" || value === null) return false;
-  const { copy, library, since, undone } = value as Record<string, unknown>;
+  const { copy, library, since, result, undone } = value as Record<string, unknown>;
   return (
     typeof copy === "string" &&
     typeof library === "string" &&
+    typeof result === "string" &&
     Number.isFinite(since) &&
     (undone === undefined || Number.isFinite(undone))
   );
@@ -68,6 +71,7 @@ export const isMergeRecorded = (records: MergeRecord[], copy: string): boolean =
 export const addMergeRecord = (records: MergeRecord[], record: MergeRecord): MergeRecord[] =>
   [record, ...records].slice(0, MAX_MERGE_RECORDS);
 
+/** All records of the copy, also those undone before: the backup may have been restored only since */
 export const undoMergeRecords = (
   records: MergeRecord[],
   copy: string,
@@ -76,19 +80,32 @@ export const undoMergeRecords = (
 ): MergeRecord[] => {
   // Within a millisecond, the times of backups run ahead
   const undone = Math.max(now, latestTime(backups, now) ?? 0);
-  return records.map((record) =>
-    record.copy === copy && record.undone === undefined ? { ...record, undone } : record
-  );
+  return records.map((record) => (record.copy === copy ? { ...record, undone } : record));
 };
 
-export const isMergeUndone = (records: MergeRecord[], copy: string): boolean =>
-  records.some((record) => record.copy === copy && record.undone !== undefined);
+/** When it was last said that a merge of the copy was undone */
+export const lastUndone = (records: MergeRecord[], copy: string): number =>
+  records.reduce(
+    (last, record) => (record.copy === copy ? Math.max(last, record.undone ?? 0) : last),
+    0
+  );
+
+const isBefore = (record: MergeRecord, library: string | null | undefined) =>
+  record.library === library && record.result !== library;
+
+/** The library is exactly as before a merge of the copy that changed it: it does not have what came from the copy */
+export const isBeforeMerge = (
+  records: MergeRecord[],
+  copy: string,
+  library: string | null | undefined
+): boolean => records.some((record) => record.copy === copy && isBefore(record, library));
 
 /**
  * The backups that tell something about a copy: not those from a merge of it until that was undone.
  *
- * The library went back to the state before the merge. That one is an earlier state only once the library has
- * changed again, and then its latest backup counts, so that a merge is like the first one.
+ * The library went back to the state before the merge. While it is exactly that, all that came since is left out,
+ * also if nothing was said. It is an earlier state only once the library has changed again, and then its latest
+ * backup counts, so that a merge is like the first one.
  *
  * @param backups - Newest first
  * @param library - SHA-256 of the library now, if it is known
@@ -99,12 +116,16 @@ export function withoutUndoneMerges(
   copy: string,
   library: string | null | undefined
 ): BackupEntry[] {
-  const undone = records.filter((record) => record.copy === copy && record.undone !== undefined);
+  const undone = records.flatMap((record) => {
+    if (record.copy !== copy) return [];
+    const until = isBefore(record, library) ? Number.POSITIVE_INFINITY : record.undone;
+    return until === undefined ? [] : [{ ...record, until }];
+  });
   if (undone.length === 0) return backups;
   return backups.filter((backup, i) =>
     undone.every((record) => {
       if (backup.time <= record.since) return true;
-      if (!hasContent(backup, record.library)) return backup.time > (record.undone ?? 0);
+      if (!hasContent(backup, record.library)) return backup.time > record.until;
       const isLatest = !backups.slice(0, i).some((later) => later.hash === backup.hash);
       return isLatest && !(library && hasContent(backup, library));
     })

@@ -274,6 +274,7 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
       const undoneMerge = {
         copy: hashOf(copy),
         library: hashOf(library),
+        result: "",
         since: before[0]?.time ?? 0,
         undone: latest + 5000,
       };

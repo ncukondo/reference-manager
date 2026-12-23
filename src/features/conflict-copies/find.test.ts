@@ -474,7 +474,11 @@ describe("findConflictCopies", () => {
 
     it("until ignore --undo tells that its merge was undone, and only for that copy", async () => {
       goBack();
-      const origin = { library: computeHash(serialize(first())), since: 0 };
+      const origin = {
+        library: computeHash(serialize([item("z", "uuid-z")])),
+        since: 0,
+        result: "after",
+      };
       const other = serialize([...changed(), item("c", "uuid-c")]);
       writeFileSync(join(folder, "library 3.json"), other);
       writeLibrary([...changed(), item("c", "uuid-c")]);
@@ -491,7 +495,7 @@ describe("findConflictCopies", () => {
       expect(await byName(copy.name)).toMatchObject({
         verdict: "known-state",
         merged: true,
-        cameBack: true,
+        mergeRecorded: true,
       });
       expect(await byName("library 3.json")).toMatchObject({ merged: false });
 

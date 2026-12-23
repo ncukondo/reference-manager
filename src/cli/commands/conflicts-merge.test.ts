@@ -1,4 +1,5 @@
 import {
+  cpSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -1154,11 +1155,22 @@ describe("ref conflicts merge", () => {
         const text = out();
         await update("c", { note: "Later" });
         undoWithoutTelling(text);
-        expect(await list()).toMatchObject([{ verdict: "known-state" }]);
+        // As before the merge: what it brought is certainly not there
+        expect(await list()).toMatchObject([{ verdict: "has-changes", merged: false }]);
+        expect(await notice()).toContain("library (1).json");
+        await update("c", { note: "After" });
+        expect(await list()).toMatchObject([{ verdict: "known-state", merged: true }]);
+        expect(await notice()).toBe("");
 
-        await run({}, ["library (1).json"]);
-        expect([err(), process.exitCode]).toEqual([expect.stringMatching(ADVICE), 0]);
+        for (const files of [[], ["library (1).json"]]) {
+          await run({}, files);
+          expect([err(), process.exitCode]).toEqual([expect.stringMatching(ADVICE), 0]);
+        }
         expect(library()[1]?.title).toBe("Title b");
+        stdout.mockClear();
+        await handleConflictsListAction({}, globalOpts());
+        expect(out()).toContain("known state, merged");
+        expect(out()).not.toContain("nothing in it is missing");
 
         // Nothing is lost: it is kept, compressed
         await handleConflictsSetAsideAction([], {}, globalOpts());
@@ -1172,7 +1184,8 @@ describe("ref conflicts merge", () => {
       await run();
       undoWithoutTelling(out());
       const before = readFileSync(libraryPath, "utf-8");
-      expect(await list()).toMatchObject([{ verdict: "has-changes", merged: true }]);
+      expect(await list()).toMatchObject([{ verdict: "has-changes", merged: false }]);
+      expect(await notice()).toContain("library (1).json");
       for (const files of [[], ["library (1).json"]]) {
         await run({}, files);
         expect([err(), process.exitCode]).toEqual([expect.stringMatching(ADVICE), 0]);
@@ -1206,6 +1219,151 @@ describe("ref conflicts merge", () => {
         expect(await list()).toMatchObject([{ merged: false }]);
       }
     );
+
+    it("counts as merged with --keep also if the merge had nothing to write", async () => {
+      writeCopy("library-PC.json", cleanCopy());
+      await run({ keep: true });
+      await handleConflictsIgnoreAction(["library-PC.json"], { undo: true }, globalOpts());
+      expect(out()).toContain("If you have not yet restored the backup from before the merge");
+      const before = readFileSync(libraryPath, "utf-8");
+      await run({ keep: true });
+      expect(readFileSync(libraryPath, "utf-8")).toBe(before);
+      expect([await notice(), await list()]).toMatchObject(["", [{ merged: true }]]);
+    });
+
+    it("has to be put back before ignore --undo, which says so", async () => {
+      writeCopy("library-PC.json", cleanCopy());
+      await run();
+      stderr.mockClear();
+      await handleConflictsIgnoreAction(["library-PC.json"], { undo: true }, globalOpts());
+      expect(process.exitCode).toBe(1);
+      expect(err()).toMatch(/is not a conflict copy.*\n.*first decompress it back into the folder/);
+    });
+
+    describe("whose merge is undone in another order, or with steps left out", () => {
+      type Step = "restore" | "copies" | "undo" | "merge";
+      const permute = (steps: Step[]): Step[][] =>
+        steps.length === 0
+          ? [[]]
+          : steps.flatMap((step) =>
+              permute(steps.filter((other) => other !== step)).map((rest) => [step, ...rest])
+            );
+      const STEPS: Step[] = ["restore", "copies", "undo", "merge"];
+      const orders = [
+        ...permute(STEPS),
+        ...STEPS.flatMap((left) => permute(STEPS.filter((step) => step !== left))),
+      ];
+      const names = (copies: number) => ["library (1).json", "library (2).json"].slice(0, copies);
+
+      /** @returns what does a step of the undoing of a merge of one or two copies */
+      const mergeFirst = async (copies: number, keep: boolean) => {
+        await writeCopyByRef("library (1).json", [["b", { title: "First" }]]);
+        if (copies === 2) await writeCopyByRef("library (2).json", [["c", { title: "Second" }]]);
+        const contents = names(copies).map((name) => readFileSync(join(testDir, name)));
+        const before = readFileSync(libraryPath);
+        await run({ keep });
+        const steps: Record<Step, () => Promise<void>> = {
+          restore: async () => writeFileSync(libraryPath, before),
+          copies: async () => {
+            for (const [i, name] of names(copies).entries()) {
+              writeFileSync(join(testDir, name), contents[i] ?? "");
+            }
+          },
+          undo: () => handleConflictsIgnoreAction(names(copies), { undo: true }, globalOpts()),
+          merge: () => run({ keep }),
+        };
+        return steps;
+      };
+      type Between = "nothing" | "list" | "list and update";
+      const casesWith = (betweens: Between[]) =>
+        [1, 2].flatMap((copies) =>
+          [false, true].flatMap((keep) => betweens.map((between) => ({ copies, keep, between })))
+        );
+      /** Each order in one of the cases, as a merge takes a while; with MERGE_ORDERS=all, in all of them */
+      const spread = (all: Step[][], cases: ReturnType<typeof casesWith>) =>
+        cases.map((given, i) => ({
+          ...given,
+          orders: all.filter(
+            (_order, j) => process.env.MERGE_ORDERS === "all" || j % cases.length === i
+          ),
+        }));
+
+      const doBetween: Record<Between, (step: Step) => Promise<void>> = {
+        nothing: async () => {},
+        list: async () => void (await list()),
+        "list and update": async (step) => {
+          await list();
+          await update("a", { note: `After ${step}` });
+        },
+      };
+
+      /** @returns puts the library and its backups back, without copies */
+      const keepStart = () => {
+        const start = readFileSync(libraryPath);
+        const kept = join(testDir, "kept");
+        cpSync(backupDir, kept, { recursive: true });
+        return () => {
+          rmSync(backupDir, { recursive: true, force: true });
+          cpSync(kept, backupDir, { recursive: true });
+          for (const name of names(2)) rmSync(join(testDir, name), { force: true });
+          writeFileSync(libraryPath, start);
+        };
+      };
+
+      /** Merge from the same start for each order, and do the steps in that order */
+      const forEachOrder = async (
+        {
+          copies,
+          keep,
+          between,
+          orders,
+        }: { copies: number; keep: boolean; between: Between; orders: Step[][] },
+        finish: (steps: Record<Step, () => Promise<void>>) => Promise<void>
+      ) => {
+        const reset = keepStart();
+        for (const order of orders) {
+          reset();
+          const steps = await mergeFirst(copies, keep);
+          for (const step of order) {
+            await steps[step]();
+            await doBetween[between](step);
+          }
+          await finish(steps);
+          expect(process.exitCode, order.join()).toBe(0);
+          expect(titles(), order.join()).toEqual([
+            "From A",
+            "First",
+            copies === 2 ? "Second" : "Title c",
+          ]);
+        }
+      };
+
+      it.each(spread(orders, casesWith(["nothing", "list", "list and update"])))(
+        "is merged once the steps are followed: $copies copies, --keep: $keep, $between between the steps",
+        { timeout: 180_000 },
+        (given) =>
+          forEachOrder(given, async (steps) => {
+            for (const step of STEPS) await steps[step]();
+          })
+      );
+
+      // Both files are back, in whatever order; only the word about it is missing or early
+      const back = [...permute(["restore", "copies"]), ...permute(["restore", "copies", "undo"])];
+      it.each(spread([...back, ...back.slice().reverse()], casesWith(["nothing", "list"])))(
+        "is merged by following the advice of merge: $copies copies, --keep: $keep, $between between the steps",
+        { timeout: 180_000 },
+        (given) =>
+          forEachOrder(given, async (steps) => {
+            await steps.merge();
+            // One after another, as if only one was followed at first
+            const told = [...err().matchAll(/run 'ref conflicts ignore --undo "([^"]+)"' first/g)];
+            for (const [, name = ""] of told) {
+              await handleConflictsIgnoreAction([name], { undo: true }, globalOpts());
+              await steps.merge();
+            }
+          })
+      );
+    });
 
     it("no longer has its exit code changed by Ctrl+C once it is merged", async () => {
       writeCopy("library-PC.json", conflictingCopy());

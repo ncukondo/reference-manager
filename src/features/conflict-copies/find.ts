@@ -26,8 +26,9 @@ import {
   type MergeOrigin,
   type MergeRecord,
   addMergeRecord,
+  isBeforeMerge,
   isMergeRecorded,
-  isMergeUndone,
+  lastUndone,
   parseMergeRecords,
   undoMergeRecords,
   withoutUndoneMerges,
@@ -63,12 +64,12 @@ export interface ConflictCopy {
    */
   nameMarkLapsed: boolean;
   /**
-   * Its present content was merged into the library, under whatever name, so nothing is left to do; and `ref
-   * conflicts ignore --undo` has not told that the merge was undone
+   * Its present content was merged into the library, under whatever name, so nothing is left to do. Not if the
+   * library is exactly as it was before that merge
    */
   merged: boolean;
-  /** Merged, but not marked so under this name: it was set aside, and came back or was put back */
-  cameBack: boolean;
+  /** Merged, whatever the library is now, and `ref conflicts ignore --undo` has not told that this was undone */
+  mergeRecorded: boolean;
   /** At least half of the library's references are in it: a copy of the whole library */
   likeLibrary: boolean;
   /** Its name has a mark that only a sync client gives, such as `conflicted copy` (`isClientMarkedName`) */
@@ -255,6 +256,11 @@ class Judge {
     private readonly merges: MergeRecord[]
   ) {}
 
+  /** The library is exactly as it was before the merge of this content */
+  isBeforeMerge(hash: string): boolean {
+    return isBeforeMerge(this.merges, hash, this.options.library?.getCurrentHash());
+  }
+
   /** Whether the library has had this content on this computer: then nothing in it can be missing */
   isKnownState(hash: string): boolean {
     if (hash === this.options.library?.getCurrentHash()) return true;
@@ -287,7 +293,7 @@ class Judge {
   /** Of the backups that tell something about this copy */
   private getBackupHashes(copy: string): Set<string> {
     this.backups ??= readBackups(this.backupDir);
-    if (isMergeUndone(this.merges, copy)) {
+    if (this.merges.some((record) => record.copy === copy)) {
       const library = this.options.library?.getCurrentHash();
       return hashesOf(withoutUndoneMerges(this.backups, this.merges, copy, library));
     }
@@ -369,7 +375,16 @@ async function judgeCandidate(
     cacheable: true,
     likeLibrary: known?.likeLibrary === true,
   });
-  if (known?.verdict && known.size === candidate.size && known.mtimeMs === candidate.mtimeMs) {
+  // A known state may be one only because of a merge
+  const isKept = ({ verdict, hash }: CacheEntry) =>
+    verdict !== undefined &&
+    !(verdict === "known-state" && judge.isBeforeMerge(hash) && !judge.isKnownState(hash));
+  if (
+    known?.verdict &&
+    known.size === candidate.size &&
+    known.mtimeMs === candidate.mtimeMs &&
+    isKept(known)
+  ) {
     return fromCache(known.verdict, known.hash);
   }
   let content: Buffer;
@@ -379,7 +394,7 @@ async function judgeCandidate(
     return undefined;
   }
   const hash = computeHash(content);
-  if (known?.verdict && known.hash === hash) return fromCache(known.verdict, hash);
+  if (known?.verdict && known.hash === hash && isKept(known)) return fromCache(known.verdict, hash);
   return { hash, ...(await judge.judge(content, hash, candidate.clientMarked)) };
 }
 
@@ -400,7 +415,8 @@ function removeMergedMark(cache: Cache, { name, hash }: Pick<ConflictCopy, "name
 function describeCopy(
   candidate: Candidate,
   { copies: cache, merges }: CacheFile,
-  judged: Judgement & { hash: string }
+  judged: Judgement & { hash: string },
+  isBeforeMerge: boolean
 ): { copy: ConflictCopy; entry: CacheEntry } {
   const { hash, verdict, cacheable, likeLibrary } = judged;
   const known = cache[candidate.name];
@@ -410,7 +426,7 @@ function describeCopy(
     known?.ignoredByName === true && likeLibrary && known.ignoredLikeLibrary !== true;
   const ignoredByName = known?.ignoredByName === true && !nameMarkLapsed;
   const isMarked = [...namesOf(candidate.name)].some((name) => cache[name]?.mergedHash === hash);
-  const isRecorded = isMergeRecorded(merges, hash);
+  const mergeRecorded = isMarked || isMergeRecorded(merges, hash);
   return {
     copy: {
       ...candidate,
@@ -419,8 +435,8 @@ function describeCopy(
       ignored: ignoredByName || known?.ignoredHash === hash,
       ignoredByName,
       nameMarkLapsed,
-      merged: isMarked || isRecorded,
-      cameBack: isRecorded && !isMarked,
+      merged: mergeRecorded && !isBeforeMerge,
+      mergeRecorded,
       likeLibrary,
     },
     entry: {
@@ -469,7 +485,7 @@ export async function findConflictCopies(
       if (known) next[candidate.name] = known;
       continue;
     }
-    const { copy, entry } = describeCopy(candidate, seen, judged);
+    const { copy, entry } = describeCopy(candidate, seen, judged, judge.isBeforeMerge(judged.hash));
     copies.push(copy);
     next[candidate.name] = entry;
   }
@@ -580,8 +596,7 @@ async function saveVerdicts(
   await updateCache(cachePath, options, ({ copies: current, merges }) => {
     const copies: Cache = {};
     for (const [name, entry] of Object.entries(present)) {
-      const isOutdated =
-        isMergeRecorded(seen.merges, entry.hash) && !isMergeRecorded(merges, entry.hash);
+      const isOutdated = lastUndone(seen.merges, entry.hash) !== lastUndone(merges, entry.hash);
       const saved = isOutdated ? withoutVerdict(entry) : entry;
       copies[name] = { ...withoutMarks(saved), ...takeMarks(current[name]) };
     }
@@ -602,7 +617,7 @@ function undoMarks(
     saved?.hash === copy.hash
       ? withoutMarks(saved)
       : { size: copy.size, mtimeMs: copy.mtimeMs, hash: copy.hash };
-  if (!isMergeRecorded(merges, copy.hash)) return { copies, merges };
+  if (!merges.some((record) => record.copy === copy.hash)) return { copies, merges };
   // A known state may be one only because of the merge
   for (const [name, entry] of Object.entries(copies)) {
     if (entry.hash === copy.hash) copies[name] = withoutVerdict(entry);
@@ -615,21 +630,30 @@ function undoMarks(
  * file kept there on purpose, such as another library). With `undo`, tell about it again.
  *
  * `undo` also tells that a merge of the copy was undone by restoring a backup: it can be merged again, and the
- * states of the library from the merge until now no longer prove anything about it.
+ * states of the library from the merge until now no longer prove anything about it. It can be told again, if the
+ * backup was restored only after the first time.
  *
  * Otherwise only the mark changes: a verdict is kept as the search saved it, since one that depends on the
  * library (such as while the library is empty) is not saved.
  *
+ * @returns `undone` if a merge of the copy was recorded: whether the library is as before it, or something else
  * @throws if the mark cannot be saved
  */
 export async function ignoreConflictCopy(
   copy: ConflictCopy,
   options: FindConflictCopiesOptions,
   flags: { undo?: boolean; byName?: boolean } = {}
-): Promise<void> {
+): Promise<{ undone?: "restored" | "changed" }> {
   const cachePath = getCachePath(options);
+  let undone: "restored" | "changed" | undefined;
   await updateCache(cachePath, options, (file) => {
-    if (flags.undo) return undoMarks(file, copy, readBackups(dirname(cachePath)));
+    if (flags.undo) {
+      if (file.merges.some((record) => record.copy === copy.hash)) {
+        const library = options.library?.getCurrentHash();
+        undone = isBeforeMerge(file.merges, copy.hash, library) ? "restored" : "changed";
+      }
+      return undoMarks(file, copy, readBackups(dirname(cachePath)));
+    }
     const { copies: cache } = file;
     const saved = cache[copy.name];
     const entry: CacheEntry =
@@ -650,24 +674,25 @@ export async function ignoreConflictCopy(
     }
     return file;
   });
+  return undone ? { undone } : {};
 }
 
 /**
  * Remember that this content of a copy was merged into the library: it is not told about or merged
  * again until it changes.
  *
- * @param origin - The library before the run of merges that this one belongs to
+ * @param merge - The library before the run of merges that this one belongs to, and after this one
  * @throws if the mark cannot be saved
  */
 export async function markConflictCopyMerged(
   copy: ConflictCopy,
   options: FindConflictCopiesOptions,
-  origin: MergeOrigin
+  merge: MergeOrigin & Pick<MergeRecord, "result">
 ): Promise<void> {
   await updateCache(getCachePath(options), options, ({ copies: cache, merges }) => {
     const saved = cache[copy.name] ?? { size: copy.size, mtimeMs: copy.mtimeMs, hash: copy.hash };
     cache[copy.name] = { ...saved, mergedHash: copy.hash };
-    return { copies: cache, merges: addMergeRecord(merges, { copy: copy.hash, ...origin }) };
+    return { copies: cache, merges: addMergeRecord(merges, { copy: copy.hash, ...merge }) };
   });
 }
 

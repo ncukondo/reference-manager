@@ -192,7 +192,15 @@ function formatAdvice(copies: ConflictCopy[]): string[] {
       "holds, and set it aside with --force when you no longer need it."
     );
   }
-  if (copies.some((copy) => copy.verdict === "known-state")) {
+  if (copies.some((copy) => copy.mergeRecorded && !copy.merged)) {
+    lines.push(
+      "",
+      "A copy that was merged before is not in the library now: the library is as it was before that",
+      "merge. To be able to merge it again: ref conflicts ignore --undo <file>"
+    );
+  }
+  // One that was merged may be one only because of the merge
+  if (copies.some((copy) => copy.verdict === "known-state" && !copy.mergeRecorded)) {
     lines.push(
       "",
       "A copy in a known state holds a state that the library has had on this computer, so",
@@ -443,11 +451,18 @@ function refuseClientNames(copies: ConflictCopy[]): boolean {
 
 function describeIgnoring(
   copy: ConflictCopy,
-  options: { undo?: boolean; byName?: boolean }
+  options: { undo?: boolean; byName?: boolean },
+  undone: "restored" | "changed" | undefined
 ): string {
   const name = nameOf(copy);
-  if (options.undo && copy.merged)
-    return `${name} no longer counts as merged, and can be merged again.`;
+  if (options.undo && (copy.mergeRecorded || undone)) {
+    // Told too early, it does not cover what the library was until the restoring
+    const more =
+      undone === "changed"
+        ? " If you have not yet restored the backup from before the merge, do that, and then run this command again."
+        : "";
+    return `${name} no longer counts as merged, and can be merged again.${more}`;
+  }
   if (options.undo) return `No longer ignoring ${name}.`;
   return options.byName
     ? `Ignoring ${name} by name, whatever its content.`
@@ -463,14 +478,21 @@ export async function handleConflictsIgnoreAction(
     const context = await loadContext(globalOpts);
     if (refuseWithoutLibrary(context)) return;
     const copies = await selectCopies(files, context);
-    if (!copies) return;
+    if (!copies) {
+      if (options.undo) {
+        process.stderr.write(
+          "To merge a copy again that was set aside after its merge, first decompress it back into the folder of the library (see 'ref conflicts merge' in the README), and then run this command again.\n"
+        );
+      }
+      return;
+    }
     if (options.byName && !options.undo && refuseClientNames(copies)) return;
     for (const copy of copies) {
-      await ignoreConflictCopy(copy, context.findOptions, {
+      const { undone } = await ignoreConflictCopy(copy, context.findOptions, {
         undo: options.undo === true,
         byName: options.byName === true,
       });
-      process.stdout.write(`${describeIgnoring(copy, options)}\n`);
+      process.stdout.write(`${describeIgnoring(copy, options, undone)}\n`);
     }
     setExitCode(ExitCode.SUCCESS);
   } catch (error) {

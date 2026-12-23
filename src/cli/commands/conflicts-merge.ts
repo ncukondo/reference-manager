@@ -408,7 +408,7 @@ function toJson(
 /** Why a copy that the user named has nothing to merge; undefined if it has */
 function describeNothingToMerge(copy: ConflictCopy): string | undefined {
   // First: after a restored backup, a known state can be one only because of the merge
-  if (copy.merged) {
+  if (copy.mergeRecorded) {
     return `it was merged already. If you have restored the library from a backup since, run '${suggestCommand("ref conflicts ignore --undo", copy.name)}' first`;
   }
   if (copy.verdict === "known-state") {
@@ -425,16 +425,15 @@ function reportNothingToMerge(copy: ConflictCopy): boolean {
 }
 
 /**
- * A merged copy that is back after it was set aside is reported: the user may have put it back to merge it again,
- * without telling that its merge was undone.
+ * All merged copies are reported, whatever their verdict: a known state may be one only because of the merge, and the
+ * user may want to merge them again without having told that the merge was undone.
  */
 function chooseChangedCopies(copies: ConflictCopy[]): ConflictCopy[] {
   return copies.filter(
     (copy) =>
+      !(copy.mergeRecorded && reportNothingToMerge(copy)) &&
       copy.verdict === "has-changes" &&
-      !copy.ignored &&
-      !(copy.cameBack && reportNothingToMerge(copy)) &&
-      !copy.merged
+      !copy.ignored
   );
 }
 
@@ -542,13 +541,13 @@ async function moveMergedCopy(
 async function finishCopy(
   copy: ConflictCopy,
   keep: boolean,
-  origin: MergeOrigin,
+  merge: MergeOrigin & { result: string },
   given: ConflictsContext
 ): Promise<CopyNow> {
   // The merge is saved: Ctrl+C must not leave it half recorded. A second one ends the command at once
   const { signal: _signal, ...findOptions } = given.findOptions;
   const context = { ...given, findOptions };
-  const failure = await markConflictCopyMerged(copy, context.findOptions, origin).then(
+  const failure = await markConflictCopyMerged(copy, context.findOptions, merge).then(
     () => undefined,
     (error: unknown) => messageOf(error)
   );
@@ -606,7 +605,8 @@ async function saveAll(
     report.status = "merged";
     // Not if nothing had to be written
     if (library.getCurrentHash() !== before) replaced ??= before;
-    report.copyNow = await finishCopy(report.plan.copy, keep, origin as MergeOrigin, context);
+    const merge = { ...(origin as MergeOrigin), result: library.getCurrentHash() ?? "" };
+    report.copyNow = await finishCopy(report.plan.copy, keep, merge, context);
   }
   return { replaced };
 }

@@ -363,7 +363,7 @@ describe("merging a conflict copy", () => {
     expect(copy.merged).toBe(false);
     const find = await findOptions();
 
-    await markConflictCopyMerged(copy, find);
+    await markConflictCopyMerged(copy, find, { library: "before", since: 0, result: "after" });
     expect(await findCopies()).toMatchObject([{ merged: true, ignored: false }]);
     await ignoreConflictCopy(copy, find);
     expect(await findCopies()).toMatchObject([{ merged: true, ignored: true }]);
@@ -377,7 +377,7 @@ describe("merging a conflict copy", () => {
     await ignoreConflictCopy(copy, find, { undo: true });
     expect(await findCopies()).toMatchObject([{ merged: false, ignored: false }]);
 
-    await markConflictCopyMerged(copy, find);
+    await markConflictCopyMerged(copy, find, { library: "before", since: 0, result: "after" });
     writeFileSync(copy.path, JSON.stringify([reference("a", { title: "New copy" })]));
     expect(await findCopies()).toMatchObject([{ merged: false }]);
   });
@@ -386,7 +386,7 @@ describe("merging a conflict copy", () => {
     await update("B", "b", { title: "From B" });
     const copy = await conflict();
     const find = await findOptions();
-    await markConflictCopyMerged(copy, find);
+    await markConflictCopyMerged(copy, find, { library: "before", since: 0, result: "after" });
     const heldPath = join(directory, "cloud", "library-PCB.set-aside-4242-1766395000000.json");
     renameSync(copy.path, heldPath);
     const [held] = await findCopies();
@@ -396,10 +396,15 @@ describe("merging a conflict copy", () => {
     await ignoreConflictCopy(held, find, { undo: true });
     expect(await findCopies()).toMatchObject([{ merged: false }]);
 
-    // Set aside, and brought back under its own name to be merged again
-    await markConflictCopyMerged(copy, find);
+    // Set aside, and brought back under its own name
+    await markConflictCopyMerged(copy, find, { library: "before", since: 0, result: "after" });
     renameSync(heldPath, copy.path);
     await forgetConflictCopy(held, find);
+    // By the record of the merge
+    const [back] = await findCopies();
+    if (!back) throw new Error("no copy");
+    expect(back).toMatchObject({ path: copy.path, merged: true });
+    await ignoreConflictCopy(back, find, { undo: true });
     expect(await findCopies()).toMatchObject([{ merged: false }]);
   });
 
