@@ -22,7 +22,10 @@ import {
   loadConfigWithOverrides,
   readIdentifiersFromStdin,
   setExitCode,
+  setExitCodeAfterSave,
 } from "../helpers.js";
+import { savingOnInterruption } from "../interruption.js";
+import { createProgressLine } from "../progress-line.js";
 
 export interface CheckCommandOptions {
   identifiers: string[];
@@ -88,9 +91,35 @@ function buildCheckOptions(
 export async function executeCheck(
   options: CheckCommandOptions,
   context: ExecutionContext,
-  appConfig?: Config
+  appConfig?: Config,
+  run: Pick<CheckOperationOptions, "stop" | "onProgress"> = {}
 ): Promise<CheckCommandResult> {
-  return context.library.check(buildCheckOptions(options, appConfig));
+  return context.library.check({ ...buildCheckOptions(options, appConfig), ...run });
+}
+
+/**
+ * Execute the command with its progress on a terminal. Ctrl+C ends the checks, and saves their results
+ * until then.
+ * @returns The result, and whether it was interrupted, which can be too late to stop anything
+ */
+async function executeInterruptibly(
+  options: CheckCommandOptions,
+  context: ExecutionContext,
+  config: Config
+): Promise<{ result: CheckCommandResult; isInterrupted: boolean }> {
+  const line = config.logLevel === "silent" ? undefined : createProgressLine(process.stderr);
+  try {
+    let signal: AbortSignal | undefined;
+    const result = await savingOnInterruption((stop) => {
+      signal = stop;
+      stop.addEventListener("abort", () => line?.remove(), { once: true });
+      const onProgress = line && { onProgress: line.update };
+      return executeCheck(options, context, config, { stop, ...onProgress });
+    });
+    return { result, isInterrupted: signal?.aborted === true };
+  } finally {
+    line?.remove();
+  }
 }
 
 /**
@@ -199,6 +228,11 @@ export function formatCheckTextOutput(result: CheckOperationResult): string {
   const withNotices = result.results.filter(({ notices = [] }) => notices.length > 0).length;
   if (withNotices > 0) parts.push(`${withNotices} with notices`);
   lines.push(`Summary: ${parts.join(", ")}`);
+  if (result.notChecked) {
+    const references =
+      result.notChecked === 1 ? "1 reference was" : `${result.notChecked} references were`;
+    lines.push(`Stopped before the end: ${references} not checked`);
+  }
 
   lines.push(...formatNotSaved(result.notSaved ?? []));
   lines.push(...formatRepeated(result.repeated ?? []));
@@ -337,7 +371,7 @@ export async function handleCheckAction(
     const resolved = await resolveIdentifiers(identifiers, options, context, config);
     if (resolved === null) return;
 
-    const result = await executeCheck(
+    const { result, isInterrupted } = await executeInterruptibly(
       { ...options, identifiers: resolved.ids, ...(resolved.uuid && { uuid: true }) },
       context,
       config
@@ -350,32 +384,40 @@ export async function handleCheckAction(
     const jsonOptions = buildJsonOptionsFromRefs(options, outputFormat, result, allRefs);
     outputCheckResult(result, outputFormat, jsonOptions);
 
-    // Interactive repair if --fix and there are warnings
-    if (options.fix && result.summary.warnings > 0 && allRefs) {
-      const { runFixInteraction } = await import("../../features/check/fix-interaction.js");
-      const findItem = (checkResult: CheckResult) => itemOfResult(allRefs, checkResult);
-
-      const fixResult = await runFixInteraction(
-        result.results,
-        context.library,
-        findItem,
-        allRefs,
-        getAttachmentLocations(config),
-        config.email !== undefined ? { email: config.email } : {}
-      );
-
-      process.stderr.write(`\n${formatFixSummary(fixResult)}\n`);
-      if (fixResult.error) {
-        setExitCode(ExitCode.ERROR);
-        return;
-      }
+    const refsToFix = options.fix && result.summary.warnings > 0 ? allRefs : undefined;
+    if (isInterrupted && (result.notChecked || refsToFix)) {
+      // Not all was done that was asked for, so the exit code of the interruption stays
+      setExitCodeAfterSave(ExitCode.SUCCESS);
+      return;
     }
-
-    setExitCode(ExitCode.SUCCESS);
+    setExitCode(refsToFix ? await repair(result, refsToFix, context, config) : ExitCode.SUCCESS);
   } catch (error) {
     outputCheckError(error, outputFormat);
     setExitCode(ExitCode.ERROR);
   }
+}
+
+/**
+ * Interactive repair of the findings.
+ * @returns The exit code: an error if a chosen fix could not be saved
+ */
+async function repair(
+  result: CheckOperationResult,
+  allRefs: CslItem[],
+  context: ExecutionContext,
+  config: Config
+): Promise<number> {
+  const { runFixInteraction } = await import("../../features/check/fix-interaction.js");
+  const fixResult = await runFixInteraction(
+    result.results,
+    context.library,
+    (checkResult: CheckResult) => itemOfResult(allRefs, checkResult),
+    allRefs,
+    getAttachmentLocations(config),
+    config.email !== undefined ? { email: config.email } : {}
+  );
+  process.stderr.write(`\n${formatFixSummary(fixResult)}\n`);
+  return fixResult.error ? ExitCode.ERROR : ExitCode.SUCCESS;
 }
 
 /**

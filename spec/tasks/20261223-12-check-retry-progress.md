@@ -38,8 +38,8 @@ second run is needed, and stopping it loses everything, as the results are saved
 
 - [x] Rate limiter: a pause for a service, shared by all requests
 - [x] Retries with `Retry-After` and without, the limits, a service that always refuses
-- [ ] Progress line, in a pseudo terminal too
-- [ ] Ctrl+C: once, twice, with `--no-save`, during a wait; one backup only
+- [x] Progress line, in a pseudo terminal too
+- [x] Ctrl+C: once, twice, with `--no-save`, during a wait; one backup only
 - [ ] Specs and CHANGELOG
 
 ## Completion Checklist

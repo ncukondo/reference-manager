@@ -71,6 +71,48 @@ describe("interruption", () => {
     expect(countListeners()).toEqual(listenersBefore);
   });
 
+  describe("savingOnInterruption (#210)", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      ["SIGINT", ExitCode.SIGINT],
+      ["SIGTERM", ExitCode.SIGTERM],
+    ] as const)("%s stops the work, which can still be saved", async (signal, exitCode) => {
+      const result = await interruption.savingOnInterruption(async (stop) => {
+        expect(stop.aborted).toBe(false);
+        process.emit(signal, signal);
+        expect(stop.aborted).toBe(true);
+        return "saved";
+      });
+      expect(result).toBe("saved");
+      expect(interruption.interruptionSignal.aborted).toBe(false);
+      expect(process.exitCode).toBe(exitCode);
+    });
+
+    it("leaves the second signal to Node, but not one that repeats the first", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await interruption.savingOnInterruption(async () => {
+        process.emit("SIGINT", "SIGINT");
+        // As npx passes on what the terminal has sent already
+        process.emit("SIGINT", "SIGINT");
+        expect(countListeners()).not.toEqual(listenersBefore);
+        vi.advanceTimersByTime(200);
+        expect(countListeners()).toEqual(listenersBefore);
+      });
+    });
+
+    it("interrupts as before afterwards, also if the work failed", async () => {
+      const run = interruption.savingOnInterruption(async () => {
+        throw new Error("no library");
+      });
+      await expect(run).rejects.toThrow("no library");
+      process.emit("SIGINT", "SIGINT");
+      expect(interruption.interruptionSignal.aborted).toBe(true);
+    });
+  });
+
   describe("ignoringKeyboardInterruptions", () => {
     it("ignores SIGINT until the program has ended", async () => {
       const result = await interruption.ignoringKeyboardInterruptions(async () => {

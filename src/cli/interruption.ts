@@ -13,12 +13,27 @@ type InterruptingSignal = keyof typeof EXIT_CODES;
 
 const controller = new AbortController();
 let isKeyboardIgnored = false;
+/** Of the work that is to be ended early, but saved */
+let stopper: AbortController | undefined;
+
+/**
+ * One Ctrl+C can arrive twice: from the terminal, and from npm or npx, which pass it on. For this long
+ * after the first, the next one does not end the process.
+ */
+const REPEATED_SIGNAL_MS = 200;
 
 /** Aborted by the first interruption. Give it to everything that writes to the library. */
 export const interruptionSignal: AbortSignal = controller.signal;
 
 function interrupt(signal: InterruptingSignal): void {
   if (signal === "SIGINT" && isKeyboardIgnored) return;
+  if (stopper) {
+    if (stopper.signal.aborted) return;
+    process.exitCode = EXIT_CODES[signal];
+    stopper.abort(new InterruptedError(signal));
+    setTimeout(stopHandlingInterruptions, REPEATED_SIGNAL_MS).unref();
+    return;
+  }
   // The next one ends the process at once, wherever it is. The library stays complete also then
   stopHandlingInterruptions();
   process.exitCode = EXIT_CODES[signal];
@@ -33,6 +48,22 @@ export function handleInterruptions(): void {
 export function stopHandlingInterruptions(): void {
   process.off("SIGINT", interrupt);
   process.off("SIGTERM", interrupt);
+}
+
+/**
+ * Run long work whose results until then are worth saving, such as thousands of checks (#210). The
+ * first interruption aborts `stop`, which `run` must look at, and leaves `interruptionSignal` alone, so
+ * that `run` can still write to the library. The next one ends the process at once, as always.
+ */
+export async function savingOnInterruption<T>(run: (stop: AbortSignal) => Promise<T>): Promise<T> {
+  const current = new AbortController();
+  stopper = current;
+  try {
+    return await run(current.signal);
+  } finally {
+    await reportPendingSignals();
+    stopper = undefined;
+  }
 }
 
 /** Give signals that arrived while the process was blocked the time to be reported. */
