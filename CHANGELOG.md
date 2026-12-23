@@ -52,6 +52,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Corrections, errata, addenda, clarifications and update types that `ref` does not know are shown as notices
     under the reference. They change neither its status nor the exit code. `-o json` and `custom.check` have them
     in `notices`
+- **One RIS record is one reference** (#190): a record with an empty `TY` was merged into the one before it, or made
+  the whole file fail
+  - Each record is read on its own. One that cannot be read (such as one with two `PY`) is reported with its number
+    and the reason, and the others are added; before, the whole file failed. The same for NBIB entries
+  - A record with an empty or unknown type, or without a `TY` line, is added as `document` with a warning, in text
+    output and in `warnings` of `-o json`. Records with an unknown type lost all their fields before, as did those
+    of type `WEB`, which are now read as web pages. The warning names the tags that are dropped
+  - A malformed type line (`TY  -JOUR`, `TY - BOOK`) starts a record, instead of being joined to the value above it
+- **BibTeX is read with its format given**, not guessed from the content: a `.bib` file or `-i bibtex` input that
+  holds another format (RIS, CSL-JSON, Bib.TXT) was read as that, and now fails with
+  `No valid BIBTEX entries found`, or with `Failed to parse BIBTEX: ...` if it holds
+  an `@`. Name the file by its format, or give it with `-i`
+- **BibTeX keeps full-width spaces** (#186): U+3000 (`医療　安全`) became an ASCII space in every field. In names, it
+  separates the parts as a space does (see below). The id is the BibTeX key as before
+- **Organizations as authors and editors, and Japanese names** (#187)
+  - BibTeX: a name wholly in one more pair of braces (`{{World Health Organization}}`) is stored as an organization
+    (`literal`), not as a family name. `{van der Berg}, Jan` stays a person
+  - NBIB: organizations (`CN`) are added among the authors; before, they were dropped. An entry whose only author is
+    one gets an id from it, instead of `anon-...`
+  - NBIB: a second `PMID` starts a new entry, also without a blank line (not if it is empty or
+    repeats the line above it); before, the entries were merged silently
+  - A Japanese name without a comma (`山田 太郎`, with an ASCII or a full-width space) is read as family and given
+    name from BibTeX and RIS. Before, BibTeX had them swapped, and RIS kept the name whole. A BibTeX file that writes
+    the given name first (`太郎 山田`) needs commas now (`山田, 太郎`), and an organization of two such words
+    (`{架空 学会}`) needs braces
+  - RIS: a full-width space in other names (`John　Smith`) is read as a space
+  - BibTeX output writes organizations in braces, so that they are read back as such, and now has an `editor` field.
+    Particles (`van der`) and suffixes (`Jr`) of names are written, too
+  - White space at the ends of names is dropped; at the end of a BibTeX value, it made the family name a given name
+  - `ref check` compares and shows organizations, which it saw as an author without a name. A reference
+    with only persons where Crossref has only an organization is now a mismatch, not outdated
+  - `ref remove` names organizations when it asks for confirmation, and `ref search` sorts by their names
+  - References in the library are not changed, and those stored with swapped or unsplit names are found as duplicates
+    only by an identifier such as the DOI, not by title, author and year. To find names without a given name that
+    hold a space (organizations as family names, and unsplit names) among authors and editors:
+
+    ```bash
+    ref export --all | jq -r '.[] | select(any((.author, .editor)[]?; (.given | not) and ((.family // "") | test("\\s")))) | .id'
+    ```
+
+    To list Japanese names in two parts or with a space, to check their order:
+
+    ```bash
+    ref export --all | jq -r '.[] | .id as $id | (.author, .editor)[]? | select([.family, .given, .literal] | map(values) | join(" ") | test("^[\\p{Han}\\p{Hiragana}\\p{Katakana}ー〆ｰﾞﾟ\\p{M}]+\\s+[\\p{Han}\\p{Hiragana}\\p{Katakana}ー〆ｰﾞﾟ\\p{M}]+$")) | "\($id): \(tojson)"'
+    ```
+
+    Correct them with `ref edit <id>` (for an organization, write `literal:` instead of `family:`). Neither command
+    finds organizations stored as a person (`family` Organization, `given` World Health), nor names in other fields,
+    such as `translator`
+- **`ref attach sync` recognizes a file whose name changed only in case** (#188): after `fulltext.pdf` was
+  renamed to `Fulltext.pdf` in a file manager, `--yes` recorded it as a supplement, renamed it to
+  `supplement-Fulltext.pdf` and left the fulltext entry without a file. Now it stays the same attachment, with its role
+  and label, and `--yes` records the new name; the file is not renamed. The same applies to names that differ
+  only in Unicode form (NFC/NFD). In a terminal, `attach sync` and `attach open` ask first. `--fix` alone
+  keeps such an entry and points to `--yes`
+- `ref attach sync --fix` no longer fails with "changed meanwhile" each time on macOS and Windows when an
+  entry differs only in case from another file in the folder (#188). It removes that entry, and the list of
+  missing or removed entries now says that the folder has such a file
+- If you ran `ref attach sync --yes` of 0.39.0 or earlier after such a rename, the list has two entries for the
+  file (#188): `fulltext.pdf`, which is missing, and a second one with the name of the file. `--fix` would
+  remove the first one, with its label. To keep it, remove the second entry instead, without `--remove-files`,
+  so that the file stays:
+  - After `--yes`, the file is `supplement-Fulltext.pdf` (0.39.0) or `fulltext-Fulltext.pdf` (0.38.0). Run
+    `ref attach detach <id> supplement-Fulltext.pdf` with that name, then rename the file in the folder back to
+    `fulltext.pdf`
+  - After `--yes --no-rename`, the file is still `Fulltext.pdf`. Run `ref attach detach <id> Fulltext.pdf`, then
+    `ref attach sync <id> --yes`, which records the new name
 
 ## [0.39.0] - 2026-12-23
 

@@ -13,14 +13,14 @@ function extractYear(reference: CslItem): string {
 }
 
 /**
- * Extract first author's family name for sorting
+ * Extract first author's family name, or the name of an organization, for sorting
  * Returns empty string for missing author (sorted last)
  */
 function extractFirstAuthorFamily(reference: CslItem): string {
   if (!reference.author || reference.author.length === 0) {
     return "";
   }
-  return reference.author[0]?.family || "";
+  return reference.author[0]?.family || reference.author[0]?.literal || "";
 }
 
 /**

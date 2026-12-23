@@ -2,12 +2,16 @@ import { describe, expect, it } from "vitest";
 import { CslItemSchema } from "../../core/csl-json/types.js";
 import {
   type ParseResult,
-  attachNbibIdentifiers,
-  convertNbibToRis,
+  convertNbibEntryToRis,
   parseBibtex,
   parseNbib,
   parseRis,
+  splitNbibEntries,
 } from "./parser.js";
+
+/** The RIS records that the entries of an NBIB file are converted to */
+const convertNbibToRis = (nbib: string) =>
+  splitNbibEntries(nbib).map(convertNbibEntryToRis).join("\n\n");
 
 describe("parseBibtex", () => {
   describe("valid BibTeX parsing", () => {
@@ -287,7 +291,7 @@ describe("ParseResult type", () => {
   });
 });
 
-describe("convertNbibToRis", () => {
+describe("NBIB entries as RIS", () => {
   describe("tag conversion", () => {
     it("should not write the PMID to RIS, which citation-js would drop", () => {
       const nbib = "PMID- 12345678";
@@ -766,43 +770,6 @@ AU  - GARCÍA-LÓPEZ J`);
       { family: "van der Berg", given: "Jan" },
       { family: "García-López", given: "José" },
     ]);
-  });
-});
-
-describe("attachNbibIdentifiers", () => {
-  it("should fail when citation-js read another number of items than entries", () => {
-    const entries = [[{ tag: "PMID", value: "11111111" }], [{ tag: "PMID", value: "22222222" }]];
-
-    const result = attachNbibIdentifiers(entries, [{ id: "a", type: "article-journal" }]);
-
-    expect(result).toEqual({
-      success: false,
-      items: [],
-      error: "Failed to parse NBIB: 2 entries were read as 1",
-    });
-  });
-
-  it("should set the identifiers of each entry on the item in its place", () => {
-    const entries = [
-      [{ tag: "PMID", value: "11111111" }],
-      [
-        { tag: "PMID", value: "22222222" },
-        { tag: "PMC", value: "PMC2222222" },
-      ],
-    ];
-
-    const result = attachNbibIdentifiers(entries, [
-      { id: "a", type: "article-journal" },
-      { id: "b", type: "book" },
-    ]);
-
-    expect(result).toEqual({
-      success: true,
-      items: [
-        { id: "a", type: "article-journal", PMID: "11111111" },
-        { id: "b", type: "book", PMID: "22222222", PMCID: "PMC2222222" },
-      ],
-    });
   });
 });
 
@@ -1342,8 +1309,7 @@ describe("BibTeX symbols (#159)", () => {
     );
     expect(item?.title).toBe("The DNA of Things");
     expect(item?.["container-title"]).toBe("Journal of Tests");
-    // citation-js names a braced organization by `family` alone
-    expect(item?.editor).toEqual([{ family: "World Health Organization" }]);
+    expect(item?.editor).toEqual([{ literal: "World Health Organization" }]);
   });
 });
 

@@ -21,7 +21,7 @@ export interface CrossrefUpdateInfo {
 
 export interface RemoteMetadata {
   title?: string;
-  author?: Array<{ family?: string; given?: string }>;
+  author?: Array<{ family?: string; given?: string; literal?: string }>;
   containerTitle?: string;
   type?: string;
   page?: string;
@@ -71,12 +71,15 @@ function extractMetadata(message: Record<string, unknown>): RemoteMetadata | und
     metadata.title = firstTitle;
   }
 
-  // Author
-  const authorArr = message.author as Array<{ family?: string; given?: string }> | undefined;
+  // Author: an organization has a `name` instead
+  const authorArr = message.author as
+    | Array<{ family?: string; given?: string; name?: string }>
+    | undefined;
   if (Array.isArray(authorArr) && authorArr.length > 0) {
     metadata.author = authorArr.map((a) => ({
       ...(a.family ? { family: a.family } : {}),
       ...(a.given ? { given: a.given } : {}),
+      ...(a.name ? { literal: a.name } : {}),
     }));
   }
 
