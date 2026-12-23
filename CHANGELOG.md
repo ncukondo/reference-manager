@@ -47,6 +47,16 @@ Breaking changes, each described below:
 
 ### Changed
 
+- **`ref check` does not report differences that are only notation** (#209), such as `Med. Teach.` and `Medical Teacher`,
+  `Megan J` and `M. J.`, upper and lower case, `<i>` tags, kinds of dashes, `2016-7` and `2016-7-1`, `13` and `Volume 13`,
+  `Cancers` and `Cancers (Basel)`, `Good T.L.` in one field, the dates of the electronic and the printed version. They
+  make neither `[OUTDATED]` nor `[MISMATCH]`. A line after the summary has their number, and so has the JSON
+  output (`notationDifferences`, for each result and in `summary`)
+  - `metadata_outdated` and `metadata_mismatch` that earlier versions saved for such differences go with the next check of the
+    reference. References checked within `--days` (7 by default) are skipped, so run `ref check --all --days 0` once to clear
+    them now
+  - A field that only your reference has, and the remote record lacks, is not reported any more: there is nothing to update it from
+  - The question of `--fix` shows each field that an update changes, also those that differ only in notation
 - **BREAKING (library API): `Merge.threeWayMerge()` is replaced by `Merge.mergeLibraries()`** (#136). It follows the
   rules above and reports conflicts instead of taking the value with the later timestamp. The types of the old
   function (`ItemConflict`, `MergeStatus`, `PreferOption`) are gone, and `FieldConflict`, `MergeOptions` and

@@ -11,6 +11,7 @@ import type {
   CheckPart,
   CheckResult,
   CheckSource,
+  FieldDiff,
   Unverified,
 } from "./types.js";
 import { checkFailed, isWorthRetrying, serviceFailed } from "./unverified.js";
@@ -280,7 +281,8 @@ function readDetails(saved: Record<string, unknown>): NonNullable<CheckFinding["
   return {
     ...details,
     ...(Array.isArray(updatedFields) && { updatedFields }),
-    ...(Array.isArray(fieldDiffs) && fieldDiffs.every(isObject) && { fieldDiffs }),
+    ...(Array.isArray(fieldDiffs) &&
+      fieldDiffs.every(isObject) && { fieldDiffs: fieldDiffs as unknown as FieldDiff[] }),
   } as NonNullable<CheckFinding["details"]>;
 }
 

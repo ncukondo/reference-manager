@@ -264,7 +264,14 @@ describe("checkReferences", () => {
         unverified: [notCovered],
       });
 
-      expect(summary).toEqual({ total: 1, ok: 0, warnings: 0, unverified: 1, skipped: 0 });
+      expect(summary).toEqual({
+        total: 1,
+        ok: 0,
+        warnings: 0,
+        unverified: 1,
+        skipped: 0,
+        notationDifferences: 0,
+      });
       expect(saved()).toEqual({
         checked_at: at,
         identifiers: { DOI: "10.1234/checked" },

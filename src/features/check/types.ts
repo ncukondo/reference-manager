@@ -15,6 +15,13 @@ export type CheckStatus =
 
 export type CheckSource = "crossref" | "pubmed";
 
+/** A field whose value differs from the remote record; null if it is missing */
+export interface FieldDiff {
+  field: string;
+  local: string | null;
+  remote: string | null;
+}
+
 export interface CheckFinding {
   type: CheckStatus;
   message: string;
@@ -26,11 +33,8 @@ export interface CheckFinding {
     /** `new_version` or `new_edition`; absent if `newDoi` is the published version of a preprint */
     updateType?: string;
     updatedFields?: string[];
-    fieldDiffs?: Array<{
-      field: string;
-      local: string | null;
-      remote: string | null;
-    }>;
+    /** Only real differences: see `CheckResult.notationDiffs` for the others */
+    fieldDiffs?: FieldDiff[];
   };
   /**
    * The sources that found it, each with the DOI or PMID it was asked about. Absent in a finding kept
@@ -89,6 +93,11 @@ export interface CheckResult {
    */
   status: "ok" | "warning" | "unverified" | "skipped";
   findings: CheckFinding[];
+  /**
+   * Fields that are only written in another way than in the remote record (#209). They are no finding: the
+   * output has only their number, and they are not saved. Absent if there are none
+   */
+  notationDiffs?: FieldDiff[];
   /** They do not change the status. Absent if there are none */
   notices?: CheckNotice[];
   /** Absent if all was checked */

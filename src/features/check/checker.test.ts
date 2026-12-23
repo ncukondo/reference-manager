@@ -47,6 +47,7 @@ describe("checkReference", () => {
       classification: "no_change",
       changedFields: [],
       fieldDiffs: [],
+      notationDiffs: [],
     });
     // Default: PubMed fetcher returns empty (no remote data)
     const { fetchPmids } = await import("../import/fetcher.js");
@@ -356,6 +357,7 @@ describe("checkReference", () => {
           { field: "title", local: "Original Title", remote: "Completely Different Title" },
           { field: "author", local: "Smith", remote: "Brown" },
         ],
+        notationDiffs: [],
       });
 
       const item: CslItem = {
@@ -400,6 +402,7 @@ describe("checkReference", () => {
           { field: "page", local: null, remote: "123-145" },
           { field: "volume", local: null, remote: "42" },
         ],
+        notationDiffs: [],
       });
 
       const item: CslItem = {
@@ -528,6 +531,7 @@ describe("checkReference", () => {
             { field: "title", local: "Old Title", remote: "Updated Title From PubMed" },
             { field: "page", local: null, remote: "100-110" },
           ],
+          notationDiffs: [],
         });
 
         const item: CslItem = {

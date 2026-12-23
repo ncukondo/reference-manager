@@ -7,7 +7,7 @@ import type { DeprecateResult } from "../operations/deprecate.js";
 import { removeReference } from "../operations/remove.js";
 import { findShownReference } from "../operations/shown-reference.js";
 import { applyUserChanges } from "../operations/user-changes.js";
-import type { CheckFinding } from "./types.js";
+import type { CheckFinding, FieldDiff } from "./types.js";
 
 export type FixActionType =
   | "add_retracted_tag"
@@ -316,7 +316,8 @@ async function applyUpdateAllFields(
   library: LibraryAccess,
   item: CslItem,
   finding: CheckFinding,
-  contact: ContactOptions
+  contact: ContactOptions,
+  notationDiffs: FieldDiff[]
 ): Promise<FixActionResult> {
   let fetchedItem: CslItem;
 
@@ -345,7 +346,10 @@ async function applyUpdateAllFields(
     return { applied: false, message: "No DOI or PMID available for metadata update" };
   }
 
-  const updatedFields = finding.details?.updatedFields ?? [];
+  const updatedFields = [
+    ...(finding.details?.updatedFields ?? []),
+    ...notationDiffs.map(({ field }) => field),
+  ];
   const updates: Partial<CslItem> = {};
   for (const field of updatedFields) {
     if (field in fetchedItem) {
@@ -380,7 +384,9 @@ export async function applyFixAction(
   actionType: FixActionType,
   locations?: AttachmentLocations,
   /** The user's contact address, sent with the DOI requests (#162) */
-  contact: ContactOptions = {}
+  contact: ContactOptions = {},
+  /** Fields that `update_all_fields` takes from the remote record, too, as the user was shown (#209) */
+  notationDiffs: FieldDiff[] = []
 ): Promise<FixActionResult> {
   switch (actionType) {
     case "add_retracted_tag":
@@ -408,7 +414,7 @@ export async function applyFixAction(
       return applyAddPublishedAndSupersede(library, item, finding, contact);
 
     case "update_all_fields":
-      return applyUpdateAllFields(library, item, finding, contact);
+      return applyUpdateAllFields(library, item, finding, contact, notationDiffs);
 
     // Individual field selection is not available in the CLI.
     case "update_selected_fields":
