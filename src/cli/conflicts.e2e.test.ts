@@ -232,6 +232,55 @@ describe("ref conflicts merge", () => {
     expect(fs.existsSync(copy)).toBe(false);
   }, 120_000);
 
+  it("keeps all changes if the copy is this computer's own version", async () => {
+    const { a, b } = createPcs(
+      ["1", "2", "3", "4"].map((n) => reference(`r${n}`, `0a1b2c3d-1111-4222-8333-00000000000${n}`))
+    );
+    // This computer works offline; the other one syncs first
+    await run(a, "update", "r1", "--set", "title=R1 from A");
+    await run(a, "update", "r2", "--set", "note=R2 from A");
+    const added = path.join(path.dirname(a.library), "new.bib");
+    fs.writeFileSync(added, "@book{New1, title = {Added on A}, author = {Doe, Jane}, year = 2020}");
+    await run(a, "add", added);
+    await run(a, "update", "r3", "--set", "volume=3");
+    await run(b, "update", "r4", "--set", "title=R4 from B");
+    // The client renames the version that lost, and puts the other one in its place
+    fs.renameSync(a.library, path.join(path.dirname(a.library), "library-PCA.json"));
+    fs.copyFileSync(b.library, a.library);
+    await run(a, "update", "r4", "--set", "note=Written on A since");
+
+    const merged = await run(a, "conflicts", "merge", "-o", "json");
+
+    expect(JSON.parse(merged.stdout).copies).toMatchObject([{ status: "merged", conflicts: [] }]);
+    expect(read(a.library)).toMatchObject([
+      { title: "R1 from A" },
+      { title: "Title r2", note: "R2 from A" },
+      { volume: "3" },
+      { title: "R4 from B", note: "Written on A since" },
+      { title: "Added on A" },
+    ]);
+  }, 120_000);
+
+  it("stops before it removes most of the library, and with contradictory options", async () => {
+    const all = Array.from({ length: 20 }, (_, i) =>
+      reference(`r${i}`, `0a1b2c3d-1111-4222-8333-0000000000${10 + i}`)
+    );
+    const { a, copy } = createPcs(all);
+    await run(a, "update", "r0", "--set", "title=From A");
+    fs.writeFileSync(copy, JSON.stringify(all.slice(0, 5)));
+
+    const stopped = await ref(a, "conflicts", "merge");
+    expect(stopped.code).toBe(2);
+    expect(stopped.stderr).toContain("would remove 15 reference(s) from the library");
+    expect(read(a.library)).toHaveLength(20);
+    const both = await ref(a, "conflicts", "merge", "--base", "x.json.gz", "--no-base");
+    expect(both).toMatchObject({ code: 1 });
+    expect(both.stderr).toContain("cannot be used together");
+
+    await run(a, "conflicts", "merge", "--allow-removals");
+    expect(read(a.library)).toHaveLength(5);
+  }, 120_000);
+
   it("exits with 2 for a conflict, and takes the side given with --prefer", async () => {
     const { a, b, copy } = createPcs([reference("a", UUID_A)]);
     await run(a, "update", "a", "--set", "title=From A");

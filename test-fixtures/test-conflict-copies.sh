@@ -147,7 +147,7 @@ COPY="$TEST_DIR/cloud/library-PC-B.json"
 rm -rf "$TEST_DIR/backups-b"
 cp "$LIB" "$LIB_B"
 cli_b update Smith2020 --set "volume=12" >/dev/null 2>&1
-cli update Smith2020 --set "title=Merged on A" >/dev/null 2>&1
+cli update Smith2020 --set "note=Merged on A" >/dev/null 2>&1
 cp "$LIB_B" "$COPY"
 OUT="$(cli conflicts merge --dry-run 2>&1)"
 expect_contains "the plan names the common ancestor" "$OUT" "Common ancestor: backup of"
