@@ -34,7 +34,7 @@ import type { InputFormat } from "./detector.js";
 import { fetchArxiv, fetchDoi, fetchIsbn, fetchPmids } from "./fetcher.js";
 import type { ContactOptions, FailureReason, PubmedConfig } from "./fetcher.js";
 import { normalizeArxiv, normalizeDoi, normalizePmid, parseIsbnInput } from "./normalizer.js";
-import { type ParseResult, parseBibtex, parseNbib, parseRis } from "./parser.js";
+import { type ParseResult, type ParsedRecord, parseBibtex, parseNbib, parseRis } from "./parser.js";
 import type { ArchiveResult } from "./url-archive.js";
 import { fetchUrl, fetchUrls } from "./url-fetcher.js";
 
@@ -54,7 +54,14 @@ export interface UrlImportData {
  * Result of importing a single item
  */
 export type ImportItemResult =
-  | { success: true; item: CslItem; source: string; urlData?: UrlImportData | undefined }
+  | {
+      success: true;
+      item: CslItem;
+      source: string;
+      urlData?: UrlImportData | undefined;
+      /** What the user should know about how the item was read */
+      warnings?: string[];
+    }
   | { success: false; error: string; source: string; reason: FailureReason };
 
 /**
@@ -347,10 +354,12 @@ function noEntriesFound(label: string, source: string): ImportResult {
  * Turn the result of a BibTeX, RIS or NBIB parser into an import result
  *
  * Content without entries, and each entry without a field that could be read, is a failure:
- * otherwise a file the parser cannot read (#152) would be reported as imported.
+ * otherwise a file the parser cannot read (#152) would be reported as imported. A RIS or NBIB record
+ * that could not be read is a failure of its own, and the others are imported (#190).
  */
 function toImportResult(parseResult: ParseResult, label: string, source: string): ImportResult {
-  if (!parseResult.success) {
+  const { records } = parseResult;
+  if (!records && !parseResult.success) {
     return {
       results: [
         {
@@ -363,22 +372,35 @@ function toImportResult(parseResult: ParseResult, label: string, source: string)
     };
   }
 
-  if (parseResult.items.length === 0) {
+  const parsed: ParsedRecord[] =
+    records ?? parseResult.items.map((item) => ({ item, warnings: [] }));
+  if (parsed.length === 0) {
     return noEntriesFound(label, source);
   }
 
   return {
-    results: parseResult.items.map(
-      (item, index): ImportItemResult =>
-        hasReadableFields(item)
-          ? { success: true, item, source }
-          : {
-              success: false,
-              error: `${label} entry ${index + 1} has no fields that could be read`,
-              source,
-              reason: "parse_error",
-            }
-    ),
+    results: parsed.map((record, index): ImportItemResult => {
+      const entry = `${label} entry ${index + 1}`;
+      const failure = (error: string): ImportItemResult => ({
+        success: false,
+        error,
+        source,
+        reason: "parse_error",
+      });
+      if ("error" in record) {
+        return failure(`${entry}: ${record.error}`);
+      }
+      if (!hasReadableFields(record.item)) {
+        return failure(`${entry} has no fields that could be read`);
+      }
+      const warnings = record.warnings.map((warning) => `${entry} ${warning}`);
+      return {
+        success: true,
+        item: record.item,
+        source,
+        ...(warnings.length > 0 && { warnings }),
+      };
+    }),
   };
 }
 
