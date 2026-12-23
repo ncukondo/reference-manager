@@ -1,5 +1,6 @@
 import { buildUserAgent, contactAddress } from "../import/contact.js";
 import { getRateLimiter } from "../import/rate-limiter.js";
+import { REQUEST_TIMEOUT_MS, isRecord, requestError } from "../import/request.js";
 
 const CROSSREF_API_BASE = "https://api.crossref.org/works";
 
@@ -22,8 +23,16 @@ export interface RemoteMetadata {
 }
 
 export type CrossrefResult =
-  | { success: true; updates: CrossrefUpdateInfo[]; metadata?: RemoteMetadata }
-  | { success: false; error: string };
+  | {
+      success: true;
+      updates: CrossrefUpdateInfo[];
+      /** Set if some updates could not be read: `updates` has only the others */
+      updatesError?: string;
+      /** Absent if the record has no field to compare */
+      metadata?: RemoteMetadata;
+    }
+  /** `not_found`: Crossref does not hold the DOI, but another registration agency may */
+  | { success: false; error: string; reason: "not_found" | "fetch_error" };
 
 /**
  * Format date-parts from Crossref API response to ISO date string.
@@ -43,9 +52,7 @@ function formatDateParts(updated: unknown): { date?: string } {
 /**
  * Extract comparable metadata fields from a Crossref message object.
  */
-function extractMetadata(message: Record<string, unknown> | undefined): RemoteMetadata | undefined {
-  if (!message) return undefined;
-
+function extractMetadata(message: Record<string, unknown>): RemoteMetadata | undefined {
   const metadata: RemoteMetadata = {};
 
   // Title: array in Crossref, take first element
@@ -96,6 +103,38 @@ function extractMetadata(message: Record<string, unknown> | undefined): RemoteMe
   return metadata;
 }
 
+/** One update of a Crossref message; undefined if it is not of the documented form */
+function toUpdateInfo(entry: unknown): CrossrefUpdateInfo | undefined {
+  if (!isRecord(entry) || typeof entry.type !== "string") return undefined;
+  return {
+    type: entry.type,
+    ...(entry.DOI ? { doi: String(entry.DOI) } : {}),
+    ...(entry.label ? { label: String(entry.label) } : {}),
+    ...formatDateParts(entry.updated),
+  };
+}
+
+/**
+ * Extract the updates of a Crossref message, without duplicates.
+ * @returns `complete: false` if a field or an entry is not of the documented form
+ */
+function extractUpdates(message: Record<string, unknown>): {
+  updates: CrossrefUpdateInfo[];
+  complete: boolean;
+} {
+  const fields = [message["update-to"] ?? [], message["updated-by"] ?? []];
+  const entries = fields.flatMap((field) => (Array.isArray(field) ? field.map(toUpdateInfo) : []));
+  const updates = new Map<string, CrossrefUpdateInfo>();
+  for (const update of entries) {
+    const key = `${update?.type}:${update?.doi ?? ""}`;
+    if (update && !updates.has(key)) updates.set(key, update);
+  }
+  return {
+    updates: [...updates.values()],
+    complete: fields.every(Array.isArray) && !entries.includes(undefined),
+  };
+}
+
 /**
  * Query Crossref REST API for a DOI and extract update-to information.
  *
@@ -118,45 +157,43 @@ export async function queryCrossref(
     }
     const response = await fetch(url.toString(), {
       headers: { "User-Agent": buildUserAgent(email) },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
     if (!response.ok) {
       return {
         success: false,
-        error: `Crossref API returned ${response.status} ${response.statusText}`,
+        error: `Crossref API returned ${response.status} ${response.statusText}`.trimEnd(),
+        reason: response.status === 404 ? "not_found" : "fetch_error",
       };
     }
 
-    const data = (await response.json()) as Record<string, unknown>;
-    const message = data.message as Record<string, unknown> | undefined;
-
-    const updateTo = (message?.["update-to"] ?? []) as Record<string, unknown>[];
-    const updatedBy = (message?.["updated-by"] ?? []) as Record<string, unknown>[];
-    const allEntries: CrossrefUpdateInfo[] = [...updateTo, ...updatedBy].map((e) => {
-      const datePart = formatDateParts(e.updated);
+    const data = (await response.json()) as unknown;
+    const message = isRecord(data) ? data.message : undefined;
+    const metadata = isRecord(message) ? extractMetadata(message) : undefined;
+    const hasRecord = metadata || (isRecord(message) && typeof message.DOI === "string");
+    if (!isRecord(message) || !hasRecord) {
       return {
-        type: String(e.type ?? ""),
-        ...(e.DOI ? { doi: String(e.DOI) } : {}),
-        ...(e.label ? { label: String(e.label) } : {}),
-        ...(datePart.date ? { date: datePart.date } : {}),
+        success: false,
+        error: `Crossref API returned no record for DOI ${doi}`,
+        reason: "fetch_error",
       };
-    });
+    }
 
-    const seen = new Set<string>();
-    const updates = allEntries.filter((e) => {
-      const key = `${e.type}:${e.doi ?? ""}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-
-    const metadata = extractMetadata(message);
-
-    return metadata ? { success: true, updates, metadata } : { success: true, updates };
+    const { updates, complete } = extractUpdates(message);
+    return {
+      success: true,
+      updates,
+      ...(!complete && {
+        updatesError: `Crossref API returned unreadable updates for DOI ${doi}`,
+      }),
+      ...(metadata && { metadata }),
+    };
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: requestError("Crossref", `DOI ${doi}`, error),
+      reason: "fetch_error",
     };
   }
 }

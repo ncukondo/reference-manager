@@ -26,6 +26,7 @@ import {
   normalizeDoiRecord,
 } from "./doi-records.js";
 import { getRateLimiter } from "./rate-limiter.js";
+import { REQUEST_TIMEOUT_MS, errorMessage, isRecord, isTimeout, requestError } from "./request.js";
 
 export { buildUserAgent, type ContactOptions } from "./contact.js";
 
@@ -53,9 +54,6 @@ function lastCitationJsService(): ContactService | undefined {
 
 /** PMC Citation Exporter API base URL */
 const PMC_API_BASE = "https://pmc.ncbi.nlm.nih.gov/api/ctxp/v1/pubmed/";
-
-/** Default timeout for API requests (10 seconds) */
-const DEFAULT_TIMEOUT_MS = 10000;
 
 /** DOI pattern for validation */
 const DOI_PATTERN = /^10\.\d{4,}(?:\.\d+)*\/\S+$/;
@@ -213,7 +211,7 @@ export async function fetchPmids(pmids: string[], config: PubmedConfig): Promise
   try {
     const response = await fetch(url, {
       method: "GET",
-      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
     if (!response.ok) {
@@ -238,11 +236,10 @@ export async function fetchPmids(pmids: string[], config: PubmedConfig): Promise
     // Build results for each requested PMID
     return pmids.map((pmid) => buildPmidResult(pmid, foundItems, validationErrors));
   } catch (error) {
-    const errorMsg = error instanceof Error ? error.message : String(error);
     return pmids.map((pmid) => ({
       pmid,
       success: false as const,
-      error: errorMsg,
+      error: requestError("PubMed", `PMID ${pmid}`, error),
       reason: "fetch_error",
     }));
   }
@@ -260,25 +257,6 @@ const JALC_API_BASE = "https://api.japanlinkcenter.org/dois/";
 /** A DOI as a URL path: its `/` kept, anything else that is not safe in a path escaped */
 function doiPath(doi: string): string {
   return doi.split("/").map(encodeURIComponent).join("/");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function isTimeout(error: unknown): boolean {
-  return error instanceof Error && error.name === "TimeoutError";
-}
-
-/** A failed request, naming the service and what was asked */
-function requestError(service: string, subject: string, error: unknown): string {
-  return isTimeout(error)
-    ? `${service} did not answer within ${DEFAULT_TIMEOUT_MS / 1000} seconds for ${subject}`
-    : `${service} request failed for ${subject}: ${errorMessage(error)}`;
 }
 
 /**
@@ -341,7 +319,7 @@ async function fetchDoiViaCrossrefApi(
       headers: {
         "User-Agent": buildUserAgent(contact.email),
       },
-      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
     if (!response.ok) {
@@ -385,7 +363,7 @@ async function fetchDoiViaJalcApi(doi: string): Promise<FetchResult> {
     await getRateLimiter("jalc", {}).acquire();
     const response = await fetch(`${JALC_API_BASE}${doiPath(doi)}`, {
       headers: { "User-Agent": buildUserAgent() },
-      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
     if (!response.ok) {
@@ -420,31 +398,48 @@ async function fetchDoiViaJalcApi(doi: string): Promise<FetchResult> {
 /** doiRA statuses that say the DOI is not registered; others (`Unknown`) tell nothing */
 const NOT_REGISTERED_STATUSES = new Set(["DOI does not exist", "Invalid DOI"]);
 
+/** Texts in place of an agency's name, in lower case */
+const NOT_AN_AGENCY = new Set([
+  "unknown",
+  "none",
+  "null",
+  "undefined",
+  "n/a",
+  "not found",
+  "error",
+]);
+
+/** Whether doiRA's `RA` can be a name: it has a letter and is not a placeholder */
+function isAgencyName(ra: string): boolean {
+  return /\p{L}/u.test(ra) && !NOT_AN_AGENCY.has(ra.toLowerCase());
+}
+
 /** What doi.org says of a DOI's registration agency */
-type DoiRaAnswer = { ra: string } | { notRegistered: string } | { noAnswer: string };
+export type DoiRaAnswer = { ra: string } | { notRegistered: string } | { noAnswer: string };
 
 /**
  * Ask doi.org which registration agency holds a DOI. It asks for no contact address: none is sent.
  */
-async function fetchDoiRa(doi: string): Promise<DoiRaAnswer> {
+export async function fetchDoiRa(doi: string): Promise<DoiRaAnswer> {
   try {
     await getRateLimiter("doiorg", {}).acquire();
     const response = await fetch(`${DOI_RA_BASE}${doiPath(doi)}`, {
       headers: { "User-Agent": buildUserAgent() },
-      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) return { noAnswer: `status ${response.status}` };
     const data = (await response.json()) as unknown;
     const entry = Array.isArray(data) ? data[0] : undefined;
     const ra = isRecord(entry) && typeof entry.RA === "string" ? entry.RA.trim() : "";
-    if (ra) return { ra };
+    if (isAgencyName(ra)) return { ra };
+    if (ra) return { noAnswer: `"${ra}"` };
     const status = isRecord(entry) && typeof entry.status === "string" ? entry.status.trim() : "";
     if (NOT_REGISTERED_STATUSES.has(status)) return { notRegistered: status };
     return { noAnswer: status ? `"${status}"` : "no agency in its answer" };
   } catch (error) {
     return {
       noAnswer: isTimeout(error)
-        ? `no answer within ${DEFAULT_TIMEOUT_MS / 1000} seconds`
+        ? `no answer within ${REQUEST_TIMEOUT_MS / 1000} seconds`
         : errorMessage(error),
     };
   }
@@ -667,7 +662,7 @@ export async function fetchArxiv(arxivId: string): Promise<FetchResult> {
   try {
     const url = `${ARXIV_API_BASE}?id_list=${encodeURIComponent(arxivId)}`;
     const response = await fetch(url, {
-      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
     if (!response.ok) {

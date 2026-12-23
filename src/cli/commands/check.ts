@@ -4,6 +4,7 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
 import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
 import type { FixInteractionResult } from "../../features/check/fix-interaction.js";
+import { mostSevereType } from "../../features/check/saved-check.js";
 import type { CheckFinding, CheckResult } from "../../features/check/types.js";
 import {
   type Selection,
@@ -97,28 +98,10 @@ export async function executeCheck(
 function getStatusLabel(result: CheckResult): string {
   if (result.status === "skipped") return "[SKIPPED]";
   if (result.status === "ok") return "[OK]";
+  if (result.status === "unverified") return "[UNVERIFIED]";
   if (result.findings.length === 0) return "[WARNING]";
 
-  // Priority order: most severe first
-  const priorityOrder: Record<string, number> = {
-    retracted: 0,
-    concern: 1,
-    version_changed: 2,
-    metadata_mismatch: 3,
-    metadata_outdated: 4,
-  };
-
-  let highestPriority = Number.MAX_SAFE_INTEGER;
-  let highestType = "unknown";
-  for (const finding of result.findings) {
-    const priority = priorityOrder[finding.type] ?? 99;
-    if (priority < highestPriority) {
-      highestPriority = priority;
-      highestType = finding.type;
-    }
-  }
-
-  switch (highestType) {
+  switch (mostSevereType(result.findings)) {
     case "retracted":
       return "[RETRACTED]";
     case "concern":
@@ -174,6 +157,10 @@ function formatFindingDetails(finding: CheckFinding, refArgument: string): strin
       lines.push(`  New DOI: https://doi.org/${finding.details.newDoi}`);
     }
   }
+  if (finding.keptFrom !== undefined) {
+    const day = finding.keptFrom.slice(0, 10);
+    lines.push(`  Kept from the check of ${day}: it could not be checked again this time`);
+  }
   return lines;
 }
 
@@ -224,6 +211,7 @@ export function formatCheckTextOutput(result: CheckOperationResult): string {
   for (const [key, count] of Object.entries(fc)) {
     if (!knownKeys.has(key) && count > 0) parts.push(`${count} ${key}`);
   }
+  if (summary.unverified > 0) parts.push(`${summary.unverified} unverified`);
   if (summary.ok > 0) parts.push(`${summary.ok} ok`);
   if (summary.skipped > 0) parts.push(`${summary.skipped} skipped`);
   lines.push(`Summary: ${parts.join(", ")}`);
@@ -234,7 +222,7 @@ export function formatCheckTextOutput(result: CheckOperationResult): string {
   return lines.join("\n");
 }
 
-/** Each result with its findings, followed by an empty line. */
+/** Each result with its findings and what could not be checked, followed by an empty line. */
 function formatResults(result: CheckOperationResult): string[] {
   const lines: string[] = [];
   const argumentOf = commandArgumentOf(result.repeated ?? []);
@@ -243,6 +231,7 @@ function formatResults(result: CheckOperationResult): string[] {
     for (const finding of r.findings) {
       lines.push(...formatFindingDetails(finding, argumentOf(r)));
     }
+    lines.push(...(r.unverified ?? []).map(({ message }) => `  ${message}`));
     lines.push("");
   }
   return lines;

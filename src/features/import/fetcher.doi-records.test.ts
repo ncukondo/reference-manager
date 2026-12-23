@@ -28,7 +28,7 @@ vi.mock("@citation-js/core", () => ({
 }));
 
 import { formatAddOutput } from "../../cli/commands/add.js";
-import { fetchDoi } from "./fetcher.js";
+import { fetchDoi, fetchDoiRa, fetchPmids } from "./fetcher.js";
 import { getRateLimiter, resetRateLimiters } from "./rate-limiter.js";
 
 /** citation-js answers with this record (content negotiation at doi.org succeeded) */
@@ -524,6 +524,15 @@ describe("doi.org's registration agency statuses", () => {
     }
   );
 
+  it("does not take a placeholder for the name of an agency (#192)", async () => {
+    for (const ra of ["Unknown", "unknown", "N/A", "-"]) {
+      mockFetch.mockImplementation(
+        routeFetch({ [DOI_RA_URL]: jsonResponse([{ DOI: "10.1000/xyz", RA: ra }]) })
+      );
+      expect(await fetchDoiRa("10.1000/xyz")).toEqual({ noAnswer: `"${ra}"` });
+    }
+  });
+
   it("asks Crossref when doi.org answers Unknown, and says so if Crossref fails", async () => {
     citationJsFails();
     mockFetch.mockImplementation(
@@ -549,6 +558,14 @@ describe("doi.org's registration agency statuses", () => {
 describe("timeouts", () => {
   const timeout = () =>
     new DOMException("The operation was aborted due to timeout", "TimeoutError");
+
+  it("words a timeout of PubMed as the others (#192)", async () => {
+    mockFetch.mockRejectedValueOnce(timeout());
+    expect(await fetchPmids(["1", "2"], {})).toMatchObject([
+      { error: "PubMed did not answer within 10 seconds for PMID 1", reason: "fetch_error" },
+      { error: "PubMed did not answer within 10 seconds for PMID 2", reason: "fetch_error" },
+    ]);
+  });
 
   it("gives every fallback request a time limit", async () => {
     citationJsFails();

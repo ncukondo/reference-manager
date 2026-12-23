@@ -513,6 +513,19 @@ the preprint's metadata in place silently changes what its citation key resolves
 manuscript citing the preprint would render the published article under a key that no longer
 describes it. If the published DOI is already in your library, the existing record is reused.
 
+**`[UNVERIFIED]`** means that a reference was not, or not fully, checked, so it may be
+retracted without `ref check` noticing; the line below it says why:
+- The DOI is registered with an agency other than Crossref, such as JaLC (J-STAGE) or DataCite: `ref check`
+  covers neither its metadata nor its updates. Check such a reference on the publisher's page
+- The DOI is not registered, PubMed does not have the PMID, or the PMID is malformed: the identifier may be mistyped.
+  After you correct it, the next run asks again
+- A service failed or did not answer: run `ref check` again later. The next run asks again,
+  whatever `--days` says
+
+A finding of one source, such as a retraction in PubMed, is shown and saved even if the other could not be
+asked. A finding of an earlier check stays until its source answers again: it is shown with `Kept from the check
+of <date>`.
+
 Results are saved to `custom.check` by default for skip-if-recent logic.
 
 `ref check` also lists the ids and uuids that several references of the library have, with how to correct

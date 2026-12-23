@@ -14,7 +14,12 @@ checked again for 7 days, so a retraction stays unnoticed.
 - On a Crossref 404, ask doi.org's doiRA for the agency, reusing `fetchDoiRa` of `import/fetcher.ts`
 - Another agency: shown as "not covered" for both metadata and updates such as retractions. It is saved,
   so `--days` applies. Comparing with the record of doi.org or JaLC is out of scope (separate issue)
-- A service failure is not saved as a check: `custom.check` keeps its previous value and the next run asks again
+- A result with a service failure is saved, with the reason and with what the other source found. A reference
+  whose saved check has a failure is checked again on the next run, whatever `--days` says (decided in the
+  review of PR #196; before: not saved)
+- A failure or a lesser finding does not remove a saved finding, such as a retraction: it stays until its
+  source answers again, and is marked as kept. If the source answers without it, it goes. An earlier `ok` is
+  not kept: a failure after it is saved as `unverified`
 - Findings of the other source are kept: a retraction found in PubMed is a warning even if Crossref failed or
   does not cover the DOI. Never `ok` while a source that should have answered did not
 - Timeouts for `queryCrossref` and `queryPubmed`, as in `import/fetcher.ts`
@@ -28,15 +33,15 @@ checked again for 7 days, so a retraction stays unnoticed.
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] Crossref client: timeout; 404 told apart from other failures
-- [ ] PubMed client: timeout; failures reported to the checker, also those of the metadata comparison
-- [ ] Checker: agency lookup, new status, combination of both sources (table test)
-- [ ] Operation: what is saved, `--days`, thrown errors, summary
-- [ ] CLI: text and JSON output, `--fix` with the new status
-- [ ] No test sends a request: `fetch` is replaced
+- [x] Crossref client: timeout; 404 told apart from other failures
+- [x] PubMed client: timeout; failures reported to the checker, also those of the metadata comparison
+- [x] Checker: agency lookup, new status, combination of both sources (table test)
+- [x] Operation: what is saved, `--days`, thrown errors, summary
+- [x] CLI: text and JSON output, `--fix` with the new status
+- [x] No test sends a request: `fetch` is replaced
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
-- [ ] PR created
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
+- [x] PR created
