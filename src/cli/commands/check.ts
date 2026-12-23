@@ -24,7 +24,7 @@ import {
   setExitCode,
   setExitCodeAfterSave,
 } from "../helpers.js";
-import { savingOnInterruption } from "../interruption.js";
+import { savingOnInterruption, untilNextSignalEnds } from "../interruption.js";
 import { createProgressLine } from "../progress-line.js";
 
 export interface CheckCommandOptions {
@@ -92,7 +92,7 @@ export async function executeCheck(
   options: CheckCommandOptions,
   context: ExecutionContext,
   appConfig?: Config,
-  run: Pick<CheckOperationOptions, "stop" | "onProgress"> = {}
+  run: Pick<CheckOperationOptions, "stop" | "beforeSave" | "onProgress"> = {}
 ): Promise<CheckCommandResult> {
   return context.library.check({ ...buildCheckOptions(options, appConfig), ...run });
 }
@@ -112,13 +112,35 @@ async function executeInterruptibly(
     let signal: AbortSignal | undefined;
     const result = await savingOnInterruption((stop) => {
       signal = stop;
-      stop.addEventListener("abort", () => line?.remove(), { once: true });
+      const end = () => {
+        line?.remove();
+        ignoreClosedOutput();
+      };
+      stop.addEventListener("abort", end, { once: true });
       const onProgress = line && { onProgress: line.update };
-      return executeCheck(options, context, config, { stop, ...onProgress });
+      return executeCheck(options, context, config, {
+        stop,
+        beforeSave: untilNextSignalEnds,
+        ...onProgress,
+      });
     });
     return { result, isInterrupted: signal?.aborted === true };
   } finally {
     line?.remove();
+  }
+}
+
+/**
+ * After Ctrl+C in a pipeline: the terminal has sent it to the reader of the output as well, so that
+ * the report may not be written any more. That is no error; the exit code tells about the interruption.
+ */
+function ignoreClosedOutput(): void {
+  const code = process.exitCode;
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE") throw error;
+      process.exitCode = code;
+    });
   }
 }
 

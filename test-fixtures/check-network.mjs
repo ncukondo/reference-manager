@@ -8,9 +8,13 @@
  * - `refuse`: 429 with a Retry-After of 50 seconds
  * The first of these is told on stderr (`TEST: held`) unless TEST_THEN is `refuse`.
  *
+ * With TEST_SLOW_SAVE, saving the library blocks the process for that many milliseconds, as on a slow
+ * drive. This is told on stderr, too (`TEST: saving`).
+ *
  * The clock runs 20 times faster, so that no test waits for real seconds.
  */
 import "./no-network.mjs";
+import fs from "node:fs";
 
 const SPEED = 20;
 const { setTimeout, setInterval } = globalThis;
@@ -19,6 +23,17 @@ const now = Date.now.bind(Date);
 Date.now = () => Math.floor(start + (now() - start) * SPEED);
 globalThis.setTimeout = (run, ms, ...args) => setTimeout(run, ms / SPEED, ...args);
 globalThis.setInterval = (run, ms, ...args) => setInterval(run, ms / SPEED, ...args);
+
+const slowSave = Number(process.env.TEST_SLOW_SAVE);
+const { stringify } = JSON;
+JSON.stringify = (value, ...args) => {
+  // In place of the write itself, which cannot be replaced in a Bun binary
+  if (slowSave && Array.isArray(value) && value.some((item) => item?.custom?.check)) {
+    fs.writeSync(2, "TEST: saving\n");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, slowSave);
+  }
+  return stringify(value, ...args);
+};
 
 const answers = Number(process.env.TEST_ANSWERS);
 const then = process.env.TEST_THEN;

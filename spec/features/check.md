@@ -267,11 +267,14 @@ is answered with 429 or 503 is sent again:
 - While one request waits, all others to the same service wait, too: the rate limiter is paused. A retry goes
   through the limiter like any request. Requests that were on their way when the pause began do not add their waits
   to it: without `Retry-After`, their wait counts from its beginning, and with it, the latest end applies
-- A request that fails after its retries is `service_failed`, as before
+- A request that fails after its retries is `service_failed`, as before. The others wait after its last refusal, too: as
+  `Retry-After` says, otherwise 4 seconds
 - **Limit for a run**: a service that has refused at least 5 requests in succession is given up if it has answered
   nothing for 2 minutes, or if it asks for more than 60 seconds. Its other requests are then not sent, and
   are `service_failed` (`not sent, as Crossref kept refusing the requests before it`), so the next run asks again. An
-  answer, also 404, starts the count again; a 5xx other than 503 and a timeout do not. The other services are still asked
+  answer, also 404, starts the count again; a 5xx other than 503 and a timeout do not. So does a gap of 2 minutes
+  without a refusal: a service that is asked rarely, such as doi.org, has not refused everything for that long. The other
+  services are still asked
 - Not for the requests of `--fix` and of `ref add`, which are sent once: there the user waits, and can repeat the command
 
 See: `src/features/import/request-run.ts`
@@ -287,6 +290,7 @@ Checking 1234/7783 (waiting 20 s for Crossref)
 
 - Only if stderr is a terminal that can rewrite a line (not `TERM=dumb`), and not with `--quiet` or
   `log_level = "silent"`. Otherwise nothing is written
+- Of waits for several services, the one that ends last is shown
 - Shown after 3 seconds, so that a short run shows nothing
 - References that are skipped as checked recently are not counted
 - stdout does not change, nor does `-o json`
@@ -307,7 +311,11 @@ Ctrl+C (or SIGTERM) during the checks keeps what they have found (#210):
   ask, the exit code is 130, too
 - A second Ctrl+C ends the process at once, also while the results are saved. The library file is then as before or
   completely saved (`write-safety.md`). A signal within 0.2 seconds of the first one is taken for the same, as `npx`
-  passes on what the terminal has sent already
+  passes on what the terminal has sent already. The saving starts only after this time: writing to a slow drive
+  blocks the process, and only a signal without a handler ends it then
+- A first Ctrl+C while the library is being written without an earlier one is noticed only when that is done
+- If the reader of the output has ended, as in `ref check -o json | cat`, where it gets the Ctrl+C too, the report
+  is lost without an error. The results are saved, and the exit code is 130
 - Ctrl+C in the questions of `--fix`: see Answering
 
 **Results are not saved at intervals**: each write makes a backup, and new backups push out older ones. `ref conflicts

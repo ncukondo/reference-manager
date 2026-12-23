@@ -153,6 +153,18 @@ describe("RequestRun (#210)", () => {
       expect(times[3] - times[2]).toBeGreaterThanOrEqual(0.222);
     });
 
+    it.each([
+      ["20", 60, 20],
+      [undefined, 7, 4],
+    ])("wait also after the last refusal of one (Retry-After: %s)", async (header, end, wait) => {
+      serve((url) => (url === "a" ? refusal(429, header) : answer()));
+      const run = createRun();
+      const first = send(run, "a");
+      await vi.advanceTimersByTimeAsync(end * 1000 + 100);
+      expect(await first).toEqual({ status: 429, at: end });
+      expect(await settle(send(run, "b"))).toEqual({ status: 200, at: end + wait });
+    });
+
     it("do not add up their waits when several on their way come back refused", async () => {
       // Each answer takes a second, so that all five are on their way at once
       serve(async (_, count) => {
@@ -211,6 +223,16 @@ describe("RequestRun (#210)", () => {
       const results = await settle(sendMany(createRun(), 50));
       expect(sent).toHaveLength(50);
       expect(results.filter((r) => "error" in r)).toEqual([]);
+    });
+
+    it("is not given up for refusals long ago, if it was not asked meanwhile", async () => {
+      serve(() => refusal());
+      const run = createRun();
+      await settle(send(run, "a"));
+      sent = [];
+      serve((_, count) => (count === 1 ? refusal() : answer()));
+      expect(await settle(send(run, "b"))).toMatchObject({ status: 200 });
+      expect(sent).toHaveLength(2);
     });
 
     it("does not keep the requests from another service", async () => {

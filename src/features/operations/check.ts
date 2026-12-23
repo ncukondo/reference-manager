@@ -3,7 +3,7 @@ import {
   AmbiguousReferenceError,
 } from "../../core/ambiguous-reference-error.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
+import type { IdentifierType, LibraryAccess, LibraryDraft } from "../../core/library-interface.js";
 import type { CheckConfig } from "../check/checker.js";
 import {
   type CheckedReference,
@@ -32,6 +32,8 @@ export interface CheckOperationOptions {
    * with the number of references that were not checked. It does not keep them from being saved.
    */
   stop?: AbortSignal;
+  /** Waited for before anything that can block the process for long while the results are saved */
+  beforeSave?: () => Promise<void>;
   /** Called before the first check, after each one, and when a service has to be waited for */
   onProgress?: (progress: CheckProgress) => void;
 }
@@ -141,7 +143,7 @@ export async function checkReferences(
     results[index] = shown;
     return [{ item, result, shown, metadata }];
   });
-  const notSaved = save ? await saveAllResults(library, answers) : [];
+  const notSaved = save ? await saveAllResults(library, answers, options.beforeSave) : [];
 
   const given = results.filter((result) => result !== undefined);
   const notChecked = results.length - given.length;
@@ -279,10 +281,12 @@ function buildFailedResult(item: CslItem, error: unknown, config: CheckConfig): 
  */
 async function saveAllResults(
   library: LibraryAccess,
-  answers: Answer[]
+  answers: Answer[],
+  beforeSave: () => Promise<void> = async () => {}
 ): Promise<UnsavedCheckResult[]> {
   if (answers.length === 0) return [];
-  return library.write((draft) => {
+  await beforeSave();
+  const setResults = (draft: LibraryDraft) => {
     const notSaved: UnsavedCheckResult[] = [];
     for (const { item, result, shown, metadata } of answers) {
       const found = draft.findAgain(item);
@@ -311,7 +315,9 @@ async function saveAllResults(
       }
     }
     return notSaved;
-  });
+  };
+  // Again under the lock, as the checks can have been stopped while it was waited for
+  return library.write(setResults, { beforeSave });
 }
 
 /** The types of the saved findings that the result shown to the user does not have */

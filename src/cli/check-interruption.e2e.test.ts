@@ -93,7 +93,8 @@ function startCheck(
   answers: number,
   then: "hang" | "ignore" | "refuse",
   args: string[],
-  runtime: Runtime
+  runtime: Runtime,
+  env: NodeJS.ProcessEnv = {}
 ): RunningProcess {
   const options = ["--config", config, "--library", library, "--no-update-check"];
   const started = startProcess(runtime, [...options, "check", "--all", ...args], {
@@ -103,6 +104,7 @@ function startCheck(
       TERM: "xterm",
       TEST_ANSWERS: String(answers),
       TEST_THEN: then,
+      ...env,
     },
   });
   running.push(started);
@@ -157,6 +159,34 @@ function describeInterruption(getCli: () => Runtime) {
     expect(check.child.signalCode).toBe("SIGINT");
     expect(fs.readFileSync(library, "utf-8")).toBe(before);
     expect(fs.readdirSync(path.dirname(library))).toEqual(["library.json"]);
+  });
+
+  // Writing to the disk blocks the process, so that no handler of a signal can run
+  it("ends at once with the second one while a slow drive saves", async () => {
+    const before = fs.readFileSync(library, "utf-8");
+    const slow = { TEST_SLOW_SAVE: "20000" };
+    const check = startCheck(7, "hang", [], getCli(), slow);
+    await check.waitFor("TEST: held");
+    check.child.kill("SIGINT");
+    await check.waitFor("TEST: saving");
+    check.child.kill("SIGINT");
+    await check.closed;
+
+    expect(check.child.signalCode).toBe("SIGINT");
+    expect(fs.readFileSync(library, "utf-8")).toBe(before);
+  }, 15000);
+
+  it("ends quietly if the reader of its output has ended, too", async () => {
+    const check = startCheck(7, "hang", ["-o", "json"], getCli());
+    await check.waitFor("TEST: held");
+    // As `cat` in a pipeline, which gets the Ctrl+C of the terminal as well
+    check.child.stdout?.destroy();
+    check.child.kill("SIGINT");
+    const { code, stderr } = await check.closed;
+
+    expect(stderr).toBe("TEST: held\nTEST: given up\n");
+    expect(code).toBe(130);
+    expect(checkedIds()).toHaveLength(7);
   });
 
   it.skipIf(!hasPseudoTerminal)(

@@ -88,12 +88,20 @@ describe("createProgressLine (#210)", () => {
     expect(terminal.line).toBe("Checking 4/9 (about a minute left)");
   });
 
-  it("stays on one line in a narrow terminal", () => {
+  it("says the longest of several waits", () => {
+    const line = createProgressLine(terminal);
+    line?.update({ checked: 3, total: 9, waiting: { service: "Crossref", until: 50_000 } });
+    line?.update({ checked: 3, total: 9, waiting: { service: "PubMed", until: 4000 } });
+    vi.advanceTimersByTime(3000);
+    expect(terminal.line).toBe("Checking 3/9 (waiting 47 s for Crossref)");
+  });
+
+  it("stays on one line in a narrow terminal, also with the ^C that it echoes", () => {
     terminal.columns = 20;
     const line = createProgressLine(terminal);
     line?.update({ checked: 3, total: 1000 });
     vi.advanceTimersByTime(3000);
-    expect(terminal.line).toHaveLength(19);
+    expect(terminal.line).toHaveLength(17);
   });
 
   it("is not there without a terminal, or in one that cannot rewrite a line", () => {

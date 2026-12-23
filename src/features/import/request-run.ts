@@ -28,7 +28,10 @@ const MAX_WAIT_MS = 60_000;
 
 /** A service is given up after this many refusals in succession, ... */
 const GIVE_UP_AFTER_REFUSALS = 5;
-/** ... if it has refused everything for this long, or asks for a wait above the maximum */
+/**
+ * ... if it has refused everything for this long, or asks for a wait above the maximum. Refusals with
+ * a gap of this length are not in succession: the service was not asked in between.
+ */
 const GIVE_UP_AFTER_MS = 120_000;
 
 /** A service that all its requests wait for */
@@ -48,10 +51,11 @@ export interface RequestRunOptions {
 interface ServiceState {
   /** When the pause began that the requests wait for, or waited for last */
   pausedAt: number;
-  /** The first refusal since the service last answered */
-  refusingSince?: number | undefined;
-  /** How often it has refused since it last answered */
+  /** Refusals in succession, without an answer or a long time in between */
   refusals: number;
+  /** The first and the last of them; without meaning if there are none */
+  refusingSince: number;
+  refusedAt: number;
   isGivenUp: boolean;
 }
 
@@ -99,7 +103,6 @@ export class RequestRun {
         // Another failure of the service, such as 500, is no sign that it accepts requests again
         if (response.status < 500) {
           state.refusals = 0;
-          state.refusingSince = undefined;
         }
         return response;
       }
@@ -107,9 +110,11 @@ export class RequestRun {
       const asked = readRetryAfter(response.headers?.get("retry-after"), Date.now());
       const isTooLong = asked !== undefined && asked > MAX_WAIT_MS;
       countRefusal(state, isTooLong);
-      if (isTooLong || retries >= MAX_RETRIES || state.isGivenUp) return response;
-      await response.body?.cancel().catch(() => {});
+      if (isTooLong || state.isGivenUp) return response;
+      // Also after the last try: the others must not go on at once
       this.pause(service, limiter, { asked, retries, sentAt });
+      if (retries >= MAX_RETRIES) return response;
+      await response.body?.cancel().catch(() => {});
     }
   }
 
@@ -127,7 +132,7 @@ export class RequestRun {
     const until =
       asked !== undefined
         ? now + asked
-        : state.pausedAt + FIRST_WAIT_MS * 2 ** retries * (1 + JITTER * Math.random());
+        : state.pausedAt + waitAfter(retries) * (1 + JITTER * Math.random());
     limiter.pauseUntil(until);
     if (limiter.pausedUntil > now) {
       this.options.onWait?.({ service: SERVICE_NAMES[service], until: limiter.pausedUntil });
@@ -137,17 +142,25 @@ export class RequestRun {
   private stateOf(service: RequestService): ServiceState {
     let state = this.states.get(service);
     if (!state) {
-      state = { pausedAt: 0, refusals: 0, isGivenUp: false };
+      state = { pausedAt: 0, refusals: 0, refusingSince: 0, refusedAt: 0, isGivenUp: false };
       this.states.set(service, state);
     }
     return state;
   }
 }
 
+/** The wait if the service names none. After the last try, it is that of the last retry. */
+function waitAfter(retries: number): number {
+  return FIRST_WAIT_MS * 2 ** Math.min(retries, MAX_RETRIES - 1);
+}
+
 function countRefusal(state: ServiceState, isTooLong: boolean): void {
+  const now = Date.now();
+  if (now - state.refusedAt >= GIVE_UP_AFTER_MS) state.refusals = 0;
+  if (state.refusals === 0) state.refusingSince = now;
   state.refusals++;
-  state.refusingSince ??= Date.now();
-  const refusedFor = Date.now() - state.refusingSince;
+  state.refusedAt = now;
+  const refusedFor = now - state.refusingSince;
   if (state.refusals >= GIVE_UP_AFTER_REFUSALS && (isTooLong || refusedFor >= GIVE_UP_AFTER_MS)) {
     state.isGivenUp = true;
   }

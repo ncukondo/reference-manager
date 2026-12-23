@@ -34,8 +34,8 @@ export function createProgressLine(terminal: ProgressTerminal): ProgressLine | u
     const elapsed = Date.now() - startedAt;
     if (!progress || elapsed < SHOW_AFTER_MS) return;
     const text = formatProgress({ ...progress, ...(waiting && { waiting }) }, elapsed, Date.now());
-    // A line that is wrapped could not be removed
-    const width = Math.max((terminal.columns || 80) - 1, 0);
+    // A line that is wrapped could not be removed. The terminal echoes Ctrl+C behind it, as `^C`
+    const width = Math.max((terminal.columns || 80) - 1 - "^C".length, 0);
     terminal.write(`\r${text.slice(0, width)}${CLEAR_TO_END}`);
     isShown = true;
   };
@@ -51,7 +51,8 @@ export function createProgressLine(terminal: ProgressTerminal): ProgressLine | u
   return {
     update(next) {
       progress = next;
-      if (next.waiting) waiting = next.waiting;
+      // Of several services, the one that is waited for longest. One that is over ends before a new one
+      if (next.waiting && next.waiting.until >= (waiting?.until ?? 0)) waiting = next.waiting;
       // What follows, such as saving, can write messages of its own
       if (next.checked >= next.total) remove();
     },
