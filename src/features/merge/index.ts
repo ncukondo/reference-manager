@@ -7,6 +7,7 @@ export type {
   AddedReference,
   AttachmentDifference,
   FieldConflict,
+  KeptAttachment,
   KeptReference,
   LibraryVersion,
   LikelyDuplicate,
@@ -15,8 +16,10 @@ export type {
   MergeResult,
   MergeSide,
   RenamedReference,
+  SuccessorProblem,
+  UncertainChange,
   UpdatedReference,
 } from "./types.js";
 
 export { mergeLibraries, openConflicts } from "./merge-libraries.js";
-export { RepeatedIdentifierError } from "./match.js";
+export { IdTakenTwiceError, RepeatedIdentifierError } from "./match.js";

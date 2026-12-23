@@ -34,6 +34,17 @@ export class RepeatedIdentifierError extends Error {
   }
 }
 
+/** Different references have got the same id, each on one side: neither file is damaged */
+export class IdTakenTwiceError extends Error {
+  override readonly name = "IdTakenTwiceError";
+
+  constructor(readonly id: string) {
+    super(
+      `Different references have the id "${id}" after the merge: one side gave it to one reference, the other side to another. Nothing needs to be deleted: give one of them another id with 'ref update --uuid <uuid> --set id=<new-id>', and run the merge again.`
+    );
+  }
+}
+
 const uuidOf = (item: CslItem) => item.custom?.uuid ?? "";
 
 /** The items by uuid. In the base, a uuid that occurs twice is left out: older states cannot be corrected */

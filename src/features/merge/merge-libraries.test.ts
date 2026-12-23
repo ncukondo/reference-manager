@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { CslItem } from "../../core/csl-json/types.js";
+import { IdTakenTwiceError } from "./match.js";
 import { applyMerge, mergeLibraries, openConflicts } from "./merge-libraries.js";
 import type { LibraryVersion, MergeOptions } from "./types.js";
 
@@ -44,12 +45,14 @@ const attachments = (...files: unknown[]) => ({
 
 /** Merge the versions of one reference, and return it with the conflicts */
 function mergeOne(base: Values | undefined, library: Values, copy: Values, options?: MergeOptions) {
-  const result = merge(
-    base && [reference("a", base)],
-    [reference("a", library)],
-    [reference("a", copy)],
-    options
-  );
+  const unchanged = JSON.stringify(reference("a", base));
+  /** Changed later than the base, unless the test gives a time */
+  const change = (values: Values) => {
+    const item = reference("a", values);
+    if (JSON.stringify(item) === unchanged || values.custom?.timestamp) return item;
+    return reference("a", { ...values, custom: { ...values.custom, timestamp: T1 } });
+  };
+  const result = merge(base && [reference("a", base)], [change(library)], [change(copy)], options);
   expect(result.items).toHaveLength(1);
   return { ...result, item: result.items[0] as CslItem };
 }
@@ -240,6 +243,9 @@ describe("attachments", () => {
       ...attachments(changed),
     });
     expect(removed.item.custom?.attachments?.files).toEqual([changed]);
+    expect(removed.keptAttachments).toEqual([
+      { uuid: uuidOf("a"), id: "a", filename: "1", removedFrom: "library" },
+    ]);
   });
 
   it("keep the library's entry when both changed it, and report that", () => {
@@ -303,7 +309,7 @@ describe("a reference on one side only", () => {
   });
 
   it("gets a new id also in the library, if the copy gave its id to another reference", () => {
-    const result = merge([a], [a, b], [reference("a", { id: "b" })]);
+    const result = merge([a], [a, b], [reference("a", { id: "b", custom: { timestamp: T1 } })]);
     expect(result.items.map(({ id }) => id)).toEqual(["b", "ba"]);
     expect(result.renamed).toEqual([{ uuid: uuidOf("b"), id: "ba", originalId: "b" }]);
     expect(result.updated.map(({ fields }) => fields)).toEqual([["id"], ["id"]]);
@@ -337,6 +343,7 @@ describe("a reference on one side only", () => {
     expect(merge([a, b], [a, b], [a]).items).toEqual([a]);
     expect(merge([a, b], [a], [a, b]).items).toEqual([a]);
     expect(merge([a, b], [a], [a, b]).added).toEqual([]);
+    expect(merge([a, b], [a], [a, b]).omitted).toEqual([{ uuid: uuidOf("b"), id: "b" }]);
   });
 
   it("stays if one side removed it and the other changed it and undid that", () => {
@@ -367,6 +374,108 @@ describe("a reference on one side only", () => {
     const theirs = merge([a, b], [a], [a, changed]);
     expect(theirs.items).toEqual([a, changed]);
     expect(theirs.kept).toEqual([{ uuid: uuidOf("b"), id: "b", removedFrom: "library" }]);
+  });
+});
+
+describe("a change that is not certain", () => {
+  const base = { title: "x", note: "n", custom: { timestamp: T1, tags: ["a"] } };
+  const at = (timestamp: string, values: Values = {}) => ({
+    ...base,
+    ...values,
+    custom: { ...base.custom, ...values.custom, timestamp },
+  });
+
+  it.each([
+    ["not later than the ancestor", T1],
+    ["earlier", T0],
+  ])("is a conflict if the reference that differs is %s", (_name, time) => {
+    for (const [library, copy] of [
+      [at(time, { title: "y" }), at(T1)],
+      [at(T1), at(time, { title: "y" })],
+      [at(T2, { note: "new" }), at(time, { title: "y" })],
+    ] as const) {
+      const result = mergeOne(base, library, copy);
+      expect(result.conflicts).toMatchObject([{ field: "title", base: "x", isUncertain: true }]);
+    }
+  });
+
+  it("covers tags, whose removal could be an addition that this side never had", () => {
+    const { conflicts } = mergeOne(base, at(T2, { note: "new" }), at(T0, { custom: { tags: [] } }));
+    expect(conflicts.map(({ field }) => field)).toEqual(["custom.tags"]);
+  });
+
+  it("is a conflict if the other side changed its reference, but it is as in the ancestor", () => {
+    const { conflicts } = mergeOne(base, at(T2, { title: "y" }), at(T2));
+    expect(conflicts).toMatchObject([{ field: "title", isUncertain: true }]);
+  });
+
+  it("is taken if both sides are later, or have the same value", () => {
+    expect(mergeOne(base, at(T2, { title: "y" }), at(T2, { note: "m" })).conflicts).toEqual([]);
+    expect(mergeOne(base, at(T0, { title: "y" }), at(T0, { title: "y" })).conflicts).toEqual([]);
+  });
+
+  it("is not looked for if the ancestor has no times of its own", () => {
+    const [plain, changed] = [reference("a"), reference("a", { title: "y" })];
+    const result = mergeLibraries({
+      base: { items: [plain], generatedUuids: new Set([uuidOf("a")]) },
+      library: { items: [changed], generatedUuids: new Set([uuidOf("a")]) },
+      copy: { items: [plain], generatedUuids: new Set([uuidOf("a")]) },
+    });
+    expect(result.conflicts).toEqual([]);
+    expect(result.items[0]?.title).toBe("y");
+  });
+
+  it("is reported if a state in between had it, and the other side was changed after that", () => {
+    const state = reference("a", { ...base, title: "y", custom: { ...base.custom } });
+    const laterStates = new Map([[uuidOf("a"), [state]]]);
+    const sides = [at(T2, { title: "y" }), at(T2, { note: "m" })] as const;
+    const ours = mergeOne(base, sides[0], sides[1], { laterStates });
+    expect(ours.item.title).toBe("y");
+    expect(ours.uncertainChanges).toEqual([
+      { uuid: uuidOf("a"), id: "a", field: "title", from: "library" },
+    ]);
+    const theirs = mergeOne(base, sides[1], sides[0], { laterStates });
+    expect(theirs.uncertainChanges).toMatchObject([{ field: "title", from: "copy" }]);
+    expect(mergeOne(base, ...sides).uncertainChanges).toEqual([]);
+  });
+});
+
+describe("superseded references", () => {
+  const mark = (by: string | undefined, reason?: string) => ({
+    custom: {
+      superseded_by: by && uuidOf(by),
+      superseded_reason: reason,
+      superseded_at: by && T1,
+    },
+  });
+
+  it("have successor, reason and date as one field", () => {
+    const [cleared, changed] = [{}, mark("b", "retraction")];
+    const { item, conflicts } = mergeOne(mark("b", "duplicate"), cleared, changed, {
+      decide: () => "library",
+    });
+    expect(conflicts.map(({ field }) => field)).toEqual(["custom.superseded_by"]);
+    expect(Object.keys(item.custom ?? {}).filter((key) => key.startsWith("superseded"))).toEqual(
+      []
+    );
+    const theirs = mergeOne(mark("b", "duplicate"), cleared, changed, { decide: () => "copy" });
+    expect(theirs.item.custom).toMatchObject(changed.custom);
+  });
+
+  it("are reported if the merge removes the successor, or makes a circle", () => {
+    const [a, b] = [reference("a"), reference("b")];
+    const to = (name: string, by: string) =>
+      reference(name, { custom: { ...mark(by, "other").custom, timestamp: T1 } });
+    expect(merge([a, b], [to("a", "b"), b], [a]).successorProblems).toEqual([
+      { uuid: uuidOf("a"), id: "a", type: "missing", successor: uuidOf("b") },
+    ]);
+    const circle = merge([a, b], [to("a", "b"), b], [a, to("b", "a")]).successorProblems;
+    expect(circle.map(({ id, type }) => [id, type])).toEqual([
+      ["a", "cycle"],
+      ["b", "cycle"],
+    ]);
+    // The library had it before
+    expect(merge([a], [to("a", "b")], [a]).successorProblems).toEqual([]);
   });
 });
 
@@ -461,9 +570,12 @@ describe("a merge that would have to guess", () => {
 
   it("is refused if two references that both sides have get the same id", () => {
     const [x, y] = [reference("x"), reference("y")];
-    expect(() =>
-      merge([x, y], [reference("x", { id: "z" }), y], [x, reference("y", { id: "z" })])
-    ).toThrow(/after the merge have the id "z"/);
+    const renamed = (name: string) => reference(name, { id: "z", custom: { timestamp: T1 } });
+    const run = () => merge([x, y], [renamed("x"), y], [x, renamed("y")]);
+    expect(run).toThrow(IdTakenTwiceError);
+    // Neither file has an entry too many
+    expect(run).toThrow(/id "z" after the merge.*ref update --uuid/);
+    expect(run).not.toThrow(/delete the entry/);
   });
 
   it("does not use a uuid that occurs twice in the base", () => {
@@ -497,7 +609,10 @@ describe("applyMerge", () => {
   it("can swap the ids of two references", async () => {
     const [a, b] = [reference("a"), reference("b")];
     const library = new InMemoryLibrary([a, b]);
-    const swapped = [reference("a", { id: "b" }), reference("b", { id: "a" })];
+    const swapped = [
+      reference("a", { id: "b", custom: { timestamp: T1 } }),
+      reference("b", { id: "a", custom: { timestamp: T1 } }),
+    ];
     const result = merge([a, b], library.items, swapped);
     await library.write((draft) => applyMerge(draft, result));
     expect(library.items).toEqual(swapped);

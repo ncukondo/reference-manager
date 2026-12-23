@@ -9,11 +9,38 @@ import { resolveIdCollision } from "../../core/identifier/id-collision.js";
 import type { LibraryDraft } from "../../core/library-interface.js";
 import { isEqual } from "../../utils/object.js";
 import { DuplicateIndex } from "../duplicate/duplicate-index.js";
-import { differingFields, fieldsOf, itemOf, laterSide, mergeField } from "./fields.js";
-import { type MatchedReference, RepeatedIdentifierError, matchReferences } from "./match.js";
-import type { FieldConflict, LibraryVersion, MergeOptions, MergeResult } from "./types.js";
+import {
+  buildUuidIndex,
+  getSupersededMark,
+  resolveFinalSuccessor,
+} from "../superseded/resolver.js";
+import {
+  type FieldValues,
+  type FileReports,
+  differingFields,
+  elementsOf,
+  fieldsOf,
+  itemOf,
+  laterSide,
+  mergeField,
+} from "./fields.js";
+import {
+  IdTakenTwiceError,
+  type MatchedReference,
+  RepeatedIdentifierError,
+  matchReferences,
+} from "./match.js";
+import type {
+  FieldConflict,
+  LibraryVersion,
+  MergeOptions,
+  MergeResult,
+  MergeSide,
+  SuccessorProblem,
+} from "./types.js";
 
 const uuidOf = (item: CslItem) => item.custom?.uuid ?? "";
+const timeOf = (item: CslItem) => Date.parse(item.custom?.timestamp ?? "");
 
 /** A reference of the result, before ids that are taken are replaced */
 interface Entry {
@@ -47,16 +74,111 @@ function translatePointers(matched: MatchedReference[]): MatchedReference[] {
 }
 
 /**
- * Whether a side changed a reference since the base. Only its time tells of a change that was undone,
- * or that undid one made after the base. The time of a reference without a uuid may be made up.
+ * What the times of the references say about who changed them since the common ancestor. Every change
+ * that `ref` makes gives a reference the time of the change.
  */
-function createChangeTest(versions: (LibraryVersion | undefined)[]) {
-  const isStored = (item: CslItem) =>
-    !versions.some((version) => version?.generatedUuids?.has(uuidOf(item)));
-  const timeOf = (item: CslItem) => Date.parse(item.custom?.timestamp ?? "");
-  return (base: CslItem, item: CslItem): boolean =>
-    differingFields(base, item).length > 0 ||
-    (isStored(base) && isStored(item) && timeOf(item) > timeOf(base));
+class ChangeHistory {
+  constructor(private readonly versions: (LibraryVersion | undefined)[]) {}
+
+  /** That of a reference without a uuid may have been made up when the file was read */
+  private timeOf(item: CslItem): number {
+    const isStored = !this.versions.some((version) => version?.generatedUuids?.has(uuidOf(item)));
+    return isStored ? timeOf(item) : Number.NaN;
+  }
+
+  /** A later time tells also of a change that was undone, or that undid one made after the base */
+  isChanged(base: CslItem, item: CslItem): boolean {
+    return differingFields(base, item).length > 0 || this.timeOf(item) > this.timeOf(base);
+  }
+
+  /**
+   * Whether it is not certain, for a field that differs, that the side whose value is not that of the
+   * base is the one that changed it:
+   *
+   * - The side's reference differs from the base, but is not later: the base may be newer than the split,
+   *   and have a change of the other side
+   * - The other side's reference is as in the base, but later: the base may be older than the split, and
+   *   the other side have undone a change made between them
+   */
+  createDoubt(base: CslItem | undefined, library: CslItem, copy: CslItem) {
+    // Without the time of the base nothing can be compared: such a file was not written by `ref`
+    if (!base || Number.isNaN(this.timeOf(base))) return () => false;
+    const describe = (item: CslItem) => {
+      const isLater = this.timeOf(item) > this.timeOf(base);
+      const differs = differingFields(base, item).length > 0;
+      return { isStale: differs && !isLater, isUndone: !differs && isLater };
+    };
+    const [ofLibrary, ofCopy] = [describe(library), describe(copy)];
+    return (values: FieldValues): boolean => {
+      if (isEqual(values.library, values.copy)) return false;
+      const isLibrarys = !isEqual(values.library, values.base);
+      const isCopys = !isEqual(values.copy, values.base);
+      return (
+        (isLibrarys && (ofLibrary.isStale || ofCopy.isUndone)) ||
+        (isCopys && (ofCopy.isStale || ofLibrary.isUndone))
+      );
+    };
+  }
+}
+
+/** Whether a side lacks a tag or file of the base that the other side has */
+const hasRemoved = (field: string, side: unknown, other: unknown, base: unknown): boolean => {
+  const [own, others] = [elementsOf(field, side), elementsOf(field, other)];
+  return elementsOf(field, base).some((e) => !own.includes(e) && others.includes(e));
+};
+
+/**
+ * A change of one side that a state between the base and the two sides had already, while the other
+ * side has the value of the base, and was changed after that state: it may have undone the change, or
+ * never have had it. Of a list, the same for a removed element.
+ *
+ * @returns The side that has the change
+ */
+function findUndoableChange(
+  field: string,
+  values: FieldValues,
+  sides: { library: CslItem; copy: CslItem },
+  laterStates: readonly CslItem[]
+): MergeSide | undefined {
+  const { base } = values;
+  if (laterStates.length === 0 || isEqual(values.library, values.copy)) return undefined;
+  const mayBeUndone = (from: MergeSide, other: MergeSide): boolean => {
+    const isWhole = isEqual(values[other], base);
+    if (!isWhole && !hasRemoved(field, values[from], values[other], base)) return false;
+    const changedAt = timeOf(sides[other]);
+    return laterStates.some((state) => {
+      const value = fieldsOf(state).get(field);
+      const isChanged = isWhole
+        ? !isEqual(value, base)
+        : hasRemoved(field, value, values[other], base);
+      return isChanged && changedAt > timeOf(state);
+    });
+  };
+  if (mayBeUndone("library", "copy")) return "library";
+  return mayBeUndone("copy", "library") ? "copy" : undefined;
+}
+
+/** Marks of superseded references that lead nowhere or in a circle, as `<uuid> <type> <successor>` */
+function findSuccessorProblems(items: CslItem[]): Map<string, SuccessorProblem> {
+  const index = buildUuidIndex(items);
+  const problems = new Map<string, SuccessorProblem>();
+  for (const item of items) {
+    const successor = getSupersededMark(item)?.supersededBy;
+    if (!successor) continue;
+    const isMissing = !index.has(successor);
+    if (!isMissing && !resolveFinalSuccessor(item, index)?.cycle) continue;
+    const type = isMissing ? "missing" : "cycle";
+    const uuid = uuidOf(item);
+    problems.set(`${uuid} ${type} ${successor}`, { uuid, id: item.id, type, successor });
+  }
+  return problems;
+}
+
+function findNewSuccessorProblems(before: CslItem[], after: CslItem[]): SuccessorProblem[] {
+  const problems = findSuccessorProblems(after);
+  if (problems.size === 0) return [];
+  for (const key of findSuccessorProblems(before).keys()) problems.delete(key);
+  return [...problems.values()];
 }
 
 class Merge {
@@ -66,17 +188,21 @@ class Merge {
     updated: [],
     added: [],
     removed: [],
+    omitted: [],
     kept: [],
     renamed: [],
     onlyInLibrary: [],
     duplicates: [],
     attachmentDifferences: [],
+    keptAttachments: [],
+    successorProblems: [],
+    uncertainChanges: [],
     conflicts: [],
   };
 
   constructor(
     private readonly hasBase: boolean,
-    private readonly isChanged: (base: CslItem, item: CslItem) => boolean,
+    private readonly history: ChangeHistory,
     private readonly options: MergeOptions
   ) {}
 
@@ -94,7 +220,7 @@ class Merge {
 
   private addFromLibrary({ uuid, base }: MatchedReference, library: CslItem): void {
     const { removed, kept, onlyInLibrary } = this.result;
-    if (base && !this.isChanged(base, library)) {
+    if (base && !this.history.isChanged(base, library)) {
       removed.push({ uuid, id: library.id });
       return;
     }
@@ -104,7 +230,10 @@ class Merge {
   }
 
   private addFromCopy({ uuid, base }: MatchedReference, copy: CslItem): void {
-    if (base && !this.isChanged(base, copy)) return;
+    if (base && !this.history.isChanged(base, copy)) {
+      this.result.omitted.push({ uuid, id: copy.id });
+      return;
+    }
     if (base) this.result.kept.push({ uuid, id: copy.id, removedFrom: "library" });
     this.entries.push({ item: copy, isAdded: true });
   }
@@ -116,6 +245,7 @@ class Merge {
   ): CslItem {
     const later = laterSide(library, copy);
     const [ofBase, ofLibrary, ofCopy] = [fieldsOf(base), fieldsOf(library), fieldsOf(copy)];
+    const mergeOne = this.createFieldMerge(uuid, base, library, copy);
     const merged = new Map<string, unknown>();
     for (const field of new Set([...ofLibrary.keys(), ...ofCopy.keys()])) {
       const values = {
@@ -128,19 +258,37 @@ class Merge {
       } else if (field === "custom.timestamp") {
         merged.set(field, later === "copy" ? values.copy : values.library);
       } else {
-        const outcome = mergeField(field, values, this.hasBase, (difference) =>
-          this.result.attachmentDifferences.push({ uuid, id: library.id, ...difference })
-        );
-        merged.set(
-          field,
-          outcome === "conflict"
-            ? this.resolve({ uuid, id: library.id, field, ...values, ...(later && { later }) })
-            : outcome.value
-        );
+        merged.set(field, mergeOne(field, values));
       }
     }
     const item = itemOf(merged);
     return isEqual(item, library) ? library : item;
+  }
+
+  /** @returns Gives the value of a field in the result, and reports what is not certain */
+  private createFieldMerge(
+    uuid: string,
+    base: CslItem | undefined,
+    library: CslItem,
+    copy: CslItem
+  ) {
+    const id = library.id;
+    const { attachmentDifferences, keptAttachments, uncertainChanges } = this.result;
+    const later = laterSide(library, copy);
+    const isUncertain = this.history.createDoubt(base, library, copy);
+    const laterStates = (base && this.options.laterStates?.get(uuid)) ?? [];
+    const reports: FileReports = {
+      onDifference: (file) => attachmentDifferences.push({ uuid, id, ...file }),
+      onKept: (file) => keptAttachments.push({ uuid, id, ...file }),
+    };
+    return (field: string, values: FieldValues): unknown => {
+      const conflict = { uuid, id, field, ...values, ...(later && { later }) };
+      if (isUncertain(values)) return this.resolve({ ...conflict, isUncertain: true });
+      const from = findUndoableChange(field, values, { library, copy }, laterStates);
+      if (from) uncertainChanges.push({ uuid, id, field, from });
+      const outcome = mergeField(field, values, this.hasBase, reports);
+      return outcome === "conflict" ? this.resolve(conflict) : outcome.value;
+    };
   }
 
   /** @returns The value of the side decided for; that of the library if there is no decision */
@@ -154,7 +302,7 @@ class Merge {
   replaceTakenIds(): void {
     const used = new Set<string>();
     for (const { item } of this.entries.filter((entry) => !entry.isAdded)) {
-      if (used.has(item.id)) throw new RepeatedIdentifierError("id", item.id, "after the merge");
+      if (used.has(item.id)) throw new IdTakenTwiceError(item.id);
       used.add(item.id);
     }
     // Also the ids of those that come later are not free
@@ -177,7 +325,8 @@ class Merge {
     }
   }
 
-  finish(): MergeResult {
+  /** @param before - The references of the library */
+  finish(before: CslItem[]): MergeResult {
     const { result } = this;
     const finalIds = new Map<string, string>();
     for (const { current, item } of this.entries) {
@@ -196,10 +345,17 @@ class Merge {
         });
       }
     }
-    for (const reference of [...result.kept, ...result.onlyInLibrary]) {
+    for (const reference of [
+      ...result.kept,
+      ...result.onlyInLibrary,
+      ...result.attachmentDifferences,
+      ...result.keptAttachments,
+      ...result.uncertainChanges,
+    ]) {
       reference.id = finalIds.get(reference.uuid) ?? reference.id;
     }
     this.findDuplicates();
+    result.successorProblems = findNewSuccessorProblems(before, result.items);
     return result;
   }
 
@@ -235,11 +391,11 @@ export function mergeLibraries(
   options: MergeOptions = {}
 ): MergeResult {
   const { base, library, copy } = versions;
-  const merge = new Merge(base !== undefined, createChangeTest([base, library, copy]), options);
+  const merge = new Merge(base !== undefined, new ChangeHistory([base, library, copy]), options);
   const matched = matchReferences({ library, copy, ...(base && { base }) });
   for (const reference of translatePointers(matched)) merge.add(reference);
   merge.replaceTakenIds();
-  return merge.finish();
+  return merge.finish(library.items);
 }
 
 /** Conflicts that nobody has decided */

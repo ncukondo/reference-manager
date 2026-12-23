@@ -16,20 +16,34 @@ export interface FieldValues {
 
 type Merged = { value: unknown } | "conflict";
 
-export interface FileDifference {
-  filename: string;
-  library: unknown;
-  copy: unknown;
+/** Told about entries of the file list for which one side's change is not in the result */
+export interface FileReports {
+  /** Both sides describe the file differently: the library's entry stays */
+  onDifference(difference: { filename: string; library: unknown; copy: unknown }): void;
+  /** One side removed the file, and the other one changed its entry: it stays */
+  onKept(file: { filename: string; removedFrom: MergeSide }): void;
 }
 
 type Fields = Record<string, unknown>;
 
-/** The fields of a reference: CSL fields, and the keys of `custom` as `custom.<key>` */
+/** Say one thing together, so they are one field, with an object of them as its value */
+const SUPERSEDED_FIELD = "custom.superseded_by";
+const SUPERSEDED_KEYS = ["superseded_by", "superseded_reason", "superseded_at"];
+
+/**
+ * The fields of a reference: CSL fields, and the keys of `custom` as `custom.<key>`. The successor, the
+ * reason and the date of a superseded reference are one, `custom.superseded_by`.
+ */
 export function fieldsOf(item: CslItem | undefined): Map<string, unknown> {
   const { custom, ...fields } = (item ?? {}) as Fields;
   const entries = Object.entries(fields);
   if (isPlainObject(custom)) {
-    entries.push(...Object.entries(custom).map(([k, v]): [string, unknown] => [`custom.${k}`, v]));
+    const own = Object.entries(custom).filter(([, value]) => value !== undefined);
+    const mark = own.filter(([key]) => SUPERSEDED_KEYS.includes(key));
+    for (const [key, value] of own) {
+      if (!SUPERSEDED_KEYS.includes(key)) entries.push([`custom.${key}`, value]);
+    }
+    if (mark.length > 0) entries.push([SUPERSEDED_FIELD, Object.fromEntries(mark)]);
   }
   return new Map(entries.filter(([, value]) => value !== undefined));
 }
@@ -40,7 +54,8 @@ export function itemOf(fields: ReadonlyMap<string, unknown>): CslItem {
   const custom: [string, unknown][] = [];
   for (const [field, value] of fields) {
     if (value === undefined) continue;
-    if (field.startsWith("custom.")) custom.push([field.slice("custom.".length), value]);
+    if (field === SUPERSEDED_FIELD) custom.push(...Object.entries(value as Fields));
+    else if (field.startsWith("custom.")) custom.push([field.slice("custom.".length), value]);
     else own.push([field, value]);
   }
   return { ...Object.fromEntries(own), custom: Object.fromEntries(custom) } as CslItem;
@@ -98,17 +113,26 @@ function splitAttachments(value: unknown): Attachments {
   return { files: asList(files) as Fields[], rest };
 }
 
-/**
- * One entry of the file list; undefined if a side removed it and the other one did not change it.
- * If both changed it differently, the library's stays, and `report` is told.
- */
+/** The tags, or the names of the attached files. Empty for fields that are not merged as lists */
+export function elementsOf(field: string, value: unknown): unknown[] {
+  if (field === "custom.tags") return asList(value);
+  if (field === "custom.attachments") return splitAttachments(value).files.map((f) => f.filename);
+  return [];
+}
+
+/** One entry of the file list; undefined if a side removed it and the other one did not change it. */
 function mergeFile(
+  filename: string,
   { base, library, copy }: FieldValues,
-  report: (difference: { library: unknown; copy: unknown }) => void
+  reports: FileReports
 ): unknown {
   if (isEqual(library, copy) || isEqual(copy, base)) return library;
   if (isEqual(library, base)) return copy;
-  if (library !== undefined && copy !== undefined) report({ library, copy });
+  if (library !== undefined && copy !== undefined) {
+    reports.onDifference({ filename, library, copy });
+  } else if (base !== undefined) {
+    reports.onKept({ filename, removedFrom: library === undefined ? "library" : "copy" });
+  }
   return library ?? copy;
 }
 
@@ -116,11 +140,7 @@ function mergeFile(
  * The additions and removals of both sides in the file list. The names in it are those of files in the
  * reference's folder: if the sides name different folders, the lists cannot be joined.
  */
-function mergeAttachments(
-  values: FieldValues,
-  hasBase: boolean,
-  report: (difference: FileDifference) => void
-): Merged {
+function mergeAttachments(values: FieldValues, hasBase: boolean, reports: FileReports): Merged {
   const [base, library, copy] = [values.base, values.library, values.copy].map(
     splitAttachments
   ) as [Attachments, Attachments, Attachments];
@@ -131,12 +151,13 @@ function mergeAttachments(
     side.files.find((file) => file.filename === name);
   const files = [...names].flatMap((name) => {
     const merged = mergeFile(
+      String(name),
       {
         base: hasBase ? entry(base, name) : undefined,
         library: entry(library, name),
         copy: entry(copy, name),
       },
-      (difference) => report({ filename: String(name), ...difference })
+      reports
     );
     return merged === undefined ? [] : [merged];
   });
@@ -145,17 +166,16 @@ function mergeAttachments(
   return { value: { ...(library.rest ?? copy.rest), files } };
 }
 
-/** @param report - Told about a file that both sides describe differently: the library's entry stays */
 export function mergeField(
   field: string,
   values: FieldValues,
   hasBase: boolean,
-  report: (difference: FileDifference) => void
+  reports: FileReports
 ): Merged {
   // One side only, or both the same: also keeps the order of a list that one side has sorted
   const simple = mergeValue(values, hasBase);
   if (simple !== "conflict") return simple;
   if (field === "custom.tags") return mergeTags(values);
-  if (field === "custom.attachments") return mergeAttachments(values, hasBase, report);
+  if (field === "custom.attachments") return mergeAttachments(values, hasBase, reports);
   return simple;
 }

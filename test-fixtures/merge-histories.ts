@@ -1,0 +1,403 @@
+/**
+ * Random histories of a library on two computers, for the property test of the merge of a conflict copy
+ * (ADR-019, section 3), and what a merge lost of them.
+ */
+
+import type { CslItem } from "../src/core/csl-json/types.js";
+import { differingFields, fieldsOf } from "../src/features/merge/fields.js";
+import type { MergeResult } from "../src/features/merge/index.js";
+import { type BackupEntry, selectBackupsToDelete } from "../src/utils/backup.js";
+import { computeHash } from "../src/utils/hash.js";
+import { uuidOf } from "./in-memory-library.js";
+
+/** mulberry32: the same numbers in each run */
+export function createRandom(seed: number) {
+  let state = seed;
+  const next = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const below = (n: number) => Math.floor(next() * n);
+  return { below, pick: <T>(list: readonly T[]) => list[below(list.length)] as T };
+}
+type Random = ReturnType<typeof createRandom>;
+
+export interface HistoryOptions {
+  /**
+   * Whose version the copy is: that of the other computer, or that of this one, which a sync client
+   * renames where this computer lost the race
+   */
+  copy?: "other" | "own";
+  /** Which states are among the backups of this computer. `since-split`: the other one wrote the earlier ones */
+  backups?: "all" | "thinned" | "some-missing" | "split-missing" | "since-split";
+  /** How far the clock of the other computer is ahead */
+  clockAheadMs?: number;
+  /** Both often make the same change */
+  sameChanges?: boolean;
+  /** Fields and lists are often given back an earlier value */
+  undoes?: boolean;
+}
+
+export interface History {
+  split: CslItem[];
+  library: CslItem[];
+  copy: CslItem[];
+  copyTime: number;
+  /** The states that each side has had since the split */
+  states: { library: CslItem[][]; copy: CslItem[][] };
+  /** Newest first, with the content */
+  backups: (BackupEntry & { items: CslItem[] })[];
+  maxGenerations: number;
+}
+
+const START = Date.parse("2026-01-01T00:00:00.000Z");
+const MINUTE = 60_000;
+export const FIELDS = ["title", "note", "volume", "custom.rating", "custom.arxiv_id"];
+
+const valuesOf = (item: CslItem, field: "tags" | "files"): string[] =>
+  field === "tags"
+    ? (item.custom?.tags ?? [])
+    : (item.custom?.attachments?.files ?? []).map(({ filename }) => filename);
+
+/** Ids are unique in a library, as `ref` keeps them */
+export const hasUniqueIds = (items: CslItem[]) =>
+  new Set(items.map(({ id }) => id)).size === items.length;
+export const byUuid = (items: CslItem[]) =>
+  new Map(items.map((item) => [item.custom?.uuid ?? "", item]));
+
+/** Whoever makes a change gives it the time of their clock */
+type Change = (items: CslItem[], time: string) => CslItem[];
+
+function setField(item: CslItem, field: string, value: unknown): void {
+  const isCustom = field.startsWith("custom.");
+  const owner = (isCustom ? item.custom : item) as Record<string, unknown>;
+  const key = isCustom ? field.slice("custom.".length) : field;
+  if (value === undefined) delete owner[key];
+  else owner[key] = value;
+}
+
+/** Makes random changes. Every new value is another one, so that it tells which change it is from */
+class Author {
+  private count = 0;
+  constructor(private readonly random: Random) {}
+
+  private fresh(prefix: string): string {
+    return `${prefix}${this.count}`;
+  }
+
+  /** @param earlier - States whose values can be given back */
+  createChange(items: CslItem[], earlier: CslItem[][] = []): Change {
+    this.count++;
+    const { below, pick } = this.random;
+    const action = below(10);
+    if (action < 1 || items.length === 0) return this.createAddition();
+    const target = pick(items).custom?.uuid;
+    if (action === 1) return (all) => all.filter((item) => item.custom?.uuid !== target);
+    const edit =
+      this.createUndo(items, target, earlier) ??
+      (action < 7 ? this.createEdit() : action < 9 ? this.createTagEdit() : this.createFileEdit());
+    return (all, time) =>
+      all.map((item) => {
+        if (item.custom?.uuid !== target) return item;
+        const changed = structuredClone(item);
+        changed.custom = { ...changed.custom, timestamp: time };
+        edit(changed);
+        // As `ref update` does not count what changes nothing
+        return differingFields(item, changed).length > 0 ? changed : item;
+      });
+  }
+
+  createAddition(): Change {
+    this.count++;
+    const created = this.create();
+    return (items, time) => [
+      ...items,
+      { ...created, custom: { ...created.custom, created_at: time, timestamp: time } } as CslItem,
+    ];
+  }
+
+  private create(): CslItem {
+    // Few ids, so that both computers give the same
+    return {
+      id: `id${this.random.below(5)}-${this.count}`.slice(0, 5),
+      type: "book",
+      title: this.fresh("title"),
+      custom: { uuid: uuidOf(this.fresh("uuid")) },
+    } as CslItem;
+  }
+
+  private createUndo(items: CslItem[], target: string | undefined, earlier: CslItem[][]) {
+    const now = items.find((item) => item.custom?.uuid === target);
+    if (!now || earlier.length === 0 || this.random.below(2) === 0) return undefined;
+    const before = this.random.pick(earlier).find((item) => item.custom?.uuid === target);
+    const fields = before ? differingFields(before, now) : [];
+    if (fields.length === 0) return undefined;
+    const field = this.random.pick(fields);
+    const value = structuredClone(fieldsOf(before).get(field));
+    return (item: CslItem) => setField(item, field, value);
+  }
+
+  private createEdit() {
+    const field = this.random.pick(FIELDS);
+    const value = this.random.below(5) === 0 ? undefined : this.fresh(field.replace("custom.", ""));
+    return (item: CslItem) => setField(item, field, value);
+  }
+
+  private createTagEdit() {
+    const isRemoval = this.random.below(3) === 0;
+    const tag = this.fresh("tag");
+    return (item: CslItem) => {
+      const tags = item.custom?.tags ?? [];
+      setField(item, "custom.tags", isRemoval && tags.length > 0 ? tags.slice(1) : [...tags, tag]);
+    };
+  }
+
+  private createFileEdit() {
+    const isRemoval = this.random.below(3) === 0;
+    const filename = this.fresh("file");
+    return (item: CslItem) => {
+      const files = item.custom?.attachments?.files ?? [];
+      const next =
+        isRemoval && files.length > 0
+          ? files.slice(1)
+          : [...files, { filename, role: "supplement" }];
+      const directory = `folder-${item.custom?.uuid}`;
+      setField(item, "custom.attachments", { directory, files: next });
+    };
+  }
+}
+
+/** One line of versions: the library as one computer has it, or both before the split */
+interface Line {
+  items: CslItem[];
+  earlier: CslItem[][];
+}
+
+class Simulation {
+  private readonly random: Random;
+  private readonly author: Author;
+  private readonly maxGenerations: number;
+  private readonly clockAhead: number;
+  private now = START;
+  private backups: History["backups"] = [];
+
+  constructor(
+    private readonly seed: number,
+    private readonly options: HistoryOptions
+  ) {
+    this.random = createRandom(seed);
+    this.author = new Author(this.random);
+    this.maxGenerations = options.backups === "thinned" ? 10 : 50;
+    this.clockAhead = options.clockAheadMs ?? 0;
+  }
+
+  /** Mostly a session of work, sometimes a pause of hours */
+  private tick(): void {
+    this.now += (1 + this.random.below(this.random.below(4) === 0 ? 600 : 15)) * MINUTE;
+  }
+
+  private createChange({ items, earlier }: Line): Change {
+    return this.author.createChange(items, this.options.undoes ? earlier : []);
+  }
+
+  /** @returns Whether the change could be made: an id can be taken already */
+  private apply(line: Line, change: Change, clock: number): boolean {
+    const next = change(line.items, new Date(this.now + clock).toISOString());
+    if (!hasUniqueIds(next) || next.every((item, i) => item === line.items[i])) return false;
+    line.earlier.push(line.items);
+    line.items = next;
+    return true;
+  }
+
+  private writeThere(line: Line, change: Change): void {
+    this.apply(line, change, this.clockAhead);
+  }
+
+  private writeHere(line: Line, change: Change): void {
+    const items = line.items;
+    if (!this.apply(line, change, 0)) return;
+    const hash = computeHash(JSON.stringify(items)).slice(0, 12);
+    const time = this.now;
+    this.backups.unshift({ items, time, hash, path: `${this.seed}-${time}-${hash}` });
+    if (this.options.backups !== "thinned") return;
+    const limits = { maxGenerations: this.maxGenerations, maxAgeDays: 90 };
+    const old = new Set(selectBackupsToDelete(this.backups, limits, time));
+    this.backups = this.backups.filter((backup) => !old.has(backup));
+  }
+
+  private createShared(): Line {
+    const shared: Line = { items: [], earlier: [] };
+    // An import, as most libraries start
+    while (shared.items.length < 8) this.writeThere(shared, this.author.createAddition());
+    for (let i = this.random.below(30); i > 0; i--) {
+      this.tick();
+      const change = this.createChange(shared);
+      if (this.options.backups === "since-split") this.writeThere(shared, change);
+      else this.writeHere(shared, change);
+    }
+    return shared;
+  }
+
+  /** Both computers go on. @returns When each changed its version last, by its own clock */
+  private changeBoth(here: Line, there: Line) {
+    let [hereTime, thereTime] = [this.now, this.now + this.clockAhead];
+    for (let i = 2 + this.random.below(24); i > 0; i--) {
+      this.tick();
+      const isHere = this.random.below(2) === 0;
+      const isSame = this.options.sameChanges === true && this.random.below(2) === 0;
+      const change = this.createChange(isHere ? here : there);
+      if (isHere || isSame) {
+        this.writeHere(here, change);
+        hereTime = this.now;
+      }
+      if (isSame) this.tick();
+      if (!isHere || isSame) {
+        this.writeThere(there, change);
+        thereTime = this.now + this.clockAhead;
+      }
+    }
+    return { hereTime, thereTime };
+  }
+
+  private losesBackups(split: CslItem[]): History["backups"] {
+    const { backups } = this.options;
+    if (backups === "split-missing") return this.backups.filter(({ items }) => items !== split);
+    if (backups === "some-missing") return this.backups.filter(() => this.random.below(10) >= 3);
+    return this.backups;
+  }
+
+  run(): History {
+    const { items: split, earlier } = this.createShared();
+    const here: Line = { items: split, earlier: [...earlier] };
+    const there: Line = { items: split, earlier: [...earlier] };
+    const { hereTime, thereTime } = this.changeBoth(here, there);
+    const isOwn = this.options.copy === "own";
+    // The library is then the other computer's version, and is changed on here
+    for (let i = isOwn ? this.random.below(4) : 0; i > 0; i--) {
+      this.tick();
+      this.writeHere(there, this.createChange(there));
+    }
+    const [library, copy] = isOwn ? [there, here] : [here, there];
+    const since = ({ items, earlier: states }: Line) => [...states.slice(earlier.length), items];
+    return {
+      split,
+      library: library.items,
+      copy: copy.items,
+      states: { library: since(library), copy: since(copy) },
+      copyTime: isOwn ? hereTime : thereTime,
+      backups: this.losesBackups(split),
+      maxGenerations: this.maxGenerations,
+    };
+  }
+}
+
+export const simulateHistory = (seed: number, options: HistoryOptions = {}): History =>
+  new Simulation(seed, options).run();
+
+/** One reference: at the split, as a side changed it, in the result, and in the base of the merge */
+interface Versions {
+  before: CslItem | undefined;
+  after: CslItem;
+  merged: CslItem;
+  base: CslItem | undefined;
+}
+
+function findLostFields({ before, after, merged }: Versions): string[] {
+  const [ofAfter, ofMerged] = [fieldsOf(after), fieldsOf(merged)];
+  const changed = before ? differingFields(before, after) : [...ofAfter.keys()];
+  return changed.filter(
+    (field) => FIELDS.includes(field) && ofMerged.get(field) !== ofAfter.get(field)
+  );
+}
+
+const LISTS = [
+  ["tags", "custom.tags"],
+  ["files", "custom.attachments"],
+] as const;
+
+function findLostElements({ before, after, merged, base }: Versions): LostChange[] {
+  return LISTS.flatMap(([list, field]) => {
+    const [was, is, will] = [before, after, merged].map((item) =>
+      item ? valuesOf(item, list) : []
+    ) as [string[], string[], string[]];
+    const { uuid = "" } = after.custom ?? {};
+    if (is.some((value) => !was.includes(value) && !will.includes(value))) return [{ uuid, field }];
+    const back = was.filter((value) => !is.includes(value) && will.includes(value));
+    if (back.length === 0) return [];
+    const known = base ? valuesOf(base, list) : [];
+    return [{ uuid, field, isBack: !back.some((value) => known.includes(value)) }];
+  });
+}
+
+/** A change of one side since the split that is not in the result, and not reported as a conflict */
+export interface LostChange {
+  uuid: string;
+  /** Absent if the whole reference is lost, or one that was removed is back */
+  field?: string;
+  /**
+   * A value, tag or file that the side removed since the split is back, because the common ancestor is an
+   * older state that lacks it: it then looks like an addition of the other side
+   */
+  isBack?: boolean;
+  /** It is among the changes that are reported as not certain */
+  isNoted?: boolean;
+}
+
+/** @param base - The common ancestor that the merge used */
+export function findLostChanges(
+  changed: CslItem[],
+  split: CslItem[],
+  base: CslItem[],
+  result: MergeResult
+): LostChange[] {
+  const [before, after] = [byUuid(split), byUuid(changed)];
+  const [merged, ofBase] = [byUuid(result.items), byUuid(base)];
+  const reported = new Set(
+    [...result.kept, ...result.onlyInLibrary, ...result.added].map(({ uuid }) => uuid)
+  );
+  const lost: LostChange[] = [...before.keys()]
+    .filter((uuid) => !after.has(uuid) && merged.has(uuid) && !reported.has(uuid))
+    .map((uuid) => ({ uuid }));
+  const isNamed = (changes: { uuid: string; field: string }[], { uuid, field }: LostChange) =>
+    changes.some((change) => change.uuid === uuid && change.field === field);
+  for (const [uuid, item] of after) {
+    const old = before.get(uuid);
+    if (old && differingFields(old, item).length === 0) continue;
+    const now = merged.get(uuid);
+    if (!now) {
+      lost.push({ uuid });
+      continue;
+    }
+    const versions = { before: old, after: item, merged: now, base: ofBase.get(uuid) };
+    const fields = findLostFields(versions).map((field) => {
+      const isBack = !fieldsOf(item).has(field) && !fieldsOf(versions.base).has(field);
+      return { uuid, field, isBack };
+    });
+    for (const change of [...fields, ...findLostElements(versions)]) {
+      if (isNamed(result.conflicts, change)) continue;
+      lost.push({ ...change, isNoted: isNamed(result.uncertainChanges, change) });
+    }
+  }
+  return lost;
+}
+
+/**
+ * Whether the other side had made the same change itself, and then replaced or removed it: whoever did
+ * that had it in front of them, so it is no change that got lost.
+ */
+export function wasReplacedKnowingly(
+  { uuid, field }: LostChange,
+  changed: CslItem[],
+  statesOfOther: CslItem[][]
+): boolean {
+  const item = byUuid(changed).get(uuid);
+  if (!item) return false;
+  return statesOfOther.some((state) => {
+    const other = byUuid(state).get(uuid);
+    if (!other) return false;
+    const differing = differingFields(item, other);
+    return field ? !differing.includes(field) : differing.length === 0;
+  });
+}

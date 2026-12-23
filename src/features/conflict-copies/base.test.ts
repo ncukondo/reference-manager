@@ -127,14 +127,16 @@ describe("chooseBase", () => {
   });
 
   it("chooses the split if the changes just before it are in the copy", async () => {
-    const twice = (minute: number, title: string, fields = {}) =>
-      reference("a", minute, { title, ...fields });
+    const twice = (minute: number, title: string, fields = {}) => {
+      const item = reference("a", minute, { title, ...fields });
+      return { ...item, custom: { ...item.custom, created_at: at(10) } };
+    };
     const backups = backUp([
       [10, [b]],
       [20, [twice(10, "Added"), b]],
       [40, [twice(20, "At the split"), b]],
     ]);
-    const library = [twice(40, "From A"), b];
+    const library = [twice(40, "At the split", { volume: "from A" }), b];
     const copy = [twice(30, "At the split", { note: "from B" }), b];
 
     const base = await choose(backups, library, copy);
@@ -177,6 +179,58 @@ describe("chooseBase", () => {
       copy: read(copy),
     });
     expect(merged.removed).toEqual([]);
+  });
+
+  it("chooses the split if the copy is this computer's own version", async () => {
+    // The sync client gave the library's name to the other computer's version
+    const split = [a, b, c];
+    const afterA = [changed("a", 10), b, c];
+    const own = [changed("a", 10), changed("b", 20), c];
+    const theirs = [a, b, changed("c", 15)];
+    const backups = backUp([
+      [10, split],
+      [20, afterA],
+      // Written on here since
+      [40, theirs],
+    ]);
+    const library = [changed("a", 40, "Later"), b, changed("c", 15)];
+
+    const base = await choose(backups, library, own, 20);
+
+    expect(base?.path).toBe(backups[2]?.path);
+    const merged = mergeLibraries({
+      base: base?.version,
+      library: read(library),
+      copy: read(own),
+    });
+    expect(merged.conflicts.map(({ id }) => id)).toEqual(["a"]);
+    expect(merged.items[1]?.title).toBe("From minute 20");
+  });
+
+  it("does not take a later state although a version that came by sync left no backup", async () => {
+    // The split, then a's title from a third computer, then b here; the copy has only c
+    const backups = backUp([[20, [changed("a", 10), b, c]]]);
+    const library = [changed("a", 10), changed("b", 20), c];
+    const copy = [a, b, changed("c", 15)];
+    const base = await choose(backups, library, copy);
+    const { items } = mergeLibraries({
+      base: base?.version,
+      library: read(library),
+      copy: read(copy),
+    });
+    expect(items[0]?.title).toBe("From minute 10");
+  });
+
+  it("has none if the copy shares few references with the backup", async () => {
+    const names = Array.from({ length: 20 }, (_, i) => `r${i}`);
+    const split = names.map((name) => reference(name));
+    const library = [changed("r0", 20), ...split.slice(1)];
+    const backups = backUp([[20, split]]);
+    expect(await choose(backups, library, [])).toBeUndefined();
+    expect(await choose(backups, library, [reference("new", 5)])).toBeUndefined();
+    // Nor if the library is the small one
+    expect(await choose(backups, [reference("new", 5)], split.slice(0, 19))).toBeUndefined();
+    expect(await choose(backups, library, split.slice(0, 10))).toBeDefined();
   });
 
   describe("when the backup of the split is gone", () => {

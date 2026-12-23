@@ -26,6 +26,11 @@ export interface FieldConflict {
   base?: unknown;
   library?: unknown;
   copy?: unknown;
+  /**
+   * Only one side differs from the common ancestor, but the times of the references say that this need
+   * not be its change: the ancestor may be too new or too old for this reference
+   */
+  isUncertain?: true;
   /** The side whose reference was changed last. The clocks of two computers need not agree */
   later?: MergeSide;
   /** Whose value is taken. Absent as long as nobody has decided: the result has the library's */
@@ -38,6 +43,19 @@ export interface MergeOptions {
    * must give the same answer each time, and must not wait.
    */
   decide?: (conflict: Readonly<FieldConflict>) => MergeSide | undefined;
+  /**
+   * References, by uuid, as states between the base and the two sides have them, from which a side may
+   * come as well as from the base. They tell of changes that a side may have undone: these are reported
+   * in `uncertainChanges`.
+   */
+  laterStates?: ReadonlyMap<string, readonly CslItem[]>;
+}
+
+/** A change that was taken although the other side may have undone it */
+export interface UncertainChange extends MergedReference {
+  field: string;
+  /** The side that has the change */
+  from: MergeSide;
 }
 
 export interface MergedReference {
@@ -78,6 +96,20 @@ export interface AttachmentDifference extends MergedReference {
   copy: unknown;
 }
 
+/** An attachment that one side removed and the other one described anew, so it stays */
+export interface KeptAttachment extends MergedReference {
+  filename: string;
+  removedFrom: MergeSide;
+}
+
+/** A `custom.superseded_by` that led somewhere in the library or not at all, and does not lead there now */
+export interface SuccessorProblem extends MergedReference {
+  /** `missing`: the successor is not in the result; `cycle`: the successors lead back */
+  type: "missing" | "cycle";
+  /** The uuid in `custom.superseded_by` */
+  successor: string;
+}
+
 export interface MergeResult {
   /** The merged references: those of the library in their order, then those added from the copy */
   items: CslItem[];
@@ -86,6 +118,8 @@ export interface MergeResult {
   added: AddedReference[];
   /** Removed in the copy, and unchanged in the library */
   removed: MergedReference[];
+  /** In the copy, unchanged since the common ancestor, but removed from the library: not added */
+  omitted: MergedReference[];
   kept: KeptReference[];
   /** Added references that got another id. Mostly from the copy */
   renamed: RenamedReference[];
@@ -96,6 +130,10 @@ export interface MergeResult {
   onlyInLibrary: MergedReference[];
   duplicates: LikelyDuplicate[];
   attachmentDifferences: AttachmentDifference[];
+  keptAttachments: KeptAttachment[];
+  /** Those that the library did not have before */
+  successorProblems: SuccessorProblem[];
+  uncertainChanges: UncertainChange[];
   /** All conflicts, decided or not */
   conflicts: FieldConflict[];
 }

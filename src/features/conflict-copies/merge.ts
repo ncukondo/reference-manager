@@ -15,6 +15,7 @@ import type { FieldConflict, LibraryVersion, MergeOptions, MergeResult } from ".
 import { type MergeBase, chooseBase, readChosenBase } from "./base";
 import type { ConflictCopy } from "./find";
 import { ConflictCopyChangedError } from "./set-aside";
+import { compareWithLibrary, getLibraryKeys } from "./similarity";
 
 /** What a merge of one copy would do */
 export interface MergePlan {
@@ -24,6 +25,47 @@ export interface MergePlan {
   /** The content of the copy */
   version: LibraryVersion;
   result: MergeResult;
+  /** Set if references would go that the user has not agreed to: it cannot be saved */
+  refusedRemovals?: RefusedRemovals;
+  allowRemovals: boolean;
+}
+
+/**
+ * A merge may remove this many references without being asked for it: this share of the version that has
+ * them, or this number if that is more. A copy that a person made from a part of the library, or the
+ * library of a computer that did not have it yet, looks like one from which all else was removed.
+ */
+export const MAX_REMOVALS = { share: 0.1, count: 5 };
+
+export interface RefusedRemovals {
+  /** `unlike`: one version has less than half of the other's references; `many`: see `MAX_REMOVALS` */
+  reason: "unlike" | "many";
+  /** In the library now, and not in the result */
+  fromLibrary: number;
+  /** In the copy, unchanged, and not in the result, as the library does not have them */
+  fromCopy: number;
+}
+
+/** @returns undefined if the merge removes nothing, or few of what both versions had */
+function refuseRemovals(
+  library: LibraryVersion,
+  copy: LibraryVersion,
+  result: MergeResult
+): RefusedRemovals | undefined {
+  const judge = (
+    removed: number,
+    from: LibraryVersion,
+    by: LibraryVersion
+  ): RefusedRemovals["reason"] | undefined => {
+    if (removed === 0) return undefined;
+    if (!compareWithLibrary(by.items, getLibraryKeys(from.items)).likeLibrary) return "unlike";
+    const allowed = Math.max(MAX_REMOVALS.count, from.items.length * MAX_REMOVALS.share);
+    return removed > allowed ? "many" : undefined;
+  };
+  const [fromLibrary, fromCopy] = [result.removed.length, result.omitted.length];
+  const reasons = [judge(fromLibrary, library, copy), judge(fromCopy, copy, library)];
+  const reason = reasons.find((found) => found === "unlike") ?? reasons.find(Boolean);
+  return reason ? { reason, fromLibrary, fromCopy } : undefined;
 }
 
 export interface PlanMergesOptions {
@@ -33,6 +75,19 @@ export interface PlanMergesOptions {
   base?: { path: string } | "none";
   /** Whose value to take for a conflict; undefined leaves it open */
   decide?: MergeOptions["decide"];
+  /** Also if the merge removes many references, or the copy is not like the library */
+  allowRemovals?: boolean;
+}
+
+/** Something else changed the library since the plan, so that the merge now removes too much */
+export class TooManyRemovalsError extends Error {
+  override readonly name = "TooManyRemovalsError";
+
+  constructor(readonly removals: RefusedRemovals) {
+    super(
+      `The library was changed by another command, and the merge would now drop ${removals.fromLibrary + removals.fromCopy} reference(s). Nothing was changed. Run the command again to see them.`
+    );
+  }
 }
 
 /** Something else changed the library since the plan, so that a decision is missing or no longer holds */
@@ -104,12 +159,20 @@ export async function planMerges(
     const version = await readCopy(copy);
     const sides = { library: current, copy: version };
     const base = await findBase(copy, sides, options);
-    const { decide } = options;
+    const { decide, allowRemovals = false } = options;
     const result = mergeLibraries(
       { ...sides, base: base?.version },
-      decide === undefined ? {} : { decide }
+      { ...(decide && { decide }), ...(base?.laterStates && { laterStates: base.laterStates }) }
     );
-    plans.push({ copy, version, result, ...(base && { base }) });
+    const refused = allowRemovals ? undefined : refuseRemovals(current, version, result);
+    plans.push({
+      copy,
+      version,
+      result,
+      allowRemovals,
+      ...(base && { base }),
+      ...(refused && { refusedRemovals: refused }),
+    });
     current = { ...current, items: result.items };
   }
   return plans;
@@ -124,6 +187,7 @@ const keyOf = ({ uuid, field }: FieldConflict) => `${uuid} ${field}`;
  * @returns what was done
  * @throws MergeOutdatedError if a conflict is new, or the library no longer has the value for which it
  *   was decided. Nothing is saved then
+ * @throws TooManyRemovalsError if it would drop too many references without `allowRemovals`
  */
 export async function saveMerge(
   library: Pick<Library, "write">,
@@ -136,12 +200,16 @@ export async function saveMerge(
     return shown && isEqual(shown.library, conflict.library) ? shown.resolution : undefined;
   };
   return library.write((draft) => {
+    const current = toVersion(draft.getAll(), draft);
+    const laterStates = plan.base?.laterStates;
     const result = mergeLibraries(
-      { base: plan.base?.version, library: toVersion(draft.getAll(), draft), copy: plan.version },
-      { decide }
+      { base: plan.base?.version, library: current, copy: plan.version },
+      { decide, ...(laterStates && { laterStates }) }
     );
     const open = openConflicts(result);
     if (open.length > 0) throw new MergeOutdatedError(open);
+    const refused = plan.allowRemovals ? undefined : refuseRemovals(current, plan.version, result);
+    if (refused) throw new TooManyRemovalsError(refused);
     applyMerge(draft, result);
     return result;
   });

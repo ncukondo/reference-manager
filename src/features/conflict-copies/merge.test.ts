@@ -19,7 +19,7 @@ import {
   ignoreConflictCopy,
   markConflictCopyMerged,
 } from "./find";
-import { MergeOutdatedError, planMerges, saveMerge } from "./merge";
+import { MergeOutdatedError, TooManyRemovalsError, planMerges, saveMerge } from "./merge";
 import { ConflictCopyChangedError } from "./set-aside";
 
 const TIME = "2026-01-01T00:00:00.000Z";
@@ -148,6 +148,25 @@ describe("merging a conflict copy", () => {
     if (!again) throw new Error("no plan");
     await saveMerge(library, again);
     expect(titles().a).toBe("From B");
+  });
+
+  it("is refused if the library shrank meanwhile, so that it would drop too much", async () => {
+    await update("A", "a", { title: "From A" });
+    await update("B", "b", { title: "From B" });
+    const copy = await conflict();
+    const library = await openA();
+    const [plan] = await planMerges(library, [copy], options());
+    if (!plan) throw new Error("no plan");
+    expect(plan.refusedRemovals).toBeUndefined();
+    await (await openA()).write((draft) => {
+      for (const id of ["a", "c"]) draft.remove(id);
+    });
+    await update("A", "b", { note: "Meanwhile" });
+    const before = readFileSync(libraryPath, "utf-8");
+    await expect(saveMerge(library, plan)).rejects.toThrow(TooManyRemovalsError);
+    expect(readFileSync(libraryPath, "utf-8")).toBe(before);
+    await saveMerge(library, { ...plan, allowRemovals: true });
+    expect(titles()).toEqual({ b: "From B" });
   });
 
   it("is not saved with an open conflict", async () => {

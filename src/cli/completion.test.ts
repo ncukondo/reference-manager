@@ -191,7 +191,14 @@ describe("completion", () => {
       expect(complete("ref conflicts ", "conflicts")).toContain("merge");
       const options = complete("ref conflicts merge --", "merge", "--");
       expect(options).toEqual(
-        expect.arrayContaining(["--dry-run", "--prefer", "--base", "--no-base", "--output"])
+        expect.arrayContaining([
+          "--dry-run",
+          "--prefer",
+          "--base",
+          "--no-base",
+          "--allow-removals",
+          "--output",
+        ])
       );
       expect(complete("ref conflicts set-aside --", "set-aside", "--")).toContain("--force");
       expect(complete("ref conflicts merge --prefer ", "--prefer")).toEqual(["library", "copy"]);

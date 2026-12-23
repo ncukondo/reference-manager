@@ -203,12 +203,17 @@ describe("ref conflicts merge", () => {
           { uuid: uuidOf("b"), id: "b", fields: ["note"] },
         ],
         added: [],
+        needsAllowRemovals: false,
         removed: [],
+        omitted: [],
         kept: [],
         renamed: [],
         onlyInLibrary: [],
         duplicates: [],
         attachmentDifferences: [],
+        keptAttachments: [],
+        successorProblems: [],
+        uncertainChanges: [],
         conflicts: [
           {
             uuid: uuidOf("a"),
@@ -264,6 +269,102 @@ describe("ref conflicts merge", () => {
     expect(out().startsWith(plan)).toBe(true);
   });
 
+  describe("when many references would go", () => {
+    const names = Array.from({ length: 100 }, (_, i) => `r${i}`);
+    const all = names.map((name) => reference(name));
+
+    beforeEach(async () => {
+      rmSync(backupDir, { recursive: true });
+      writeFileSync(libraryPath, JSON.stringify(all));
+      await update("r0", { title: "From A" });
+    });
+
+    it.each([
+      ["a library made from 60 of the references", "library-thesis.json", all.slice(0, 60), 40],
+      ["a library made from 10 of the references", "library-thesis.json", all.slice(0, 10), 90],
+      ["a copy that lacks 11 references", "library-PC.json", all.slice(0, 89), 11],
+      [
+        "a small library with one reference in common",
+        "library 2.json",
+        [all[5], reference("x", {}, T1), reference("y", {}, T1)],
+        98,
+      ],
+    ])("stops for %s", async (_name, file, items, count) => {
+      writeCopy(file, items);
+      const before = readFileSync(libraryPath, "utf-8");
+
+      for (const options of [{}, { dryRun: true }]) {
+        await run(options);
+        expect(process.exitCode).toBe(2);
+        expect(err()).toContain(`would remove ${count} reference(s) from the library (`);
+        expect(err()).toContain("--allow-removals");
+        expect(out()).toContain(`  Removed, as in the copy: ${count}\n    r`);
+      }
+      const { copies } = await runJson();
+      expect(process.exitCode).toBe(2);
+      expect(copies[0]).toMatchObject({
+        status: "removals",
+        needsAllowRemovals: true,
+        refusedRemovals: { fromLibrary: count, fromCopy: 0 },
+      });
+      expect(copies[0].removed).toHaveLength(count);
+      expect(readFileSync(libraryPath, "utf-8")).toBe(before);
+    });
+
+    it("removes them with --allow-removals", async () => {
+      writeCopy("library-PC.json", all.slice(0, 60));
+      const { copies } = await runJson({ allowRemovals: true });
+      expect(process.exitCode).toBe(0);
+      expect(copies[0]).toMatchObject({ status: "merged", needsAllowRemovals: false });
+      expect(library()).toHaveLength(60);
+    });
+
+    it("removes up to a tenth without a question", async () => {
+      writeCopy("library-PC.json", all.slice(0, 90));
+      await run();
+      expect(process.exitCode).toBe(0);
+      expect(library()).toHaveLength(90);
+    });
+
+    it.each([
+      ["empty", []],
+      ["with one other reference", [reference("other", {}, T1)]],
+      [
+        "of a computer that did not have the library yet",
+        [reference("n1", {}, T1), reference("n2", {}, T1), reference("r7a", {}, T1)],
+      ],
+    ])("has no common ancestor with a file that is %s, and keeps all", async (_name, items) => {
+      writeCopy("library 2.json", items);
+      const { copies } = await runJson();
+      expect(copies[0]).toMatchObject({ base: null, removed: [], status: "merged" });
+      expect(library()).toHaveLength(100 + items.length);
+    });
+
+    it("also stops if the library is the one that lacks them", async () => {
+      // Another computer's small library took the place of this one's, which became the copy
+      writeCopy("library-PCA.json", [...all.slice(0, 99), reference("r99", { note: "n" }, T1)]);
+      writeFileSync(libraryPath, JSON.stringify(all.slice(0, 20)));
+      const { copies } = await runJson();
+      expect(process.exitCode).toBe(2);
+      expect(copies[0].refusedRemovals).toEqual({ reason: "unlike", fromLibrary: 0, fromCopy: 79 });
+      expect(copies[0].omitted).toHaveLength(79);
+      expect(library()).toHaveLength(20);
+    });
+  });
+
+  it("lists references of which only the time is later, and does not count them", async () => {
+    writeCopy("library-PC.json", [reference("a"), reference("b", {}, T1), reference("c")]);
+    await run();
+    expect(out()).toContain("  Only the time of the last change, which is later in the copy: 1\n");
+    expect(out()).toContain("0 changed, 0 added, 0 removed.");
+  });
+
+  it("refuses --base together with --no-base", async () => {
+    await run({ base: false, isBaseContradictory: true });
+    expect(process.exitCode).toBe(1);
+    expect(err()).toContain("--base and --no-base cannot be used together.");
+  });
+
   it("merges two-way with --no-base", async () => {
     writeCopy("library-PC.json", cleanCopy());
     const { copies } = await runJson({ base: false, dryRun: true });
@@ -290,8 +391,16 @@ describe("ref conflicts merge", () => {
   });
 
   it("merges only the files named; an ignored one only then", async () => {
-    writeCopy("library-PC.json", [reference("a"), reference("b", { note: "1" }), reference("c")]);
-    writeCopy("library-PC2.json", [reference("a"), reference("b"), reference("c", { note: "2" })]);
+    writeCopy("library-PC.json", [
+      reference("a"),
+      reference("b", { note: "1" }, T1),
+      reference("c"),
+    ]);
+    writeCopy("library-PC2.json", [
+      reference("a"),
+      reference("b"),
+      reference("c", { note: "2" }, T1),
+    ]);
     await handleConflictsIgnoreAction(["library-PC.json"], {}, globalOpts());
     expect((await runJson({ dryRun: true })).copies).toMatchObject([{ name: "library-PC2.json" }]);
     await run({}, ["library-PC.json"]);
