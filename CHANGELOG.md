@@ -45,6 +45,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A conflict without a decision leaves the library's value in `items`, so check `openConflicts(result)` before you
     save them
 
+### Fixed
+
+- **`ref attach sync` recognizes a file whose name changed only in case** (#188): after `fulltext.pdf` was
+  renamed to `Fulltext.pdf` in a file manager, `--yes` recorded it as a supplement, renamed it to
+  `supplement-Fulltext.pdf` and left the fulltext entry without a file. Now it stays the same attachment, with its role
+  and label, and `--yes` records the new name; the file is not renamed. The same applies to names that differ
+  only in Unicode form (NFC/NFD). In a terminal, `attach sync` and `attach open` ask first. `--fix` alone
+  keeps such an entry and points to `--yes`
+- `ref attach sync --fix` no longer fails with "changed meanwhile" each time on macOS and Windows when an
+  entry differs only in case from another file in the folder (#188). It removes that entry, and the list of
+  missing or removed entries now says that the folder has such a file
+- If you ran `ref attach sync --yes` of 0.39.0 or earlier after such a rename, the list has two entries for the
+  file (#188): `fulltext.pdf`, which is missing, and a second one with the name of the file. `--fix` would
+  remove the first one, with its label. To keep it, remove the second entry instead, without `--remove-files`,
+  so that the file stays:
+  - After `--yes`, the file is `supplement-Fulltext.pdf` (0.39.0) or `fulltext-Fulltext.pdf` (0.38.0). Run
+    `ref attach detach <id> supplement-Fulltext.pdf` with that name, then rename the file in the folder back to
+    `fulltext.pdf`
+  - After `--yes --no-rename`, the file is still `Fulltext.pdf`. Run `ref attach detach <id> Fulltext.pdf`, then
+    `ref attach sync <id> --yes`, which records the new name
+
 ## [0.39.0] - 2026-12-23
 
 Breaking changes, each described below:

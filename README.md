@@ -456,6 +456,10 @@ is the fulltext). A Markdown or text file with another name (`readme.md`, `memo.
 `supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`. Run it without `--yes` to see the
 suggestions first, or with `--no-rename` to keep the names.
 
+If only the case of a recorded file's name changed (`fulltext.pdf` renamed to `Fulltext.pdf` in a file manager),
+it stays the same attachment: `--yes` records the new name and keeps the role and label
+(`Updated 1 name in metadata`). In a terminal, sync asks first.
+
 Files that are recorded but no longer in the folder are listed as missing (`Missing 1 file (in metadata but not
 on disk)`), and their entries are kept. With `--fix`, sync removes those entries and lists them as removed
 (`Removed 1 missing file from metadata`). In a terminal, `ref attach sync smith2024` asks first whether to remove

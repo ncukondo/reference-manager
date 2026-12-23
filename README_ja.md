@@ -388,6 +388,10 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # ファイル�
 記録したとおりに表示します: `supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`。
 `--yes` なしで先に勧めを確かめられます。名前を変えないときは `--no-rename` を付けます。
 
+記録されているファイルの名前が大文字小文字だけ変わったとき（ファイルマネージャで `fulltext.pdf` を `Fulltext.pdf` に
+変えたときなど）は、同じ添付ファイルとして扱います。`--yes` で新しい名前を記録し、役割とラベルは残します
+（`Updated 1 name in metadata`）。端末では先に確認します。
+
 記録されているのにフォルダにないファイルは、欠落として表示し（`Missing 1 file (in metadata but not on disk)`）、
 記録は残します。`--fix` を付けるとその記録を削除し、削除したものを表示します（`Removed 1 missing file from metadata`）。
 端末で `ref attach sync smith2024` を実行すると、まず欠落ファイルの記録を削除するかを、次に新しいファイルの役割を尋ねます。
