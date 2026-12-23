@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**After upgrading, run `ref check --all --days 0` once**: an `ok` that an earlier version saved may hide a retraction
+or another problem (Fixed: #192 and #199).
+
+Breaking changes, each described below:
+
+- `ref check` has new results. `-o json` and `custom.check` have the status `unverified`, the findings `withdrawn`,
+  `removed` and `partially_retracted`, and `notices`; a script that looks only for `retracted` misses the new
+  findings, and `checkedSources` has only the sources that answered (Fixed: #192 and #199)
+- `ref check` finds expressions of concern by DOI only, not for a reference that has only a PMID (Fixed: #199)
+- Organizations are stored as `literal` instead of `family`, from BibTeX, NBIB and DOIs, and are no longer dropped. The
+  generated id of such a new reference can differ from before (Fixed: #187 and #205)
+- A Japanese name of two parts without a comma is read as family and given name, from BibTeX and RIS (Fixed: #187)
+- A `.bib` file or `-i bibtex` input that holds another format fails (Fixed: "BibTeX is read with its format given")
+- An RIS record with an empty or unknown type, and an NBIB entry that starts without a blank line before it, become
+  references of their own (Fixed: #190 and #187)
+- BibTeX output has organizations in braces, particles, suffixes and an `editor` field (Fixed: #187)
+- `ref duplicates --fix` exits with 1 instead of 4 if a group cannot be saved (Fixed: #204)
+
 ### Fixed
 
 - **`ref add <DOI>` keeps organizations as authors** (#205): Crossref gives an organization as `name`, and such an
