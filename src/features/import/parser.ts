@@ -230,7 +230,7 @@ function parseNbibTags(entry: string): NbibTag[] {
 
   for (const line of lines) {
     // Check if line starts with a tag (2-4 uppercase letters followed by space(s) and dash)
-    const tagMatch = line.match(/^([A-Z]{2,4})\s*-\s*(.*)$/);
+    const tagMatch = line.match(/^([A-Z]{2,4})\s*-(.*)$/s);
 
     if (tagMatch) {
       // Save previous tag-value pair
@@ -323,11 +323,16 @@ function isShortFormOf(short: string, full: string): boolean {
 }
 
 /**
- * What stands for the organization of the given `CN` tag of an entry in RIS, which cannot tell it
- * from a person
+ * What stands for the organization of each `CN` tag of an entry in RIS, which cannot tell it from a
+ * person: a character that no name of the entry holds, and a number
  */
-function organizationStandIn(index: number): string {
-  return `\ue000${index}`;
+function organizationStandIns(tags: NbibTag[]): string[] {
+  const organizations = valuesOf(tags, "CN");
+  if (organizations.length === 0) {
+    return [];
+  }
+  const mark = chooseStandIn([...valuesOf(tags, "FAU"), ...valuesOf(tags, "AU")].join("\n"));
+  return organizations.map((_, index) => `${mark}${index}`);
 }
 
 /**
@@ -340,7 +345,7 @@ function organizationStandIn(index: number): string {
  */
 function collectNbibAuthors(tags: NbibTag[]): string[] {
   const authors: Array<{ full?: string; short?: string }> = [];
-  let organizations = 0;
+  const organizations = organizationStandIns(tags).values();
 
   for (const { tag, value } of tags) {
     if (value === "") {
@@ -349,7 +354,7 @@ function collectNbibAuthors(tags: NbibTag[]): string[] {
     if (tag === "FAU") {
       authors.push({ full: value });
     } else if (tag === "CN") {
-      authors.push({ short: organizationStandIn(organizations++) });
+      authors.push({ short: organizations.next().value ?? "" });
     } else if (tag === "AU") {
       const owner = authors.find(
         (author) =>
@@ -492,8 +497,9 @@ export function parseNbib(content: string): ParseResult {
 
 /** Turn the stand-ins of the organizations (`CN`) among the authors of an item into literals */
 function setNbibOrganizations(item: CslItem, tags: NbibTag[]): CslItem {
+  const organizations = valuesOf(tags, "CN");
   const names = new Map(
-    valuesOf(tags, "CN").map((name, index) => [organizationStandIn(index), name])
+    organizationStandIns(tags).map((standIn, index) => [standIn, organizations[index]])
   );
   if (!item.author || names.size === 0) {
     return item;
