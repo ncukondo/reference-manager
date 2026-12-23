@@ -6,6 +6,7 @@ Steps, one after another:
   {"wait": "text"}               until the text appears after what was waited for before
   {"send": "keys"}               press keys
   {"hold": "key", "seconds": 1}  as a key that is held: 30 times a second
+  {"signal": "SIGINT"}           what the terminal does for Ctrl+C while the program does not read single keys
   {"sleep": 1}                   do nothing
 
 Prints a JSON object with the exit code, the output without control sequences, an error if a text did not appear,
@@ -83,6 +84,8 @@ def main():
                 last = time.monotonic()
                 os.write(fd, step["hold"].encode())
                 read(1 / 30)
+        elif "signal" in step:
+            os.kill(pid, signal.Signals[step["signal"]])
         elif "sleep" in step:
             read(step["sleep"])
     if error is None:

@@ -906,7 +906,9 @@ export async function handleConflictsMergeAction(
   } catch (error) {
     if (error instanceof PromptCancelledError) {
       process.stderr.write("Cancelled.\n");
-      setExitCode(ExitCode.CANCELLED);
+      // Ctrl+C between two questions is a signal, and would give another code than at a question
+      if (process.exitCode === ExitCode.SIGINT) process.exitCode = ExitCode.CANCELLED;
+      else setExitCode(ExitCode.CANCELLED);
       return;
     }
     // Nothing was written: the plan could not be made

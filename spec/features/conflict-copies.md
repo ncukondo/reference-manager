@@ -253,7 +253,7 @@ Which value should the library have?
 - **Several copies** are planned and asked about one after another, as a plan depends on the answers about the copies
   before it. Then all plans are printed again with the answers (`With your answers:`), and confirmed once. If the answers
   bring about that `--allow-removals` is needed for a later copy, the command stops there with 2
-- Ctrl+C or Esc at any question: `Cancelled.`, exit 2, nothing written for any copy
+- Ctrl+C or Esc at any question, or Ctrl+C between them: `Cancelled.`, exit 2, nothing written for any copy
 - Enter does not answer for the first 0.6 s of a question, nor while it is held, also if its
   repeats arrive together (`ENTER_GUARD`). Before the confirmation,
   what was typed ahead is dropped in the same way, so that it is only answered by a key pressed after it has appeared

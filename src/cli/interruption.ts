@@ -19,8 +19,11 @@ export const interruptionSignal: AbortSignal = controller.signal;
 
 function interrupt(signal: InterruptingSignal): void {
   if (signal === "SIGINT" && isKeyboardIgnored) return;
-  // The next one ends the process at once, wherever it is. The library stays complete also then
-  stopHandlingInterruptions();
+  // The next one ends the process at once, wherever it is. The library stays complete also then.
+  // After a question, Ink's `signal-exit` listens too. It ends the process already now if it finds no other
+  // listener, so this one stays until all have been called. SIGTERM may end it: a question would not notice it
+  if (signal === "SIGINT") process.nextTick(stopHandlingInterruptions);
+  else stopHandlingInterruptions();
   process.exitCode = EXIT_CODES[signal];
   controller.abort(new InterruptedError(signal));
 }

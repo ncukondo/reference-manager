@@ -25,6 +25,7 @@ type Step =
   | { wait: string }
   | { send: string }
   | { hold: string; seconds: number }
+  | { signal: "SIGINT" }
   | { sleep: number };
 const DOWN = "\x1b[B";
 const ENTER = "\r";
@@ -189,6 +190,11 @@ const suite = (name: string, prepare: () => Runtime) =>
       [
         "Ctrl+C before the confirmation appears",
         [...answerAll, { wait: "With your answers:" }, { send: CTRL_C }],
+      ],
+      // Which of the two Ctrl+C is depends on how soon it comes
+      [
+        "SIGINT before the confirmation appears",
+        [...answerAll, { wait: "With your answers:" }, { signal: "SIGINT" }],
       ],
       ["Ctrl+C at the confirmation", [...answerAll, { wait: "(y/N) " }, { send: CTRL_C }]],
     ])("writes nothing after %s", (_name, steps) => {

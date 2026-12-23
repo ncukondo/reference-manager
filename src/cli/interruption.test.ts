@@ -66,9 +66,28 @@ describe("interruption", () => {
     expect(process.exitCode).toBe(0);
   });
 
-  it("leaves the second signal to Node, which ends the process", () => {
-    process.emit("SIGINT", "SIGINT");
-    expect(countListeners()).toEqual(listenersBefore);
+  it.each(signals)(
+    "leaves the second signal to Node, which ends the process: %s",
+    async (signal) => {
+      process.emit(signal, signal);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(countListeners()).toEqual(listenersBefore);
+    }
+  );
+
+  it("is still listening when the other listeners of the first SIGINT are called", () => {
+    // signal-exit, which Ink loads, ends the process if it is the only one
+    let others: number | undefined;
+    const signalExit = () => {
+      others = process.listenerCount("SIGINT") - 1;
+    };
+    process.on("SIGINT", signalExit);
+    try {
+      process.emit("SIGINT", "SIGINT");
+    } finally {
+      process.off("SIGINT", signalExit);
+    }
+    expect(others).toBe((listenersBefore[0] ?? 0) + 1);
   });
 
   describe("ignoringKeyboardInterruptions", () => {
