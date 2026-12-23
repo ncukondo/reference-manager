@@ -29,6 +29,6 @@ by citation-js nor the validation of fetched data reads `name`, so the author di
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
 - [x] Specs and CHANGELOG.md updated
-- [ ] PR created
+- [x] PR created
