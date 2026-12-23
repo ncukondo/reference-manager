@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-23
+
 **After upgrading, run `ref check --all --days 0` once**: an `ok` that an earlier version saved may hide a retraction
 or another problem (Fixed: #192 and #199).
 
@@ -1564,7 +1566,8 @@ The git tags (`v0.2.0` to `v0.36.1`) mark each release.
 - HTTP server with REST API
 - Cross-platform support (Linux, macOS, Windows)
 
-[Unreleased]: https://github.com/ncukondo/reference-manager/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/ncukondo/reference-manager/compare/v0.40.0...HEAD
+[0.40.0]: https://github.com/ncukondo/reference-manager/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/ncukondo/reference-manager/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/ncukondo/reference-manager/compare/v0.37.1...v0.38.0
 [0.37.1]: https://github.com/ncukondo/reference-manager/compare/v0.37.0...v0.37.1
