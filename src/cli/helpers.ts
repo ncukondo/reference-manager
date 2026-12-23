@@ -204,10 +204,14 @@ function refStdin(): void {
 /**
  * Ask a question on stderr and read one line of the answer from the terminal.
  * Callers check first that there is a terminal (isTTY).
+ * @param signal - Ends the question without an answer, as for a SIGINT that is no key
  * @returns The answer, or undefined when no answer will come: Ctrl+D, Ctrl+C, or a stdin that has
  *   ended (Ctrl+D at an earlier prompt, or a file given as stdin)
  */
-export async function readAnswer(prompt: string): Promise<string | undefined> {
+export async function readAnswer(
+  prompt: string,
+  signal?: AbortSignal
+): Promise<string | undefined> {
   if (process.stdin.readableEnded) {
     return undefined;
   }
@@ -227,6 +231,9 @@ export async function readAnswer(prompt: string): Promise<string | undefined> {
     output: process.stderr,
   });
 
+  const close = () => rl.close();
+  signal?.addEventListener("abort", close, { once: true });
+
   return new Promise<string | undefined>((resolve) => {
     let resolved = false;
 
@@ -240,6 +247,7 @@ export async function readAnswer(prompt: string): Promise<string | undefined> {
 
     // Handle Ctrl+C, Ctrl+D or unexpected close
     rl.on("close", () => {
+      signal?.removeEventListener("abort", close);
       if (!resolved) {
         resolved = true;
         resolve(undefined);
@@ -278,11 +286,11 @@ export class PromptCancelledError extends Error {
  * Like readConfirmation, for a command that stops when the user cancels.
  * @throws PromptCancelledError if no answer comes
  */
-export async function askConfirmation(prompt: string): Promise<boolean> {
+export async function askConfirmation(prompt: string, signal?: AbortSignal): Promise<boolean> {
   if (!isTTY()) {
     return true;
   }
-  const answer = await readAnswer(`${prompt} (y/N) `);
+  const answer = await readAnswer(`${prompt} (y/N) `, signal);
   if (answer === undefined) throw new PromptCancelledError();
   const normalized = answer.trim().toLowerCase();
   return normalized === "y" || normalized === "yes";

@@ -31,7 +31,7 @@ import type {
 } from "../../features/merge/index.js";
 import { hasDrops, openConflicts } from "../../features/merge/index.js";
 import { getLibraryBackupDirectory, listBackups } from "../../utils/backup.js";
-import { toVisibleJson, toVisibleLine } from "../../utils/printable.js";
+import { asSentence, toVisibleJson, toVisibleLine } from "../../utils/printable.js";
 import {
   ExitCode,
   PromptCancelledError,
@@ -104,7 +104,9 @@ interface Report {
  * - `stuck`: beside the library, perhaps under another name, as it could not be moved
  * - `changed`: beside the library with another content, or gone
  */
-type CopyNow = { type: "aside"; path: string } | { type: "kept" | "stuck" | "changed" };
+type CopyNow =
+  | { type: "aside"; path: string; isRecordLeft: boolean }
+  | { type: "kept" | "stuck" | "changed" };
 
 /** At most this many ids in an error; the plan has all */
 const MAX_LISTED = 20;
@@ -499,25 +501,30 @@ async function moveMergedCopy(
   context: ConflictsContext
 ): Promise<CopyNow> {
   try {
-    return { type: "aside", path: await setAside(copy, context) };
+    return { type: "aside", ...(await setAside(copy, context)) };
   } catch (error) {
     const isChanged = error instanceof ConflictCopyChangedError;
     const more =
       isRecorded && !isChanged ? " It is not named or merged again until it changes." : "";
-    warnAfterMerge(copy, `not set aside: ${messageOf(error)}${more}`);
+    warnAfterMerge(copy, `not set aside: ${asSentence(messageOf(error))}${more}`);
     return { type: isChanged ? "changed" : "stuck" };
   }
 }
 
 /**
  * Set the copy aside. It is recorded as merged before, so that it is not named or merged again if it stays
- * or the command is ended now. If that cannot be saved, a second merge finds nothing to do.
+ * or the command is ended after that. Ended before, or if the record cannot be saved, the copy is named again
+ * although the library has the merge: nothing is lost, but where the library's value was taken or the
+ * reference left, the two still differ, and the same questions come again.
  */
 async function finishCopy(
   copy: ConflictCopy,
   keep: boolean,
-  context: ConflictsContext
+  given: ConflictsContext
 ): Promise<CopyNow> {
+  // The merge is saved: Ctrl+C must not leave it half recorded. A second one ends the command at once
+  const { signal: _signal, ...findOptions } = given.findOptions;
+  const context = { ...given, findOptions };
   const failure = await markConflictCopyMerged(copy, context.findOptions).then(
     () => undefined,
     (error: unknown) => messageOf(error)
@@ -734,10 +741,15 @@ function describeRestore(backup: string | undefined, merged: Report[]): string[]
       : []
   );
   const names = merged.flatMap(({ plan: { copy }, copyNow }) => {
-    if (copyNow?.type === "kept") return [formatFileArgument(copy.name) ?? "<file>"];
+    if (copyNow?.type === "aside" && !copyNow.isRecordLeft) return [];
+    if (copyNow?.type === "kept" || copyNow?.type === "aside")
+      return [formatFileArgument(copy.name) ?? "<file>"];
     // It may have got another name; 'ref conflicts' lists it
     return copyNow?.type === "stuck" ? ["<file>"] : [];
   });
+  const isAllBeside = merged.every(
+    ({ copyNow }) => copyNow?.type !== "aside" || !copyNow.isRecordLeft
+  );
   return [
     `To undo the merge, decompress the backup from before it over the library (see 'Backups' in the README): ${toVisibleLine(backup)}`,
     ...(aside.length > 0
@@ -745,7 +757,7 @@ function describeRestore(backup: string | undefined, merged: Report[]): string[]
       : []),
     ...(names.length > 0
       ? [
-          `A copy that is still beside the library counts as merged also after that. To be able to merge it again: ref conflicts ignore --undo ${[...new Set(names)].join(" ")}`,
+          `${isAllBeside ? "A copy that is still beside the library" : "A copy that ref has a record of"} counts as merged also after that. To be able to merge it again: ref conflicts ignore --undo ${[...new Set(names)].join(" ")}`,
         ]
       : []),
   ];
@@ -790,16 +802,16 @@ async function planWithAnswers(
 
 /**
  * Without a terminal that is settled already
- * @param wasAsked - Whether there was a question before: a key for it must not answer this one
  * @throws PromptCancelledError if the answer is not yes
  */
-async function confirmMerge(reports: Report[], wasAsked: boolean): Promise<void> {
+async function confirmMerge(reports: Report[]): Promise<void> {
   if (reports.length === 0) return;
   const drops = describeDrops(reports);
   const question = drops ? `This drops ${drops}. Merge as shown?` : "Merge as shown?";
-  if (wasAsked && (await dropTypedAhead()).isInterrupted) throw new PromptCancelledError();
+  // A key pressed before the question, for another one or before the plan could be read, does not answer it
+  if ((await dropTypedAhead()).isInterrupted) throw new PromptCancelledError();
   if (interruptionSignal.aborted) throw new PromptCancelledError();
-  if (!(await askConfirmation(question))) throw new PromptCancelledError();
+  if (!(await askConfirmation(question, interruptionSignal))) throw new PromptCancelledError();
 }
 
 /** Save the plans, and tell what was done, or why nothing was */
@@ -841,24 +853,24 @@ async function planAndShow(
   { canAsk, dryRun, isJson }: Mode,
   library: Library,
   context: ConflictsContext
-): Promise<{ plans: MergePlan[]; wasAsked: boolean }> {
+): Promise<MergePlan[]> {
   const plans = await planAll(copies, options, library, context);
   if (plans.length > 1 && !isJson) print(SEVERAL_COPIES);
-  const wasAsked =
+  const isAsking =
     canAsk &&
     !dryRun &&
     plans.some(({ result }) => openConflicts(result).length > 0) &&
     !plans.some(({ refusedRemovals }) => refusedRemovals);
-  if (wasAsked) {
+  if (isAsking) {
     const plan = (review: PlanMergesOptions["review"]) =>
       planAll(copies, options, library, context, review);
-    return { plans: await planWithAnswers(plan), wasAsked };
+    return planWithAnswers(plan);
   }
   if (!isJson) {
     const text = plans.map((plan) => formatMergePlan(plan)).join("\n");
     print(text || "No conflict copy with changes to merge.");
   }
-  return { plans, wasAsked };
+  return plans;
 }
 
 async function mergeCopies(
@@ -872,10 +884,10 @@ async function mergeCopies(
   const canAsk = !isJson && isTTY();
   const mode: Mode = { dryRun, keep, isJson, canAsk, withoutQuestion: !canAsk && !yes };
 
-  const { plans, wasAsked } = await planAndShow(copies, options, mode, library, context);
+  const plans = await planAndShow(copies, options, mode, library, context);
   const reports = plans.map((plan) => createReport(plan, mode.withoutQuestion && !dryRun));
   const isReady = reports.every(({ status }) => status === "planned");
-  if (isReady && canAsk && !yes && !dryRun) await confirmMerge(reports, wasAsked);
+  if (isReady && canAsk && !yes && !dryRun) await confirmMerge(reports);
   await finishMerge(reports, mode, library, context);
 }
 

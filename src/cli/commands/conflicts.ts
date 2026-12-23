@@ -15,7 +15,7 @@ import {
 } from "../../features/conflict-copies/find.js";
 import { setAsideConflictCopy } from "../../features/conflict-copies/set-aside.js";
 import { displayWidth, padEndToWidth } from "../../utils/display-width.js";
-import { toVisible, toVisibleJson, toVisibleLine } from "../../utils/printable.js";
+import { asSentence, toVisible, toVisibleJson, toVisibleLine } from "../../utils/printable.js";
 import { ExitCode, exitWithError, loadConfigWithOverrides, setExitCode } from "../helpers.js";
 import { interruptionSignal } from "../interruption.js";
 
@@ -373,21 +373,27 @@ export function refuseWithoutLibrary(context: ConflictsContext): boolean {
  * @returns where it is now
  * @throws if it is not the copy that was listed, or cannot be moved. It is kept then
  */
-export async function setAside(copy: ConflictCopy, context: ConflictsContext): Promise<string> {
+/** @returns Where it is, and whether what ref knew of it, such as that it was merged, could not be forgotten */
+export async function setAside(
+  copy: ConflictCopy,
+  context: ConflictsContext
+): Promise<{ path: string; isRecordLeft: boolean }> {
   const { config } = context;
   const { path } = await setAsideConflictCopy(copy, {
     libraryPath: config.library,
     backupDirectory: config.backup.directory,
     maxAgeDays: config.backup.maxAgeDays,
   });
+  let isRecordLeft = false;
   await forgetConflictCopy(copy, context.findOptions).catch((error: unknown) => {
+    isRecordLeft = true;
     // A new copy under the name would not be told about if it was ignored
     const reason = messageOf(error);
     process.stderr.write(
-      `Warning: what ref knew of ${nameOf(copy)}, such as a mark to ignore it, could not be removed: ${reason}. Once a new copy has that name, run: ${suggestCommand("ref conflicts ignore --undo", copy.name)}\n`
+      `Warning: what ref knew of ${nameOf(copy)}, such as a mark to ignore it, could not be removed: ${asSentence(reason)} Once a new copy has that name, run: ${suggestCommand("ref conflicts ignore --undo", copy.name)}\n`
     );
   });
-  return path;
+  return { path, isRecordLeft };
 }
 
 export const formatSetAside = (copy: ConflictCopy, path: string) =>
@@ -398,7 +404,7 @@ async function setAsideAll(copies: ConflictCopy[], context: ConflictsContext): P
   let isComplete = true;
   for (const copy of copies) {
     try {
-      process.stdout.write(`${formatSetAside(copy, await setAside(copy, context))}\n`);
+      process.stdout.write(`${formatSetAside(copy, (await setAside(copy, context)).path)}\n`);
     } catch (error) {
       isComplete = false;
       const reason = messageOf(error);

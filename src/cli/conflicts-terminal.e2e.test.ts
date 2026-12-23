@@ -210,6 +210,21 @@ const suite = (name: string, prepare: () => Runtime) =>
       expect(titles()).toEqual(["B a", "B b", "B c"]);
     });
 
+    it("does not take keys typed before the plan for the confirmation if there was no question", () => {
+      const added = reference("d", {}, T1);
+      fs.writeFileSync(copyPath(), JSON.stringify([...items("A", T1), added]));
+      const { code, output } = merge([
+        { send: `y${ENTER}` },
+        { wait: "Merge as shown? (y/N) " },
+        { sleep: 1 },
+        { send: `n${ENTER}` },
+      ]);
+      expect(output.split("(y/N) ")[1]).toMatch(/^n\n/);
+      expect(output).toContain("Cancelled.");
+      expect(code).toBe(2);
+      expect(titles()).toEqual(["A a", "A b", "A c"]);
+    });
+
     /** Answers the first question, and the others with the library's value */
     const answerAll: Step[] = [
       READ,
@@ -233,6 +248,7 @@ const suite = (name: string, prepare: () => Runtime) =>
         [...answerAll, { wait: "With your answers:" }, { signal: "SIGINT" }],
       ],
       ["Ctrl+C at the confirmation", [...answerAll, { wait: "(y/N) " }, { send: CTRL_C }]],
+      ["SIGINT at the confirmation", [...answerAll, { wait: "(y/N) " }, { signal: "SIGINT" }]],
     ])("writes nothing after %s", (_name, steps) => {
       const { code, output } = merge([...question(1), ...steps]);
       // Together: how the process ended tells why there is no message

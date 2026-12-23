@@ -42,6 +42,24 @@ vi.mock("../helpers.js", async (importOriginal) => {
   };
 });
 
+/** What Ctrl+C aborts. The real one is final for the process */
+let interruption = new AbortController();
+vi.mock("../interruption.js", () => ({
+  get interruptionSignal() {
+    return interruption.signal;
+  },
+  renewInterruptionHandlers: () => {},
+}));
+let isForgetRefused = false;
+vi.mock("../../features/conflict-copies/find.js", async (importOriginal) => {
+  const find = await importOriginal<typeof import("../../features/conflict-copies/find.js")>();
+  const forgetConflictCopy: typeof find.forgetConflictCopy = async (...args) => {
+    if (isForgetRefused) throw new Error("EBUSY: the cache is locked");
+    return find.forgetConflictCopy(...args);
+  };
+  return { ...find, forgetConflictCopy };
+});
+
 /** Labels of the options to choose, or how a question ends without an answer */
 let choices: string[] = [];
 const conflictQuestions: { message: string; labels: string[] }[] = [];
@@ -119,6 +137,8 @@ describe("ref conflicts merge", () => {
     whileAsked = undefined;
     choices = [];
     isInterrupted = false;
+    isForgetRefused = false;
+    interruption = new AbortController();
     testDir = realpathSync.native(mkdtempSync(join(tmpdir(), "conflicts-merge-")));
     libraryPath = join(testDir, "library.json");
     backupDir = join(testDir, "backups");
@@ -339,7 +359,10 @@ describe("ref conflicts merge", () => {
       writeCopy("library-PC.json", cleanCopy());
       answer = true;
       await run({ yes: false });
-      expect(questions).toEqual(["This drops 1 value(s), 1 reference(s). Merge as shown?"]);
+      expect(questions).toEqual([
+        "(keys dropped)",
+        "This drops 1 value(s), 1 reference(s). Merge as shown?",
+      ]);
       expect(process.exitCode).toBe(0);
       expect(titles()).toEqual(["From A", "Title b", "Title d"]);
     });
@@ -361,7 +384,7 @@ describe("ref conflicts merge", () => {
       expect(questions).toEqual([]);
       writeCopy("library-PC.json", addingCopy());
       await run({ yes: false });
-      expect(questions).toEqual(["Merge as shown?"]);
+      expect(questions).toEqual(["(keys dropped)", "Merge as shown?"]);
       await run({ yes: false, dryRun: true });
       expect([questions, process.exitCode]).toEqual([[], 0]);
       await run({});
@@ -665,7 +688,7 @@ describe("ref conflicts merge", () => {
       expect(out()).toMatch(/^The copies are merged one after another\./);
       // Both have the title that the library has changed
       expect(out().match(/dropped: "Title a"/g)).toHaveLength(2);
-      expect(questions).toEqual(["This drops 1 value(s). Merge as shown?"]);
+      expect(questions).toEqual(["(keys dropped)", "This drops 1 value(s). Merge as shown?"]);
       expect(out()).toMatch(
         /decompress in the same way:\n {2}.*library-PC\.json\.gz -> .*library-PC\.json\n {2}.*PC2\.json\.gz -> .*library-PC2\.json\n$/
       );
@@ -820,7 +843,7 @@ describe("ref conflicts merge", () => {
       answer = true;
       await run({ yes: false, prefer: "copy" });
       expect(conflictQuestions).toEqual([]);
-      expect(questions).toEqual(["This drops 3 value(s). Merge as shown?"]);
+      expect(questions).toEqual(["(keys dropped)", "This drops 3 value(s). Merge as shown?"]);
       expect(process.exitCode).toBe(0);
     });
 
@@ -974,6 +997,131 @@ describe("ref conflicts merge", () => {
       expect(again).toEqual(planned);
       await run({ prefer: "copy" });
       expect(process.exitCode).toBe(0);
+      expect(library()).toEqual(merged);
+    });
+
+    /** Do what the output says about undoing the merge, and about merging again */
+    const undoAsTold = async (text: string, meanwhile = async () => {}) => {
+      const [, backup = ""] = /README\): (.*\.json\.gz)\n/.exec(text) ?? [];
+      writeFileSync(libraryPath, gunzipSync(readFileSync(backup)));
+      await meanwhile();
+      for (const [, stored = "", target = ""] of text.matchAll(/^ {2}(\S.*\.gz) -> (.*)$/gm)) {
+        writeFileSync(target, gunzipSync(readFileSync(stored)));
+      }
+      const [, names] = /ref conflicts ignore --undo (.*)\n$/.exec(text) ?? [];
+      const files = [...(names ?? "").matchAll(/"([^"]+)"|(\S+)/g)].map(
+        (name) => name[1] ?? name[2] ?? ""
+      );
+      if (names) await handleConflictsIgnoreAction(files, { undo: true }, globalOpts());
+    };
+
+    /** As `ref` on another computer writes it: a merge can give exactly this content */
+    const writeCopyByRef = async (name: string, changes: [string, Partial<CslItem>][]) => {
+      const path = join(testDir, "other.json");
+      writeFileSync(path, readFileSync(libraryPath));
+      const opened = await Library.load(path, {
+        backup: { directory: join(testDir, "other"), maxGenerations: 50, maxAgeDays: 365 },
+      });
+      for (const [id, fields] of changes) await opened.write((draft) => draft.update(id, fields));
+      writeFileSync(join(testDir, name), readFileSync(path));
+      rmSync(path);
+    };
+
+    it.each(
+      [1, 2].flatMap((copies) =>
+        [false, true].flatMap((keep) =>
+          [false, true].flatMap((isWrittenBefore) =>
+            [false, true].map((isWrittenAfter) => ({
+              copies,
+              keep,
+              isWrittenBefore,
+              isWrittenAfter,
+            }))
+          )
+        )
+      )
+    )(
+      "is merged again after the undoing with the same questions and result: $copies copies, --keep: $keep, written before the undoing: $isWrittenBefore, after: $isWrittenAfter",
+      async ({ copies, keep, isWrittenBefore, isWrittenAfter }) => {
+        // In the format of ref, as the library is after a write
+        await writeCopyByRef("library (1).json", [["b", { title: "First" }]]);
+        if (copies === 2) {
+          const changes = { title: "Second", note: "Note" };
+          await writeCopyByRef("library (2).json", [["b", changes]]);
+        }
+        answer = true;
+        const merge = async () => {
+          choices = copies === 2 ? [COPYS] : [];
+          await run({ yes: false, keep });
+          expect(process.exitCode, err()).toBe(0);
+          return { asked: [...conflictQuestions], text: out() };
+        };
+        const first = await merge();
+        expect(first.asked).toHaveLength(copies - 1);
+        const merged = library();
+        expect(merged[1]?.title).toBe(copies === 2 ? "Second" : "First");
+
+        if (isWrittenBefore) await update("c", { note: "Later" });
+        // Any command looks for copies
+        await list();
+        await undoAsTold(first.text, async () => {
+          if (isWrittenAfter) await update("c", { note: "After" });
+        });
+        expect((await list()).map(({ verdict }: { verdict: string }) => verdict)).toEqual(
+          Array.from({ length: copies }, () => "has-changes")
+        );
+
+        const again = await merge();
+        expect(again.asked).toEqual(first.asked);
+        const [a, b, c] = library();
+        expect([a, b]).toEqual(merged.slice(0, 2));
+        if (isWrittenAfter) expect(c?.note).toBe("After");
+        else expect(c).toEqual(merged[2]);
+      }
+    );
+
+    /** Ctrl+C while the library is being written: the merge is saved */
+    const interruptWrite = () => {
+      const write = Library.prototype.write;
+      return vi.spyOn(Library.prototype, "write").mockImplementation(async function (
+        this: Library,
+        ...args
+      ) {
+        const result = await write.apply(this, args);
+        interruption.abort(new Error("Interrupted by SIGINT. The change was not saved"));
+        return result;
+      } as typeof write);
+    };
+
+    it.each([false, true])(
+      "is recorded and moved also after Ctrl+C during the write, --keep: %s",
+      async (keep) => {
+        writeCopy("library-PC.json", cleanCopy());
+        const spy = interruptWrite();
+        try {
+          await run({ keep });
+        } finally {
+          spy.mockRestore();
+        }
+        expect([err(), process.exitCode]).toEqual(["", 0]);
+        expect(existsSync(copyPath())).toBe(keep);
+        interruption = new AbortController();
+        expect(await list()).toMatchObject(keep ? [{ merged: true }] : []);
+      }
+    );
+
+    it("needs ignore --undo too if it could not be forgotten, and the output says so", async () => {
+      writeCopy("library-PC.json", cleanCopy());
+      isForgetRefused = true;
+      await run();
+      expect(err()).toMatch(/could not be removed: EBUSY: the cache is locked\. Once/);
+      const text = out();
+      expect(text).toMatch(/ref has a record of.*ref conflicts ignore --undo library-PC\.json\n$/);
+      const merged = library();
+      await undoAsTold(text);
+      expect(await list()).toMatchObject([{ merged: false, verdict: "has-changes" }]);
+      isForgetRefused = false;
+      await run();
       expect(library()).toEqual(merged);
     });
   });

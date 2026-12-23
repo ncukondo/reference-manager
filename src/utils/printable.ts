@@ -11,6 +11,9 @@ export function toPrintable(text: string): string {
   return text.split("\n").map(toPrintableLine).join("\n");
 }
 
+/** With a full stop, so that another sentence can follow: the messages of the system have none */
+export const asSentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
 /** Characters that are not visible on their own */
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 /** Choose the form of the character before them, as in many emoji */

@@ -293,15 +293,34 @@ describe("setAsideConflictCopy", () => {
   });
 
   it("gives the copy its name back and removes the stored file if it cannot be deleted", async () => {
+    let isLocked = true;
     const options_ = options(NOW, {
-      rm: async () => {
+      rm: async (path) => {
+        if (!isLocked) return rm(path);
+        isLocked = false;
         throw errorWithCode("EACCES");
       },
     });
 
-    await expect(setAsideConflictCopy(copy, options_)).rejects.toThrow("EACCES");
+    await expect(setAsideConflictCopy(copy, options_)).rejects.toThrow(/EACCES[^.]*$/);
     expect(readFileSync(copyPath, "utf-8")).toBe(content);
     expect(filesBeside()).toEqual(["library-PC.json"]);
+    expect(storedFiles()).toEqual([]);
+  });
+
+  it("names both files if the copy still cannot be deleted under the name it was held by", async () => {
+    const options_ = options(NOW, {
+      rm: async () => {
+        throw errorWithCode("EBUSY");
+      },
+    });
+
+    const error = await setAsideConflictCopy(copy, options_).catch((caught: Error) => caught);
+
+    const [name, held] = filesBeside().sort();
+    expect([name, held]).toEqual(["library-PC.json", expect.stringContaining(".set-aside-")]);
+    expect((error as Error).message).toMatch(/EBUSY\. The copy is now beside the library under/);
+    expect((error as Error).message).toContain(`two names, ${name} and ${held};`);
     expect(storedFiles()).toEqual([]);
   });
 
