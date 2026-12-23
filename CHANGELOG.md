@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`ref add <DOI>` keeps organizations as authors** (#205): Crossref gives an organization as `name`, and such an
+  author disappeared without a warning. Now it is stored as an organization (`literal`), in its place among the
+  authors, editors and the other names, and `ref check --fix` stores it too
+  - References in the library are not changed. To find those with a DOI and without an author, or with an author
+    without a name:
+
+    ```bash
+    ref export --all | jq -r '.[] | select(.DOI and ((.author // []) | length == 0 or any(.[]; (.family or .given or .literal) | not))) | .id'
+    ```
+
+    Some of these have no author at Crossref either. References that lost an organization but kept other authors are
+    not found so: `ref check <id>` reports a different `author` for them. In both cases,
+    `ref check <id> --fix` updates the authors, with the other fields that differ; or add the organization with
+    `ref edit <id>`
 - **`ref attach sync` recognizes a file whose name changed only in case** (#188): after `fulltext.pdf` was
   renamed to `Fulltext.pdf` in a file manager, `--yes` recorded it as a supplement, renamed it to
   `supplement-Fulltext.pdf` and left the fulltext entry without a file. Now it stays the same attachment, with its role

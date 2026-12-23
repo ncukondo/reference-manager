@@ -314,8 +314,26 @@ validated, so that a DOI gives the same record whichever path answers:
 | `subtitle` | CSL has none: joined to the title with `: `, or ` : ` for JaLC's records (the separator JaLC uses in its records at doi.org, so a JaLC DOI gets the same title on both paths). Not joined when the title already holds it; then dropped |
 | `ISSN` | Written `NNNN-NNNN` (doi.org's JaLC records omit the hyphen) |
 | `id` missing | The DOI |
+| `name` in name fields | An organization: see below |
 
 Values are kept as fetched otherwise: Japanese titles and names (`family`/`given`) are saved unchanged.
+
+**Organizations** (#205): Crossref gives one as `{"name": "World Health Organization"}`, which is not CSL and which
+citation-js and the validation would drop. In `author`, `editor` and every other name field of CSL, it becomes a
+`literal`, in its place in the list. Of such an entry only the name is kept, not `sequence` or `affiliation`. An entry
+with a `family` name stays a person, also if it has a `name`. Other lists, such as `funder`, are left alone. The other
+sources:
+
+| Source | Organizations |
+|--------|---------------|
+| PubMed (PMC Citation Exporter) | `literal` is kept, and `name` is read as above |
+| DOIs of other agencies at doi.org | The same |
+| arXiv | Every author is a `literal` |
+| JaLC REST API | A `last_name` is a `family` name; a creator with only a `first_name` is a `literal` |
+| ISBN (Google Books, Open Library) | Not lost, but not told from persons: the services give each author as one text, which citation-js splits (`given` World Health, `family` Organization) |
+
+`ref check --fix` fetches references in the same way, so it adds organizations that an earlier version lost. See:
+`src/features/import/organizations.ts`.
 
 **Fallback**, when content negotiation fails or its record is invalid even once normalized: doi.org's
 `/doiRA/<DOI>` tells the registration agency, and its API is asked.
@@ -336,7 +354,7 @@ record's `content_language`, else the first given:
 | `content_type` JA / BK / RD | `article-journal` / `book` / `dataset`; others: inferred as above |
 | `book_classification` of BK: 02 / 03 / 01, 04, other | `report` / `thesis` / `book` (04 is conference proceedings: CSL has no such type) |
 | `title_list[].title`, `subtitle` | `title` (subtitle joined as above) |
-| `creator_list[].names[]` `last_name`, `first_name` | `author[]` `family`, `given` |
+| `creator_list[].names[]` `last_name`, `first_name` | `author[]` `family`, `given`; `literal` without a `last_name` |
 | `journal_title_name_list[]` of type `full` | `container-title` |
 | `publisher_list[].publisher_name` | `publisher` |
 | `publication_date` | `issued` |
