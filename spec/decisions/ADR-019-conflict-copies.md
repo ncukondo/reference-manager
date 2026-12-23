@@ -213,7 +213,8 @@ Three rules follow:
    the base has. If the other side is as in the base, this is not taken for a change: a field is a conflict, whatever
    the older value is, and a tag, an attachment or a reference stays and is reported. (Until the third review of #202, only
    a side with just the older value counted. A side that had missed a change and then changed the same field itself was
-   taken for the newer one. The looser rule makes about 3% more conflicts.)
+   taken for the newer one. In 1,000 random histories per condition, the looser rule
+   makes 4% more conflicts where several follow one another, and 14% more, up to 31%, with a single one.)
 
 If the backup shares few references with the copy or with the library (less than half of the smaller of the two),
 there is no common ancestor.
@@ -303,6 +304,8 @@ The base can be wrong, and the merge cannot know. So the user must be able to no
 - **Terminal**: the plan is confirmed before the write; the default is no. `--yes` skips the question.
 - **Not a terminal, or `-o json`**: if something is dropped, nothing is written, **exit 2**, unless `--yes` is given.
   Otherwise it is written: requiring `--yes` there too would make scripts give it always, and it would mean nothing.
+- Most merges drop something, as each change of one side replaces the other's older value: 70% to 90% of those in the
+  random histories. The plan cannot tell these from a wrong choice, so it shows all of them.
 - `--yes` stands for the confirmation only. A conflict still needs a side, and many removals `--allow-removals`: that
   guard is against the wrong file, which `--yes` in a script would not notice.
 - At the end, the backup from before the merge is named.
