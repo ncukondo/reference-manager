@@ -28,23 +28,27 @@ const REPEATED_SIGNAL_MS = 200;
 export const interruptionSignal: AbortSignal = controller.signal;
 
 function interrupt(signal: InterruptingSignal): void {
-  if (signal === "SIGINT" && isKeyboardIgnored) return;
   if (stopper) {
-    if (stopper.signal.aborted) return;
-    process.exitCode = EXIT_CODES[signal];
-    handlersRemoved = new Promise((resolve) => {
-      setTimeout(() => {
-        stopHandlingInterruptions();
-        resolve();
-      }, REPEATED_SIGNAL_MS);
-    });
-    stopper.abort(new InterruptedError(signal));
+    stopToSave(signal, stopper);
     return;
   }
+  if (signal === "SIGINT" && isKeyboardIgnored) return;
   // The next one ends the process at once, wherever it is. The library stays complete also then
   stopHandlingInterruptions();
   process.exitCode = EXIT_CODES[signal];
   controller.abort(new InterruptedError(signal));
+}
+
+function stopToSave(signal: InterruptingSignal, current: AbortController): void {
+  if (current.signal.aborted) return;
+  process.exitCode = EXIT_CODES[signal];
+  handlersRemoved = new Promise((resolve) => {
+    setTimeout(() => {
+      stopHandlingInterruptions();
+      resolve();
+    }, REPEATED_SIGNAL_MS);
+  });
+  current.abort(new InterruptedError(signal));
 }
 
 export function handleInterruptions(): void {
