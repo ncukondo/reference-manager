@@ -38,11 +38,11 @@ nothing is lost yet, and what to type. ADR-019 step 4 asks for that, and for the
 
 ## Manual Verification
 
-- [ ] Every command and output in the section was run on a made-up library in a temporary folder with two simulated
+- [x] Every command and output in the section was run on a made-up library in a temporary folder with two simulated
   computers (ADR-019, "Testing without cloud drives"), the undo steps included, and copied from there
-- [ ] A copy brought from elsewhere and named `library (1).json` is found and merged
+- [x] A copy brought from elsewhere and named `library (1).json` is found and merged
 
 ## Completion Checklist
 
-- [ ] Lint, typecheck and unit tests pass; links and anchors in both READMEs work
+- [x] Lint, typecheck and unit tests pass; links and anchors in both READMEs work
 - [ ] CI passes
