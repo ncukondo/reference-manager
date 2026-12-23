@@ -5,6 +5,7 @@
  * (citation-js) fails. `fetch` then answers the DOI fallback from fixtures:
  * - doi.org /doiRA/<DOI>: JaLC for 10.11307/..., DataCite for 10.5281/..., not registered otherwise
  * - JaLC REST API /dois/<DOI>: the record of jalc-doi.json
+ * - Crossref REST API /works/<DOI>, asked by `ref check` (#192): 503 for 10.5555/..., 404 otherwise
  * Any other request fails, naming its URL.
  */
 import "./no-network.mjs";
@@ -14,6 +15,7 @@ const jalcRecord = JSON.parse(readFileSync(new URL("./jalc-doi.json", import.met
 const AGENCIES = { 10.11307: "JaLC", 10.5281: "DataCite" };
 const DOI_RA = "https://doi.org/doiRA/";
 const JALC = "https://api.japanlinkcenter.org/dois/";
+const CROSSREF = "https://api.crossref.org/works/";
 
 globalThis.fetch = async (input) => {
   const url = String(input instanceof Request ? input.url : input);
@@ -29,6 +31,14 @@ globalThis.fetch = async (input) => {
     return doi === jalcRecord.data.doi
       ? Response.json(jalcRecord)
       : Response.json({ status: "NG" }, { status: 404 });
+  }
+  if (url.startsWith(CROSSREF)) {
+    const doi = decodeURIComponent(url.slice(CROSSREF.length));
+    const status = doi.startsWith("10.5555/") ? 503 : 404;
+    return new Response("", {
+      status,
+      statusText: status === 503 ? "Service Unavailable" : "Not Found",
+    });
   }
   throw new Error(`no network in test-jalc-doi.sh (test-fixtures/jalc-doi-network.mjs): ${url}`);
 };

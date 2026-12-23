@@ -430,7 +430,7 @@ sources:
 | `RA: JaLC` | JaLC REST API (`api.japanlinkcenter.org/dois/<DOI>`) |
 | Another RA (DataCite, mEDRA, ...) | None: `doi.org failed for <RA> DOI <DOI>: <error>` |
 | `status: DOI does not exist` or `Invalid DOI` | None: `DOI <DOI> is not registered (doi.org: <status>)`, `not_found` |
-| `status: Unknown`, an error status, a timeout, no answer | Crossref REST API, as before; if it fails too, its error ends with `; doi.org could not tell its registration agency (<why>)` |
+| `status: Unknown`, `RA: Unknown` or another placeholder, an error status, a timeout, no answer | Crossref REST API, as before; if it fails too, its error ends with `; doi.org could not tell its registration agency (<why>)` |
 
 JaLC REST API records are mapped as follows; titles, names, journal and publisher are taken in the
 record's `content_language`, else the first given:

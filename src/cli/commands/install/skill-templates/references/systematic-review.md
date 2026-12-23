@@ -59,7 +59,7 @@ ref fulltext convert <id>
 ## 4. Quality Check
 
 ```bash
-# Check for retractions or corrections
+# Check for retractions or corrections ([UNVERIFIED]: not checked, the output says why)
 ref check <id>
 
 # Retractions only, without comparing the metadata against upstream sources

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { CheckResult } from "../../features/check/types.js";
+import type { CheckResult, Unverified } from "../../features/check/types.js";
 import type { CheckOperationResult } from "../../features/operations/check.js";
 import type { ExecutionContext } from "../execution-context.js";
 import {
@@ -41,7 +41,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 1, ok: 1, warnings: 0, skipped: 0 },
+        summary: { total: 1, ok: 1, warnings: 0, unverified: 0, skipped: 0 },
       };
       mockCheck.mockResolvedValue(mockResult);
 
@@ -58,7 +58,7 @@ describe("check command", () => {
     it("should pass --all option", async () => {
       const mockResult: CheckOperationResult = {
         results: [],
-        summary: { total: 0, ok: 0, warnings: 0, skipped: 0 },
+        summary: { total: 0, ok: 0, warnings: 0, unverified: 0, skipped: 0 },
       };
       mockCheck.mockResolvedValue(mockResult);
 
@@ -72,7 +72,7 @@ describe("check command", () => {
     it("should pass --search option", async () => {
       const mockResult: CheckOperationResult = {
         results: [],
-        summary: { total: 0, ok: 0, warnings: 0, skipped: 0 },
+        summary: { total: 0, ok: 0, warnings: 0, unverified: 0, skipped: 0 },
       };
       mockCheck.mockResolvedValue(mockResult);
 
@@ -86,7 +86,7 @@ describe("check command", () => {
     it("should pass --uuid and --days options", async () => {
       const mockResult: CheckOperationResult = {
         results: [],
-        summary: { total: 0, ok: 0, warnings: 0, skipped: 0 },
+        summary: { total: 0, ok: 0, warnings: 0, unverified: 0, skipped: 0 },
       };
       mockCheck.mockResolvedValue(mockResult);
 
@@ -108,7 +108,7 @@ describe("check command", () => {
     it("should pass --no-save option", async () => {
       const mockResult: CheckOperationResult = {
         results: [],
-        summary: { total: 0, ok: 0, warnings: 0, skipped: 0 },
+        summary: { total: 0, ok: 0, warnings: 0, unverified: 0, skipped: 0 },
       };
       mockCheck.mockResolvedValue(mockResult);
 
@@ -148,7 +148,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 1, ok: 0, warnings: 1, skipped: 0 },
+        summary: { total: 1, ok: 0, warnings: 1, unverified: 0, skipped: 0 },
       };
 
       const output = formatCheckTextOutput(result);
@@ -171,7 +171,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 1, ok: 1, warnings: 0, skipped: 0 },
+        summary: { total: 1, ok: 1, warnings: 0, unverified: 0, skipped: 0 },
       };
 
       const output = formatCheckTextOutput(result);
@@ -197,7 +197,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 1, ok: 0, warnings: 1, skipped: 0 },
+        summary: { total: 1, ok: 0, warnings: 1, unverified: 0, skipped: 0 },
       };
 
       const output = formatCheckTextOutput(result);
@@ -226,7 +226,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 2, ok: 1, warnings: 1, skipped: 0 },
+        summary: { total: 2, ok: 1, warnings: 1, unverified: 0, skipped: 0 },
       };
 
       const output = formatCheckTextOutput(result);
@@ -259,7 +259,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 1, ok: 0, warnings: 1, skipped: 0 },
+        summary: { total: 1, ok: 0, warnings: 1, unverified: 0, skipped: 0 },
       };
 
       const output = formatCheckTextOutput(result);
@@ -291,7 +291,7 @@ describe("check command", () => {
             message: "2 references have the id ...",
           },
         ],
-        summary: { total: 3, ok: 0, warnings: 3, skipped: 0 },
+        summary: { total: 3, ok: 0, warnings: 3, unverified: 0, skipped: 0 },
       });
 
       expect(output).toContain("Run: ref update u-1 --uuid");
@@ -324,7 +324,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 1, ok: 0, warnings: 1, skipped: 0 },
+        summary: { total: 1, ok: 0, warnings: 1, unverified: 0, skipped: 0 },
       };
 
       const output = formatCheckTextOutput(result);
@@ -364,7 +364,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 3, ok: 1, warnings: 2, skipped: 0 },
+        summary: { total: 3, ok: 1, warnings: 2, unverified: 0, skipped: 0 },
       };
 
       const output = formatCheckTextOutput(result);
@@ -389,7 +389,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 1, ok: 0, warnings: 1, skipped: 0 },
+        summary: { total: 1, ok: 0, warnings: 1, unverified: 0, skipped: 0 },
       };
 
       const output = formatCheckJsonOutput(result);
@@ -411,7 +411,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 1, ok: 1, warnings: 0, skipped: 0 },
+        summary: { total: 1, ok: 1, warnings: 0, unverified: 0, skipped: 0 },
       };
 
       const output = formatCheckJsonOutput(result);
@@ -437,7 +437,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 1, ok: 1, warnings: 0, skipped: 0 },
+        summary: { total: 1, ok: 1, warnings: 0, unverified: 0, skipped: 0 },
       };
 
       const items = new Map([["uuid-1", item]]);
@@ -466,7 +466,7 @@ describe("check command", () => {
       );
 
       const output = formatCheckJsonOutput(
-        { results, summary: { total: 2, ok: 2, warnings: 0, skipped: 0 } },
+        { results, summary: { total: 2, ok: 2, warnings: 0, unverified: 0, skipped: 0 } },
         { full: true, items }
       );
 
@@ -501,7 +501,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 1, ok: 0, warnings: 1, skipped: 0 },
+        summary: { total: 1, ok: 0, warnings: 1, unverified: 0, skipped: 0 },
       };
 
       const output = formatCheckTextOutput(result);
@@ -525,7 +525,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 1, ok: 0, warnings: 1, skipped: 0 },
+        summary: { total: 1, ok: 0, warnings: 1, unverified: 0, skipped: 0 },
       };
 
       const output = formatCheckTextOutput(result);
@@ -548,7 +548,7 @@ describe("check command", () => {
             checkedSources: ["crossref"],
           },
         ],
-        summary: { total: 1, ok: 0, warnings: 1, skipped: 0 },
+        summary: { total: 1, ok: 0, warnings: 1, unverified: 0, skipped: 0 },
       };
 
       const output = formatCheckTextOutput(result);
@@ -588,12 +588,73 @@ describe("check command", () => {
     });
   });
 
+  describe("references that could not be verified (#192)", () => {
+    const base = { uuid: "u", checkedAt: "2026-02-15T10:00:00.000Z", checkedSources: [] };
+    const notCovered: Unverified = {
+      source: "crossref",
+      parts: ["metadata", "updates"],
+      reason: "other_agency",
+      agency: "JaLC",
+      message: "Not covered by Crossref: metadata",
+    };
+    const result: CheckOperationResult = {
+      results: [
+        { ...base, id: "jalc", status: "unverified", findings: [], unverified: [notCovered] },
+        {
+          ...base,
+          id: "both",
+          status: "warning",
+          findings: [{ type: "retracted", message: "This article was retracted" }],
+          unverified: [notCovered],
+        },
+      ],
+      summary: { total: 2, ok: 0, warnings: 1, unverified: 1, skipped: 0 },
+    };
+
+    it("should be shown with the reason, also beside a finding, and counted", () => {
+      expect(formatCheckTextOutput(result).split("\n")).toEqual([
+        "[UNVERIFIED] jalc",
+        "  Not covered by Crossref: metadata",
+        "",
+        "[RETRACTED] both",
+        "  This article was retracted",
+        "  Not covered by Crossref: metadata",
+        "",
+        "Summary: 2 checked, 1 retracted, 1 unverified",
+      ]);
+    });
+
+    it("should say which finding is kept from an earlier check", () => {
+      const kept: CheckResult = {
+        ...base,
+        id: "kept",
+        status: "warning",
+        findings: [
+          { type: "metadata_outdated", message: "Updated" },
+          { type: "retracted", message: "Retracted", keptFrom: "2026-02-14T10:00:00.000Z" },
+        ],
+      };
+      const lines = formatCheckTextOutput({ ...result, results: [kept] }).split("\n");
+      expect(lines[0]).toBe("[RETRACTED] kept");
+      expect(lines.slice(3, 5)).toEqual([
+        "  Retracted",
+        "  Kept from the check of 2026-02-14: it could not be checked again this time",
+      ]);
+    });
+
+    it("should be in the JSON output", () => {
+      const json = JSON.parse(JSON.stringify(formatCheckJsonOutput(result)));
+      expect(json.results[0]).toMatchObject({ status: "unverified", unverified: [notCovered] });
+      expect(json.summary.unverified).toBe(1);
+    });
+  });
+
   describe("results that were not saved", () => {
     it("should be named after the summary", () => {
       const output = formatCheckTextOutput({
         results: [],
         notSaved: [{ id: "a", reason: "It was removed meanwhile" }],
-        summary: { total: 0, ok: 0, warnings: 0, skipped: 0 },
+        summary: { total: 0, ok: 0, warnings: 0, unverified: 0, skipped: 0 },
       });
 
       expect(output.split("\n").slice(-2)).toEqual([
@@ -619,7 +680,7 @@ describe("check command", () => {
             message: "2 references have the uuid ...",
           },
         ],
-        summary: { total: 0, ok: 0, warnings: 0, skipped: 0 },
+        summary: { total: 0, ok: 0, warnings: 0, unverified: 0, skipped: 0 },
       });
 
       expect(output.split("\n").slice(-3)).toEqual([

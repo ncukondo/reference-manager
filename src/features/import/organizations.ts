@@ -4,7 +4,8 @@
  * fetched records would drop it. See "Organizations" in spec/features/add.md.
  */
 
-import { isRecord, nonEmptyString } from "./doi-records.js";
+import { nonEmptyString } from "./doi-records.js";
+import { isRecord } from "./request.js";
 
 /** The name fields of CSL. A record has other lists with a `name`, such as `funder` */
 const NAME_FIELDS = [

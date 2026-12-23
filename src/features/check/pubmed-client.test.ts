@@ -115,19 +115,80 @@ describe("queryPubmed", () => {
     expect(result.error).toContain("500");
   });
 
-  it("should handle missing PMID in response", async () => {
-    mockFetch.mockResolvedValueOnce({
+  it("should fail when the answer does not have the PMID (#192)", async () => {
+    const record = (fields: object) => ({ result: { "99999999": fields } });
+    for (const body of [
+      record({}),
+      record({ uid: "99999999", title: "No pubtype" }),
+      record({ pubtype: "Retracted Publication" }),
+      record({ pubtype: [null] }),
+      { result: {} },
+      { error: "API rate limit exceeded" },
+      {},
+      null,
+    ]) {
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => body });
+      expect(await queryPubmed("99999999")).toMatchObject({
+        success: false,
+        reason: "fetch_error",
+      });
+    }
+  });
+
+  it("should tell a PMID that PubMed does not have from other failures (#192)", async () => {
+    const answer = (error: string) => ({
       ok: true,
       json: async () => ({
-        result: {},
+        result: { uids: ["99999999"], "99999999": { uid: "99999999", error } },
       }),
     });
+    mockFetch.mockResolvedValueOnce(answer("cannot get document summary"));
+    expect(await queryPubmed("99999999")).toMatchObject({ success: false, reason: "not_found" });
 
-    const result = await queryPubmed("99999999");
+    mockFetch.mockResolvedValueOnce(answer("backend failure"));
+    expect(await queryPubmed("99999999")).toMatchObject({
+      success: false,
+      reason: "fetch_error",
+      error: expect.stringContaining("backend failure"),
+    });
+  });
 
-    expect(result.success).toBe(true);
-    if (!result.success) return;
-    expect(result.isRetracted).toBe(false);
+  it("should give up after 10 seconds, and say so (#192)", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    mockFetch.mockRejectedValueOnce(new DOMException("aborted", "TimeoutError"));
+
+    const result = await queryPubmed("12345678");
+
+    expect(timeout).toHaveBeenCalledWith(10000);
+    expect(mockFetch.mock.calls[0]?.[1]?.signal).toBe(timeout.mock.results[0]?.value);
+    expect(result).toEqual({
+      success: false,
+      reason: "timeout",
+      error: "PubMed did not answer within 10 seconds for PMID 12345678",
+    });
+  });
+
+  it("should send no request for a malformed PMID (#192)", async () => {
+    for (const pmid of ["PMC123", "PMID: 123", "12345678 ", "0", "1,2"]) {
+      expect(await queryPubmed(pmid)).toEqual({
+        success: false,
+        reason: "invalid_identifier",
+        error: `"${pmid}" is not a PMID (a number such as 12345678)`,
+      });
+    }
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("should take a record without publication types as neither retracted nor of concern", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ result: { "12345678": { uid: "12345678", pubtype: [] } } }),
+    });
+    expect(await queryPubmed("12345678")).toEqual({
+      success: true,
+      isRetracted: false,
+      hasConcern: false,
+    });
   });
 
   it("should detect expression of concern via pubtype", async () => {

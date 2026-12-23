@@ -58,7 +58,7 @@ ref add 10.1234/example -o json | jq -r '.added[0].id'
 ## 4. Verify Before Submission
 
 ```bash
-# Check all cited references for retractions
+# Check all cited references for retractions ([UNVERIFIED]: not checked, the output says why)
 ref check <id1> <id2> <id3>
 
 # Compare the metadata with Crossref/PubMed (done by default; --no-metadata skips it)
