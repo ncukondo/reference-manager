@@ -190,11 +190,12 @@ does not have could be removed. If that is because the library is empty, the mes
    nothing for any copy and exit with **2**, also with `--dry-run`. In a terminal too, until ADR-019, step 3.
    Otherwise `--dry-run` ends here, with 0
 4. **Confirm**, once for all copies (below)
-5. **Write**, one `Library.write()` per copy: the merge runs again on the draft, under the lock. Anything that the
-   plan lists must still be the same: if others have written something that changes it, also only a kept value, nothing
-   of this copy is saved, the command says so, names the copies merged before, and exits with 1. What they wrote
-   elsewhere stays
-6. Name the backup of the library from before the first copy, to undo the merge
+5. **Write**, one `Library.write()` per copy: the merge runs again on the draft, under the lock. The result must be
+   just what the plan says, also what is only kept. So **nearly any write by others since the plan stops the merge**,
+   also `ref add` of an unrelated reference, which would be one more that only the library has. Then nothing of this copy
+   is saved, what the others wrote stays, the command says so, names the copies merged before, and exits with 1
+6. Name the backup of the library from before the first copy, to undo the merge, and the `ignore --undo` that is needed
+   after that to merge the copies again: they are recorded as merged (7)
 7. Record the copy as merged: it is not named or merged again until its content changes. It stays in the
    folder; `set-aside` takes it without `--force`. After restoring the library from a backup,
    `ignore --undo` takes the record back
@@ -206,9 +207,10 @@ does not have could be removed. If that is because the library is empty, the mes
 | `--yes` | Writes | Writes |
 
 Dropped means: a value, tag or attachment entry of either version is not in the result, a reference is removed or left
-out, or gets another id. An answer other than yes, or Ctrl+C: `Cancelled.`, exit 2. `--yes` stands only for the
-confirmation, as with `remove` and `attach sync`: not for `--prefer`, nor for `--allow-removals`. If several of them are
-missing, the message names all. In a terminal, what drops nothing is asked too, as the common ancestor is only
+out, or gets another id, or a finding of `ref check` goes (below). What several copies of a run drop alike counts once. An answer other than yes, or Ctrl+C: `Cancelled.`, exit 2. `--yes` stands only for the
+confirmation, as with `attach sync` (`remove` has `--force`, and does not ask without a terminal): not for `--prefer`, nor for `--allow-removals`. If several of them are
+missing, the message names all. With an open conflict it names `--yes` too, although nothing may be dropped yet, as the
+decision drops one of the two values, and advises to look at the plan with the decision first. In a terminal, what drops nothing is asked too, as the common ancestor is only
 inferred and the user has just seen the plan.
 
 `--prefer library|copy` decides all conflicts; the other changes of both sides are merged all the same. There is
@@ -321,6 +323,8 @@ top-level CSL field, or one key of `custom`.
 | Field changed on one side, or on both to the same value | That value |
 | Changed on both to different values, or changed and removed | **Conflict** |
 | `custom.tags`, file list of `custom.attachments` | Additions and removals of both sides; in doubt (above), all that either side has |
+| `custom.tags` or the file list only in another order | No difference: the library's order stays, nothing is written |
+| `custom.check` | **Never a conflict**: the record with the later `checked_at` (the library's if none is later), or the only one there is, since `ref check` can be run again. Only counted in the plan (`checks`). But a reference is listed, and counts as dropped, if the record left out has a finding that the one taken lacks, such as a retraction; not one about the metadata |
 | A file that both sides describe differently (label, role) | The library's entry, reported |
 | Attachments of both sides in different folders | One conflict for `custom.attachments`: the lists cannot be joined |
 | Attachment entry removed on one side, changed on the other | The entry stays, reported (`keptAttachments`) |
@@ -351,7 +355,8 @@ See: `src/features/merge/` (`mergeLibraries()`, `Merge` in the library API)
 Text, for each copy: its common ancestor; conflicts without a decision, with both values and the side whose reference was
 changed later; what is dropped; then, apart from that, what drops nothing (values that only one side has, references
 added, kept or only in the library); then what to check (likely duplicates, kept tags, successors). All are listed,
-none is cut off. Only the number is given where nothing but `custom.timestamp`, or `uuid` and `created_at`, differ.
+none is cut off. Only the number is given for records of `ref check`, and where nothing but `custom.timestamp`, or `uuid`
+and `created_at`, differ.
 
 ```
 library-PC.json:
@@ -369,8 +374,19 @@ library-PC.json:
 ```
 
 The dropped values are found by **comparing both versions with the result**, not from the reasons of the merge: so a
-choice that is wrong because the ancestor was is shown like any other. A value of more than 200 characters is cut to the part
-around the first difference, and marked `(shortened, N characters)`. `-o json` has all, in full:
+choice that is wrong because the ancestor was is shown like any other.
+
+- A value of more than 200 characters is cut to the part around the first difference, and marked `(shortened, N
+  characters)`, with `; it differs further on too` if that is not the only one
+- If two values look the same or nearly, such as `é` as one character and as two, other spaces, dashes or Cyrillic
+  letters, the characters that differ are given by number: `Caf<U+00E9>` and `Cafe<U+0301>`
+- Texts from files are tidied for the output (`src/utils/printable.ts`): each entry is one line, with characters that
+  are not visible given by number, in JSON as `\uXXXX`
+- A conflict decided by `--prefer` is marked, also where the other side does not have the field, so that nothing is dropped
+- With several copies, a first line says that they are merged one after another: each plan is for the library as the copies
+  before it leave it. So a reference can be in several plans, a value can be under an id that a later copy changes, and
+  a reference left out for one copy can be added from the next
+`-o json` has all, in full:
 
 ```json
 {
@@ -385,6 +401,8 @@ around the first difference, and marked `(shortened, N characters)`. `-o json` h
       "needsAllowRemovals": false, "needsYes": true,
       "droppedValues": [{ "uuid": "...", "id": "Smith-2020", "field": "title", "droppedFrom": "library", "dropped": "B", "taken": "C", "isConflict": true }],
       "filledValues": [{ "uuid": "...", "id": "Smith-2020", "field": "note", "missingFrom": "copy", "taken": "n" }],
+      "checks": [{ "uuid": "...", "id": "Lee-2019", "takenFrom": "copy", "taken": {}, "dropped": {},
+                   "droppedFindings": [{ "type": "retracted", "message": "..." }] }],
       "timeOnly": [], "otherIdentity": [],
       "removed": [], "omitted": [], "kept": [{ "uuid": "...", "id": "Lee-2019", "removedFrom": "copy", "reason": "unseen" }],
       "renamed": [{ "uuid": "...", "id": "Doe-2021a", "originalId": "Doe-2021" }],
@@ -400,8 +418,9 @@ around the first difference, and marked `(shortened, N characters)`. `-o json` h
 
 `status`: `merged`; `conflicts` (without a decision); `removals` (needs `--allow-removals`; `needsAllowRemovals` and
 `refusedRemovals`, with `reason`, `fromLibrary`, `fromCopy` and, for copies before it in the run, `before`, tell it also beside conflicts); `unconfirmed` (needs `--yes`); `failed`; or `planned` (not written, because of `--dry-run` or
-because another copy has conflicts or failed). `needsYes` is true wherever something is dropped, whatever the status. A dropped value has
-`name` for a tag or a file, no `taken` if the result has nothing there, and `isConflict` if `--prefer` decided it. `backup` is
+because another copy has conflicts or failed). `needsYes` is true wherever something is dropped or a conflict is open, whatever the status. A dropped value has
+`name` for a tag or a file, no `taken` if the result has nothing there, and `isConflict` if `--prefer` decided it, as has a
+filled one. `backup` is
 the library from before the merge; it is there only after one, and not with `--no-backup`. `base` is `null` for a two-way merge. A conflict has `isUncertain` if only one side
 differs from the ancestor (above); in it, `base`,
 `library` and `copy` are absent where the field is, and `resolution` as long as there is no decision.

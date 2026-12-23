@@ -71,6 +71,7 @@ reference-manager/
 │   │   ├── merge/                 # Merge of two versions of a library
 │   │   │   ├── index.ts
 │   │   │   ├── merge-libraries.ts # The merge, and applying it to a draft
+│   │   │   ├── check-records.ts   # What `ref check` recorded: the later one
 │   │   │   ├── choices.ts         # What was taken and dropped of each side
 │   │   │   ├── match.ts           # Which references are the same
 │   │   │   ├── fields.ts          # Fields of one reference

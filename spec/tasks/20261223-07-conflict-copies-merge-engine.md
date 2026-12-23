@@ -37,6 +37,7 @@ without a decision. Questions in a terminal come in step 3. It is merged after 0
 - [x] Second review of #202: conflicts after a merge (search until both agree, older backups), several PCs and copies
 - [x] Third review of #202: an older backup with any other value makes a conflict; the plan shows all that is dropped, and
   the merge asks or needs `--yes`
+- [x] Fourth review of #202: records of `ref check`, tags in another order, and values that are long or look the same in the plan
 - [x] Two simulated PCs as e2e test and in `test-fixtures/test-conflict-copies.sh`
 
 ## Completion Checklist

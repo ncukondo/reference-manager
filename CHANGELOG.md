@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The plan lists every value, tag, attachment entry and reference of either version that is dropped, and what is taken
     instead. In a terminal, the merge asks before it writes. Without one, or with `-o json`, it exits with 2 if something is
     dropped, unless `--yes` is given. At the end it names the backup that undoes the merge
+  - Records of `ref check` are no conflict: the later one is taken, and the plan has only their number, unless a finding
+    such as a retraction would go. Tags in another order are no difference
   - `--dry-run` shows the plan, `-o json` gives plan, conflicts and result as JSON, `--base <file>` names the
     backup to start from, and `--no-base` merges without one
   - The copy can be the version of the other computer or of this one, and there can have been conflicts before
