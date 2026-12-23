@@ -6,6 +6,8 @@ import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
 import { findingLabel, mostSevereType } from "../../features/check/finding-types.js";
 import type { FixInteractionResult } from "../../features/check/fix-interaction.js";
 import type { CheckFinding, CheckNotice, CheckResult } from "../../features/check/types.js";
+import type { ApiType } from "../../features/import/rate-limiter.js";
+import { type RequestService, SERVICE_NAMES } from "../../features/import/request-run.js";
 import {
   type Selection,
   identifiersOfSelected,
@@ -22,7 +24,10 @@ import {
   loadConfigWithOverrides,
   readIdentifiersFromStdin,
   setExitCode,
+  setExitCodeAfterSave,
 } from "../helpers.js";
+import { savingOnInterruption, untilNextSignalEnds } from "../interruption.js";
+import { createProgressLine, formatPause } from "../progress-line.js";
 
 export interface CheckCommandOptions {
   identifiers: string[];
@@ -88,9 +93,68 @@ function buildCheckOptions(
 export async function executeCheck(
   options: CheckCommandOptions,
   context: ExecutionContext,
-  appConfig?: Config
+  appConfig?: Config,
+  run: Pick<CheckOperationOptions, "stop" | "beforeSave" | "onProgress"> = {}
 ): Promise<CheckCommandResult> {
-  return context.library.check(buildCheckOptions(options, appConfig));
+  return context.library.check({ ...buildCheckOptions(options, appConfig), ...run });
+}
+
+/**
+ * Execute the command with its progress on a terminal. Ctrl+C ends the checks, and saves their results
+ * until then.
+ * @returns The result, and whether it was interrupted, which can be too late to stop anything
+ */
+async function executeInterruptibly(
+  options: CheckCommandOptions,
+  context: ExecutionContext,
+  config: Config
+): Promise<{ result: CheckCommandResult; isInterrupted: boolean }> {
+  const line = config.logLevel === "silent" ? undefined : createProgressLine(process.stderr);
+  let signal: AbortSignal | undefined;
+  try {
+    const result = await savingOnInterruption((stop) => {
+      signal = stop;
+      const end = () => {
+        line?.remove();
+        ignoreClosedOutput();
+      };
+      stop.addEventListener("abort", end, { once: true });
+      const onProgress = line && { onProgress: line.update };
+      return executeCheck(options, context, config, {
+        stop,
+        beforeSave: untilNextSignalEnds,
+        ...onProgress,
+      });
+    });
+    return { result, isInterrupted: signal?.aborted === true };
+  } catch (error) {
+    throw signal?.aborted ? new FailedAfterInterruptionError(error) : error;
+  } finally {
+    line?.remove();
+  }
+}
+
+/** The results of checks that were stopped could not be saved */
+class FailedAfterInterruptionError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "FailedAfterInterruptionError";
+  }
+}
+
+/**
+ * After Ctrl+C in a pipeline: the terminal has sent it to the reader of the output as well, so that
+ * the report may not be written any more. That is no error; the exit code tells about the interruption,
+ * or about what failed after it.
+ */
+function ignoreClosedOutput(): void {
+  const code = process.exitCode;
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE") throw error;
+      if (process.exitCode === ExitCode.SUCCESS) process.exitCode = code;
+    });
+  }
 }
 
 /**
@@ -199,6 +263,11 @@ export function formatCheckTextOutput(result: CheckOperationResult): string {
   const withNotices = result.results.filter(({ notices = [] }) => notices.length > 0).length;
   if (withNotices > 0) parts.push(`${withNotices} with notices`);
   lines.push(`Summary: ${parts.join(", ")}`);
+  if (result.notChecked) {
+    const references =
+      result.notChecked === 1 ? "1 reference was" : `${result.notChecked} references were`;
+    lines.push(`Stopped before the end: ${references} not checked`);
+  }
 
   lines.push(...formatNotationCount(result));
   lines.push(...formatNotSaved(result.notSaved ?? []));
@@ -358,7 +427,7 @@ export async function handleCheckAction(
     const resolved = await resolveIdentifiers(identifiers, options, context, config);
     if (resolved === null) return;
 
-    const result = await executeCheck(
+    const { result, isInterrupted } = await executeInterruptibly(
       { ...options, identifiers: resolved.ids, ...(resolved.uuid && { uuid: true }) },
       context,
       config
@@ -371,32 +440,62 @@ export async function handleCheckAction(
     const jsonOptions = buildJsonOptionsFromRefs(options, outputFormat, result, allRefs);
     outputCheckResult(result, outputFormat, jsonOptions);
 
-    // Interactive repair if --fix and there are warnings
-    if (options.fix && result.summary.warnings > 0 && allRefs) {
-      const { runFixInteraction } = await import("../../features/check/fix-interaction.js");
-      const findItem = (checkResult: CheckResult) => itemOfResult(allRefs, checkResult);
+    const refsToFix = options.fix && result.summary.warnings > 0 ? allRefs : undefined;
+    if (isInterrupted && (result.notChecked || refsToFix)) {
+      // Not all was done that was asked for, so the exit code of the interruption stays
+      setExitCodeAfterSave(ExitCode.SUCCESS);
+      return;
+    }
+    setExitCode(refsToFix ? await repair(result, refsToFix, context, config) : ExitCode.SUCCESS);
+  } catch (error) {
+    reportFailure(error, outputFormat);
+  }
+}
 
-      const fixResult = await runFixInteraction(
+function reportFailure(error: unknown, outputFormat: "text" | "json"): void {
+  const isAfterInterruption = error instanceof FailedAfterInterruptionError;
+  // The reader of stdout can have ended with the same Ctrl+C
+  if (isAfterInterruption && outputFormat === "json") outputCheckError(error, "text");
+  outputCheckError(error, outputFormat);
+  setExitCode(ExitCode.ERROR);
+  // The exit code of the interruption would say that the results are saved
+  if (isAfterInterruption) process.exitCode = ExitCode.ERROR;
+}
+
+/**
+ * Interactive repair of the findings.
+ * @returns The exit code: an error if a chosen fix could not be saved
+ */
+async function repair(
+  result: CheckOperationResult,
+  allRefs: CslItem[],
+  context: ExecutionContext,
+  config: Config
+): Promise<number> {
+  const { runFixInteraction } = await import("../../features/check/fix-interaction.js");
+  const { tellingPauses } = await import("../../features/import/rate-limiter.js");
+  const fixResult = await tellingPauses(
+    (api, until) => writePause(api, until, config),
+    () =>
+      runFixInteraction(
         result.results,
         context.library,
-        findItem,
+        (checkResult: CheckResult) => itemOfResult(allRefs, checkResult),
         allRefs,
         getAttachmentLocations(config),
         config.email !== undefined ? { email: config.email } : {}
-      );
+      )
+  );
+  process.stderr.write(`\n${formatFixSummary(fixResult)}\n`);
+  return fixResult.error ? ExitCode.ERROR : ExitCode.SUCCESS;
+}
 
-      process.stderr.write(`\n${formatFixSummary(fixResult)}\n`);
-      if (fixResult.error) {
-        setExitCode(ExitCode.ERROR);
-        return;
-      }
-    }
-
-    setExitCode(ExitCode.SUCCESS);
-  } catch (error) {
-    outputCheckError(error, outputFormat);
-    setExitCode(ExitCode.ERROR);
-  }
+/** Tell that a fix waits for a service that refused requests of the checks. */
+function writePause(api: ApiType, until: number, config: Config): void {
+  if (!process.stderr.isTTY || config.logLevel === "silent") return;
+  const service = api in SERVICE_NAMES ? SERVICE_NAMES[api as RequestService] : api;
+  const text = formatPause(service, until, Date.now());
+  if (text) process.stderr.write(`  ${text}\n`);
 }
 
 /**

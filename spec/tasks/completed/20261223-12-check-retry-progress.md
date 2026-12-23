@@ -36,14 +36,14 @@ second run is needed, and stopping it loses everything, as the results are saved
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] Rate limiter: a pause for a service, shared by all requests
-- [ ] Retries with `Retry-After` and without, the limits, a service that always refuses
-- [ ] Progress line, in a pseudo terminal too
-- [ ] Ctrl+C: once, twice, with `--no-save`, during a wait; one backup only
-- [ ] Specs and CHANGELOG
+- [x] Rate limiter: a pause for a service, shared by all requests
+- [x] Retries with `Retry-After` and without, the limits, a service that always refuses
+- [x] Progress line, in a pseudo terminal too
+- [x] Ctrl+C: once, twice, with `--no-save`, during a wait; one backup only
+- [x] Specs and CHANGELOG
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
-- [ ] PR created
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
+- [x] PR created

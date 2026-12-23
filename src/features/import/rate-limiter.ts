@@ -28,11 +28,25 @@ export interface RateLimiter {
   readonly requestsPerSecond: number;
   readonly intervalMs: number;
   readonly lastRequestTime: number;
-  acquire(): Promise<void>;
+  /** Until when no request may be sent, as `Date.now()`; in the past if there is no pause */
+  readonly pausedUntil: number;
+  /**
+   * Wait for the turn to send a request.
+   * @throws the reason of `signal`, as soon as it is aborted; the others keep their turns
+   */
+  acquire(signal?: AbortSignal): Promise<void>;
+  /** Hold back all requests until then, also those that wait already. It never shortens a pause. */
+  pauseUntil(time: number): void;
 }
 
 /**
- * Rate limit settings per API type
+ * How much of the published limits of PubMed and Crossref is used. At the very limit, some requests
+ * are refused, as they do not arrive at the intervals at which they are sent (#210).
+ */
+const SHARE_OF_LIMIT = 0.9;
+
+/**
+ * Rate limit settings per API type: for PubMed and Crossref the published limits
  */
 const RATE_LIMITS = {
   pubmed: {
@@ -62,9 +76,13 @@ class RateLimiterImpl implements RateLimiter {
   readonly requestsPerSecond: number;
   readonly intervalMs: number;
   private _lastRequestTime = 0;
+  private _pausedUntil = 0;
   private _pending: Promise<void> = Promise.resolve();
 
-  constructor(requestsPerSecond: number) {
+  constructor(
+    requestsPerSecond: number,
+    private readonly onPaused: (until: number) => void
+  ) {
     this.requestsPerSecond = requestsPerSecond;
     this.intervalMs = 1000 / requestsPerSecond;
   }
@@ -73,27 +91,51 @@ class RateLimiterImpl implements RateLimiter {
     return this._lastRequestTime;
   }
 
-  async acquire(): Promise<void> {
-    // Chain onto pending promise to ensure sequential processing
-    this._pending = this._pending.then(() => this._acquireInternal());
-    return this._pending;
+  get pausedUntil(): number {
+    return this._pausedUntil;
   }
 
-  private async _acquireInternal(): Promise<void> {
-    const now = Date.now();
-    const elapsed = now - this._lastRequestTime;
-    const waitTime = Math.max(0, this.intervalMs - elapsed);
+  pauseUntil(time: number): void {
+    this._pausedUntil = Math.max(this._pausedUntil, time);
+  }
 
-    if (waitTime > 0 && this._lastRequestTime > 0) {
-      await this._delay(waitTime);
+  async acquire(signal?: AbortSignal): Promise<void> {
+    // Chain onto pending promise to ensure sequential processing
+    const turn = this._pending.then(() => this._acquireInternal(signal));
+    // One that gives up must not make those after it fail
+    this._pending = turn.catch(() => {});
+    return turn;
+  }
+
+  private async _acquireInternal(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    if (this._pausedUntil > Date.now()) this.onPaused(this._pausedUntil);
+    // Again after each wait: a pause can have begun meanwhile
+    for (let wait = this._waitTime(); wait > 0; wait = this._waitTime()) {
+      await delay(wait, signal);
     }
-
     this._lastRequestTime = Date.now();
   }
 
-  private _delay(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+  private _waitTime(): number {
+    const next = this._lastRequestTime > 0 ? this._lastRequestTime + this.intervalMs : 0;
+    return Math.ceil(Math.max(next, this._pausedUntil) - Date.now());
   }
+}
+
+/** @throws the reason of `signal`, as soon as it is aborted */
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", abort, { once: true });
+  });
 }
 
 /**
@@ -106,8 +148,26 @@ const limiters = new Map<ApiType, RateLimiter>();
  */
 export function createRateLimiter(options: {
   requestsPerSecond: number;
+  /** Called when a request has to wait for the end of a pause, given as `Date.now()` */
+  onPaused?: (until: number) => void;
 }): RateLimiter {
-  return new RateLimiterImpl(options.requestsPerSecond);
+  return new RateLimiterImpl(options.requestsPerSecond, options.onPaused ?? (() => {}));
+}
+
+type PauseListener = (api: ApiType, until: number) => void;
+let pauseListener: PauseListener | undefined;
+
+/**
+ * Tell when a request has to wait for a service that refused others before, while `run` runs. For
+ * requests of which nothing else shows that they wait, as those of `ref check --fix`.
+ */
+export async function tellingPauses<T>(listener: PauseListener, run: () => Promise<T>): Promise<T> {
+  pauseListener = listener;
+  try {
+    return await run();
+  } finally {
+    pauseListener = undefined;
+  }
 }
 
 /**
@@ -123,7 +183,10 @@ export function getRateLimiter(api: ApiType, config: RateLimiterConfig): RateLim
   }
 
   const requestsPerSecond = getRequestsPerSecond(api, config);
-  const limiter = createRateLimiter({ requestsPerSecond });
+  const limiter = createRateLimiter({
+    requestsPerSecond,
+    onPaused: (until) => pauseListener?.(api, until),
+  });
   limiters.set(api, limiter);
 
   return limiter;
@@ -134,12 +197,14 @@ export function getRateLimiter(api: ApiType, config: RateLimiterConfig): RateLim
  */
 function getRequestsPerSecond(api: ApiType, config: RateLimiterConfig): number {
   switch (api) {
-    case "pubmed":
-      return config.pubmedApiKey ? RATE_LIMITS.pubmed.withApiKey : RATE_LIMITS.pubmed.withoutApiKey;
-    case "crossref":
-      return config.crossrefContact
-        ? RATE_LIMITS.crossref.politePool
-        : RATE_LIMITS.crossref.publicPool;
+    case "pubmed": {
+      const { withApiKey, withoutApiKey } = RATE_LIMITS.pubmed;
+      return SHARE_OF_LIMIT * (config.pubmedApiKey ? withApiKey : withoutApiKey);
+    }
+    case "crossref": {
+      const { politePool, publicPool } = RATE_LIMITS.crossref;
+      return SHARE_OF_LIMIT * (config.crossrefContact ? politePool : publicPool);
+    }
     case "doiorg":
       return RATE_LIMITS.doiorg;
     case "jalc":

@@ -647,6 +647,27 @@ describe("check command", () => {
     });
   });
 
+  describe("stopped with Ctrl+C (#210)", () => {
+    const summary = { total: 0, ok: 0, warnings: 0, unverified: 0, skipped: 0 };
+
+    it.each([
+      [1, "1 reference was not checked"],
+      [6549, "6549 references were not checked"],
+    ])("tells that %i could not be checked", (notChecked, text) => {
+      const lines = formatCheckTextOutput({ results: [], summary, notChecked }).split("\n");
+      expect(lines.at(-1)).toBe(`Stopped before the end: ${text}`);
+    });
+
+    it("says nothing of it otherwise", () => {
+      expect(formatCheckTextOutput({ results: [], summary })).not.toContain("Stopped");
+    });
+
+    it("gives the number in JSON", () => {
+      const json = formatCheckJsonOutput({ results: [], summary, notChecked: 3 });
+      expect(json).toHaveProperty("notChecked", 3);
+    });
+  });
+
   describe("the update types of Crossref (#199)", () => {
     const base = { uuid: "u", checkedAt: "2026-02-15T10:00:00.000Z", checkedSources: ["crossref"] };
     const summary = { total: 1, ok: 0, warnings: 1, unverified: 0, skipped: 0 };

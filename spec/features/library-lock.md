@@ -64,8 +64,9 @@ answer, taking the lock fails. So does a shell command that takes more than 5 s.
 ### Interrupting
 
 `signal` is required. Once it is aborted, the action does not start any more, also if the lock is free.
-The CLI aborts it on SIGINT and SIGTERM. An action that is running is not interrupted by the lock itself; what
-`Library.write()` does then is described in `write-safety.md`.
+The CLI aborts it on SIGINT and SIGTERM, except while `ref check` runs its checks and saves them (`check.md`,
+Interrupting). An action that is running is not interrupted by the lock itself; what `Library.write()` does then is
+described in `write-safety.md`.
 
 ## Without a Usable Lock
 

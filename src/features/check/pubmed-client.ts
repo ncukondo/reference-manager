@@ -1,6 +1,6 @@
 import { contactAddress } from "../import/contact.js";
-import { getRateLimiter } from "../import/rate-limiter.js";
-import { REQUEST_TIMEOUT_MS, isRecord, isTimeout, requestError } from "../import/request.js";
+import type { RequestRun } from "../import/request-run.js";
+import { isRecord, isTimeout, requestError, sendRequest } from "../import/request.js";
 
 const PUBMED_ESUMMARY_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi";
 
@@ -41,11 +41,13 @@ function buildEsummaryUrl(pmid: string, config?: { email?: string; apiKey?: stri
  *
  * @param pmid - The PubMed ID to query
  * @param config - Optional PubMed config (email, apiKey)
+ * @param run - The run that the request belongs to
  * @returns PubMed result with retraction status
  */
 export async function queryPubmed(
   pmid: string,
-  config?: { email?: string; apiKey?: string }
+  config?: { email?: string; apiKey?: string },
+  run?: RequestRun
 ): Promise<PubmedResult> {
   if (!PMID_PATTERN.test(pmid)) {
     return {
@@ -55,13 +57,10 @@ export async function queryPubmed(
     };
   }
 
-  const rateLimiterConfig = config?.apiKey ? { pubmedApiKey: config.apiKey } : {};
-  const rateLimiter = getRateLimiter("pubmed", rateLimiterConfig);
-  await rateLimiter.acquire();
-
   try {
     const url = buildEsummaryUrl(pmid, config);
-    const response = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    const limits = config?.apiKey ? { pubmedApiKey: config.apiKey } : {};
+    const response = await sendRequest("pubmed", url, {}, { limits, run });
 
     if (!response.ok) {
       return {
