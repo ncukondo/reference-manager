@@ -215,13 +215,17 @@ gunzip -c "$BACKUP" > "$LIB"
 gunzip -c "$STORED" > "$COPY"
 expect_exit "the library is as before" 0 cmp "$LIB" "$TEST_DIR/before.json"
 expect_exit "so is the copy" 0 cmp "$COPY" "$TEST_DIR/copy.json"
-expect_exit "it can be merged again" 0 cli conflicts merge --prefer copy --yes
+expect_contains "it names the command that tells of the undoing" "$OUT" "ref conflicts ignore --undo library-PC-B.json"
+expect_contains "which is needed first" "$(cli conflicts merge --prefer copy --yes 2>&1)" "it was merged already"
+cli conflicts ignore --undo library-PC-B.json >/dev/null
+expect_exit "then it can be merged again" 0 cli conflicts merge --prefer copy --yes
 expect_contains "with the same result" "$(cat "$LIB")" "Title of B"
 
 echo "ref conflicts merge in a terminal"
 if python3 -c "import pty" 2>/dev/null; then
   cp "$TEST_DIR/before.json" "$LIB"
   cp "$TEST_DIR/copy.json" "$COPY"
+  cli conflicts ignore --undo library-PC-B.json >/dev/null
   terminal() {
     # shellcheck disable=SC2086
     CI=false TERM=xterm-256color python3 "$SCRIPT_DIR/pseudo-terminal.py" "$1" \

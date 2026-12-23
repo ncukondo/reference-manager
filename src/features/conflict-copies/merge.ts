@@ -14,7 +14,8 @@ import { toVisibleLine } from "../../utils/printable";
 import { applyMerge, mergeLibraries, openConflicts } from "../merge/merge-libraries";
 import type { FieldConflict, LibraryVersion, MergeOptions, MergeResult } from "../merge/types";
 import { type MergeBase, chooseBase, readChosenBase } from "./base";
-import { type ConflictCopy, readGivenUpStates } from "./find";
+import { type ConflictCopy, readMergeRecords } from "./find";
+import { type MergeRecord, withoutUndoneMerges } from "./merge-records";
 import { ConflictCopyChangedError } from "./set-aside";
 import { compareWithLibrary, getLibraryKeys } from "./similarity";
 
@@ -145,18 +146,19 @@ async function readCopy(copy: ConflictCopy): Promise<LibraryVersion> {
 async function findBase(
   copy: ConflictCopy,
   sides: { library: LibraryVersion; copy: LibraryVersion },
-  libraryHash: string | null,
-  { libraryPath, backup, base }: PlanMergesOptions
+  { libraryPath, backup, base }: PlanMergesOptions,
+  history: { merges: MergeRecord[]; libraryHash: string | null }
 ): Promise<MergeBase | undefined> {
   if (base === "none") return undefined;
   if (base) return readChosenBase(base.path, sides);
+  const all = listBackups(getLibraryBackupDirectory(libraryPath, backup.directory));
+  const backups = withoutUndoneMerges(all, history.merges, copy.hash, history.libraryHash);
   return chooseBase({
     ...sides,
-    libraryHash,
-    givenUp: await readGivenUpStates({ libraryPath, backupDirectory: backup.directory }),
-    backups: listBackups(getLibraryBackupDirectory(libraryPath, backup.directory)),
+    backups,
     copyTime: copy.mtimeMs,
-    maxGenerations: backup.maxGenerations,
+    // Those left out take their place among the ones that are kept
+    maxGenerations: backup.maxGenerations - (all.length - backups.length),
   });
 }
 
@@ -173,7 +175,7 @@ function toVersion(items: LibraryVersion["items"], source: Pick<LibraryDraft, "i
  * @throws if a copy or the base that the user chose cannot be read
  */
 export async function planMerges(
-  library: Pick<Library, "getAll" | "getCurrentHash" | "isGeneratedUuid">,
+  library: Pick<Library, "getAll" | "isGeneratedUuid" | "getCurrentHash">,
   copies: ConflictCopy[],
   options: PlanMergesOptions
 ): Promise<MergePlan[]> {
@@ -184,10 +186,14 @@ export async function planMerges(
     fromLibrary: new Set(),
     fromCopies: new Set(),
   };
+  const history = {
+    merges: await readMergeRecords(options.libraryPath, options.backup.directory),
+    libraryHash: library.getCurrentHash(),
+  };
   for (const copy of copies) {
     const version = await readCopy(copy);
     const sides = { library: current, copy: version };
-    const base = await findBase(copy, sides, library.getCurrentHash(), options);
+    const base = await findBase(copy, sides, options, history);
     const { review, allowRemovals = false } = options;
     const planWith = (decide: MergeOptions["decide"]): MergePlan => {
       const result = mergeLibraries(

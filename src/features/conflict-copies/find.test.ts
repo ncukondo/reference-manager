@@ -24,6 +24,7 @@ import {
   findConflictCopies,
   forgetConflictCopy,
   ignoreConflictCopy,
+  markConflictCopyMerged,
 } from "./find";
 
 const item = (id: string, uuid: string, title = id): CslItem =>
@@ -195,149 +196,6 @@ describe("findConflictCopies", () => {
 
     expect(await findConflictCopies(withoutLibrary)).toMatchObject([{ verdict: "has-changes" }]);
     expect(await findConflictCopies(options())).toMatchObject([{ verdict: "not-a-library" }]);
-  });
-
-  describe("after the library was taken back to a backup", () => {
-    const [first, second] = [item("a", "u1", "First"), item("a", "u1", "Second")].map((changed) =>
-      serialize([changed, item("b", "u2")])
-    ) as [string, string];
-    const settings = { maxGenerations: 50, maxAgeDays: 90 };
-    const replace = (content: string) => {
-      backupLibraryFile(libraryPath, { directory: backupDirectory, ...settings });
-      writeFileSync(libraryPath, content);
-    };
-    const verdicts = async () => {
-      const library = { getCurrentHash: () => computeHash(readFileSync(libraryPath)), getAll };
-      return (await findConflictCopies(options({ library }))).map(({ verdict }) => verdict);
-    };
-    const getAll = async () => JSON.parse(readFileSync(libraryPath, "utf-8"));
-
-    beforeEach(() => {
-      writeFileSync(libraryPath, first);
-      writeFileSync(join(folder, "library-PC.json"), second);
-      replace(second);
-      replace(serialize([item("a", "u1", "Third"), item("b", "u2")]));
-    });
-
-    it("calls a state from after the backup no known state, also after more writes", async () => {
-      expect(await verdicts()).toEqual(["known-state"]);
-      writeFileSync(libraryPath, first);
-      expect(await verdicts()).toEqual(["has-changes"]);
-      replace(serialize([item("a", "u1", "First"), item("b", "u2", "Other")]));
-      expect(await verdicts()).toEqual(["has-changes"]);
-    });
-
-    it("calls it one again once the library has it again", async () => {
-      writeFileSync(libraryPath, first);
-      expect(await verdicts()).toEqual(["has-changes"]);
-      replace(second);
-      expect(await verdicts()).toEqual(["known-state"]);
-      replace(serialize([item("a", "u1", "Fourth"), item("b", "u2")]));
-      expect(await verdicts()).toEqual(["known-state"]);
-    });
-
-    describe("remembers what was given up", () => {
-      const hash = computeHash(Buffer.from(second)).slice(0, 12);
-      const cache = () => JSON.parse(readFileSync(cachePath(), "utf-8"));
-      const search = (overrides: Partial<FindConflictCopiesOptions> = {}) => {
-        const library = { getCurrentHash: () => computeHash(readFileSync(libraryPath)), getAll };
-        return findConflictCopies(options({ library, ...overrides }));
-      };
-      /** Thinning has deleted the first backup of the state that was restored */
-      const deleteFirstBackup = () => {
-        const backups = listBackups(getLibraryBackupDirectory(libraryPath, backupDirectory));
-        rmSync(backups.at(-1)?.path ?? "");
-      };
-      const restoreAndWrite = async () => {
-        writeFileSync(libraryPath, first);
-        await search();
-        replace(serialize([item("a", "u1", "First"), item("b", "u2", "Other")]));
-      };
-      beforeEach(() => rmSync(join(folder, "library-PC.json")));
-
-      it("at the first search, also without copies", async () => {
-        await search();
-        expect(existsSync(cachePath())).toBe(false);
-        await restoreAndWrite();
-        expect(Object.keys(cache().givenUp)).toEqual([hash]);
-        deleteFirstBackup();
-        writeFileSync(join(folder, "library-PC.json"), second);
-        expect(await verdicts()).toEqual(["has-changes"]);
-        // Other changes of the cache keep it
-        const [copy] = await search();
-        if (copy) await ignoreConflictCopy(copy, options());
-        expect(Object.keys(cache().givenUp)).toEqual([hash]);
-      });
-
-      it("until the library has it again", async () => {
-        await restoreAndWrite();
-        deleteFirstBackup();
-        replace(second);
-        await search();
-        expect(cache().givenUp ?? {}).not.toHaveProperty(hash);
-        replace(serialize([item("a", "u1", "Fourth"), item("b", "u2")]));
-        writeFileSync(join(folder, "library-PC.json"), second);
-        expect(await verdicts()).toEqual(["known-state"]);
-      });
-
-      it.each([
-        ["damaged", { [hash]: "yesterday", x: 1 }],
-        ["not an object", 7],
-        ["missing", undefined],
-      ])("and goes by the backups alone if that is %s", async (_name, givenUp) => {
-        await restoreAndWrite();
-        writeFileSync(cachePath(), JSON.stringify({ ...cache(), givenUp }));
-        writeFileSync(join(folder, "library-PC.json"), second);
-        expect(await verdicts()).toEqual(["has-changes"]);
-        writeFileSync(cachePath(), JSON.stringify({ version: 1, copies: {}, givenUp }));
-        deleteFirstBackup();
-        expect(await verdicts()).toEqual(["known-state"]);
-      });
-
-      it("without waiting for the lock in a notice; a later command does it", async () => {
-        writeFileSync(libraryPath, first);
-        const release = await holdLock(libraryPath);
-        try {
-          const start = performance.now();
-          expect(await search({ lockTimeoutMs: 20_000 })).toEqual([]);
-          expect(performance.now() - start).toBeLessThan(5000);
-          expect(existsSync(cachePath())).toBe(false);
-        } finally {
-          await release();
-        }
-        await search({ lockTimeoutMs: 20_000 });
-        expect(Object.keys(cache().givenUp)).toEqual([hash]);
-      });
-
-      it("not if only a write of another process made it look so", async () => {
-        const stale = computeHash(Buffer.from(first));
-        await search({ library: { getCurrentHash: () => stale, getAll } });
-        expect(cache().givenUp).toBeUndefined();
-      });
-
-      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-        "if it can: a read-only backup directory changes nothing else",
-        async () => {
-          writeFileSync(libraryPath, first);
-          writeFileSync(join(folder, "library-PC.json"), second);
-          const directory = getLibraryBackupDirectory(libraryPath, backupDirectory);
-          chmodSync(directory, 0o500);
-          try {
-            expect(await verdicts()).toEqual(["has-changes"]);
-            expect(existsSync(cachePath())).toBe(false);
-          } finally {
-            chmodSync(directory, 0o700);
-          }
-        }
-      );
-    });
-
-    it("keeps the verdict of a known state whose backup was deleted for its age", async () => {
-      expect(await verdicts()).toEqual(["known-state"]);
-      const directory = getLibraryBackupDirectory(libraryPath, backupDirectory);
-      for (const { path } of listBackups(directory)) rmSync(path);
-      expect(await verdicts()).toEqual(["known-state"]);
-    });
   });
 
   it("calls a copy with changes known-state once the library has its content", async () => {
@@ -563,6 +421,94 @@ describe("findConflictCopies", () => {
     writeFileSync(join(folder, "library-PC.json"), serialize([item("a", "uuid-a", "Changed")]));
 
     expect(await findConflictCopies(options())).toMatchObject([{ verdict: "has-changes" }]);
+  });
+
+  describe("a known state stays one without a word of the user", () => {
+    const settings = () => ({ directory: backupDirectory, maxGenerations: 50, maxAgeDays: 365 });
+    const backUp = () => backupLibraryFile(libraryPath, settings());
+    const first = () => [item("a", "uuid-a"), item("b", "uuid-b")];
+    const changed = () => [item("a", "uuid-a", "Changed"), item("b", "uuid-b")];
+    const search = () => findConflictCopies(options());
+    const forgetBackups = () => {
+      const directory = getLibraryBackupDirectory(libraryPath, backupDirectory);
+      for (const { path } of listBackups(directory)) rmSync(path);
+    };
+    /** The library was `changed` between two times of `first`; a copy has that */
+    const goBack = () => {
+      backUp();
+      writeLibrary(changed());
+      backUp();
+      writeFileSync(join(folder, "library 2.json"), serialize(changed()));
+      writeLibrary(first());
+    };
+
+    it("when a reference is added and removed, or a sync client brings an older version for a while", async () => {
+      goBack();
+      expect(await search()).toMatchObject([{ verdict: "known-state" }]);
+      writeLibrary(changed());
+      expect(await search()).toMatchObject([{ verdict: "known-state" }]);
+      writeLibrary([...changed(), item("c", "uuid-c")]);
+      forgetBackups();
+      expect(await search()).toMatchObject([{ verdict: "known-state" }]);
+    });
+
+    it("when a write fails after its backup, or another command writes during the search", async () => {
+      backUp();
+      writeLibrary(changed());
+      // The backup of the content that the library still has
+      backUp();
+      writeFileSync(join(folder, "library 2.json"), serialize(changed()));
+      writeFileSync(join(folder, "library 3.json"), serialize(first()));
+      const known = [{ verdict: "known-state" }, { verdict: "known-state" }];
+      expect(await search()).toMatchObject(known);
+      // Loaded before the other command wrote
+      const outdated = {
+        getCurrentHash: () => computeHash(serialize(first())),
+        getAll: async () => first(),
+      };
+      expect(await findConflictCopies(options({ library: outdated }))).toMatchObject(known);
+      writeLibrary([...changed(), item("c", "uuid-c")]);
+      forgetBackups();
+      expect(await search()).toMatchObject(known);
+    });
+
+    it("until ignore --undo tells that its merge was undone, and only for that copy", async () => {
+      goBack();
+      const origin = { library: computeHash(serialize(first())), since: 0 };
+      const other = serialize([...changed(), item("c", "uuid-c")]);
+      writeFileSync(join(folder, "library 3.json"), other);
+      writeLibrary([...changed(), item("c", "uuid-c")]);
+      backUp();
+      writeLibrary(first());
+      const byName = async (name: string) => {
+        const copy = (await search()).find((found) => found.name === name);
+        if (!copy) throw new Error(`${name} was not found`);
+        return copy;
+      };
+      const copy = await byName("library 2.json");
+      await markConflictCopyMerged(copy, options(), origin);
+      await forgetConflictCopy(copy, options());
+      expect(await byName(copy.name)).toMatchObject({
+        verdict: "known-state",
+        merged: false,
+        mergeRecorded: true,
+      });
+      expect(await byName("library 3.json")).toMatchObject({ mergeRecorded: false });
+
+      await ignoreConflictCopy(await byName(copy.name), options(), { undo: true });
+      expect(await byName(copy.name)).toMatchObject({
+        verdict: "has-changes",
+        mergeRecorded: false,
+      });
+      expect(await byName("library 3.json")).toMatchObject({ verdict: "known-state" });
+
+      // The library has it again, now knowingly
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      writeLibrary(changed());
+      backUp();
+      writeLibrary(first());
+      expect(await byName(copy.name)).toMatchObject({ verdict: "known-state" });
+    });
   });
 
   describe("ignoreConflictCopy", () => {

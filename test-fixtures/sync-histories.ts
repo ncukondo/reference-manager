@@ -9,11 +9,9 @@
 
 import type { CslItem } from "../src/core/csl-json/types.js";
 import type { ChooseBaseOptions } from "../src/features/conflict-copies/base.js";
-import { findCurrentLine } from "../src/features/conflict-copies/current-line.js";
 import { fieldsOf } from "../src/features/merge/fields.js";
 import type { MergeOptions, MergeResult } from "../src/features/merge/index.js";
 import { IdTakenTwiceError, hasDrops } from "../src/features/merge/index.js";
-import { computeHash } from "../src/utils/hash.js";
 import { isEqual } from "../src/utils/object.js";
 import {
   Author,
@@ -34,8 +32,6 @@ export interface SyncHistoryOptions {
   references: number;
   /** Copies are left for a while, so that a run has more of them */
   severalCopies?: boolean;
-  /** Merges are often undone by restoring the backup, and made again */
-  restores?: boolean;
 }
 
 /** One change of a value */
@@ -200,14 +196,6 @@ interface Copy {
   time: number;
 }
 
-interface SyncBackup {
-  items: CslItem[];
-  time: number;
-  hash: string;
-}
-
-const hashOf = (items: CslItem[]) => computeHash(JSON.stringify(items));
-
 interface Computer {
   version: Version;
   changedAt: number;
@@ -215,7 +203,7 @@ interface Computer {
   revision: number;
   isChanged: boolean;
   /** Newest first */
-  backups: SyncBackup[];
+  backups: { items: CslItem[]; time: number }[];
   /** Not merged here */
   copies: Copy[];
   /** Copies that have not arrived yet */
@@ -225,8 +213,8 @@ interface Computer {
 /** A merge as the command makes it */
 export type MergeCopy = (
   sides: { library: CslItem[]; copy: CslItem[] },
-  history: Pick<ChooseBaseOptions, "copyTime" | "maxGenerations" | "libraryHash"> & {
-    backups: SyncBackup[];
+  history: Pick<ChooseBaseOptions, "copyTime" | "maxGenerations"> & {
+    backups: { items: CslItem[]; time: number }[];
   },
   options: Pick<MergeOptions, "decide">
 ) => Promise<MergeResult>;
@@ -320,11 +308,7 @@ class SyncSimulation {
       computer.version = version;
       return;
     }
-    const hash = hashOf(computer.version.items).slice(0, 12);
-    // As after a backup was restored: the newest one has this content already
-    if (computer.backups[0]?.hash !== hash) {
-      computer.backups.unshift({ items: computer.version.items, time: this.now, hash });
-    }
+    computer.backups.unshift({ items: computer.version.items, time: this.now });
     computer.version = version;
     computer.changedAt = this.now;
     computer.isChanged = true;
@@ -348,53 +332,17 @@ class SyncSimulation {
     computer.isChanged = false;
   }
 
-  /**
-   * Merge, and often undo that as the command says: the library is restored from the backup and the copies are
-   * put back, sometimes after another change, and changed again before the second merge
-   */
-  private async mergeOrRestore(computer: Computer): Promise<MergeOutcome[]> {
-    const [before, copies] = [computer.version, [...computer.copies]];
-    const first = await this.mergeCopies(computer);
-    if (!this.options.restores || first.length === 0 || this.random.below(3) === 0) return first;
-    const changeSometimes = () => {
-      this.tick();
-      if (this.random.below(2) === 0) return;
-      const change = this.author.createChange(computer.version.items);
-      const next = this.change(computer.version, change);
-      if (next) this.write(computer, next);
-    };
-    changeSometimes();
-    computer.version = before;
-    computer.copies = copies;
-    changeSometimes();
-    const again = await this.mergeCopies(computer);
-    if (computer.version === before) throw new Error("Nothing was merged again");
-    return [...first, ...again];
-  }
-
   /** One run of the command: the common ancestors are chosen before anything is written */
   private async mergeCopies(computer: Computer): Promise<MergeOutcome[]> {
     const backups = [...computer.backups];
-    const libraryHash = hashOf(computer.version.items);
-    const line = findCurrentLine(backups, libraryHash).backups;
-    const known = new Set([libraryHash.slice(0, 12), ...line.map(({ hash }) => hash)]);
-    const wasBackedUp = ({ version }: Copy) =>
-      backups.some(({ hash }) => hash === hashOf(version.items).slice(0, 12));
-    if (
-      !this.options.restores &&
-      computer.copies.some(
-        (copy) => wasBackedUp(copy) && !known.has(hashOf(copy.version.items).slice(0, 12))
-      )
-    ) {
-      throw new Error("A state that was not given up is no known state");
-    }
+    const known = new Set([computer.version, ...backups].map(({ items }) => items));
     const merges: MergeOutcome[] = [];
     const prefer = this.random.pick(["library", "copy"] as const);
     for (const { version: copy, time } of computer.copies.splice(0)) {
-      if (known.has(hashOf(copy.items).slice(0, 12))) continue;
+      if (known.has(copy.items)) continue;
       const library = computer.version;
       const sides = { library: library.items, copy: copy.items };
-      const history = { backups, copyTime: time, maxGenerations: 50, libraryHash };
+      const history = { backups, copyTime: time, maxGenerations: 50 };
       const result = await this.merge(sides, history, { decide: () => prefer }).catch((error) => {
         // Both have given the same id to different references: the user has to change one first
         if (error instanceof IdTakenTwiceError) return undefined;
@@ -438,7 +386,7 @@ class SyncSimulation {
       this.sync(computer);
     } else if (!this.options.severalCopies || isLast || below(6) === 0) {
       // Often only one of the computers does it
-      if (below(3) > 0) return this.mergeOrRestore(computer);
+      if (below(3) > 0) return this.mergeCopies(computer);
       computer.copies.length = 0;
     }
     return [];

@@ -46,14 +46,6 @@ const CONDITIONS: [string, SyncHistoryOptions][] = [
     "3 computers, 3 conflicts, several copies in a run, 8 references",
     { computers: 3, conflicts: 3, references: 8, severalCopies: true },
   ],
-  [
-    "2 computers, 3 conflicts, merges undone and made again, 8 references",
-    { computers: 2, conflicts: 3, references: 8, restores: true },
-  ],
-  [
-    "3 computers, 3 conflicts, several copies in a run, merges undone and made again, 8 references",
-    { computers: 3, conflicts: 3, references: 8, severalCopies: true, restores: true },
-  ],
 ];
 
 describe("merges in a synced folder", { timeout: 60_000 + HISTORIES * 1000 }, () => {
@@ -79,7 +71,7 @@ describe("merges in a synced folder", { timeout: 60_000 + HISTORIES * 1000 }, ()
       const base = await chooseBase({
         ...sides,
         ...history,
-        backups: backups.map(({ items, time, hash }) => ({ path: pathOf(items), time, hash })),
+        backups: backups.map(({ items, time }) => ({ path: pathOf(items), time, hash: "" })),
       });
       return mergeLibraries(
         { base: base?.version, ...sides },

@@ -760,7 +760,7 @@ function registerConflictsCommand(program: Command): void {
     )
     .argument("<files...>", "File names in the library's folder, or paths")
     .option("--by-name", "Ignore the file whatever its content, such as another library kept there")
-    .option("--undo", "Name the copy again")
+    .option("--undo", "Name the copy again, and let it be merged again after its merge was undone")
     .action(async (files: string[], options) => {
       await handleConflictsIgnoreAction(files, options, program.opts());
     });

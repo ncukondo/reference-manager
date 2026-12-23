@@ -31,6 +31,7 @@ import { isEqual } from "../../utils/object";
 import { differingFields, fieldsOf } from "../merge/fields";
 import { type MergeDecision, type MergeResult, mergeLibraries } from "../merge/index";
 import { chooseBase } from "./base";
+import { withoutUndoneMerges } from "./merge-records";
 
 /** The fields of references on both sides that are not what the preferred side's changes over the other's give */
 function findWrongFields(
@@ -270,14 +271,25 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
       const detour = [...others, library].reverse().map(toBackup).reverse();
       const asFirst = isChanged ? [toBackup(library, 9)] : [];
 
-      const merge = async (backups: (typeof before)[number][], time: number) => {
+      const undoneMerge = {
+        copy: hashOf(copy),
+        library: hashOf(library),
+        since: before[0]?.time ?? 0,
+        undone: latest + 5000,
+      };
+
+      const merge = async (
+        backups: (typeof before)[number][],
+        time: number,
+        records = [undoneMerge]
+      ) => {
         const sides = { library: { items: current }, copy: { items: copy } };
+        const usable = withoutUndoneMerges(backups, records, hashOf(copy), hashOf(current));
         const base = await chooseBase({
           ...sides,
-          libraryHash: hashOf(current),
-          backups,
+          backups: usable,
           copyTime: time,
-          maxGenerations,
+          maxGenerations: maxGenerations - (backups.length - usable.length),
         });
         const otherStates = base?.otherStates;
         return mergeLibraries(
@@ -286,7 +298,7 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
         );
       };
       // The copy is written again when it is put back
-      const first = await merge([...asFirst, ...before], copyTime);
+      const first = await merge([...asFirst, ...before], copyTime, []);
       return {
         first,
         again: await merge([...asFirst, ...detour, ...before], copyTime),

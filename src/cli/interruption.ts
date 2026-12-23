@@ -13,6 +13,7 @@ type InterruptingSignal = keyof typeof EXIT_CODES;
 
 const controller = new AbortController();
 let isKeyboardIgnored = false;
+let isWorkDone = false;
 
 /** Aborted by the first interruption. Give it to everything that writes to the library. */
 export const interruptionSignal: AbortSignal = controller.signal;
@@ -24,6 +25,7 @@ function interrupt(signal: InterruptingSignal): void {
   // listener, so this one stays until all have been called. SIGTERM may end it: a question would not notice it
   if (signal === "SIGINT") process.nextTick(stopHandlingInterruptions);
   else stopHandlingInterruptions();
+  if (isWorkDone) return;
   process.exitCode = EXIT_CODES[signal];
   controller.abort(new InterruptedError(signal));
 }
@@ -31,6 +33,11 @@ function interrupt(signal: InterruptingSignal): void {
 export function handleInterruptions(): void {
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
+}
+
+/** The change is saved and reported: an interruption changes no exit code now. A second one still ends the process */
+export function ignoreInterruptions(): void {
+  isWorkDone = true;
 }
 
 export function stopHandlingInterruptions(): void {

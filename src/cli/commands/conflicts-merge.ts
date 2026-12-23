@@ -8,7 +8,12 @@ import { expandTilde } from "../../config/loader.js";
 import { CslValidationError } from "../../core/csl-json/validator.js";
 import type { Library } from "../../core/library.js";
 import { findingLabel } from "../../features/check/finding-types.js";
-import { type ConflictCopy, markConflictCopyMerged } from "../../features/conflict-copies/find.js";
+import {
+  type ConflictCopy,
+  markConflictCopyMerged,
+  readBackups,
+} from "../../features/conflict-copies/find.js";
+import { type MergeOrigin, findOrigin } from "../../features/conflict-copies/merge-records.js";
 import {
   MergeOutdatedError,
   type MergePlan,
@@ -41,7 +46,7 @@ import {
   isTTY,
   setExitCode,
 } from "../helpers.js";
-import { interruptionSignal } from "../interruption.js";
+import { ignoreInterruptions, interruptionSignal } from "../interruption.js";
 import { askAboutConflicts } from "./conflicts-merge-questions.js";
 import {
   describeConflict,
@@ -104,9 +109,7 @@ interface Report {
  * - `stuck`: beside the library, perhaps under another name, as it could not be moved
  * - `changed`: beside the library with another content, or gone
  */
-type CopyNow =
-  | { type: "aside"; path: string; isRecordLeft: boolean }
-  | { type: "kept" | "stuck" | "changed" };
+type CopyNow = { type: "aside"; path: string } | { type: "kept" | "stuck" | "changed" };
 
 /** At most this many ids in an error; the plan has all */
 const MAX_LISTED = 20;
@@ -404,13 +407,35 @@ function toJson(
 
 /** Why a copy that the user named has nothing to merge; undefined if it has */
 function describeNothingToMerge(copy: ConflictCopy): string | undefined {
+  // First: after a restored backup, a known state can be one only because of the merge
+  if (copy.merged || copy.mergeRecorded) {
+    return `it was merged already. If you have restored the library from a backup since, run '${suggestCommand("ref conflicts ignore --undo", copy.name)}' first`;
+  }
   if (copy.verdict === "known-state") {
     return "the library has had this content on this computer, so nothing in it is missing";
   }
-  if (copy.merged) {
-    return `it was merged already. If you have restored the library from a backup since, run '${suggestCommand("ref conflicts ignore --undo", copy.name)}' first`;
-  }
   return undefined;
+}
+
+/** @returns whether there is nothing to merge */
+function reportNothingToMerge(copy: ConflictCopy): boolean {
+  const reason = describeNothingToMerge(copy);
+  if (reason) process.stderr.write(`Nothing to merge from ${nameOf(copy)}: ${reason}.\n`);
+  return reason !== undefined;
+}
+
+/**
+ * A copy that was put back without telling that its merge was undone is reported: the states from the merge would
+ * make it look as if the library had undone the changes of the copy.
+ */
+function chooseChangedCopies(copies: ConflictCopy[]): ConflictCopy[] {
+  return copies.filter(
+    (copy) =>
+      copy.verdict === "has-changes" &&
+      !copy.ignored &&
+      !copy.merged &&
+      !(copy.mergeRecorded && reportNothingToMerge(copy))
+  );
 }
 
 /**
@@ -423,9 +448,7 @@ async function chooseCopies(
 ): Promise<ConflictCopy[] | undefined> {
   const isLibraryEmpty = (await context.library?.getAll())?.length === 0;
   if (files.length === 0) {
-    return context.copies.filter(
-      (copy) => copy.verdict === "has-changes" && !copy.ignored && !copy.merged
-    );
+    return chooseChangedCopies(context.copies);
   }
   const selected = await selectCopies(files, context);
   if (!selected) return undefined;
@@ -433,9 +456,8 @@ async function chooseCopies(
   const copies: ConflictCopy[] = [];
   // Oldest first, however they were given
   for (const copy of context.copies.filter((found) => selected.includes(found))) {
-    const reason = describeNothingToMerge(copy);
-    if (reason) process.stderr.write(`Nothing to merge from ${nameOf(copy)}: ${reason}.\n`);
-    else if (copy.verdict === "has-changes") copies.push(copy);
+    if (reportNothingToMerge(copy)) continue;
+    if (copy.verdict === "has-changes") copies.push(copy);
     else if (copy.verdict === "unreadable") errors.push(`${nameOf(copy)} cannot be read.`);
     else if (isLibraryEmpty)
       errors.push(
@@ -501,7 +523,7 @@ async function moveMergedCopy(
   context: ConflictsContext
 ): Promise<CopyNow> {
   try {
-    return { type: "aside", ...(await setAside(copy, context)) };
+    return { type: "aside", path: await setAside(copy, context) };
   } catch (error) {
     const isChanged = error instanceof ConflictCopyChangedError;
     const more =
@@ -520,12 +542,13 @@ async function moveMergedCopy(
 async function finishCopy(
   copy: ConflictCopy,
   keep: boolean,
+  origin: MergeOrigin,
   given: ConflictsContext
 ): Promise<CopyNow> {
   // The merge is saved: Ctrl+C must not leave it half recorded. A second one ends the command at once
   const { signal: _signal, ...findOptions } = given.findOptions;
   const context = { ...given, findOptions };
-  const failure = await markConflictCopyMerged(copy, context.findOptions).then(
+  const failure = await markConflictCopyMerged(copy, context.findOptions, origin).then(
     () => undefined,
     (error: unknown) => messageOf(error)
   );
@@ -534,6 +557,11 @@ async function finishCopy(
     : await moveMergedCopy(copy, failure === undefined, context);
   if (failure !== undefined && (now.type === "kept" || now.type === "stuck")) {
     warnAfterMerge(copy, `this could not be recorded, so it will be named again: ${failure}`);
+  } else if (failure !== undefined && now.type === "aside") {
+    warnAfterMerge(
+      copy,
+      `this could not be recorded: ${asSentence(failure)} If you undo the merge, ref may take the copy for a state that the library has had, or give another result.`
+    );
   }
   return now;
 }
@@ -552,6 +580,9 @@ async function saveAll(
   library: Library,
   context: ConflictsContext
 ): Promise<Saved> {
+  const { config } = context;
+  const directory = getLibraryBackupDirectory(config.library, config.backup.directory);
+  let origin: MergeOrigin | undefined;
   let replaced: Saved["replaced"];
   for (const report of reports) {
     let before: Saved["replaced"];
@@ -561,6 +592,8 @@ async function saveAll(
           write: (change, options) =>
             library.write((draft) => {
               before = library.getCurrentHash();
+              // One for the run: undoing it goes back to before the first copy
+              origin ??= findOrigin(before, readBackups(directory));
               return change(draft);
             }, options),
         },
@@ -573,7 +606,7 @@ async function saveAll(
     report.status = "merged";
     // Not if nothing had to be written
     if (library.getCurrentHash() !== before) replaced ??= before;
-    report.copyNow = await finishCopy(report.plan.copy, keep, context);
+    report.copyNow = await finishCopy(report.plan.copy, keep, origin as MergeOrigin, context);
   }
   return { replaced };
 }
@@ -741,15 +774,11 @@ function describeRestore(backup: string | undefined, merged: Report[]): string[]
       : []
   );
   const names = merged.flatMap(({ plan: { copy }, copyNow }) => {
-    if (copyNow?.type === "aside" && !copyNow.isRecordLeft) return [];
     if (copyNow?.type === "kept" || copyNow?.type === "aside")
       return [formatFileArgument(copy.name) ?? "<file>"];
     // It may have got another name; 'ref conflicts' lists it
     return copyNow?.type === "stuck" ? ["<file>"] : [];
   });
-  const isAllBeside = merged.every(
-    ({ copyNow }) => copyNow?.type !== "aside" || !copyNow.isRecordLeft
-  );
   return [
     `To undo the merge, decompress the backup from before it over the library (see 'Backups' in the README): ${toVisibleLine(backup)}`,
     ...(aside.length > 0
@@ -757,7 +786,8 @@ function describeRestore(backup: string | undefined, merged: Report[]): string[]
       : []),
     ...(names.length > 0
       ? [
-          `${isAllBeside ? "A copy that is still beside the library" : "A copy that ref has a record of"} counts as merged also after that. To be able to merge it again: ref conflicts ignore --undo ${[...new Set(names)].join(" ")}`,
+          `${aside.length > 0 ? "Then" : "To be able to merge again after that,"} tell ref that the merge was undone: ref conflicts ignore --undo ${[...new Set(names)].join(" ")}`,
+          "And merge again: ref conflicts merge",
         ]
       : []),
   ];
@@ -843,7 +873,11 @@ async function finishMerge(
 
   if (isOpen) reportUndecided(reports, mode);
   else if (error !== undefined) reportFailure(error, reports);
-  else setExitCode(ExitCode.SUCCESS);
+  else {
+    setExitCode(ExitCode.SUCCESS);
+    // Ctrl+C from here on interrupts nothing
+    if (merged.length > 0) ignoreInterruptions();
+  }
 }
 
 /** Plan the merges and show the plans; in a terminal, ask about the conflicts */

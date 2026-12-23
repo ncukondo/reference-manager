@@ -43,6 +43,18 @@ describe("interruption", () => {
     expect(process.exitCode).toBe(0);
   });
 
+  it.each(signals)(
+    "changes nothing once the work is done, but a second one ends: %s",
+    async (signal) => {
+      setExitCode(ExitCode.SUCCESS);
+      interruption.ignoreInterruptions();
+      process.emit(signal, signal);
+      expect([process.exitCode, interruption.interruptionSignal.aborted]).toEqual([0, false]);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(countListeners()).toEqual(listenersBefore);
+    }
+  );
+
   it("aborts with an InterruptedError that names the signal", async () => {
     process.emit("SIGTERM", "SIGTERM");
     // The module is loaded again for each test, as is what it imports

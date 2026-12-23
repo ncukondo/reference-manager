@@ -52,7 +52,7 @@ See: `src/features/conflict-copies/names.ts`
 
 | Verdict | Test, in this order | Named on every command |
 |---|---|---|
-| `known-state` | Its SHA-256 is the library's, or the hash in the name of one of this computer's backups, unless that state was given up ("Restored backups"). Nothing in it can be missing | No |
+| `known-state` | Its SHA-256 is the library's, or the hash in the name of one of this computer's backups, except those from a merge of it that was undone ("After the merge"). Nothing in it can be missing | No |
 | `unreadable` | Not JSON: damaged, cut off, empty, or still being written by the client | Yes, unless ignored |
 | `not-a-library` | JSON but not an array, or a name not marked by a client and too few of its references in the library (below): another library kept beside it | No |
 | `has-changes` | Anything else | Yes, unless ignored |
@@ -88,11 +88,10 @@ command.
 
 `conflict-copies.json` in the library's backup directory (`backup.directory`, also with `--no-backup`) keeps for
 each candidate its size, mtime, hash, verdict, whether it is like the library, and the marks of `ignore` (by
-content or by name) and `merge` (the content that was merged); and the states that were given up ("Restored backups").
-A candidate whose size and mtime are
-unchanged is not read again; one whose content is unchanged is not judged again, except that its hash is
+content or by name) and `merge` (the content that was merged); and the records of merges ("After the merge").
+A candidate whose size and mtime are unchanged is not read again; one whose content is unchanged is not judged again, except that its hash is
 compared with the library's and the backups' each time: a copy whose content the library has taken over
-becomes `known-state`. A known state whose backup was deleted stays one, unless it may have been given up. A verdict made while the library has no references is not kept: a library not yet
+becomes `known-state`. A verdict made while the library has no references is not kept: a library not yet
 synced to this computer can still get them. Entries of files that are gone are dropped, except marks on a
 content (ignored, merged): a mark to ignore a name goes with its file, since a client may give the name to a new copy.
 A file that is there but cannot be examined or read at the moment (`lstat` or the read fails with anything
@@ -103,7 +102,8 @@ listed the folder). A cache that cannot be read is empty; one that cannot be wri
 
 The marks belong to `ref conflicts ignore` and `merge`. The cache is changed under the library's lock
 (ADR-018), on the cache as it is then: a search takes the marks from it, and `ignore` changes only the mark of
-its file, keeping the verdict that the search saved (or none, such as one made while the library was empty).
+its file, keeping the verdict that the search saved (or none, such as one made while the library was empty). Only an
+`--undo` of a merge drops the verdict, as it can rest on that merge.
 So a search, an `ignore` or an `--undo` running at the same time lose nothing of each other. While it waits for
 the lock, `ref conflicts` and its subcommands tell so on stderr after 2 seconds, as writes do. The notice does
 not: it stops waiting once the lock has not changed hands for 2 seconds (longer if other commands keep taking
@@ -272,14 +272,34 @@ then `set-aside` takes it without `--force`.
 |---|---|
 | The file has changed since the plan, or is gone | It is not touched. A warning on stderr, exit 0. A new content is named again, and can be merged |
 | It cannot be moved | It stays, recorded as merged. A warning on stderr, which names both files if it is there under two names, exit 0 |
-| Ctrl+C during the write | The copy is still recorded and moved, exit 0. A second one ends the command at once |
+| Ctrl+C during the write of the last copy, or later | The copy is still recorded and moved, exit 0. A second one ends the command at once |
 | The command ends between the write and the record of it | The library has the merge, but the copy is named again. Merging it again loses nothing, but asks again about the conflicts that were not decided for the copy |
 | The command ends between the record and the move | The copy stays, recorded as merged: nothing is asked twice. Also if it is left under the name by which `set-aside` holds it: the record of its original name counts for it |
 
-**Undoing**: the backup that the command names is decompressed over the library. To merge again, a copy that was set aside
-is decompressed back into the folder of the library, under its own name; the output gives both paths. Nothing is recorded
-of it any more. For a copy that is still there, `ignore --undo` takes the record back. That is needed too if the record
-could not be removed (the output says so), or the command ended between the move and that.
+**Undoing**: the output gives all steps, in this order, with the names of all copies of the run:
+
+1. Decompress the backup from before the run over the library
+2. Decompress each copy that was set aside back into the folder of the library, under its own name
+3. `ref conflicts ignore --undo <names>`: only this tells `ref` that the merge was undone. Nothing is inferred from the
+   backups: the same content twice among them can come from many other things
+4. `ref conflicts merge`
+
+For this, the cache has a **record of each merge** (`merges`, the latest 200): the copy's hash, and the **origin** of its
+run: the library's hash before the first write, and the time of the latest backup then (`since`). It stays when the
+copy is set aside. `--undo` adds the time (`undone`). From then on, **for a copy with this content only**:
+
+- Backups made after `since` and until `undone` do not make it a `known-state`, and are no candidates for the common
+  ancestor. Later ones count as usual
+- The backup of the origin that the run made is a candidate only once the library has changed again, so that the merge
+  asks the same questions and gives the same result as the first time
+
+While a merge is recorded and not undone, `merge` does not merge the copy, whatever its verdict: it says that it was merged
+already, and that after restoring a backup `ignore --undo` comes first. Without that, the states from the merge would make the
+library look as if it had undone the changes of the copy. The verdicts and the notice do not change. So **a limit**: if the
+library was restored without `--undo`, a copy with just the content of a backup stays a `known-state`: no command names it,
+and `set-aside` without files takes it (it is kept, compressed).
+
+See: `src/features/conflict-copies/merge-records.ts`
 
 #### Common ancestor
 
@@ -317,22 +337,7 @@ that version look as if it had undone the change.
 - None left, or `--no-base`: a **two-way** merge, which removes nothing. `--base <file>` (a name in the library's
   backup directory, or a path; compressed or not) is taken without these checks
 
-**Restored backups**: after a backup was decompressed over the library, the states that came after it were **given up**.
-They prove nothing about a copy, and are no candidates here. A write does not back up what the newest backup has
-already, so two backups with the same hash show it: what lies between them was given up. So does a backup with the
-content that the library has now: all newer ones were given up. Of equal states only the latest counts, also as a
-candidate, so that a merge after the undoing is like the first one.
-
-- If the library goes back to an earlier content in another way, copies of the states between are named again
-- Thinning can delete one of the backups that show this, from about 8 writes after the restoring on. So the first command
-  that looks for copies and sees it (any that loads the library) **remembers** the hashes in the cache (`givenUp`, each
-  with the time of its latest backup). One is forgotten once the library has that content, or has a later backup of it.
-  The latest 200 are kept
-- They are found again under the library's lock, with the library's file as it is then, before they are saved. A notice
-  does not wait for the lock for them. If they cannot be saved, are damaged or missing, the backups alone tell
-- It is not seen if something other than `ref` replaces the restored library before a command of `ref` has run
-
-See: `src/features/conflict-copies/base.ts`, `current-line.ts`, `similarity.ts`
+See: `src/features/conflict-copies/base.ts`, `similarity.ts`
 
 #### What older backups say
 
@@ -616,11 +621,11 @@ file is gone: for a file that the user named and keeps there on purpose, such as
 file a name of one's own, or `set-aside`. A name mark stops holding, and the file is named again (`no longer ignored
 by name`), once the file is like the library while it was not when ignored: a client may have reused a name such as
 `library-<computer>.json` for a copy. Ignoring it by name again renews the mark for its present state. `--undo` takes
-both marks back, also given with `--by-name`, and the record of a merge. A command suggested in a message gives a name
+both marks back, also given with `--by-name`, and tells that a merge of the copy was undone ("After the merge"). A command suggested in a message gives a name
 bare if no shell needs quotes for it, otherwise in double quotes (`"library (Taro's conflicted copy).json"`), which
 cmd.exe, PowerShell and POSIX shells all take. A name with a character that one of them expands even in double quotes
 (`$`, a backquote, `\`, `!`, `%`, `"`) is given as `<file>`, with the name after it. The marks are kept on this
 computer only. stdout: `Ignoring <name> until it changes.` / `Ignoring <name> by name, whatever its content.` / `No
-longer ignoring <name>.`
+longer ignoring <name>.` / `<name> no longer counts as merged, and can be merged again.`
 
 See: `src/cli/commands/conflicts.ts`

@@ -23,7 +23,6 @@ import type { BackupEntry } from "../../utils/backup";
 import { differingFields } from "../merge/fields";
 import { matchReferences } from "../merge/match";
 import type { LibraryVersion, OtherStates } from "../merge/types";
-import { type GivenUpStates, findCurrentLine } from "./current-line";
 import { compareWithLibrary, getLibraryKeys } from "./similarity";
 
 export interface MergeBase {
@@ -130,10 +129,6 @@ function existedBefore(version: LibraryVersion, time: number, readAt: number): b
 
 export interface ChooseBaseOptions {
   library: LibraryVersion;
-  /** SHA-256 of the library: the states that were given up when a backup was restored are left out */
-  libraryHash?: string | null;
-  /** States known to have been given up, also if the backups do not show it any more */
-  givenUp?: GivenUpStates;
   copy: LibraryVersion;
   /** Newest first, as `listBackups()` gives them */
   backups: BackupEntry[];
@@ -289,22 +284,13 @@ async function findCommon(
   }
 }
 
-/** As if the library had not been changed and restored: a merge after that is like the first one */
-function withoutGivenUpStates(options: ChooseBaseOptions): ChooseBaseOptions {
-  const { backups } = findCurrentLine(options.backups, options.libraryHash, options.givenUp);
-  // Those left out count for the limit too
-  const maxGenerations = options.maxGenerations - (options.backups.length - backups.length);
-  return { ...options, backups, maxGenerations };
-}
-
 /**
  * Choose the common ancestor.
  *
  * @returns undefined if there is none: backups are off, or all are later than the split; or the library
  *   or the copy has few references of the one that was found, so it was not made from it
  */
-export async function chooseBase(given: ChooseBaseOptions): Promise<MergeBase | undefined> {
-  const options = withoutGivenUpStates(given);
+export async function chooseBase(options: ChooseBaseOptions): Promise<MergeBase | undefined> {
   const { library, copy, backups } = options;
   const reader = new BackupReader(backups);
   const index = await findCommon(options, reader);
