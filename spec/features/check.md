@@ -220,6 +220,71 @@ Unless `--no-metadata` is given, the checker compares local metadata against rem
 | Publication | `page`, `volume`, `issue`, `issued` | Always classified as outdated |
 | Excluded | `custom`, `id`, `abstract`, `score` | Not compared |
 
+A field that only the local reference has is no difference, and is not counted: `--fix` and `ref update` take values from the
+remote record, so they could do nothing about it. A field that is missing or blank locally is a real difference.
+
+#### Differences Only in Notation
+
+About three quarters of the references of a large library differ from the remote record only in how the same data is
+written, and real updates were lost among them (#209). So such a difference is **no finding**: a reference without another difference is
+`ok`. When in doubt, a difference is real.
+
+| Field | Only notation | Real differences, for example |
+|-------|---------------|-------------------------------|
+| `title`, `container-title`, names | Case; kinds of hyphens and dashes, quotation marks and spaces; Unicode form (NFKC), invisible characters; HTML entities; tags such as `<i>`, `<sub>`, `<jats:italic>`, `<mml:mi>` and the spaces around them; spaces next to punctuation; punctuation at the end | Accents (`Müller`, `Muller`); a missing hyphen; a space between two letters; `and` and `&` in a title; `Part I` and `Part II`; a superscript number after a digit (`10²`, `10<sup>2</sup>`) and the same digits without it (`102`) |
+| `container-title` | One abbreviates the other: each word of the short one begins a word of the long one, in order, and only words such as "of", "the" and "and" are left out. `&` is "and". Only one has a subtitle or the place of publication, as the NLM adds them (see below), or `™` or `®` at the end | `Journal A` and `Journal A: Section B`; other text in both parentheses; `J Clin Med` and `J Clin Medicine Res`; `Natl` and `National`; the exceptions below |
+| `author` | An initial and the name (`Megan J`, `M. J.`, `MJ`); dots after initials; hyphen or space in a given name; the initials after the family name in one field (`Good T.L.` as `family` or `literal`, and `Good`, `Thomas Lee`) | Another number or order of authors; a missing given name or middle initial; `Meg` and `Megan` |
+| `issued` | One is the other with less detail (`2016-7`, `2016-7-1`); the dates of the electronic and the printed version (see below) | Another year, month or day |
+| `page` | Case; a last page that is written short (`123-9`, `S12-19`); spaces around the dash; one page as a range (`1`, `1-1`); the remote record has only the first page (`581-587` locally, `581` remotely) | `e123` and `123`; `123` locally and `123-129` remotely |
+| `volume`, `issue` | Case; the label (`Volume 13`, `No. 3`); leading zeros | `13` and `31`; `1` and `1-2` |
+| `type` | None | |
+
+**Two dates of one version**: the dates of the electronic and the printed version are often a year apart. Dates are taken for
+these if the years differ by at most one, and it is certain that the references are of the same place: both have the volume, and it is the same;
+both have the page or the issue, and it is the same; neither page nor issue is a real difference; and the journal titles are the same,
+if both have one. Known limit: a wrong year that is off by one is hidden, too, as it cannot be told apart.
+
+**Text in parentheses** at the end of only one title is ignored if it is one of a short list of places that the NLM uses, alone or with
+its region or a year (`(Basel)`, `(Hoboken, N.J.)`, `(Phila Pa 1976)`). Everything else can name another journal and is a real
+difference: `(British Volume)`, `(Section A)`, `(1985)`, `(Online)`, and a place that is not in the list. The list leaves out
+places that tell two journals apart, as in `Biochemistry (Moscow)`. See `PLACES` in the source.
+
+**Subtitles**: the NLM writes them after a colon with a space before it. One is ignored if it has the word "journal", "official",
+"publication" or "organ" (`Example medicine : official journal of ...`), or is the acronym of the title (`: JAMIA`). Any
+other text can be a part or another journal: `: Section D`, `: B`, `Circulation : Heart Failure`, `: theory and practice`.
+
+**Single letters** in a journal title are only the same letter, as they can name a series (`Physical Review A` is not
+`Physical Review Applied`), except these:
+
+| Letter | Word | Where |
+|--------|------|-------|
+| `J` | Journal | anywhere |
+| `Q` | Quarterly | before "Journal", or at the end |
+| `Z` | Zeitschrift | at the beginning |
+| `R` | Royal | before "Society", "College", "Academy" |
+| `N` | New | before "England", "Zealand", "York"; `Z` and `Y` after it |
+| `N` | North | before "America(n)" |
+| `S`, `E`, `W` | South, East, West | before "Africa(n)" |
+| `U S` | United States | together |
+
+Not taken for an abbreviation of a journal title, as several journals can be meant and there is no list of journals:
+
+- An acronym (`BMJ`, `J A P`): Journal of Applied Physics, Physiology, Psychology, ...
+- A title of one word: `Cancer` and `Cancers`, `Age` and `Ageing` are different journals, and titles of one word are not abbreviated
+- Words that differ only in a plural (`s`, `es`) or one letter at the end, if nothing else but a single letter such as `J` is shortened: `Medical Science` and
+  `Medical Sciences`. `Ment` for `Mental` is an abbreviation
+- A word with digits, or in Chinese, Japanese or Korean, which must be equal
+
+Known limits, as there is no list of journals: a short stem fits several words, so `J Phys` is taken for both Journal of
+Physics and Journal of Physiology, and `Medical Care` for Medical Careers. A superscript in MathML (`<mml:msup>`), or
+one that is more than a number (`10<sup>2,3</sup>`, `10<sup><i>2</i></sup>`), is read like plain digits. An article number with a hyphen (`12-345`) is read as a range, so
+`12` remotely is its first page. A capital after a name is an initial, also in `Study Group A`.
+
+Their number is told once for the run, in the text output after the summary and in the JSON output (`notationDifferences`).
+It also counts such differences of references that have findings. They are not saved.
+
+See: `src/features/check/notation.ts`
+
 #### Classification Logic
 
 The checker distinguishes two types of metadata drift:
@@ -244,10 +309,13 @@ the same name stored as a `family` name without a given name. Names are read as 
 Organizations): an entry with a `family` name is a person, also if it has a `name`. A list with one author without a
 name (`[{}]`), stored by an earlier version, is compared as no author (#205).
 
-**Overall classification**:
+Entities and tags are left out of the words. A name with its initials in one field (`Good T.L.`) counts as the family name
+if the first initial is the same, too. A title, or authors, that differ only in notation never make a mismatch.
+
+**Overall classification**, of the real differences only:
 - Title mismatched OR author mismatched → `metadata_mismatch`
 - Fields differ but title and author are similar → `metadata_outdated`
-- No differences → no finding
+- No real differences → no finding
 
 Errs on the side of `metadata_mismatch` (safer: warns the user rather than treating wrong data as merely outdated).
 
@@ -300,6 +368,7 @@ interface CheckResult {
   uuid: string;
   status: "ok" | "warning" | "unverified" | "skipped";
   findings: CheckFinding[];
+  notationDiffs?: FieldDiff[]; // only another notation, as { field, local, remote }; JSON has their number instead
   notices?: CheckNotice[];    // corrections etc.; absent if there are none
   unverified?: Unverified[];  // absent if all was checked; see src/features/check/types.ts
   checkedAt: string;          // ISO 8601
@@ -430,6 +499,12 @@ What could not be verified follows the findings of a reference that has some. `u
 counts the references with that status, not those with findings. `with notices` counts the references that
 have notices, whatever their status.
 
+If fields differ only in notation, a line after the summary has their number:
+
+```
+Not reported: 12 differences only in notation, in 5 references
+```
+
 ### JSON Output
 
 ```json
@@ -475,10 +550,13 @@ have notices, whatever their status.
     "ok": 1,
     "warnings": 3,
     "unverified": 0,
-    "skipped": 1
+    "skipped": 1,
+    "notationDifferences": 12
   }
 }
 ```
+
+A result has `notationDifferences`, too: the number of its fields that differ only in notation, absent if there are none.
 
 ### Ids and UUIDs That Several References Have
 
@@ -547,10 +625,17 @@ reason of the superseded reference is `other`, not `published_version`.
 ```
 [OUTDATED] jones-2023
   page: (none) → "123-145"
+  An update also changes how these are written:
+    container-title: "Med. Teach." → "Medical Teacher"
   Actions:
   1) Update all changed fields from remote
   2) Skip
 ```
+
+The update takes the whole remote record, also the fields that differ only in notation, as `ref update` does. The
+question shows both kinds. Of a value longer than 200 characters it shows the part where the difference begins. A
+finding kept from an earlier check comes without a comparison, so the fields that differ only in notation are not known: they
+are neither shown nor changed. These fields alone are no finding, so `--fix` does not ask about them.
 
 Default `--fix` behavior updates all changed fields at once. Individual field selection (`update_selected_fields`) is not available in the CLI.
 
@@ -631,6 +716,7 @@ interface CheckOperationResult {
     warnings: number;
     unverified: number;
     skipped: number;
+    notationDifferences: number;  // fields, not references
   };
 }
 ```

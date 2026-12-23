@@ -1,7 +1,7 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import { CslValidationError } from "../../core/csl-json/validator.js";
 import type { LibraryAccess } from "../../core/library-interface.js";
-import { toPrintable, toPrintableLine } from "../../utils/printable.js";
+import { toPrintable, toPrintableLine, toVisibleLine } from "../../utils/printable.js";
 import type { AttachmentLocations } from "../attachments/cleanup.js";
 import type { ContactOptions } from "../import/fetcher.js";
 import type { SelectOption } from "../interactive/components/index.js";
@@ -9,7 +9,7 @@ import { referenceName } from "../interactive/reference-name.js";
 import { runSelectPrompt } from "../interactive/select-prompt.js";
 import { findingLabel } from "./finding-types.js";
 import { type FixActionType, applyFixAction, getFixActionsForFinding } from "./fix-actions.js";
-import type { CheckFinding, CheckResult } from "./types.js";
+import type { CheckFinding, CheckResult, FieldDiff } from "./types.js";
 
 export interface FixInteractionResult {
   totalFindings: number;
@@ -32,6 +32,40 @@ function writeError(text: string): void {
   process.stderr.write(toPrintable(text));
 }
 
+/** The longest value in a question, which must fit in the terminal */
+const MAX_SHOWN_LENGTH = 200;
+
+/** The two values of a field; of long ones the part where they begin to differ */
+function formatChange({ field, local, remote }: FieldDiff): string {
+  const [before, after] = [local, remote].map((value) => Array.from(value ?? ""));
+  const longest = Math.max(before?.length ?? 0, after?.length ?? 0);
+  const firstDifference = before?.findIndex((character, i) => character !== after?.[i]) ?? 0;
+  const at = firstDifference < 0 ? (before?.length ?? 0) : firstDifference;
+  const start = longest > MAX_SHOWN_LENGTH ? Math.max(0, at - MAX_SHOWN_LENGTH / 4) : 0;
+  const show = (value: string | null, characters: string[] = []) => {
+    if (value === null) return "(none)";
+    const end = start + MAX_SHOWN_LENGTH;
+    const part = characters.slice(start, end).join("");
+    return `"${start > 0 ? "…" : ""}${part}${characters.length > end ? "…" : ""}"`;
+  };
+  return toVisibleLine(`${field}: ${show(local, before)} → ${show(remote, after)}`);
+}
+
+/** What updating the fields would change, also those that differ only in notation (#209) */
+function formatChanges(finding: CheckFinding, notationDiffs: FieldDiff[]): string[] {
+  if (!isAboutMetadata(finding)) return [];
+  const notation = notationDiffs.map((diff) => `    ${formatChange(diff)}`);
+  return [
+    ...(finding.details?.fieldDiffs ?? []).map((diff) => `  ${formatChange(diff)}`),
+    ...(notation.length > 0
+      ? ["  An update also changes how these are written:", ...notation]
+      : []),
+  ];
+}
+
+const isAboutMetadata = ({ type }: CheckFinding) =>
+  type === "metadata_mismatch" || type === "metadata_outdated";
+
 function buildSelectOptions(finding: CheckFinding): SelectOption<FixActionType>[] {
   return getFixActionsForFinding(finding).map((a) => ({
     label: a.label,
@@ -50,6 +84,7 @@ async function processFinding(
   /** The id, and what tells the reference apart from another one with this id */
   name: string,
   finding: CheckFinding,
+  notationDiffs: FieldDiff[],
   locations: AttachmentLocations | undefined,
   contact: ContactOptions
 ): Promise<CslItem | "removed" | "gone" | "interrupted"> {
@@ -58,7 +93,10 @@ async function processFinding(
   if (options.length === 0) return item;
 
   const label = findingLabel(finding.type);
-  const message = toPrintableLine(`[${label}] ${name}: ${finding.message}`);
+  const message = [
+    toPrintableLine(`[${label}] ${name}: ${finding.message}`),
+    ...formatChanges(finding, notationDiffs),
+  ].join("\n");
   const answer = await runSelectPrompt(message, options);
 
   if (answer.type === "interrupted") return "interrupted";
@@ -70,7 +108,15 @@ async function processFinding(
 
   let actionResult: Awaited<ReturnType<typeof applyFixAction>>;
   try {
-    actionResult = await applyFixAction(library, item, finding, selectedAction, locations, contact);
+    actionResult = await applyFixAction(
+      library,
+      item,
+      finding,
+      selectedAction,
+      locations,
+      contact,
+      notationDiffs
+    );
   } catch (error) {
     // The value of this fix cannot be saved (#157); the other findings can still be fixed
     if (!(error instanceof CslValidationError)) throw error;
@@ -109,13 +155,22 @@ async function processResult(
   library: LibraryAccess,
   checkedItem: CslItem,
   name: string,
-  findings: CheckFinding[],
+  { findings, notationDiffs = [] }: CheckResult,
   locations: AttachmentLocations | undefined,
   contact: ContactOptions
 ): Promise<boolean> {
   let item = checkedItem;
   for (const [index, finding] of findings.entries()) {
-    const next = await processFinding(result, library, item, name, finding, locations, contact);
+    const next = await processFinding(
+      result,
+      library,
+      item,
+      name,
+      finding,
+      notationDiffs,
+      locations,
+      contact
+    );
     if (next === "interrupted") {
       result.interrupted = true;
       return false;
@@ -152,16 +207,17 @@ export async function runFixInteraction(
   };
 
   // Each reference once, also if it has several results: `ref check <id> <id>`
-  const findingsOf = new Map<CslItem, CheckFinding[]>();
+  const checkOf = new Map<CslItem, CheckResult>();
   for (const checkResult of results.filter((r) => r.status === "warning")) {
     const item = findItem(checkResult);
-    if (item && !findingsOf.has(item)) findingsOf.set(item, checkResult.findings);
+    if (item && !checkOf.has(item)) checkOf.set(item, checkResult);
   }
 
   try {
-    for (const [item, findings] of findingsOf) {
+    for (const [item, checkResult] of checkOf) {
       const name = referenceName(item, references);
-      if (!(await processResult(result, library, item, name, findings, locations, contact))) break;
+      if (!(await processResult(result, library, item, name, checkResult, locations, contact)))
+        break;
     }
   } catch (error) {
     // Such as a lock that is not free: the next fixes would fail the same way
