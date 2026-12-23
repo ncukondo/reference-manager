@@ -108,7 +108,9 @@ The checker distinguishes two types of metadata drift:
 - Skipped if either side has no authors
 
 **Organizations** (#187): Crossref gives one as `name`, which is compared with and shown like a `literal`. It equals
-the same name stored as a `family` name without a given name.
+the same name stored as a `family` name without a given name. Names are read as when a reference is added (`add.md`,
+Organizations): an entry with a `family` name is a person, also if it has a `name`. A list with one author without a
+name (`[{}]`), stored by an earlier version, is compared as no author (#205).
 
 **Overall classification**:
 - Title mismatched OR author mismatched → `metadata_mismatch`

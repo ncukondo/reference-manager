@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`ref add <DOI>` keeps organizations as authors** (#205): Crossref gives an organization as `name`, and such an
   author disappeared without a warning. Now it is stored as an organization (`literal`), in its place among the
   authors, editors and the other names, and `ref check --fix` stores it too
+  - The generated id (citation key) of such a reference changes, because it comes from the first author: a DOI with
+    only an organization gets `world_health_organization-2024` instead of `anon-2024-guide_org`, and one with the
+    organization before Smith the same instead of `smith-2024`. Adding a DOI to a new library may so give another key
+    than the one in your manuscript. The ids of references in the library stay, also with `ref check --fix`
+  - An author from JaLC with only a first name was dropped too, and is now stored under that name
+  - An author without any name is left out. Some were stored as an empty author (`{}`)
   - References in the library are not changed. To find those with a DOI and without an author, or with an author
     without a name:
 
@@ -19,8 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     ref export --all | jq -r '.[] | select(.DOI and ((.author // []) | length == 0 or any(.[]; (.family or .given or .literal) | not))) | .id'
     ```
 
-    Some of these have no author at Crossref either. References that lost an organization but kept other authors are
-    not found so: `ref check <id>` reports a different `author` for them. In both cases,
+    Some of these have no author at Crossref either. A reference that kept other authors is found only if the
+    organization was stored as an empty author (`{}`). If it left no trace, as with most DOIs, only `ref check <id>`
+    tells, with a different `author`. In both cases,
     `ref check <id> --fix` updates the authors, with the other fields that differ; or add the organization with
     `ref edit <id>`
 - **One RIS record is one reference** (#190): a record with an empty `TY` was merged into the one before it, or made

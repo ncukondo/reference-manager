@@ -405,7 +405,9 @@ Values are kept as fetched otherwise: Japanese titles and names (`family`/`given
 **Organizations** (#205): Crossref gives one as `{"name": "World Health Organization"}`, which is not CSL and which
 citation-js and the validation would drop. In `author`, `editor` and every other name field of CSL, it becomes a
 `literal`, in its place in the list. Of such an entry only the name is kept, not `sequence` or `affiliation`. An entry
-with a `family` name stays a person, also if it has a `name`. Other lists, such as `funder`, are left alone. The other
+with a `family` name stays a person, also if it has a `name`. White space at the ends of the name is removed, and a
+line break inside becomes a space. An entry without any name (`name` empty or not a string) is dropped, and the
+others are kept. Other lists, such as `funder`, are left alone. The other
 sources:
 
 | Source | Organizations |
@@ -413,7 +415,7 @@ sources:
 | PubMed (PMC Citation Exporter) | `literal` is kept, and `name` is read as above |
 | DOIs of other agencies at doi.org | The same |
 | arXiv | Every author is a `literal` |
-| JaLC REST API | A `last_name` is a `family` name; a creator with only a `first_name` is a `literal` |
+| JaLC REST API | A `last_name` is a `family` name; a creator with only a `first_name` is a `literal`. The `type` of a creator is not looked at |
 | ISBN (Google Books, Open Library) | Not lost, but not told from persons: the services give each author as one text, which citation-js splits (`given` World Health, `family` Organization) |
 
 `ref check --fix` fetches references in the same way, so it adds organizations that an earlier version lost. See:
