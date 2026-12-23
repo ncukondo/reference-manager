@@ -27,8 +27,9 @@ export interface FieldConflict {
   library?: unknown;
   copy?: unknown;
   /**
-   * Only one side differs from the common ancestor, but the times of the references say that this need
-   * not be its change: the ancestor may be too new or too old for this reference
+   * Only one side differs from the common ancestor, but that need not be its change: the times of the
+   * references say so, or an older backup has the same value, so that the side may never have had the
+   * other one
    */
   isUncertain?: true;
   /** The side whose reference was changed last. The clocks of two computers need not agree */
@@ -43,19 +44,23 @@ export interface MergeOptions {
    * must give the same answer each time, and must not wait.
    */
   decide?: (conflict: Readonly<FieldConflict>) => MergeSide | undefined;
-  /**
-   * References, by uuid, as states between the base and the two sides have them, from which a side may
-   * come as well as from the base. They tell of changes that a side may have undone: these are reported
-   * in `uncertainChanges`.
-   */
-  laterStates?: ReadonlyMap<string, readonly CslItem[]>;
+  /** What other backups than the base say about a reference, by uuid */
+  otherStates?: ReadonlyMap<string, OtherStates>;
 }
 
-/** A change that was taken although the other side may have undone it */
-export interface UncertainChange extends MergedReference {
-  field: string;
-  /** The side that has the change */
-  from: MergeSide;
+/**
+ * A reference in the backups that are older than the base, as far as it was not as in the base; undefined
+ * for one that does not have it. A side that comes from one of these may not have seen the change to the
+ * state in the base. If the base does not have the reference: its states in all other backups.
+ */
+export type OtherStates = readonly (CslItem | undefined)[];
+
+/** A tag or attachment that one side does not have. It may have removed it, or never had it: it stays */
+export interface KeptElement extends MergedReference {
+  field: "custom.tags" | "custom.attachments";
+  /** The tag, or the name of the file */
+  name: string;
+  missingFrom: MergeSide;
 }
 
 export interface MergedReference {
@@ -72,6 +77,8 @@ export interface UpdatedReference extends MergedReference {
 
 export interface AddedReference extends MergedReference {
   item: CslItem;
+  /** A backup has it, but the common ancestor does not: it may have been removed from the library */
+  wasInBackup?: true;
 }
 
 export interface RenamedReference extends MergedReference {
@@ -80,8 +87,14 @@ export interface RenamedReference extends MergedReference {
 }
 
 export interface KeptReference extends MergedReference {
-  /** The side that removed the reference. The other one changed it, so it stays, with the changes */
+  /** The side that does not have the reference */
   removedFrom: MergeSide;
+  /**
+   * - `changed`: the other side changed it, so it stays, with the changes
+   * - `unseen`: an older backup does not have it, or has it with other values, so the side may never have
+   *   had it like this
+   */
+  reason: "changed" | "unseen";
 }
 
 export interface LikelyDuplicate extends MergedReference {
@@ -133,7 +146,7 @@ export interface MergeResult {
   keptAttachments: KeptAttachment[];
   /** Those that the library did not have before */
   successorProblems: SuccessorProblem[];
-  uncertainChanges: UncertainChange[];
+  keptElements: KeptElement[];
   /** All conflicts, decided or not */
   conflicts: FieldConflict[];
 }

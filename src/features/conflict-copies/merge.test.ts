@@ -178,6 +178,98 @@ describe("merging a conflict copy", () => {
     await expect(saveMerge(library, plan)).rejects.toThrow(MergeOutdatedError);
   });
 
+  describe("after another merge", () => {
+    /** Merges all copies, or those given, on a computer, as the command does */
+    const mergeOn = async (pc: "A" | "B", copies: ConflictCopy[]) => {
+      const path = pc === "A" ? libraryPath : pcB;
+      const library = await Library.load(path, { backup: settings(pc) });
+      const plans = await planMerges(library, copies, {
+        libraryPath: path,
+        backup: settings(pc),
+        decide: () => "library",
+      });
+      const results = [];
+      for (const plan of plans) results.push(await saveMerge(library, plan));
+      return results;
+    };
+    const copyOf = async (path: string, name: string) => {
+      writeFileSync(join(directory, "cloud", name), readFileSync(path));
+      const copy = (await findCopies()).find((found) => found.name === name);
+      if (!copy) throw new Error("no copy");
+      return copy;
+    };
+    const read1 = (id: string) => read(libraryPath).find((item) => item.id === id);
+
+    it("keeps references that a computer has not received yet when it caused the next conflict", async () => {
+      const library = await openA();
+      await library.write((draft) => draft.add(reference("new")));
+      await update("A", "a", { title: "From A" });
+      await update("B", "b", { title: "From B" });
+      // B syncs first, so A's version is renamed, and merged into B's
+      const own = await copyOf(libraryPath, "library-PCA.json");
+      writeFileSync(libraryPath, readFileSync(pcB));
+      await mergeOn("A", [own]);
+      expect(Object.keys(titles()).sort()).toEqual(["a", "b", "c", "new"]);
+
+      await update("B", "c", { title: "From B" });
+      const [result] = await mergeOn("A", [await copyOf(pcB, "library-PCB.json")]);
+
+      expect(titles()).toMatchObject({ a: "From A", b: "From B", c: "From B", new: "Title new" });
+      expect(result).toMatchObject({ removed: [], conflicts: [] });
+    });
+
+    it("keeps a change that the other computer did not have when both merged the same copy", async () => {
+      const third = join(directory, "third.json");
+      const changed = reference("c", { title: "From C" });
+      changed.custom = { ...changed.custom, timestamp: "2026-01-02T00:00:00.000Z" } as never;
+      writeFileSync(third, JSON.stringify([reference("a"), reference("b"), changed]));
+      const shared = await copyOf(third, "library-PCC.json");
+      await update("A", "b", { volume: "from A" });
+      await update("B", "a", { title: "From B" });
+      await mergeOn("A", [shared]);
+      // So that a backup has the changes of both: it looks like the version of B
+      await update("A", "a", { note: "from A" });
+      await mergeOn("B", [shared]);
+
+      await update("B", "b", { note: "from B" });
+      const [result] = await mergeOn("A", [await copyOf(pcB, "library-PCB.json")]);
+
+      // B never had it: no backup can tell, so it is left to the user
+      expect(result?.conflicts).toMatchObject([
+        { field: "volume", library: "from A", isUncertain: true },
+      ]);
+      expect(read1("b")).toMatchObject({ volume: "from A", note: "from B" });
+    });
+  });
+
+  it("counts the removals of all copies of a run together", async () => {
+    const names = Array.from({ length: 60 }, (_, i) => `r${i}`);
+    const all = names.map((name) => reference(name));
+    writeFileSync(libraryPath, JSON.stringify(all));
+    await update("A", "r59", { title: "From A" });
+    const write = (name: string, items: CslItem[]) =>
+      writeFileSync(join(directory, "cloud", name), JSON.stringify(items));
+    write("library-PCB.json", all.slice(4));
+    write("library-PCC.json", [...all.slice(0, 4), ...all.slice(8)]);
+    const library = await openA();
+    const plans = await planMerges(library, await findCopies(), options());
+
+    // Of 60, 6 may go: 4 and 4 are too many. The second copy has the 4 that the first one lacks
+    expect(plans.map(({ refusedRemovals }) => refusedRemovals)).toEqual([
+      undefined,
+      { reason: "many", fromLibrary: 4, fromCopy: 4, before: 4 },
+    ]);
+    const [first, second] = plans;
+    if (!first || !second) throw new Error("no plan");
+    await saveMerge(library, first);
+    await expect(saveMerge(library, second)).rejects.toThrow(TooManyRemovalsError);
+    expect(read(libraryPath)).toHaveLength(56);
+
+    const allowed = { ...options(), allowRemovals: true };
+    const [plan] = await planMerges(library, [second.copy], allowed);
+    expect(plan?.refusedRemovals).toBeUndefined();
+  });
+
   it("plans each copy into the library as the ones before leave it", async () => {
     const start = readFileSync(pcB);
     await update("A", "a", { title: "From A" });

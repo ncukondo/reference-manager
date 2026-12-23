@@ -113,11 +113,21 @@ function splitAttachments(value: unknown): Attachments {
   return { files: asList(files) as Fields[], rest };
 }
 
-/** The tags, or the names of the attached files. Empty for fields that are not merged as lists */
-export function elementsOf(field: string, value: unknown): unknown[] {
-  if (field === "custom.tags") return asList(value);
-  if (field === "custom.attachments") return splitAttachments(value).files.map((f) => f.filename);
-  return [];
+export type ListField = "custom.tags" | "custom.attachments";
+
+/** Fields that are merged by their elements */
+export const isList = (field: string): field is ListField =>
+  field === "custom.tags" || field === "custom.attachments";
+
+/** What is merged on its own in a field: each tag, each attached file by its name, or the whole value */
+export type Parts = Map<string, unknown>;
+
+export function partsOf(field: string, value: unknown): Parts {
+  if (field === "custom.tags") return new Map(asList(value).map((tag) => [String(tag), true]));
+  if (field === "custom.attachments") {
+    return new Map(splitAttachments(value).files.map((file) => [String(file.filename), file]));
+  }
+  return new Map([["", value]]);
 }
 
 /** One entry of the file list; undefined if a side removed it and the other one did not change it. */

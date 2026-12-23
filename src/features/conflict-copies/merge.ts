@@ -28,14 +28,17 @@ export interface MergePlan {
   /** Set if references would go that the user has not agreed to: it cannot be saved */
   refusedRemovals?: RefusedRemovals;
   allowRemovals: boolean;
+  /** Of the copies before it in the run */
+  removalsBefore: RunRemovals;
 }
 
 /**
- * A merge may remove this many references without being asked for it: this share of the version that has
- * them, or this number if that is more. A copy that a person made from a part of the library, or the
- * library of a computer that did not have it yet, looks like one from which all else was removed.
+ * A run may remove this many references without being asked for it: this share of the version that has
+ * them, or this number if that is more; but of several, not half. A copy that a person made from a part of
+ * the library, or the library of a computer that did not have it yet, looks like one from which all else
+ * was removed.
  */
-export const MAX_REMOVALS = { share: 0.1, count: 5 };
+export const MAX_REMOVALS = { share: 0.1, count: 5, lessThan: 0.5 };
 
 export interface RefusedRemovals {
   /** `unlike`: one version has less than half of the other's references; `many`: see `MAX_REMOVALS` */
@@ -44,28 +47,55 @@ export interface RefusedRemovals {
   fromLibrary: number;
   /** In the copy, unchanged, and not in the result, as the library does not have them */
   fromCopy: number;
+  /** By the copies that are merged before this one in the same run; absent if none */
+  before?: number;
 }
+
+/** What the merges of a run have removed so far: the limit is for all of them together */
+interface RunRemovals {
+  /** References in the library at the start of the run */
+  librarySize: number;
+  /** Uuids */
+  fromLibrary: ReadonlySet<string>;
+  fromCopies: ReadonlySet<string>;
+}
+
+const withRemovals = (before: RunRemovals, { removed, omitted }: MergeResult): RunRemovals => ({
+  ...before,
+  fromLibrary: new Set([...before.fromLibrary, ...removed.map(({ uuid }) => uuid)]),
+  fromCopies: new Set([...before.fromCopies, ...omitted.map(({ uuid }) => uuid)]),
+});
+
+const isMany = (removed: number, size: number) =>
+  removed > Math.max(MAX_REMOVALS.count, size * MAX_REMOVALS.share) ||
+  (removed > 1 && removed >= size * MAX_REMOVALS.lessThan);
 
 /** @returns undefined if the merge removes nothing, or few of what both versions had */
 function refuseRemovals(
   library: LibraryVersion,
   copy: LibraryVersion,
-  result: MergeResult
+  result: MergeResult,
+  before: RunRemovals
 ): RefusedRemovals | undefined {
+  const inRun = withRemovals(before, result);
   const judge = (
     removed: number,
     from: LibraryVersion,
-    by: LibraryVersion
+    by: LibraryVersion,
+    [removedInRun, size]: [number, number]
   ): RefusedRemovals["reason"] | undefined => {
     if (removed === 0) return undefined;
     if (!compareWithLibrary(by.items, getLibraryKeys(from.items)).likeLibrary) return "unlike";
-    const allowed = Math.max(MAX_REMOVALS.count, from.items.length * MAX_REMOVALS.share);
-    return removed > allowed ? "many" : undefined;
+    return isMany(removedInRun, size) ? "many" : undefined;
   };
   const [fromLibrary, fromCopy] = [result.removed.length, result.omitted.length];
-  const reasons = [judge(fromLibrary, library, copy), judge(fromCopy, copy, library)];
+  const reasons = [
+    judge(fromLibrary, library, copy, [inRun.fromLibrary.size, before.librarySize]),
+    judge(fromCopy, copy, library, [inRun.fromCopies.size, copy.items.length]),
+  ];
   const reason = reasons.find((found) => found === "unlike") ?? reasons.find(Boolean);
-  return reason ? { reason, fromLibrary, fromCopy } : undefined;
+  const count = before.fromLibrary.size + before.fromCopies.size;
+  return reason && { reason, fromLibrary, fromCopy, ...(count > 0 && { before: count }) };
 }
 
 export interface PlanMergesOptions {
@@ -155,6 +185,11 @@ export async function planMerges(
 ): Promise<MergePlan[]> {
   const plans: MergePlan[] = [];
   let current: LibraryVersion = toVersion(await library.getAll(), library);
+  let removals: RunRemovals = {
+    librarySize: current.items.length,
+    fromLibrary: new Set(),
+    fromCopies: new Set(),
+  };
   for (const copy of copies) {
     const version = await readCopy(copy);
     const sides = { library: current, copy: version };
@@ -162,18 +197,20 @@ export async function planMerges(
     const { decide, allowRemovals = false } = options;
     const result = mergeLibraries(
       { ...sides, base: base?.version },
-      { ...(decide && { decide }), ...(base?.laterStates && { laterStates: base.laterStates }) }
+      { ...(decide && { decide }), ...(base?.otherStates && { otherStates: base.otherStates }) }
     );
-    const refused = allowRemovals ? undefined : refuseRemovals(current, version, result);
+    const refused = allowRemovals ? undefined : refuseRemovals(current, version, result, removals);
     plans.push({
       copy,
       version,
       result,
       allowRemovals,
+      removalsBefore: removals,
       ...(base && { base }),
       ...(refused && { refusedRemovals: refused }),
     });
     current = { ...current, items: result.items };
+    removals = withRemovals(removals, result);
   }
   return plans;
 }
@@ -201,14 +238,16 @@ export async function saveMerge(
   };
   return library.write((draft) => {
     const current = toVersion(draft.getAll(), draft);
-    const laterStates = plan.base?.laterStates;
+    const otherStates = plan.base?.otherStates;
     const result = mergeLibraries(
       { base: plan.base?.version, library: current, copy: plan.version },
-      { decide, ...(laterStates && { laterStates }) }
+      { decide, ...(otherStates && { otherStates }) }
     );
     const open = openConflicts(result);
     if (open.length > 0) throw new MergeOutdatedError(open);
-    const refused = plan.allowRemovals ? undefined : refuseRemovals(current, plan.version, result);
+    const refused = plan.allowRemovals
+      ? undefined
+      : refuseRemovals(current, plan.version, result, plan.removalsBefore);
     if (refused) throw new TooManyRemovalsError(refused);
     applyMerge(draft, result);
     return result;

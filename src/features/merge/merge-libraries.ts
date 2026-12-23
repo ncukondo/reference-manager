@@ -17,12 +17,15 @@ import {
 import {
   type FieldValues,
   type FileReports,
+  type ListField,
+  type Parts,
   differingFields,
-  elementsOf,
   fieldsOf,
+  isList,
   itemOf,
   laterSide,
   mergeField,
+  partsOf,
 } from "./fields.js";
 import {
   IdTakenTwiceError,
@@ -35,7 +38,8 @@ import type {
   LibraryVersion,
   MergeOptions,
   MergeResult,
-  MergeSide,
+  MergedReference,
+  OtherStates,
   SuccessorProblem,
 } from "./types.js";
 
@@ -121,41 +125,27 @@ class ChangeHistory {
   }
 }
 
-/** Whether a side lacks a tag or file of the base that the other side has */
-const hasRemoved = (field: string, side: unknown, other: unknown, base: unknown): boolean => {
-  const [own, others] = [elementsOf(field, side), elementsOf(field, other)];
-  return elementsOf(field, base).some((e) => !own.includes(e) && others.includes(e));
-};
-
 /**
- * A change of one side that a state between the base and the two sides had already, while the other
- * side has the value of the base, and was changed after that state: it may have undone the change, or
- * never have had it. Of a list, the same for a removed element.
- *
- * @returns The side that has the change
+ * Whether a side that differs from the base has the value of an older backup. The backups are not one line
+ * of versions after a merge, or after a version that came by sync: such a side may come from the older one,
+ * and never have had the change that the base has.
  */
-function findUndoableChange(
-  field: string,
-  values: FieldValues,
-  sides: { library: CslItem; copy: CslItem },
-  laterStates: readonly CslItem[]
-): MergeSide | undefined {
-  const { base } = values;
-  if (laterStates.length === 0 || isEqual(values.library, values.copy)) return undefined;
-  const mayBeUndone = (from: MergeSide, other: MergeSide): boolean => {
-    const isWhole = isEqual(values[other], base);
-    if (!isWhole && !hasRemoved(field, values[from], values[other], base)) return false;
-    const changedAt = timeOf(sides[other]);
-    return laterStates.some((state) => {
-      const value = fieldsOf(state).get(field);
-      const isChanged = isWhole
-        ? !isEqual(value, base)
-        : hasRemoved(field, value, values[other], base);
-      return isChanged && changedAt > timeOf(state);
-    });
-  };
-  if (mayBeUndone("library", "copy")) return "library";
-  return mayBeUndone("copy", "library") ? "copy" : undefined;
+function mayBeUnseen(field: string, values: FieldValues, olderStates: OtherStates): boolean {
+  if (olderStates.length === 0) return false;
+  const [base, library, copy] = [values.base, values.library, values.copy].map((value) =>
+    partsOf(field, value)
+  ) as [Parts, Parts, Parts];
+  const older = olderStates.flatMap((state) =>
+    state ? [partsOf(field, fieldsOf(state).get(field))] : []
+  );
+  return [...new Set([...base.keys(), ...library.keys(), ...copy.keys()])].some((name) => {
+    if (isEqual(library.get(name), copy.get(name))) return false;
+    return [library, copy].some(
+      (side) =>
+        !isEqual(side.get(name), base.get(name)) &&
+        older.some((state) => isEqual(state.get(name), side.get(name)))
+    );
+  });
 }
 
 /** Marks of superseded references that lead nowhere or in a circle, as `<uuid> <type> <successor>` */
@@ -196,7 +186,7 @@ class Merge {
     attachmentDifferences: [],
     keptAttachments: [],
     successorProblems: [],
-    uncertainChanges: [],
+    keptElements: [],
     conflicts: [],
   };
 
@@ -220,22 +210,30 @@ class Merge {
 
   private addFromLibrary({ uuid, base }: MatchedReference, library: CslItem): void {
     const { removed, kept, onlyInLibrary } = this.result;
-    if (base && !this.history.isChanged(base, library)) {
+    const reason = base && this.findReasonToKeep(uuid, base, library);
+    if (base && !reason) {
       removed.push({ uuid, id: library.id });
       return;
     }
-    if (base) kept.push({ uuid, id: library.id, removedFrom: "copy" });
+    if (reason) kept.push({ uuid, id: library.id, removedFrom: "copy", reason });
     else onlyInLibrary.push({ uuid, id: library.id });
     this.entries.push({ current: library, item: library, isAdded: !base });
   }
 
   private addFromCopy({ uuid, base }: MatchedReference, copy: CslItem): void {
-    if (base && !this.history.isChanged(base, copy)) {
+    const reason = base && this.findReasonToKeep(uuid, base, copy);
+    if (base && !reason) {
       this.result.omitted.push({ uuid, id: copy.id });
       return;
     }
-    if (base) this.result.kept.push({ uuid, id: copy.id, removedFrom: "library" });
+    if (reason) this.result.kept.push({ uuid, id: copy.id, removedFrom: "library", reason });
     this.entries.push({ item: copy, isAdded: true });
+  }
+
+  /** @returns Why a reference stays that one side does not have; undefined if that side removed it */
+  private findReasonToKeep(uuid: string, base: CslItem, item: CslItem) {
+    if (this.history.isChanged(base, item)) return "changed";
+    return this.options.otherStates?.has(uuid) ? "unseen" : undefined;
   }
 
   private mergeReference(
@@ -273,22 +271,46 @@ class Merge {
     copy: CslItem
   ) {
     const id = library.id;
-    const { attachmentDifferences, keptAttachments, uncertainChanges } = this.result;
+    const { attachmentDifferences, keptAttachments } = this.result;
     const later = laterSide(library, copy);
     const isUncertain = this.history.createDoubt(base, library, copy);
-    const laterStates = (base && this.options.laterStates?.get(uuid)) ?? [];
+    const olderStates = (base && this.options.otherStates?.get(uuid)) ?? [];
+    // Both have it, so they have it from one state, which the base is older than
+    const hasBase = this.hasBase && base !== undefined;
     const reports: FileReports = {
       onDifference: (file) => attachmentDifferences.push({ uuid, id, ...file }),
       onKept: (file) => keptAttachments.push({ uuid, id, ...file }),
     };
     return (field: string, values: FieldValues): unknown => {
       const conflict = { uuid, id, field, ...values, ...(later && { later }) };
-      if (isUncertain(values)) return this.resolve({ ...conflict, isUncertain: true });
-      const from = findUndoableChange(field, values, { library, copy }, laterStates);
-      if (from) uncertainChanges.push({ uuid, id, field, from });
-      const outcome = mergeField(field, values, this.hasBase, reports);
-      return outcome === "conflict" ? this.resolve(conflict) : outcome.value;
+      const isDoubtful =
+        !isEqual(values.library, values.copy) &&
+        (isUncertain(values) || mayBeUnseen(field, values, olderStates));
+      if (isDoubtful && !isList(field)) return this.resolve({ ...conflict, isUncertain: true });
+      // A list in doubt is joined, as without a base
+      const known = isDoubtful ? { ...values, base: undefined } : values;
+      const outcome = mergeField(field, known, hasBase && !isDoubtful, reports);
+      if (outcome === "conflict") return this.resolve(conflict);
+      if (isDoubtful && isList(field)) this.reportKept({ uuid, id }, field, values, outcome.value);
+      return outcome.value;
     };
+  }
+
+  /** Tags and files that would have been removed if there were no doubt */
+  private reportKept(
+    reference: MergedReference,
+    field: ListField,
+    values: FieldValues,
+    result: unknown
+  ): void {
+    const [base, library, copy] = [values.base, values.library, values.copy].map((value) =>
+      partsOf(field, value)
+    ) as [Parts, Parts, Parts];
+    for (const name of partsOf(field, result).keys()) {
+      if (!base.has(name) || (library.has(name) && copy.has(name))) continue;
+      const missingFrom = library.has(name) ? "copy" : "library";
+      this.result.keptElements.push({ ...reference, field, name, missingFrom });
+    }
   }
 
   /** @returns The value of the side decided for; that of the library if there is no decision */
@@ -301,8 +323,12 @@ class Merge {
   /** Give an added reference whose id another one has a new id, as `add` does. */
   replaceTakenIds(): void {
     const used = new Set<string>();
-    for (const { item } of this.entries.filter((entry) => !entry.isAdded)) {
-      if (used.has(item.id)) throw new IdTakenTwiceError(item.id);
+    const existing = this.entries.filter((entry) => !entry.isAdded);
+    for (const { item } of existing) {
+      if (used.has(item.id)) {
+        const ofLibrary = existing.find(({ current }) => current?.id === item.id)?.item ?? item;
+        throw new IdTakenTwiceError(item.id, uuidOf(ofLibrary));
+      }
       used.add(item.id);
     }
     // Also the ids of those that come later are not free
@@ -334,7 +360,9 @@ class Merge {
       finalIds.set(uuid, id);
       result.items.push(item);
       if (!current) {
-        result.added.push({ uuid, id, item });
+        const isInBase = result.kept.some((reference) => reference.uuid === uuid);
+        const wasInBackup = !isInBase && this.options.otherStates?.has(uuid);
+        result.added.push({ uuid, id, item, ...(wasInBackup && { wasInBackup }) });
       } else if (item !== current) {
         const fields = differingFields(current, item);
         result.updated.push({
@@ -350,7 +378,7 @@ class Merge {
       ...result.onlyInLibrary,
       ...result.attachmentDifferences,
       ...result.keptAttachments,
-      ...result.uncertainChanges,
+      ...result.keptElements,
     ]) {
       reference.id = finalIds.get(reference.uuid) ?? reference.id;
     }

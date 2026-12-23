@@ -8,6 +8,7 @@ export type {
   AttachmentDifference,
   FieldConflict,
   KeptAttachment,
+  KeptElement,
   KeptReference,
   LibraryVersion,
   LikelyDuplicate,
@@ -15,9 +16,9 @@ export type {
   MergeOptions,
   MergeResult,
   MergeSide,
+  OtherStates,
   RenamedReference,
   SuccessorProblem,
-  UncertainChange,
   UpdatedReference,
 } from "./types.js";
 

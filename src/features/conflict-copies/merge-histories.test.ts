@@ -3,9 +3,10 @@
  * No value, tag, attachment or reference of either is lost without being reported, whether the common
  * state is given or must be found among the backups.
  *
- * Not covered: something that a side removed can be back without a word, if the common ancestor that was
- * found is older than the split and does not have it (`isBack`). It is counted, but no failure. Nor is it
- * one if the other side had made the same change itself and then replaced it (`isKnown`).
+ * Not covered, if the common ancestor that was found is older than the split: something that a side
+ * removed can be back without a word (`isBack`), and a field to which a side gave the value of that
+ * ancestor again looks unchanged (`isUndone`). Both are counted, but no failure. Nor is it one if the other
+ * side had made the same change itself and then replaced it (`isKnown`).
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -155,10 +156,10 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
       });
       const sides = { library: { items: library }, copy: { items: copy } };
       const base = await chooseBase({ ...sides, backups, copyTime, maxGenerations });
-      const laterStates = base?.laterStates;
+      const otherStates = base?.otherStates;
       const result = mergeLibraries(
         { base: base?.version, ...sides },
-        laterStates ? { laterStates } : {}
+        otherStates ? { otherStates } : {}
       );
       const items = base?.version.items ?? [];
       const lost = (["library", "copy"] as const).flatMap((side) => {
@@ -170,13 +171,13 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
       });
       const chosen = backups.findIndex(({ path }) => path === base?.path);
       return {
-        lost: lost.filter(({ isKnown, isBack, isNoted }) => !isKnown && !isBack && !isNoted),
-        onlyNoted: lost.some(({ isBack, isNoted }) => isNoted && !isBack),
-        back: lost.some(({ isBack, isNoted }) => isBack && !isNoted),
+        lost: lost.filter(({ isKnown, isBack, isUndone }) => !isKnown && !isBack && !isUndone),
+        back: lost.some(({ isBack }) => isBack),
+        undone: lost.some(({ isUndone, isKnown }) => isUndone && !isKnown),
         replaced: lost.some(({ isKnown }) => isKnown),
         conflicts: result.conflicts.length,
         withSplit: mergeLibraries({ base: { items: split }, ...sides }).conflicts.length,
-        notes: result.uncertainChanges.length,
+        kept: result.kept.length,
         isTwoWay: !base,
         isSplit: history.backups[chosen]?.items === split,
       };
@@ -194,7 +195,7 @@ describe("a merge of random histories", { timeout: TIMEOUT_MS + HISTORIES * 200 
     }
 
     it.each(ofBothSides([...all, ...missing]))(
-      "loses no change, though a removal may come back: backups %s, copy: %s",
+      "loses no change, though a removal or an undone change may come back: backups %s, copy: %s",
       async (_name, _copy, options) => {
         expect(await mergeAll(options)).toEqual([]);
       }

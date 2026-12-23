@@ -126,7 +126,7 @@ describe("chooseBase", () => {
     expect(base?.path).toBe(backups[2]?.path);
   });
 
-  it("chooses the split if the changes just before it are in the copy", async () => {
+  it("takes no change just before the split, which both have, for one of a side", async () => {
     const twice = (minute: number, title: string, fields = {}) => {
       const item = reference("a", minute, { title, ...fields });
       return { ...item, custom: { ...item.custom, created_at: at(10) } };
@@ -141,7 +141,14 @@ describe("chooseBase", () => {
 
     const base = await choose(backups, library, copy);
 
-    expect(base?.path).toBe(backups[0]?.path);
+    const result = mergeLibraries({
+      base: base?.version,
+      library: read(library),
+      copy: read(copy),
+    });
+    // Whether one of them removed what the other one has cannot be told if the base is older than it
+    expect(result.items[0]?.title).toBe("At the split");
+    expect(result.conflicts.map(({ field }) => field)).not.toContain("title");
   });
 
   it("finds the split in a backup made after the copy: its time is when it was replaced", async () => {
@@ -285,7 +292,8 @@ describe("chooseBase", () => {
         copy: read(copy),
       });
       expect(items[0]?.title === "From minute 30" || conflicts.length > 0).toBe(true);
-      expect(items[0]?.note).toBe("from B");
+      const isOpen = conflicts.some(({ field }) => field === "note");
+      expect(items[0]?.note === "from B" || isOpen).toBe(true);
     });
 
     it("has none if all are later", async () => {

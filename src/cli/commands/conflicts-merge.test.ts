@@ -110,7 +110,7 @@ describe("ref conflicts merge", () => {
     );
     expect(out()).toContain("  Changed: 1\n    b: note\n");
     expect(out()).toContain("  Added: 1\n    d\n");
-    expect(out()).toContain("  Removed, as in the copy: 1\n    c\n");
+    expect(out()).toContain("in the library: 1\n    c\n");
     expect(out()).toContain(
       "Merged library-PC.json into the library: 1 changed, 1 added, 1 removed."
     );
@@ -213,7 +213,7 @@ describe("ref conflicts merge", () => {
         attachmentDifferences: [],
         keptAttachments: [],
         successorProblems: [],
-        uncertainChanges: [],
+        keptElements: [],
         conflicts: [
           {
             uuid: uuidOf("a"),
@@ -298,7 +298,7 @@ describe("ref conflicts merge", () => {
         expect(process.exitCode).toBe(2);
         expect(err()).toContain(`would remove ${count} reference(s) from the library (`);
         expect(err()).toContain("--allow-removals");
-        expect(out()).toContain(`  Removed, as in the copy: ${count}\n    r`);
+        expect(out()).toContain(`in the library: ${count}\n    r`);
       }
       const { copies } = await runJson();
       expect(process.exitCode).toBe(2);
@@ -338,6 +338,25 @@ describe("ref conflicts merge", () => {
       const { copies } = await runJson();
       expect(copies[0]).toMatchObject({ base: null, removed: [], status: "merged" });
       expect(library()).toHaveLength(100 + items.length);
+    });
+
+    it.each([
+      [10, 5, 2],
+      [8, 4, 2],
+      [4, 2, 2],
+      [3, 2, 2],
+      [10, 4, 0],
+      [2, 1, 0],
+    ])("of a library of %i, asks before %i go: exit code %i", async (size, count, exitCode) => {
+      const items = all.slice(0, size);
+      writeFileSync(libraryPath, JSON.stringify(items));
+      await update("r0", { note: "From A" });
+      // One that is changed there keeps it from being a state that the library has had
+      const [first, ...rest] = items.slice(0, size - count);
+      writeCopy("library-PC.json", [{ ...first, title: "From B" }, ...rest]);
+      await run({ prefer: "library" });
+      expect(process.exitCode).toBe(exitCode);
+      expect(library()).toHaveLength(exitCode === 0 ? size - count : size);
     });
 
     it("also stops if the library is the one that lacks them", async () => {
@@ -422,6 +441,16 @@ describe("ref conflicts merge", () => {
     expect(process.exitCode).toBe(1);
     expect(err()).toContain("library-PC.json");
     expect(library()).toHaveLength(3);
+  });
+
+  it("advises to restore a backup if the library is empty", async () => {
+    writeCopy("library-PC.json", cleanCopy());
+    writeFileSync(libraryPath, "[]");
+    await run({}, ["library-PC.json"]);
+    expect(process.exitCode).toBe(1);
+    expect(err()).toContain("the library is empty");
+    expect(err()).toContain("restore it from a backup first");
+    expect(library()).toEqual([]);
   });
 
   it("has nothing to merge from a copy in a known state", async () => {

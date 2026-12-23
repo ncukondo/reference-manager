@@ -38,9 +38,13 @@ export class RepeatedIdentifierError extends Error {
 export class IdTakenTwiceError extends Error {
   override readonly name = "IdTakenTwiceError";
 
-  constructor(readonly id: string) {
+  /** @param uuid - Of the reference that has the id in the library */
+  constructor(
+    readonly id: string,
+    readonly uuid: string
+  ) {
     super(
-      `Different references have the id "${id}" after the merge: one side gave it to one reference, the other side to another. Nothing needs to be deleted: give one of them another id with 'ref update --uuid <uuid> --set id=<new-id>', and run the merge again.`
+      `Different references have the id "${id}" after the merge: one side gave it to one reference, the other side to another. Nothing needs to be deleted: give the library's another id with 'ref update --uuid ${uuid} --set id=<new-id>', and run the merge again.`
     );
   }
 }

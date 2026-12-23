@@ -2,10 +2,14 @@
  * The common ancestor of the library and a conflict copy, among this computer's backups (ADR-019,
  * section 3).
  *
- * The backups are the states that the library had here, one after another. Both versions started from
- * one of them, the split. After it, the backups go on with only one of the two: with the library, or,
- * if a sync client renamed this computer's own version, with the copy. Which one is not known, so the
- * split is looked for from both, and the older result is taken.
+ * The backups are the states that the library had here, one after another, but they need not be one line
+ * of versions: a version that came by sync, or a merge, follows one that it was not made from. So a backup
+ * that is older than another one need not be its ancestor, and one that fits a version need not be the
+ * state that it was made from. What follows from that:
+ *
+ * - A backup must fit both versions: it is looked for from each of them in turn, until both agree.
+ * - A backup can have changes that one version never had. What older backups say is given to the merge, so
+ *   that it does not take these for changes that the version has undone.
  *
  * What a version did not change since the split is in it exactly as it was at the split: that tells
  * which backup it is.
@@ -18,7 +22,7 @@ import type { CslItem } from "../../core/csl-json/types";
 import type { BackupEntry } from "../../utils/backup";
 import { differingFields } from "../merge/fields";
 import { matchReferences } from "../merge/match";
-import type { LibraryVersion } from "../merge/types";
+import type { LibraryVersion, OtherStates } from "../merge/types";
 import { compareWithLibrary, getLibraryKeys } from "./similarity";
 
 export interface MergeBase {
@@ -28,11 +32,8 @@ export interface MergeBase {
   /** References that differ between it and the copy */
   differences: number;
   version: LibraryVersion;
-  /**
-   * References as newer backups have them that could be the split as well, by uuid (that of the library, if
-   * it has the reference). Absent for a file that the user chose
-   */
-  laterStates?: Map<string, CslItem[]>;
+  /** What the other backups say about the references. Absent for a file that the user chose */
+  otherStates?: Map<string, OtherStates>;
 }
 
 /** This many backups are looked at first; older ones only if the oldest of these fits best */
@@ -172,8 +173,7 @@ class BaseSearch {
   /** @returns The index of the backup */
   async find(): Promise<number | undefined> {
     const best = await this.findBest();
-    const safe = best === undefined ? undefined : await this.skipLaterStates(best);
-    return safe === undefined ? undefined : this.follow(safe);
+    return best === undefined ? undefined : this.skipLaterStates(best);
   }
 
   /** The oldest with the fewest differences */
@@ -214,20 +214,6 @@ class BaseSearch {
       if (older === undefined) return undefined;
       index = older;
     }
-  }
-
-  /**
-   * Several states fit as well if the backups changed only references that this version changed too.
-   * Go on to a newer one as long as the version has all that was changed in between: then nothing can
-   * look undone, and what it had at the split does not look like its own changes.
-   */
-  private async follow(safe: number): Promise<number> {
-    let index = safe;
-    while (index > this.newest && (await this.count(index - 1)) !== undefined) {
-      if (await this.isUnseen(index, index - 1)) break;
-      index--;
-    }
-    return index;
   }
 
   private async looksLater(index: number, older: number | undefined): Promise<boolean> {
@@ -278,8 +264,28 @@ const isVersionOf = (a: LibraryVersion, b: LibraryVersion) =>
   compareWithLibrary(a.items, getLibraryKeys(b.items)).isVersion;
 
 /**
- * Choose the common ancestor: the oldest of the backups from which the copy differs in the fewest
- * references; then, among that one and those before it, the same for the library.
+ * The oldest of the backups from which the copy differs in the fewest references; then, among that one and
+ * those before it, the same for the library; then for the copy again, until both give the same one.
+ */
+async function findCommon(
+  options: ChooseBaseOptions,
+  reader: BackupReader
+): Promise<number | undefined> {
+  const { library, copy } = options;
+  const sides: Sides[] = [
+    { own: copy, other: library },
+    { own: library, other: copy },
+  ];
+  let index = 0;
+  for (let round = 0; ; round++) {
+    const found = await new BaseSearch(options, sides[round % 2] as Sides, reader, index).find();
+    if (found === undefined || (round > 0 && found === index)) return found;
+    index = found;
+  }
+}
+
+/**
+ * Choose the common ancestor.
  *
  * @returns undefined if there is none: backups are off, or all are later than the split; or the library
  *   or the copy has few references of the one that was found, so it was not made from it
@@ -287,55 +293,47 @@ const isVersionOf = (a: LibraryVersion, b: LibraryVersion) =>
 export async function chooseBase(options: ChooseBaseOptions): Promise<MergeBase | undefined> {
   const { library, copy, backups } = options;
   const reader = new BackupReader(backups);
-  const ofCopy = await new BaseSearch(options, { own: copy, other: library }, reader).find();
-  if (ofCopy === undefined) return undefined;
-  // Newer ones are no ancestors of the copy. They can fit the library: if the copy is this computer's own
-  // version, they were made since the other computer's took its place
-  const sides = { own: library, other: copy };
-  const index = await new BaseSearch(options, sides, reader, ofCopy).find();
+  const index = await findCommon(options, reader);
   if (index === undefined) return undefined;
 
   const { path, time } = backups[index] as BackupEntry;
   const version = await reader.read(index);
   if (!isVersionOf(copy, version) || !isVersionOf(library, version)) return undefined;
-  const laterStates = await findLaterStates(index, reader, options);
   const { differences } = countIn(version, options);
   const proven = await leaveOutUnproven(version, reader, options);
-  return { path, time, differences, version: proven, laterStates };
+  const otherStates = await findOtherStates(index, proven, reader, options);
+  return { path, time, differences, version: proven, otherStates };
 }
 
-/** A reference was changed in the backup after a version's: the version does not come from it */
-const isNewerThan = (backup: LibraryVersion, sides: Sides) =>
-  match(backup, sides).some(
-    ({ base, own, other }) =>
-      base &&
-      hasStoredTimestamp(backup, base) &&
-      [own, other].some((item) => item && timestampOf(base) > timestampOf(item))
-  );
+const isSameState = (a: CslItem | undefined, b: CslItem | undefined) =>
+  a && b ? differingFields(a, b).length === 0 : a === b;
 
 /**
- * References that were changed between the common ancestor and newer backups that could be the split as
- * well: nothing in them is later than in both versions.
+ * What the backups other than the base say about the references that a side has: those that the base has,
+ * as older backups have them; the others, as any backup has them.
  */
-async function findLaterStates(
+async function findOtherStates(
   index: number,
+  base: LibraryVersion,
   reader: BackupReader,
   options: ChooseBaseOptions
-): Promise<Map<string, CslItem[]>> {
+): Promise<Map<string, OtherStates>> {
   const sides = { own: options.copy, other: options.library };
-  const base = await reader.read(index);
-  const before = new Map(match(base, sides).map((reference) => [reference.uuid, reference.base]));
-  const states = new Map<string, CslItem[]>();
-  for (let i = index - 1; i >= 0; i--) {
-    if ((options.backups[i + 1]?.time ?? 0) > options.copyTime) break;
-    const version = await reader.read(i).catch(() => undefined);
-    if (!version) continue;
-    if (isNewerThan(version, sides)) break;
-    for (const { uuid, base: item } of match(version, sides)) {
-      const old = before.get(uuid);
-      if (!item || !old || differingFields(old, item).length === 0) continue;
-      states.set(uuid, [...(states.get(uuid) ?? []), item]);
+  const ofBase = new Map(match(base, sides).map((reference) => [reference.uuid, reference.base]));
+  const states = new Map<string, OtherStates>();
+  const addStates = (version: LibraryVersion, isNewer: boolean) => {
+    for (const { uuid, base: item, own, other } of match(version, sides)) {
+      const known = ofBase.get(uuid);
+      // A side cannot lack a change that was made after the base
+      if ((!own && !other) || (isNewer && known)) continue;
+      const others = states.get(uuid) ?? [];
+      if ([known, ...others].some((state) => isSameState(state, item))) continue;
+      states.set(uuid, [...others, item]);
     }
+  };
+  for (let i = 0; i < options.backups.length; i++) {
+    const version = i === index ? undefined : await reader.read(i).catch(() => undefined);
+    if (version) addStates(version, i < index);
   }
   return states;
 }

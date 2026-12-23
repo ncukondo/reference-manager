@@ -22,7 +22,7 @@ export function createRandom(seed: number) {
   const below = (n: number) => Math.floor(next() * n);
   return { below, pick: <T>(list: readonly T[]) => list[below(list.length)] as T };
 }
-type Random = ReturnType<typeof createRandom>;
+export type Random = ReturnType<typeof createRandom>;
 
 export interface HistoryOptions {
   /**
@@ -52,11 +52,11 @@ export interface History {
   maxGenerations: number;
 }
 
-const START = Date.parse("2026-01-01T00:00:00.000Z");
-const MINUTE = 60_000;
+export const START = Date.parse("2026-01-01T00:00:00.000Z");
+export const MINUTE = 60_000;
 export const FIELDS = ["title", "note", "volume", "custom.rating", "custom.arxiv_id"];
 
-const valuesOf = (item: CslItem, field: "tags" | "files"): string[] =>
+export const valuesOf = (item: CslItem, field: "tags" | "files"): string[] =>
   field === "tags"
     ? (item.custom?.tags ?? [])
     : (item.custom?.attachments?.files ?? []).map(({ filename }) => filename);
@@ -79,9 +79,13 @@ function setField(item: CslItem, field: string, value: unknown): void {
 }
 
 /** Makes random changes. Every new value is another one, so that it tells which change it is from */
-class Author {
+export class Author {
   private count = 0;
-  constructor(private readonly random: Random) {}
+  constructor(
+    private readonly random: Random,
+    /** Short ids are few, so that both computers give the same */
+    private readonly idLength = 5
+  ) {}
 
   private fresh(prefix: string): string {
     return `${prefix}${this.count}`;
@@ -119,9 +123,8 @@ class Author {
   }
 
   private create(): CslItem {
-    // Few ids, so that both computers give the same
     return {
-      id: `id${this.random.below(5)}-${this.count}`.slice(0, 5),
+      id: `id${this.random.below(5)}-${this.count}`.slice(0, this.idLength),
       type: "book",
       title: this.fresh("title"),
       custom: { uuid: uuidOf(this.fresh("uuid")) },
@@ -317,7 +320,10 @@ const LISTS = [
   ["files", "custom.attachments"],
 ] as const;
 
-function findLostElements({ before, after, merged, base }: Versions): LostChange[] {
+function findLostElements(
+  { before, after, merged, base }: Versions,
+  kept: MergeResult["keptElements"]
+): LostChange[] {
   return LISTS.flatMap(([list, field]) => {
     const [was, is, will] = [before, after, merged].map((item) =>
       item ? valuesOf(item, list) : []
@@ -325,9 +331,12 @@ function findLostElements({ before, after, merged, base }: Versions): LostChange
     const { uuid = "" } = after.custom ?? {};
     if (is.some((value) => !was.includes(value) && !will.includes(value))) return [{ uuid, field }];
     const back = was.filter((value) => !is.includes(value) && will.includes(value));
-    if (back.length === 0) return [];
     const known = base ? valuesOf(base, list) : [];
-    return [{ uuid, field, isBack: !back.some((value) => known.includes(value)) }];
+    const isListed = (name: string) =>
+      kept.some((element) => element.uuid === uuid && element.name === name);
+    return back
+      .filter((name) => !isListed(name))
+      .map((name) => ({ uuid, field, isBack: !known.includes(name) }));
   });
 }
 
@@ -337,12 +346,16 @@ export interface LostChange {
   /** Absent if the whole reference is lost, or one that was removed is back */
   field?: string;
   /**
-   * A value, tag or file that the side removed since the split is back, because the common ancestor is an
-   * older state that lacks it: it then looks like an addition of the other side
+   * A value, tag, file or reference that the side removed since the split is back as it was, because the
+   * common ancestor is an older state that lacks it: it then looks like an addition of the other side.
+   * Not so if the other side has changed it: that is a conflict
    */
   isBack?: boolean;
-  /** It is among the changes that are reported as not certain */
-  isNoted?: boolean;
+  /**
+   * The side gave the field back the value that the common ancestor has, which is older than the split, so
+   * that it looks unchanged: the change of the other side is taken
+   */
+  isUndone?: boolean;
 }
 
 /** @param base - The common ancestor that the merge used */
@@ -354,12 +367,17 @@ export function findLostChanges(
 ): LostChange[] {
   const [before, after] = [byUuid(split), byUuid(changed)];
   const [merged, ofBase] = [byUuid(result.items), byUuid(base)];
+  // Named in the output, with the reason
   const reported = new Set(
-    [...result.kept, ...result.onlyInLibrary, ...result.added].map(({ uuid }) => uuid)
+    [
+      ...result.kept,
+      ...result.onlyInLibrary,
+      ...result.added.filter(({ wasInBackup }) => wasInBackup),
+    ].map(({ uuid }) => uuid)
   );
   const lost: LostChange[] = [...before.keys()]
     .filter((uuid) => !after.has(uuid) && merged.has(uuid) && !reported.has(uuid))
-    .map((uuid) => ({ uuid }));
+    .map((uuid) => ({ uuid, isBack: !ofBase.has(uuid) }));
   const isNamed = (changes: { uuid: string; field: string }[], { uuid, field }: LostChange) =>
     changes.some((change) => change.uuid === uuid && change.field === field);
   for (const [uuid, item] of after) {
@@ -372,12 +390,15 @@ export function findLostChanges(
     }
     const versions = { before: old, after: item, merged: now, base: ofBase.get(uuid) };
     const fields = findLostFields(versions).map((field) => {
-      const isBack = !fieldsOf(item).has(field) && !fieldsOf(versions.base).has(field);
-      return { uuid, field, isBack };
+      const isAsBefore = fieldsOf(now).get(field) === fieldsOf(old).get(field);
+      const isBack =
+        !fieldsOf(item).has(field) && !fieldsOf(versions.base).has(field) && isAsBefore;
+      const isUndone = !isBack && !differingFields(item, versions.base ?? item).includes(field);
+      return { uuid, field, isBack, isUndone: isUndone && versions.base !== undefined };
     });
-    for (const change of [...fields, ...findLostElements(versions)]) {
+    for (const change of [...fields, ...findLostElements(versions, result.keptElements)]) {
       if (isNamed(result.conflicts, change)) continue;
-      lost.push({ ...change, isNoted: isNamed(result.uncertainChanges, change) });
+      lost.push(change);
     }
   }
   return lost;

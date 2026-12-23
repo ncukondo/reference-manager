@@ -23,6 +23,7 @@ import {
 } from "../../features/conflict-copies/merge.js";
 import type {
   FieldConflict,
+  KeptReference,
   MergeResult,
   MergeSide,
   MergedReference,
@@ -116,6 +117,11 @@ function formatConflict(conflict: FieldConflict): string {
 
 const idOf = ({ id }: MergedReference) => id;
 
+const KEPT_REASONS: Record<KeptReference["reason"], string> = {
+  changed: "changed in the other",
+  unseen: "may never have had it as it is now",
+};
+
 const isTimeOnly = ({ fields }: UpdatedReference) => fields.join() === "custom.timestamp";
 
 /** What the user should look at although the merge has decided it */
@@ -143,9 +149,9 @@ function formatChecks(result: MergeResult): string[] {
         type === "missing" ? `${id}: ${successor} is not there` : `${id}: the successors lead back`
     ),
     ...formatSection(
-      "Taken from one side, but the other side may have undone it; please check",
-      result.uncertainChanges,
-      ({ id, field, from }) => `${id}: ${field} (from the ${from})`
+      "Tags and attachments kept, although one side does not have them; it may never have had them",
+      result.keptElements,
+      ({ id, name, missingFrom }) => `${id}: ${name} (not in the ${missingFrom})`
     ),
   ];
 }
@@ -160,17 +166,30 @@ export function formatMergePlan(plan: MergePlan, result: MergeResult = plan.resu
       result.updated.filter(isTimeOnly),
       idOf
     ),
-    ...formatSection("Added", result.added, idOf),
-    ...formatSection("Removed, as in the copy", result.removed, idOf),
     ...formatSection(
-      "In the copy, but not added, because they were removed from the library",
+      "Added",
+      result.added.filter(({ wasInBackup }) => !wasInBackup),
+      idOf
+    ),
+    ...formatSection(
+      "Added again: a backup has them, so they were removed from the library, or a sync client replaced it",
+      result.added.filter(({ wasInBackup }) => wasInBackup),
+      idOf
+    ),
+    ...formatSection(
+      "Removed, because the copy does not have them, and they are unchanged in the library",
+      result.removed,
+      idOf
+    ),
+    ...formatSection(
+      "In the copy, but not added, because the library had them and does not have them now",
       result.omitted,
       idOf
     ),
     ...formatSection(
-      "Kept, because one side removed it and the other changed it",
+      "Kept, although one side does not have them",
       result.kept,
-      ({ id, removedFrom }) => `${id} (removed from the ${removedFrom})`
+      ({ id, removedFrom, reason }) => `${id} (not in the ${removedFrom}; ${KEPT_REASONS[reason]})`
     ),
     ...formatSection(
       "Given another id, because theirs is taken",
@@ -181,10 +200,13 @@ export function formatMergePlan(plan: MergePlan, result: MergeResult = plan.resu
     ...formatSection("Conflicts", result.conflicts, formatConflict),
   ];
   if (lines.length === 0) lines.push("  Nothing in it is missing from the library.");
-  // They stay, so only their number, which tells whether the common ancestor fits
-  if (result.onlyInLibrary.length > 0) {
-    lines.push(`  Only in the library, and kept: ${result.onlyInLibrary.length}`);
-  }
+  lines.push(
+    ...formatSection(
+      "Only in the library, and kept: they were added here, or removed from the copy",
+      result.onlyInLibrary,
+      idOf
+    )
+  );
   return [`${plan.copy.name}:`, formatBase(plan), ...lines].join("\n");
 }
 
@@ -227,7 +249,7 @@ function toJson(libraryPath: string, dryRun: boolean, reports: Report[]) {
       attachmentDifferences: result.attachmentDifferences,
       keptAttachments: result.keptAttachments,
       successorProblems: result.successorProblems,
-      uncertainChanges: result.uncertainChanges,
+      keptElements: result.keptElements,
       conflicts: result.conflicts.map(conflictToJson),
     })),
   };
@@ -252,6 +274,7 @@ async function chooseCopies(
   files: string[],
   context: ConflictsContext
 ): Promise<ConflictCopy[] | undefined> {
+  const isLibraryEmpty = (await context.library?.getAll())?.length === 0;
   if (files.length === 0) {
     return context.copies.filter(
       (copy) => copy.verdict === "has-changes" && !copy.ignored && !copy.merged
@@ -267,6 +290,10 @@ async function chooseCopies(
     if (reason) process.stderr.write(`Nothing to merge from ${copy.name}: ${reason}.\n`);
     else if (copy.verdict === "has-changes") copies.push(copy);
     else if (copy.verdict === "unreadable") errors.push(`${copy.name} cannot be read.`);
+    else if (isLibraryEmpty)
+      errors.push(
+        `the library is empty, so ${copy.name} cannot be compared with it. If the library should have references, restore it from a backup first (see 'Backups' in the README), and run the command again.`
+      );
     else
       errors.push(
         `${copy.name} is not a version of the library: too few of its references are in it. References that it does not have could be removed from the library.`
@@ -346,7 +373,7 @@ async function saveAll(
 function describeRefusedRemovals({ plan }: Report): string[] {
   const { copy, refusedRemovals, result } = plan;
   if (!refusedRemovals) return [];
-  const { reason, fromLibrary, fromCopy } = refusedRemovals;
+  const { reason, fromLibrary, fromCopy, before = 0 } = refusedRemovals;
   const list = (references: MergedReference[]) => {
     const more = references.length - MAX_LISTED;
     const ids = references.slice(0, MAX_LISTED).map(idOf).join(", ");
@@ -364,7 +391,8 @@ function describeRefusedRemovals({ plan }: Report): string[] {
     reason === "unlike"
       ? " One of the two has less than half of the other's references, so it may be another library, or one that was not yet synced."
       : "";
-  return [`Merging ${copy.name} would ${parts.join(", and ")}.${why}`];
+  const earlier = before > 0 ? `, after ${before} by the copies before it` : "";
+  return [`Merging ${copy.name} would ${parts.join(", and ")}${earlier}.${why}`];
 }
 
 /** Exit code 2: the user has to decide something first */
