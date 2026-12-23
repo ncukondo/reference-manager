@@ -904,46 +904,139 @@ Several `ref` commands can change one library at the same time, for example when
 
 ### Conflict Copies (OneDrive, Dropbox, ...)
 
-If you use one library on two computers and both change it before the sync client has passed the first change on, the client keeps one version as the library and the other as a *conflict copy* beside it, for example `library-DESKTOP-1AB2C3D.json` (OneDrive), `library (Taro's conflicted copy 2026-12-22).json` (Dropbox) or `library 2.json` (iCloud). The changes in that copy are not in your library.
+If you keep your library in a synced folder and use it on two computers, both may change it before the sync client has passed the first change on. The client cannot join the two versions. It keeps one as `library.json` and puts the other beside it under another name, as a *conflict copy*:
 
-`ref` looks for such files beside the library on every command and names each copy with changes on stderr:
+| Client | Example |
+|--------|---------|
+| OneDrive | `library-DESKTOP-1AB2C3D.json` (name of the computer) |
+| Dropbox | `library (Taro's conflicted copy 2026-12-22).json` (the words depend on the language) |
+| iCloud | `library 2.json`, `library (1).json` |
+
+**The changes in the copy are not lost, but they are not in your library either** until you merge the copy. It can be the version of the other computer or that of this one.
+
+#### When the warning appears
+
+`ref` looks for copies on every command. If one has changes, it says so, and the command goes on as usual:
 
 ```
 Warning: library-DESKTOP-1AB2C3D.json beside the library may be a sync conflict copy with changes that are not in the library. Run 'ref conflicts' to see what to do.
 ```
 
-```bash
-ref conflicts             # list the copies and what to do
-ref conflicts -o json
-ref conflicts merge --dry-run   # show what merging the copies would change
-ref conflicts merge       # show the plan, ask, merge them, and move them out of the folder
-ref conflicts set-aside   # move copies that hold nothing new out of the folder
+1. **Let the sync finish on both computers.** Do the rest on one of them only, in a terminal. Choose one on which you used this library with `ref` before the conflict: its [backups](#backups) show what each side has changed.
+2. **List the copies** with `ref conflicts`. If one is not a copy but another library that you keep there on purpose, [ignore it](#other-libraries-in-the-folder) first. Otherwise `merge` takes it too, and references that it does not have look as if they had been removed.
+3. **See what a merge would change** with `ref conflicts merge --dry-run`. Nothing is written.
+4. **Merge** with `ref conflicts merge`. It joins the changes of both computers: added references, removals, tags, attachments, and different fields of one reference. If both changed the same field to different values, it asks. The answers are:
+   - the library's value, or the copy's value; also for all questions that follow, if there are more
+   - leave this reference as it is in the library: then the copy's other changes of it are left out too
+5. **Before you answer `y`, read what is dropped**: values, and references that are removed or not added. They will not be in the library after the merge; `taken` is what is there instead. Enter alone means no. Ctrl+C or Esc cancels at any question, and nothing is written.
+6. **Let the sync finish** before you go on at the other computer. The merged copy is moved out of the folder, compressed, into the backup directory, so it goes from the other computer as well.
+
+In this example, one computer has set a note to "include" and the other to "exclude: not an RCT" (`...`: left out here):
+
+```
+$ ref conflicts merge
+...
+Conflict 1/1 in library-DESKTOP-1AB2C3D.json: Smith-2020 "Feedback in clinical education"
+  note
+    library: "include"
+    copy:    "exclude: not an RCT" (reference changed later)
+Which value should the library have?
+
+  The library's value
+❯ The copy's value
+  Leave this reference as it is in the library (takes nothing of the copy)
+...
+  Values that are dropped: 1
+    Smith-2020 note (conflict, decided by your answer)
+      taken:   "exclude: not an RCT" (copy)
+      dropped: "include" (library)
+  Nothing is dropped by the following
+...
+This drops 1 value(s). Merge as shown? (y/N) y
+Merged library-DESKTOP-1AB2C3D.json into the library: 2 changed, 1 added, 0 removed.
+...
 ```
 
-- A copy whose content the library has already had on this computer (a backup) is a *known state*: nothing in it is missing, and it is not named on every command.
-- `merge` starts from the last state that both versions had in common, which it finds among the backups of this computer, and keeps the changes of both, whichever of the two versions became the copy: different fields of one reference, tags, attachment entries, added references, and removals. A reference that one side removed and the other changed stays. The library before the merge is in the backups, as with every change.
-- If both computers changed the same field to different values, `merge` shows both values. In a terminal, it asks about each such field: take the library's value or the copy's (also for all fields that follow), or leave the whole reference as it is in the library. Then it shows the plan with your answers. Ctrl+C or Esc cancels, and nothing is written. Without a terminal, or with `-o json`, it writes nothing and exits with code 2: run it again with `--prefer library` or `--prefer copy` to take the value of that side for all such fields. The other changes of both sides are merged all the same. You are also asked about a field if it is not certain which side changed it, for example because a clock was wrong or the file was changed in a text editor. If both sides describe an attachment differently (its label or role), the library's entry stays also with `--prefer copy`, and the plan says so. `-o json` gives the plan and the conflicts to scripts and agents.
-- Without a suitable backup (backups turned off, or too old a conflict), every field that differs is such a conflict, and nothing is removed. `--no-base` asks for that; `--base <backup file>` names the backup to start from.
-- **Look at the plan before you say yes.** It lists every value, tag, attachment entry and reference of either version that would not be in the merged library (`dropped`), and what is taken instead. In a terminal, `merge` then asks; the default is no. `--dry-run` only shows the plan.
-- Without a terminal, or with `-o json`, `merge` writes nothing and exits with code 2 if something would be dropped. Look at the plan, and run it again with `--yes`. If there are conflicts, it needs `--yes` as well as `--prefer`. `--yes` replaces neither `--prefer` nor `--allow-removals`. If nothing would be dropped, it writes without `--yes`.
-- The common state is worked out from the backups, and no record tells whether it is the right one. In most doubtful cases `merge` asks for a decision, or keeps a reference, tag or attachment. But it can take the wrong value, and only the list of dropped values shows it, for:
+To discard a copy without merging it, use `ref conflicts set-aside --force library-DESKTOP-1AB2C3D.json`. It is moved to the backup directory too.
+
+#### If the merge was wrong
+
+`merge` ends with the steps to undo it, with the paths of your files. Undoing also takes back all that you changed in the library after the merge. Make sure that no `ref` command is running, go to the folder of the library, and keep this order (on Windows, decompress as shown in [Backups](#backups)):
+
+```bash
+cp library.json library.json.broken                    # keep the current file
+# 1. Restore the library from before the merge
+gunzip -c ~/.cache/reference-manager/backups/library-39c07ee2/20261223T224233162Z-d922efb701df.json.gz > library.json
+# 2. Put the copy back beside it (not needed after a merge with --keep)
+gunzip -c ~/.cache/reference-manager/backups/library-39c07ee2/conflict-copies/20261223T224233213Z-library-DESKTOP-1AB2C3D.json.gz > library-DESKTOP-1AB2C3D.json
+# 3. Tell ref that the merge was undone: otherwise it does not merge the copy again
+ref conflicts ignore --undo library-DESKTOP-1AB2C3D.json
+# 4. Merge again
+ref conflicts merge
+```
+
+#### How to avoid conflicts
+
+- Let the sync finish before you change the library on the other computer.
+- Keep [backups](#backups) on, on every computer. Without one from before the conflict, `merge` cannot tell who changed what: it asks about every field that differs, and removes nothing. Without backups, a merge cannot be undone either.
+
+#### Copies that `ref` cannot find
+
+`ref` looks only in the folder of the library. If changes are missing without a warning, see what `ref conflicts` lists, and then look in the places where clients keep other versions. These can differ, so see the help of your client:
+
+- Google Drive: the `Lost & Found` folder, for files that could not be uploaded
+- OneDrive, Dropbox, Google Drive and others: the version history of the file
+- iCloud: a copy that is not downloaded yet (a placeholder such as `.library 2.json.icloud`). Once it is downloaded, `ref` finds it
+
+Put a file from the first two beside the library, under an unused name such as `library (1).json`, and go on with `ref conflicts` as above. From a version history, take the newest version that has the missing changes. `ref` may list an older one as `known state`, because the library once had just this content on this computer. Then it does not merge it, even if these changes have gone from the library since.
+
+#### For scripts and AI agents
+
+```bash
+ref conflicts -o json                          # list the copies
+ref conflicts merge --dry-run -o json          # the plan, with the conflicts
+ref conflicts merge --prefer copy --dry-run    # the plan with the conflicts decided
+ref conflicts merge --prefer copy --yes        # merge
+```
+
+Without a terminal, or with `-o json`, `merge` asks nothing. If one of these options is missing, it writes nothing, names it on stderr, and exits with code 2. None of them stands for another.
+
+| Option | Needed if |
+|--------|-----------|
+| `--prefer library`, `--prefer copy` | There are conflicts. All of them get the value of that side; the other changes of both sides are merged all the same |
+| `--yes` | Something is dropped, as with every decision about a conflict. Look at the plan first |
+| `--allow-removals` | [Many references](#details-and-limits) would go |
+
+With `--dry-run`, the code is 2 too if there are open conflicts or `--allow-removals` is needed.
+
+#### Details and limits
+
+- **The list of dropped values can be the only sign of a wrong choice.** `merge` compares both versions with the last state that they had in common. It works this state out from the backups of this computer, and no record tells whether it is the right one. In most doubtful cases it asks, or keeps the reference, tag or attachment. But it can take the wrong value for:
   - a change made in a text editor instead of with `ref`, since it leaves no backup and does not change the reference's time
   - a value that you set back to an earlier one, if the other computer changed the same field
-
-  Something that one side removed can also come back.
-- To undo a merge, restore the backup that `merge` names at the end (see [Backups](#backups)). To be able to merge the copy again after that, decompress it from `conflict-copies/` back into the folder of the library in the same way (not needed if you merged with `--keep`), and then run `ref conflicts ignore --undo` with the name of the copy: this tells `ref` that the merge was undone. `merge` shows all of these steps, with the paths and names.
-- What `ref check` has recorded is no conflict: the later check is taken, and the plan has only the number. If the earlier one had found something that the later one had not, such as a retraction, a withdrawal or a correction, the plan lists it as dropped. The later check may only have missed it, because a service did not answer or `--no-metadata` was given: after the merge, check the reference again with `ref check --days 0 <id>` (without `--days 0`, a recently checked reference is skipped).
+- Something that one side removed can come back. A reference that one side removed and the other changed stays.
+- `--base <backup file>` names the backup to compare with; `--no-base` merges as if there were none.
+- If both sides describe an attachment differently (its label or role), the library's entry stays, also with `--prefer copy`. The plan says so.
+- Of two records of `ref check`, the later one is taken, and the plan has only their number. If only the earlier one has a finding, such as a retraction or a correction, the plan lists it as dropped. The later check may only have missed it, because a service did not answer or `--no-metadata` was given. Check again after the merge with `ref check --days 0 <id>`.
+- **Many removals**: if more than a tenth of the references (and more than 5) or half of them (and more than one) would go, counted over all copies merged at once, `merge` writes nothing and exits with code 2. So it does if any would go and one version has less than half of the other's references. Add `--allow-removals` if they are to go, or `--no-base` to keep all references of both.
 - Several copies are merged one after another. Each plan is for the library as the copies before it leave it.
-- After its merge, a copy is moved out of the folder, as by `set-aside` (below). With `--keep` it stays, but is not named again until it changes; `set-aside` with its name moves it later. A copy that changed during the merge stays too, and is named again. To discard a copy with changes without merging it, use `set-aside --force` with its name.
-- `merge` without a file name takes every copy with changes. **First ignore other libraries that you keep in the folder (below)**: references that such a file does not have look as if they had been removed.
-- If more than a tenth of the references (and more than 5) or half of them (and more than one) would go, counted over all copies that you merge at once, or one of the two versions has less than half of the other's references, `merge` writes nothing, lists them, and exits with code 2. Add `--allow-removals` if they are to go, or `--no-base` to keep all references of both.
-- `set-aside` compresses the copy into the backup directory (`conflict-copies/` beside the backups) and deletes it from the folder, so the other computers stop seeing it too. Copies set aside are deleted after `max_age_days` (see Backups), except the newest 10.
-- While it works, `set-aside` renames the copy beside the library to a name such as `library-PC.set-aside-4242-1766395000000.json`. If it is interrupted, or a new file has taken the copy's name meanwhile, the copy stays under that name; `ref conflicts` lists it like any other copy, and you can rename it back or set it aside.
-- A file whose name only a sync client gives (such as `library (Taro's conflicted copy 2026-12-22).json`, `library [Conflict].json`, `library.sync-conflict-….json`, `library 2.json`, `library (1).json`) is always taken for a copy. Any other file is taken for one if at least half of its references are in the library (half of the library's, if the library has fewer); if the smaller of the two has fewer than 5 references, one in common is enough.
-- So a copy is missed if its name is not one of those (OneDrive's `library-<computer>.json`, Box) and the other computer replaced more than half of the references that both had, for example deleted 11 of 20 and added 10. `ref conflicts` still lists it, as "not a library": look there after a sync conflict.
-- Another library that you named yourself and keep there on purpose, such as `library-thesis.json` made from some of your references, can look like a copy: do not set it aside, but stop the warning with `ref conflicts ignore --by-name library-thesis.json`. Use `--by-name` only for files that you named yourself: sync clients reuse their names for new copies. It is refused for names like `library (1).json`; if you keep such a file there on purpose, give it a name of your own, or set it aside. The warning comes back if at least half of the library's references come to be in the file (a client may have reused the name), unless that was already so when you ignored it; it also comes back after `set-aside`, and once the file has been gone. Without `--by-name`, `ignore` stops the warning until the file changes. `--undo` takes either back.
-- A copy that cannot be read (damaged, or not completely synced yet) is named too. If it stays unreadable once the sync has finished, open it in an editor to see what it holds.
-- Copies that a client keeps elsewhere, such as Google Drive's `Lost & Found` folder or a version history, are not found, and neither is a copy that iCloud has not downloaded yet (a placeholder such as `.library 2.json.icloud`).
+- With `--keep`, a merged copy stays in the folder, without a warning until it changes. A copy that changes during the merge stays too, and is named again.
+- Copies in the backup directory (`conflict-copies/`) are deleted after `max_age_days` (see [Backups](#backups)), except the newest 10.
+- If moving a copy is interrupted, it can stay in the folder under a name such as `library-PC.set-aside-4242-1766395000000.json`. `ref conflicts` lists it: rename it back, or set it aside.
+
+##### Which files are taken for copies
+
+- A file with a name that only sync clients give, such as `library (Taro's conflicted copy 2026-12-22).json`, `library [Conflict].json`, `library.sync-conflict-….json`, `library 2.json` or `library (1).json`, always counts as a copy. Any other, such as `library-….json`, counts as one if at least half of its references are in the library (half of the library's, if the library has fewer). If the smaller of the two has fewer than 5 references, one in common is enough.
+- **So a copy is missed** if its name is not one of those (OneDrive, Box) and the other computer replaced more than half of the references that both had, for example deleted 11 of 20 and added 10. There is no warning, but `ref conflicts` lists it as `not a library`: look there after a sync conflict.
+- `known state`: the library has had this content on this computer (a backup). There is no warning. `ref conflicts set-aside` moves such copies out of the folder.
+- `unreadable`: damaged, or not completely synced yet. If it stays so after the sync, open it in an editor to see what it holds.
+
+##### Other libraries in the folder
+
+A library of your own, such as `library-thesis.json` made from some of your references, can look like a copy. Do not merge it or set it aside, but stop the warning with `ref conflicts ignore --by-name library-thesis.json`.
+
+- Use `--by-name` only for files that you named yourself: sync clients reuse their names for new copies. It is refused for names like `library (1).json`; give such a file a name of your own.
+- The warning comes back if at least half of the library's references come to be in the file (a client may have reused the name), and once the file has been set aside or gone. Without `--by-name`, `ignore` holds until the file changes. `--undo` takes either back.
 
 ### Backups
 
