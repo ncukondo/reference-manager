@@ -1,0 +1,93 @@
+"""Runs a command in a pseudo terminal of 80 x 24 and presses keys, for tests of the real screen.
+
+Usage: python3 pseudo-terminal.py '<JSON list of steps>' <command> [<argument>...]
+
+Steps, one after another:
+  {"wait": "text"}               until the text appears after what was waited for before
+  {"send": "keys"}               press keys
+  {"hold": "key", "seconds": 1}  as a key that is held: 30 times a second
+  {"sleep": 1}                   do nothing
+
+Prints a JSON object with the exit code, the output without control sequences, and an error if a text did not
+appear. Not for Windows, which has no pseudo terminals in Python.
+"""
+
+import fcntl
+import json
+import os
+import pty
+import re
+import select
+import signal
+import struct
+import sys
+import termios
+import time
+
+TIMEOUT = 30
+CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[=>]|\r")
+
+
+def main():
+    steps = json.loads(sys.argv[1])
+    pid, fd = pty.fork()
+    if pid == 0:
+        # Set here, so that the size is there before the program looks at it
+        fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        os.execvp(sys.argv[2], sys.argv[2:])
+    raw = b""
+    seen = 0
+    is_open = True
+
+    def read(seconds):
+        """What the program writes within that time. The end of the output ends it early"""
+        nonlocal raw, is_open
+        end = time.monotonic() + seconds
+        while is_open:
+            left = end - time.monotonic()
+            if left < 0 or not select.select([fd], [], [], left)[0]:
+                return
+            try:
+                data = os.read(fd, 65536)
+            except OSError:
+                data = b""
+            is_open = data != b""
+            raw += data
+            if seconds == 0:
+                return
+
+    def text():
+        return CONTROL.sub("", raw.decode("utf-8", "replace"))
+
+    error = None
+    for step in steps:
+        if "wait" in step:
+            end = time.monotonic() + TIMEOUT
+            while step["wait"] not in text()[seen:]:
+                if not is_open or time.monotonic() > end:
+                    error = "Not shown: " + step["wait"]
+                    break
+                read(0.02)
+            if error:
+                break
+            seen += text()[seen:].index(step["wait"]) + len(step["wait"])
+        elif "send" in step:
+            os.write(fd, step["send"].encode())
+        elif "hold" in step:
+            end = time.monotonic() + step["seconds"]
+            while time.monotonic() < end and is_open:
+                os.write(fd, step["hold"].encode())
+                read(1 / 30)
+        elif "sleep" in step:
+            read(step["sleep"])
+    if error is None:
+        read(TIMEOUT)
+        if is_open:
+            error = "Still running"
+    if is_open:
+        os.kill(pid, signal.SIGKILL)
+    status = os.waitpid(pid, 0)[1]
+    print(json.dumps({"code": os.waitstatus_to_exitcode(status), "output": text(), "error": error}))
+
+
+main()

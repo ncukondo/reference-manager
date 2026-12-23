@@ -1,0 +1,207 @@
+/**
+ * `ref conflicts merge` on the real screen of a pseudo terminal, with real keys (ADR-019, step 3).
+ * Needs Python 3 for the terminal, and is skipped without it and on Windows.
+ *
+ * With REFERENCE_MANAGER_TEST_BUN, also as a Bun binary.
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  BUN,
+  type Runtime,
+  buildBinary,
+  isWindows,
+  isolateFrom,
+  nodeCli,
+} from "../../test-fixtures/cli-process.js";
+import { uuidOf } from "../../test-fixtures/in-memory-library.js";
+
+const hasTerminal = !isWindows && spawnSync("python3", ["--version"]).status === 0;
+
+type Step =
+  | { wait: string }
+  | { send: string }
+  | { hold: string; seconds: number }
+  | { sleep: number };
+const DOWN = "\x1b[B";
+const ENTER = "\r";
+const CTRL_C = "\x03";
+/** Longer than Enter is ignored after a question has appeared (`ENTER_GUARD`) */
+const READ = { sleep: 0.8 };
+/** The question can be read, and Ink has put the terminal into the mode in which it gets each key */
+const question = (number: number): Step[] => [
+  { wait: `Conflict ${number}/3` },
+  { wait: "Esc: cancel" },
+  { sleep: 0.3 },
+];
+const T0 = "2026-01-01T00:00:00.000Z";
+const T1 = "2026-02-01T00:00:00.000Z";
+
+let root: string;
+let directory: string;
+let runtime: Runtime;
+let count = 0;
+
+const reference = (id: string, fields: object = {}, timestamp = T0) => ({
+  id,
+  type: "book",
+  title: `Title ${id}`,
+  ...fields,
+  custom: { uuid: uuidOf(id), created_at: T0, timestamp },
+});
+const libraryPath = () => path.join(directory, "library.json");
+const copyPath = () => path.join(directory, "library-PC.json");
+const titles = () =>
+  JSON.parse(fs.readFileSync(libraryPath(), "utf-8")).map((item: { title: string }) => item.title);
+const items = (from: string, timestamp?: string) =>
+  ["a", "b", "c"].map((id) => reference(id, from ? { title: `${from} ${id}` } : {}, timestamp));
+
+function merge(steps: Step[], ...options: string[]) {
+  const output = execFileSync(
+    "python3",
+    [
+      path.resolve("test-fixtures/pseudo-terminal.py"),
+      JSON.stringify(steps),
+      ...runtime,
+      ...["conflicts", "merge", "--base", path.join(directory, "base.json"), ...options],
+      ...["--config", path.join(root, "config.toml"), "--library", libraryPath()],
+      ...["--backup-dir", path.join(directory, "backups")],
+    ],
+    // Ink draws nothing until the end if it takes the terminal for that of a CI
+    { env: { ...isolateFrom(directory), CI: "false", TERM: "xterm-256color" }, encoding: "utf-8" }
+  );
+  const result: { code: number; output: string; error: string | null } = JSON.parse(output);
+  expect(result.error, result.output).toBeNull();
+  return result;
+}
+
+const suite = (name: string, prepare: () => Runtime) =>
+  describe(name, { timeout: 120_000 }, () => {
+    beforeAll(() => {
+      root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "conflicts-terminal-")));
+      fs.writeFileSync(path.join(root, "config.toml"), "");
+      runtime = prepare();
+    }, 120_000);
+    afterAll(() => {
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    /** All three titles are conflicts */
+    beforeEach(() => {
+      directory = path.join(root, String(++count));
+      fs.mkdirSync(directory);
+      fs.writeFileSync(path.join(directory, "base.json"), JSON.stringify(items("")));
+      fs.writeFileSync(libraryPath(), JSON.stringify(items("A", T1)));
+      fs.writeFileSync(copyPath(), JSON.stringify(items("B", T1)));
+    });
+
+    it("takes the answers given with the arrow keys, and merges after the confirmation", () => {
+      const { code, output } = merge([
+        ...question(1),
+        { send: DOWN },
+        { wait: "❯ The copy's value" },
+        READ,
+        { send: ENTER },
+        ...question(2),
+        READ,
+        { send: ENTER },
+        ...question(3),
+        { send: DOWN },
+        { wait: "❯ The copy's value" },
+        { send: DOWN },
+        { wait: "❯ Leave this reference" },
+        READ,
+        { send: ENTER },
+        { wait: "With your answers:" },
+        { wait: "Merge as shown? (y/N) " },
+        { send: `y${ENTER}` },
+      ]);
+      expect(code, output).toBe(0);
+      expect(titles()).toEqual(["B a", "A b", "A c"]);
+      expect(output).toContain("Set aside library-PC.json: ");
+      expect(fs.existsSync(copyPath())).toBe(false);
+    });
+
+    it("does not take keys that were typed ahead for the confirmation", () => {
+      const { code, output } = merge([
+        ...question(1),
+        ...[1, 2, 3].flatMap((): Step[] => [{ send: DOWN }, { sleep: 0.1 }]),
+        { wait: "❯ The library's value, here" },
+        READ,
+        { send: ENTER },
+        // Before there is anything to confirm. Ink would take keys that come together for one
+        { sleep: 0.02 },
+        { send: `y${ENTER}` },
+        { sleep: 0.2 },
+        { send: `y${ENTER}` },
+        { wait: "Merge as shown? (y/N) " },
+        { sleep: 1 },
+        { send: `n${ENTER}` },
+      ]);
+      expect(output.split("(y/N) ")[1]).toMatch(/^n\n/);
+      expect(output).toContain("Cancelled.");
+      expect(code).toBe(2);
+      expect(titles()).toEqual(["A a", "A b", "A c"]);
+    });
+
+    it("does not take a held Enter for an answer to the next questions", () => {
+      const { code, output } = merge([
+        ...question(1),
+        READ,
+        { hold: ENTER, seconds: 2 },
+        ...question(2),
+        { send: CTRL_C },
+      ]);
+      expect(output).not.toContain("Conflict 3/3");
+      expect(output).toContain("Cancelled.");
+      expect(code).toBe(2);
+
+      const last = merge([
+        ...question(1),
+        ...[1, 2, 3, 4].flatMap((): Step[] => [{ send: DOWN }, { sleep: 0.1 }]),
+        { wait: "❯ The copy's value, here" },
+        READ,
+        { hold: ENTER, seconds: 2 },
+        { wait: "Merge as shown? (y/N) " },
+        { send: `y${ENTER}` },
+      ]);
+      expect(last.code, last.output).toBe(0);
+      expect(titles()).toEqual(["B a", "B b", "B c"]);
+    });
+
+    /** Answers the first question, and the others with the library's value */
+    const answerAll: Step[] = [
+      READ,
+      { send: ENTER },
+      ...question(2),
+      ...[1, 2, 3].flatMap((): Step[] => [{ send: DOWN }, { sleep: 0.1 }]),
+      { wait: "❯ The library's value, here" },
+      READ,
+      { send: ENTER },
+    ];
+    it.each<[string, Step[]]>([
+      ["Ctrl+C at a question", [{ send: CTRL_C }]],
+      ["Esc at a question", [{ send: "\x1b" }]],
+      [
+        "Ctrl+C before the confirmation appears",
+        [...answerAll, { wait: "With your answers:" }, { send: CTRL_C }],
+      ],
+      ["Ctrl+C at the confirmation", [...answerAll, { wait: "(y/N) " }, { send: CTRL_C }]],
+    ])("writes nothing after %s", (_name, steps) => {
+      const { code, output } = merge([...question(1), ...steps]);
+      expect(output).toContain("Cancelled.");
+      expect(code).toBe(2);
+      expect(titles()).toEqual(["A a", "A b", "A c"]);
+      expect(fs.existsSync(copyPath())).toBe(true);
+    });
+  });
+
+describe.skipIf(!hasTerminal)("ref conflicts merge in a terminal", () => {
+  suite("with Node", () => nodeCli);
+  describe.skipIf(!BUN)("binary", () => {
+    suite("with Bun", () => buildBinary("bin/cli.js", root, "ref"));
+  });
+});

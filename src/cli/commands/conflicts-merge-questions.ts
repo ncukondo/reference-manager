@@ -14,6 +14,7 @@ import type {
 import { openConflicts } from "../../features/merge/index.js";
 import { toVisibleLine } from "../../utils/printable.js";
 import { PromptCancelledError } from "../helpers.js";
+import { interruptionSignal } from "../interruption.js";
 import { describeConflict } from "./conflicts-merge-values.js";
 
 const MAX_TITLE_LENGTH = 60;
@@ -49,12 +50,22 @@ function createOptions(following: number): SelectOption<Answer>[] {
     { label: "The library's value", value: { decision: "library" } },
     { label: "The copy's value", value: { decision: "copy" } },
     {
-      label: "Leave this whole reference as it is in the library",
+      label: "Leave this reference as it is in the library",
       value: { decision: "leave" },
-      hint: "without the copy's other changes of it",
+      hint: "takes nothing of the copy",
     },
     ...(following > 0 ? [forAll("library"), forAll("copy")] : []),
   ];
+}
+
+async function ask(message: string, options: SelectOption<Answer>[]): Promise<Answer> {
+  // Ctrl+C while no question was open: the terminal gave it as a signal
+  if (interruptionSignal.aborted) throw new PromptCancelledError();
+  // The question before stays on the screen
+  process.stdout.write("\n");
+  const answer = await runSelectPrompt(message, options);
+  if (answer.type !== "selected") throw new PromptCancelledError();
+  return answer.value;
 }
 
 /**
@@ -67,25 +78,22 @@ export async function askAboutConflicts(
   plan: MergePlan
 ): Promise<NonNullable<MergeOptions["decide"]>> {
   const conflicts = openConflicts(plan.result);
-  const decisions = new Map<FieldConflict, MergeDecision>();
+  const keyOf = ({ uuid, field }: FieldConflict) => JSON.stringify([uuid, field]);
+  const decisions = new Map<string, MergeDecision>();
   const left = new Set<string>();
-  let forAll: MergeDecision | undefined;
+  let forAll: Answer | undefined;
   for (const [index, conflict] of conflicts.entries()) {
     if (left.has(conflict.uuid)) continue;
-    if (!forAll) {
-      const following = conflicts.slice(index + 1).length;
-      const question = formatQuestion(plan, conflict, `${index + 1}/${conflicts.length}`);
-      const answer = await runSelectPrompt(question, createOptions(following));
-      if (answer.type !== "selected") throw new PromptCancelledError();
-      const { decision, isForAll } = answer.value;
-      if (isForAll) forAll = decision;
-      if (decision === "leave") left.add(conflict.uuid);
-      decisions.set(conflict, decision);
-    } else {
-      decisions.set(conflict, forAll);
-    }
+    const position = `${index + 1}/${conflicts.length}`;
+    const answer: Answer =
+      forAll ??
+      (await ask(
+        formatQuestion(plan, conflict, position),
+        createOptions(conflicts.length - index - 1)
+      ));
+    if (answer.isForAll) forAll = answer;
+    if (answer.decision === "leave") left.add(conflict.uuid);
+    decisions.set(keyOf(conflict), answer.decision);
   }
-  const keyOf = ({ uuid, field }: FieldConflict) => JSON.stringify([uuid, field]);
-  const byKey = new Map([...decisions].map(([conflict, decision]) => [keyOf(conflict), decision]));
-  return (conflict) => (left.has(conflict.uuid) ? "leave" : byKey.get(keyOf(conflict)));
+  return (conflict) => (left.has(conflict.uuid) ? "leave" : decisions.get(keyOf(conflict)));
 }

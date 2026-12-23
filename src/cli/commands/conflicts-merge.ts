@@ -41,6 +41,7 @@ import {
   isTTY,
   setExitCode,
 } from "../helpers.js";
+import { interruptionSignal } from "../interruption.js";
 import { askAboutConflicts } from "./conflicts-merge-questions.js";
 import {
   describeConflict,
@@ -778,7 +779,6 @@ async function planWithAnswers(
     // The answers about an earlier copy can bring this about: then the merge stops, whatever is answered
     if (shown.refusedRemovals) isRefused = true;
     if (isRefused || openConflicts(shown.result).length === 0) return undefined;
-    print("");
     return askAboutConflicts(shown);
   });
   if (!isRefused) {
@@ -798,6 +798,7 @@ async function confirmMerge(reports: Report[], wasAsked: boolean): Promise<void>
   const drops = describeDrops(reports);
   const question = drops ? `This drops ${drops}. Merge as shown?` : "Merge as shown?";
   if (wasAsked && (await dropTypedAhead()).isInterrupted) throw new PromptCancelledError();
+  if (interruptionSignal.aborted) throw new PromptCancelledError();
   if (!(await askConfirmation(question))) throw new PromptCancelledError();
 }
 

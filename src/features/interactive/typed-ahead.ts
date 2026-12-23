@@ -2,7 +2,6 @@
  * Drops keys that were pressed before a question could be read, so that they do not answer it.
  */
 
-import { setTimeout } from "node:timers/promises";
 import { ENTER_GUARD } from "./select-prompt.js";
 
 const CTRL_C = "\x03";
@@ -29,7 +28,8 @@ export async function dropTypedAhead(): Promise<{ isInterrupted: boolean }> {
   stdin.resume();
   try {
     while (!isInterrupted && performance.now() < end) {
-      await setTimeout(Math.min(50, Math.max(1, end - performance.now())));
+      const wait = Math.min(50, Math.max(1, end - performance.now()));
+      await new Promise((resolve) => setTimeout(resolve, wait));
     }
   } finally {
     stdin.off("data", drop);

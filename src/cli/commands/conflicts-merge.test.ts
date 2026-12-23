@@ -66,7 +66,7 @@ vi.mock("../../features/interactive/typed-ahead.js", () => ({
 }));
 const LIBRARYS = "The library's value";
 const COPYS = "The copy's value";
-const LEAVE = "Leave this whole reference as it is in the library";
+const LEAVE = "Leave this reference as it is in the library";
 const ALL_LIBRARYS = `${LIBRARYS}, here and in all that follow`;
 const ALL_COPYS = `${COPYS}, here and in all that follow`;
 
