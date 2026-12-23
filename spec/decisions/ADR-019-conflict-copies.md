@@ -6,6 +6,9 @@ Date: 2026-12-22
 
 Accepted (issue #136). Implemented in the steps of section 6; step 1 first.
 
+Amended 2026-12-23 with step 2 (review of #202): the choice of the common ancestor, removals and what the times say, in
+section 3. The first rule for the ancestor lost changes without a word.
+
 ## Context
 
 ADR-018 keeps every change between `ref` processes of one account. Outside it (section 6): two PCs write the
@@ -174,6 +177,7 @@ ref conflicts merge [<file>...]       # all copies with changes, oldest first, o
     --dry-run                         # show the plan; change nothing
     --prefer library|copy             # answer every field conflict that way (non-interactive use)
     --base <backup file> | --no-base  # override the choice of the common ancestor
+    --allow-removals                  # merge also if many references go
     --keep                            # leave the copy in place after merging
     -o json                           # plan and result as JSON
 ref conflicts set-aside [<file>...]   # move copies out of the folder without merging (known-state, or forced)
@@ -183,21 +187,45 @@ ref conflicts ignore <file>           # stop noticing this file until its conten
 
 #### Common ancestor (base)
 
-Searched among this PC's backups, since only they hold earlier states.
+Searched among this PC's backups, since only they hold earlier states. **It must not be later than the split on
+either side**: what a side changed between the split and a later state looks as if the other side had undone it,
+and the merge would silently undo it. An **older** base only makes a change appear on both sides, which merges
+cleanly or becomes a conflict the user sees. So: when unsure, older is safe; newer is not.
 
-1. Candidates: backups not newer than the copy's mtime, the newest 10 of them (each one is decompressed and
-   parsed, so at most about 3 s for 23 MB).
-2. For each, count the references (by uuid) that differ from the library plus those that differ from the
-   copy. **Choose the oldest backup with the lowest count.**
+1. For one version, the split is the **oldest backup from which that version differs in the fewest references**. It
+   is looked for from the copy, then from the library among the backup found and the older ones. Candidates are
+   the backups until the copy's mtime and the first one after it (a backup's time is when its content was
+   replaced), the newest 10 first.
+2. No backup is trusted to follow directly on the one before it. A version that came by sync, or one made in a
+   text editor, is replaced without a backup. A backup is taken only if it does not look later than the split when
+   compared with the one before; otherwise the search goes back.
+3. If the backup shares few references with the copy or with the library (less than half of the smaller of the
+   two), there is no common ancestor.
 
-Why the oldest: every state between the split and the library on this PC's side has the same count, as each
-change moves from one side of the sum to the other. Taking a newer one than the split would make this PC's
-earlier changes look as if the copy had undone them, and the merge would silently undo them. An **older**
-base only makes a change appear on both sides, which merges cleanly or becomes a conflict the user sees.
-So: when unsure, older is safe; newer is not.
+Why not the sum: the first version of this ADR took the oldest backup with the fewest references that differ from the
+library *plus* those that differ from the copy, on the assumption that this sum is the same for every state between
+the split and the library. It is not: a reference changed on both sides counts once in later states and twice at the
+split. A state after the split then won, and changes were lost in 27% to 72% of random histories. Counting from the
+copy alone was as wrong, in 72% to 80% of them, where the copy is this PC's own version: OneDrive, Dropbox and Nextcloud
+rename the version of the PC that synced last.
 
-The plan names the backup chosen and its count. With `--no-base`, or if no backup exists (backups off, a
+The plan names the backup chosen and its count. With `--no-base`, or if there is no common ancestor (backups off, a
 different PC, all expired), it merges two-way: see the table.
+
+#### What the times say
+
+There is no last-write-wins, but `custom.timestamp` shows where the base may be wrong for a reference. If only one
+side differs from the base in a field, the change is taken only if that side's reference is later than the
+base's, and the other side's is not a later one with the content of the base. Otherwise it is a conflict. Clocks that
+differ, and edits in other programs, which leave the time as it was, so cost a question that was not needed. A base
+without a uuid in the file has no time, and then this is not checked.
+
+#### Removals
+
+What a file lacks looks like removed, so a small file beside the library, or the first copy of a PC that had not
+synced yet, could empty it. A merge that would drop references stops with exit 2, unless `--allow-removals` is
+given, if one version has less than half of the other's references, or if it would drop more than a tenth of them
+and more than 5. This applies to references of the library, and to those of the copy that the library no longer has.
 
 #### Rules
 
@@ -206,15 +234,16 @@ A field is a top-level CSL field, or one key of `custom`.
 
 | Situation | Result |
 |---|---|
-| Field changed on one side | That side's value |
+| Field changed on one side | That side's value; a conflict if the times say that it need not be a change of that side |
 | Changed on both sides to the same value | That value |
 | Changed on both to different values | **Conflict** (below) |
-| `custom.tags`, the file list of `custom.attachments` | Set merge: additions and removals of both sides apply. Never a conflict |
+| `custom.tags`, the file list of `custom.attachments` | Set merge: additions and removals of both sides apply. A conflict only if the times are in doubt, as above |
+| `custom.superseded_by`, `superseded_reason`, `superseded_at` | One field |
 | `custom.uuid`, `custom.created_at` | Unchanged. `custom.timestamp`: the later of the two |
 | Reference added on one side | Added. If its `id` is taken by another uuid, it gets a new id as in `add` (its attachment folder keeps its recorded name); reported |
 | Added on both with the same uuid | Merged with an empty base: equal fields stay, different ones are conflicts |
 | Added on one side, and a duplicate (DOI, PMID, …) of a reference on the other | Kept, and listed as a likely duplicate for `ref duplicates` |
-| Removed on one side, unchanged on the other | Removed |
+| Removed on one side, unchanged on the other | Removed; see "Removals" |
 | **Removed on one side, changed on the other** | **Kept with the changes**, and reported (losing a removal is cheaper than losing edits) |
 | Two-way (no base): present on one side only | Kept: whether it was added or removed cannot be known |
 | Two-way: same uuid, different values | Every differing field is a conflict, except the set merge above (as a union) |
@@ -231,7 +260,7 @@ The result is validated like any write (#142); a uuid or id that would occur twi
   asking. No conflict file is written: it would land in the synced folder and be detected itself.
 - `--prefer library|copy` answers all conflicts. There is **no automatic last-write-wins**: one timestamp per
   reference cannot say which field is newer, and the clocks of two PCs need not agree.
-- `--dry-run` prints the same plan and exits 0, or 2 if conflicts would remain.
+- `--dry-run` prints the same plan and exits 0, or 2 if conflicts would remain or `--allow-removals` is needed.
 
 #### Within the lock (ADR-018)
 
@@ -285,7 +314,7 @@ One PR each, with specs, README and shell completion.
 | # | Step | Delivers | Accepted when |
 |---|---|---|---|
 | 1 | Finding and notice; `ref conflicts` (list), `set-aside`, `ignore`; `features/conflict-copies.md` | The user learns about copies on the next command, and can clear `known-state` ones | All names of the table detected; `library.jsonl`, `library.json.broken`, `.tmp` not. A copy whose references the PCs gave different uuids is `has-changes`, so are copies of small libraries sharing one reference and client-marked copies sharing none; `library-thesis.json` sharing 2 of 6 references with a library of 12 is `not-a-library`; a file ignored by name is not noticed whatever its content until it becomes like the library, and not after `set-aside`. One `readdir` per command (counted in a test); no parse on the second run |
-| 2 | Merge engine (replaces `three-way.ts`), base choice, `merge --dry-run`, `merge --prefer` (non-interactive), exit 2 | Copies can be merged in scripts and by agents | Table tests; random-history property test; base choice picks the split, not a later state |
+| 2 | Merge engine (replaces `three-way.ts`), base choice, `merge --dry-run`, `merge --prefer` (non-interactive), exit 2 | Copies can be merged in scripts and by agents | Table tests; random-history property test, with the copy as either PC's version; base choice picks the split or an older state, not a later one; files with few of the references remove nothing without `--allow-removals` |
 | 3 | Prompts in a terminal, setting aside after the merge, two-way merge | The full flow for people | Cancelled prompt: nothing written. Concurrent `ref update` during a merge: kept or merge refused, 20 of 20 |
 | 4 | README for researchers (what a conflict copy is; clients' own folders such as `Lost & Found`) | | |
 
@@ -300,9 +329,10 @@ Step 1 alone already turns a silent loss into a visible one.
   dir; write more on A; then rename B's file into A's folder as `library-PCB.json`. This is exactly what a
   client does, and both histories are real.
 - **Property test**: from a random library, apply random operation sequences (add, update field, tag,
-  attach, remove) on two sides; the merge must contain every change of each side unless it is reported as a
-  conflict, and with `--prefer` it must equal applying one side's changes over the other.
-- **Base choice**: backups made in the simulation, with the split at a known backup; also with that backup
+  attach, remove) on two sides; the merge must contain every change of each side unless it is reported (a
+  removal may come back if the base is older), and with `--prefer` it must equal applying one side's changes over the other.
+- **Base choice**: backups made in the simulation, with the split at a known backup, the copy being the other PC's
+  version or this PC's own; also with that backup
   deleted (an older one is chosen, no change lost) and with none.
 - **Lock**: reuse the #135 harness: `ref conflicts merge` while other processes run `ref update`.
 - **CLI**: `--library` and `--backup-dir` in temp folders; stderr notice present, stdout and `-o json`

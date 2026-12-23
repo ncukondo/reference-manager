@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     written, and the exit code is 2. `--prefer library` or `--prefer copy` decides all conflicts
   - `--dry-run` shows the plan, `-o json` gives plan, conflicts and result as JSON, `--base <file>` names the
     backup to start from, and `--no-base` merges without one
+  - It does not matter whether the copy is the version of the other computer or of this one
+  - If many references would be removed, or one version has less than half of the other's, nothing is written and the
+    exit code is 2. `--allow-removals` accepts it
+  - A field is a conflict also if it is not certain which side changed it. Changes that the other side may have undone
+    are listed
   - A reference that one side removed and the other changed stays. Works added on both computers stay as two
     references and are listed as likely duplicates
   - A merged copy is not named or merged again until it changes, and `ref conflicts set-aside <file>` takes it
@@ -28,7 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING (library API): `Merge.threeWayMerge()` is replaced by `Merge.mergeLibraries()`** (#136). It follows the
   rules above and reports conflicts instead of taking the value with the later timestamp. The types of the old
   function (`ItemConflict`, `MergeStatus`, `PreferOption`) are gone, and `FieldConflict`, `MergeOptions` and
-  `MergeResult` have other fields
+  `MergeResult` have other fields. To move:
+  - `threeWayMerge(base, local, remote, options)` is now `mergeLibraries({ base, library, copy }, options)`. Each
+    version is an object with `items`; without `base` it merges two-way
+  - The option `prefer` is `decide`, a function that gives `"library"`, `"copy"` or `undefined` for each conflict
+  - In the result, `merged` is `items`, `localOnly` is `onlyInLibrary`, `remoteOnly` is `added`, `deletedInLocal` is
+    `omitted`, and `deletedInRemote` is `removed`. `conflicts` has one entry for each field, with `library`, `copy`
+    and `resolution` for `local`, `remote` and `resolved`. There is no `status`
+  - A conflict without a decision leaves the library's value in `items`, so check `openConflicts(result)` before you
+    save them
 
 ## [0.39.0] - 2026-12-23
 

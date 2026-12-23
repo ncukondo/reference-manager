@@ -208,6 +208,6 @@ no last-write-wins by `custom.timestamp`, and no conflict file is written.
 
 - `0` success
 - `2` stopped without a change because a decision is missing: a cancelled prompt, or a conflict of
-  `ref conflicts merge` without `--prefer`
+  `ref conflicts merge` without `--prefer`, or many removals without `--allow-removals`
 - `3` parse error
 - `4` I/O error
