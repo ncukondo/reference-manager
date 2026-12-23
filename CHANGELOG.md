@@ -50,6 +50,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`ref check` no longer says `ok` for a reference that it could not check** (#192). It asks Crossref about
+  a DOI, and ignored that Crossref does not hold the DOIs of other agencies, such as JaLC (J-STAGE) or
+  DataCite. A Crossref or PubMed failure was ignored in the same way. Such a reference is now
+  `[UNVERIFIED]`, with the reason: the agency of the DOI, a DOI or PMID that does not exist, a
+  malformed PMID, or the service that failed and why
+  - **Run `ref check --all --days 0` once**: an `ok` that an earlier version saved may be of this kind, so a
+    retraction may have gone unnoticed
+  - When a service failed, that is saved, too, and the next run asks again, whatever `--days` says. For a DOI
+    or PMID that belongs to another agency, does not exist or is malformed, `--days` applies.
+    A reference whose DOI or PMID has changed since its check is not skipped either
+  - A saved finding, such as a retraction, stays until its source answers again: neither a failure nor a
+    lesser finding of the other source removes it. It is shown with `Kept from the check of <date>`. One that
+    an earlier version saved stays until at least one source has answered and none has failed
+  - If the DOI or PMID of a reference is changed while it is checked, the result is not saved, and the output says so.
+    It also says so if another check saved a finding meanwhile that this one does not show
+  - A retraction found in PubMed is reported and saved even if Crossref failed or does not cover
+    the DOI, with what could not be checked below it
+  - Requests to Crossref and PubMed are given up after 10 seconds; they could wait much longer
+  - New values in `-o json`: `status: "unverified"` in `results`; `unverified` in a result that was not
+    fully checked, a list of `reason` (`other_agency`, `not_found`, `invalid_identifier`, `service_failed`, `check_failed`),
+    `source`, `parts` (`metadata`, `updates`), `message`, and `agency`, `service` or `error` depending on the
+    reason; `summary.unverified`. `checkedSources` has only the sources that answered. `custom.check` can
+    have `status: "unverified"` and `unverified`, too; its `status` is now that of the most severe finding.
+    Findings have `sources` (who found it, asked about which DOI or PMID) and, if kept, `keptFrom`
+    (`kept_from` in `custom.check`). `custom.check` has `identifiers`, the DOI and PMID that it is about. The exit code stays 0
+- **`ref check` reads all update types of Crossref** (#199). Expressions of concern, withdrawals, removals and
+  partial retractions in Crossref were ignored, so that such a reference was `[OK]`
+  - New findings `[WITHDRAWN]`, `[REMOVED]` and `[PARTIALLY RETRACTED]` (`withdrawn`, `removed`,
+    `partially_retracted` in `-o json` and `custom.check`). `--fix` offers fitting tags and notes, and to remove
+    a withdrawn or removed reference
+  - **Run `ref check --all --days 0` once** (once for this and #192): an `ok` saved by an earlier version may hide one of these
+  - A retraction notice in the library is no longer reported as retracted, neither from Crossref, which names in
+    it the article that it retracts, nor from PubMed, where the notice has a publication type of its own. The
+    next check clears the false finding
+  - `Expression of Concern` in PubMed is no longer a finding: it is the type of the notice, not of the article in
+    question. So expressions of concern are found by DOI only, not for a reference that has only a PMID
+  - Dates of which Crossref gives only the year or the month are shown that way (`in 2024`), not as January 1
+  - The published version of a preprint is found in the relation in which Crossref records it
+    (`is-preprint-of`), so `[VERSION]` appears for more preprints. New versions and editions of other works are
+    named as such (`updateType`)
+  - Corrections, errata, addenda, clarifications and update types that `ref` does not know are shown as notices
+    under the reference. They change neither its status nor the exit code. `-o json` and `custom.check` have them
+    in `notices`
 - **One RIS record is one reference** (#190): a record with an empty `TY` was merged into the one before it, or made
   the whole file fail
   - Each record is read on its own. One that cannot be read (such as one with two `PY`) is reported with its number
@@ -60,10 +103,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A malformed type line (`TY  -JOUR`, `TY - BOOK`) starts a record, instead of being joined to the value above it
 - **BibTeX is read with its format given**, not guessed from the content: a `.bib` file or `-i bibtex` input that
   holds another format (RIS, CSL-JSON, Bib.TXT) was read as that, and now fails with
-  `No valid BIBTEX entries found`. Name the file by its format, or give it with `-i`
-- **BibTeX keeps full-width spaces** (#186): U+3000 (`医療　安全`) became an ASCII space in every field. A name
-  written with one (`山田　太郎`) is now kept whole as the family name, as from RIS; before, it was split at the
-  space with the family and given names swapped. The id is the BibTeX key as before
+  `No valid BIBTEX entries found`, or with `Failed to parse BIBTEX: ...` if it holds
+  an `@`. Name the file by its format, or give it with `-i`
+- **BibTeX keeps full-width spaces** (#186): U+3000 (`医療　安全`) became an ASCII space in every field. In names, it
+  separates the parts as a space does (see below). The id is the BibTeX key as before
+- **Organizations as authors and editors, and Japanese names** (#187)
+  - BibTeX: a name wholly in one more pair of braces (`{{World Health Organization}}`) is stored as an organization
+    (`literal`), not as a family name. `{van der Berg}, Jan` stays a person
+  - NBIB: organizations (`CN`) are added among the authors; before, they were dropped. An entry whose only author is
+    one gets an id from it, instead of `anon-...`
+  - NBIB: a second `PMID` starts a new entry, also without a blank line (not if it is empty or
+    repeats the line above it); before, the entries were merged silently
+  - A Japanese name without a comma (`山田 太郎`, with an ASCII or a full-width space) is read as family and given
+    name from BibTeX and RIS. Before, BibTeX had them swapped, and RIS kept the name whole. A BibTeX file that writes
+    the given name first (`太郎 山田`) needs commas now (`山田, 太郎`), and an organization of two such words
+    (`{架空 学会}`) needs braces
+  - RIS: a full-width space in other names (`John　Smith`) is read as a space
+  - BibTeX output writes organizations in braces, so that they are read back as such, and now has an `editor` field.
+    Particles (`van der`) and suffixes (`Jr`) of names are written, too
+  - White space at the ends of names is dropped; at the end of a BibTeX value, it made the family name a given name
+  - `ref check` compares and shows organizations, which it saw as an author without a name. A reference
+    with only persons where Crossref has only an organization is now a mismatch, not outdated
+  - `ref remove` names organizations when it asks for confirmation, and `ref search` sorts by their names
+  - References in the library are not changed, and those stored with swapped or unsplit names are found as duplicates
+    only by an identifier such as the DOI, not by title, author and year. To find names without a given name that
+    hold a space (organizations as family names, and unsplit names) among authors and editors:
+
+    ```bash
+    ref export --all | jq -r '.[] | select(any((.author, .editor)[]?; (.given | not) and ((.family // "") | test("\\s")))) | .id'
+    ```
+
+    To list Japanese names in two parts or with a space, to check their order:
+
+    ```bash
+    ref export --all | jq -r '.[] | .id as $id | (.author, .editor)[]? | select([.family, .given, .literal] | map(values) | join(" ") | test("^[\\p{Han}\\p{Hiragana}\\p{Katakana}ー〆ｰﾞﾟ\\p{M}]+\\s+[\\p{Han}\\p{Hiragana}\\p{Katakana}ー〆ｰﾞﾟ\\p{M}]+$")) | "\($id): \(tojson)"'
+    ```
+
+    Correct them with `ref edit <id>` (for an organization, write `literal:` instead of `family:`). Neither command
+    finds organizations stored as a person (`family` Organization, `given` World Health), nor names in other fields,
+    such as `translator`
 - **`ref attach sync` recognizes a file whose name changed only in case** (#188): after `fulltext.pdf` was
   renamed to `Fulltext.pdf` in a file manager, `--yes` recorded it as a supplement, renamed it to
   `supplement-Fulltext.pdf` and left the fulltext entry without a file. Now it stays the same attachment, with its role

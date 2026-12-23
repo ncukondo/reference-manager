@@ -93,6 +93,33 @@ describe("fix-interaction", () => {
     expect(result.skipped).toBe(0);
   });
 
+  it("should offer nothing for an unverified result (#192)", async () => {
+    const { runFixInteraction } = await import("./fix-interaction.js");
+    const { render } = await import("ink");
+    const unverified: CheckResult = {
+      id: "ok-2024",
+      uuid: "uuid-2",
+      status: "unverified",
+      findings: [],
+      unverified: [
+        {
+          source: "crossref",
+          parts: ["updates"],
+          reason: "other_agency",
+          agency: "JaLC",
+          message: "Not covered",
+        },
+      ],
+      checkedAt: "2026-02-15T10:00:00.000Z",
+      checkedSources: [],
+    };
+
+    const result = await runFixInteraction([unverified], mockLibrary as never, () => items[1]);
+
+    expect(result).toEqual({ totalFindings: 0, applied: 0, skipped: 0, removed: [] });
+    expect(render).not.toHaveBeenCalled();
+  });
+
   it("should skip results with skipped status", async () => {
     const { runFixInteraction } = await import("./fix-interaction.js");
 
@@ -267,6 +294,20 @@ describe("fix-interaction", () => {
       expect(stderr).toContain(
         '  Not applied: Cannot update with an invalid value:\n    - [retracted-2024] type: "x" is not a CSL type\n'
       );
+    });
+
+    it("should show the texts of a service without control characters", async () => {
+      const { applyFixAction } = await import("./fix-actions.js");
+      vi.mocked(applyFixAction).mockResolvedValue({
+        applied: true,
+        message: "Added note: a\u001b[2Jb\nKept",
+        item,
+      });
+      const { runFixInteraction } = await import("./fix-interaction.js");
+
+      await runFixInteraction(results, mockLibrary as never, () => item);
+
+      expect(stderr).toContain("  Added note: a[2Jb\nKept\n");
     });
 
     it("should stop at a fix that cannot be saved, and say what was saved", async () => {

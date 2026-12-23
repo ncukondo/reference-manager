@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Detect status changes for references in the library by querying external sources (Crossref, PubMed). Catches retractions, expressions of concern, and preprint-to-published version changes.
+Detect status changes for references in the library by querying external sources (Crossref, PubMed). Catches retractions, withdrawals, removals, expressions of concern, and preprint-to-published version changes.
 
 ## Syntax
 
@@ -36,11 +36,16 @@ Interactive selection if identifier omitted (TTY only, same as `remove`/`cite`).
 
 ## Detection Targets
 
+Most severe first; `retracted`, `withdrawn` and `removed` are equally severe:
+
 | Type | Key | Description |
 |------|-----|-------------|
 | Retraction | `retracted` | Article has been retracted |
+| Withdrawal | `withdrawn` | Article has been withdrawn |
+| Removal | `removed` | Publisher has removed the article |
+| Partial retraction | `partially_retracted` | Part of the article has been retracted |
 | Expression of Concern | `concern` | Publisher issued an expression of concern |
-| Version change | `version_changed` | Preprint has a published version (new DOI available) |
+| Version change | `version_changed` | Preprint has a published version, or a work has a new version or edition (new DOI available) |
 | Metadata mismatch | `metadata_mismatch` | Local metadata significantly differs from remote (likely wrong registration) |
 | Metadata outdated | `metadata_outdated` | Remote metadata has been updated since import |
 
@@ -48,8 +53,8 @@ Interactive selection if identifier omitted (TTY only, same as `remove`/`cite`).
 
 | Source | Condition | Information |
 |--------|-----------|-------------|
-| **Crossref REST API** (`/works/{DOI}`) | DOI present | `update-to` field (retraction, correction, version); full metadata for comparison |
-| **PubMed E-utilities** | PMID present | Publication status, retraction notices |
+| **Crossref REST API** (`/works/{DOI}`) | DOI present | `updated-by` field (retraction, correction, version); `relation` (published version of a preprint); full metadata for comparison |
+| **PubMed E-utilities** | PMID present | Whether the article is retracted |
 
 - DOI present → Crossref (primary)
 - PMID only → PubMed
@@ -57,24 +62,151 @@ Interactive selection if identifier omitted (TTY only, same as `remove`/`cite`).
 
 References with neither DOI nor PMID are skipped (reported as `skipped` in output).
 
-### Crossref `update-to` Field
+Every request has a 10-second limit, as in `spec/features/add.md`.
 
-Crossref provides update relationships via the `update-to` array:
+### What Could Not Be Verified
+
+A reference is `ok` only if every source that should know it has answered (#192). Otherwise the result has
+`unverified`: for each source, what it did not check (`parts`: `metadata`, `updates`) and why (`reason`).
+
+| Situation | `reason` | Asked again |
+|-----------|----------|-------|
+| Crossref 404; doi.org's doiRA names another agency (JaLC, DataCite, ...) | `other_agency`, with `agency` | after `--days` |
+| Crossref 404; doiRA says that the DOI is not registered | `not_found` | after `--days` |
+| PubMed has no such PMID, or no record to compare the metadata with | `not_found` | after `--days` |
+| The PMID is malformed (not digits only): PubMed is not asked | `invalid_identifier` | after `--days` |
+| Crossref 404, but doiRA names Crossref | `service_failed`, `service: "crossref"` | on the next run |
+| Crossref 404, and doiRA does not tell the agency | `service_failed`, `service: "doi.org"` | on the next run |
+| Another HTTP error, a network error, a timeout, an answer without a usable record | `service_failed`, with `service` and `error` | on the next run |
+| The check itself threw | `check_failed`, with `error` | on the next run |
+
+- **Status**: `warning` if there are findings, with `unverified` beside them: a retraction found in PubMed
+  is reported even if Crossref failed or does not cover the DOI. Without findings `unverified`, even if the
+  other source found nothing wrong
+- **Saved**: always, with the reasons. A saved check with a `service_failed` or `check_failed` entry is never
+  a reason to skip the reference: the next run asks again, however recent it is. The other reasons are what
+  another try cannot change, so `--days` applies. A failure that lasts, such as a Crossref record without
+  fields to compare, is asked about on every run
+- Of a DOI of another agency neither the metadata nor updates are checked: Crossref alone publishes the
+  updates, and the metadata is not compared with the record of doi.org or the agency
+- doiRA is asked only after a Crossref 404
+- A usable record: from Crossref a DOI or a field to compare, and well-formed `updated-by` and `relation`; from PubMed's
+  esummary a list `pubtype`. Of a record that is usable in part, only the rest is unverified (`parts`), and
+  the updates that can be read are reported
+- After a timeout of PubMed's esummary, the record to compare the metadata with is not asked for
+- `--fix` offers nothing for `unverified`
+
+See: `src/features/check/checker.ts`, `src/features/check/unverified.ts`
+
+### What Is Kept of the Previous Check
+
+A new result replaces the saved one, except for the findings that it could neither confirm nor refute: a
+stored retraction must not go because a service was down, nor behind a lesser finding of another source.
+
+- Each finding has `sources`: the sources that found it, with the DOI or PMID each was asked about
+  (`{ "crossref": "10.1234/x" }`)
+- A finding stays for the sources that did not answer this time about its part (`updates`; `metadata` for
+  `metadata_*`): they failed, did not know the reference (`other_agency`, `not_found`,
+  `invalid_identifier`), or were not asked (`--no-metadata`)
+- It goes for a source that answered. What that source finds now is in the new result; if it finds
+  nothing, nothing is left. `metadata_*` goes with any comparison of the metadata, as only one source
+  makes it
+- It also goes if the reference now has another DOI or PMID than the source was asked about: it was
+  about another work. If the DOI or PMID was removed, it goes once every source that the reference still has
+  answers about the part, and stays until then
+- DOIs are compared as text, except for case: one rewritten from a URL to the bare DOI counts as another one
+- Found by one source now and kept for the other, a finding is one entry with both `sources` and without
+  `kept_from`. Its text is Crossref's, which has the details; once only PubMed stands for it, PubMed's
+- **Saved by 0.39.0 or before** (no `sources`): it is not known who found it. It stays until, about its
+  part, at least one source has answered and none has failed. So it also goes if one source answers and the other does not know
+  the reference, and stays if the DOI is corrected to one that Crossref does not cover and there is no PMID
+- A kept finding has `kept_from` (JSON output: `keptFrom`), the `checked_at` of the check that found it; the text output
+  says `Kept from the check of <date>`. The result is a `warning`, and `--fix` offers its fixes
+- `status` in `custom.check` is the type of the most severe finding, new or kept, in the order of
+  Detection Targets
+- Notices stay while Crossref does not answer about updates, unless the DOI or PMID has changed. They have no
+  `kept_from`
+- Only findings and notices are kept. An earlier `ok` is not: a failure after it is saved as `unverified`
+- A check with `--no-metadata` also keeps the entry of a failed comparison of the metadata, so that the next
+  run asks again
+- **Changed while the check ran**: if the reference has another DOI or PMID when the results are saved, the
+  result is not saved and is listed in `notSaved`. If another check has been saved meanwhile, all its findings stay;
+  if this result has none of their type, `notSaved` names the types, as the output does not show them
+
+See: `src/features/check/saved-check.ts`
+
+### Crossref Update Types
+
+Crossref links a work and the notice about it in both records (#199):
+
+- `updated-by`, in the record of the work: its updates, each with the DOI of the notice
+- `update-to`, in the record of the notice: the works that it is about. An entry for another DOI is ignored, so a
+  retraction notice in the library is not reported as retracted
+- A work can also be updated under its own DOI, which Crossref discourages. Then `update-to` names the DOI of the
+  record itself (compared without regard to case and notation), and is read like `updated-by`
+- An `update-to` entry without a readable DOI (missing, `n/a`, with an encoded slash, ...) is unreadable: it is not
+  known whom it is about
 
 ```json
 {
-  "update-to": [{
+  "updated-by": [{
     "type": "retraction",
     "DOI": "10.1234/retraction-notice",
     "label": "Retraction",
+    "source": "publisher",
     "updated": { "date-parts": [[2024, 6, 1]] }
   }]
 }
 ```
 
-Relevant `type` values: `retraction`, `expression-of-concern`, `new_version`.
+Types are compared without regard to case, `_`, `-` and spaces. The 12 documented ones:
 
-**Note**: The Crossref REST API is queried directly (not via citation-js) because `update-to` metadata is not exposed through citation-js DOI resolution.
+| Update type | Result |
+|-------------|--------|
+| `retraction` | finding `retracted` |
+| `withdrawal` | finding `withdrawn` |
+| `removal` | finding `removed` |
+| `partial_retraction` | finding `partially_retracted` |
+| `expression_of_concern` | finding `concern` |
+| `new_version`, `new_edition` | finding `version_changed`; notice if under the same DOI, as there is no other work to go to |
+| `addendum`, `clarification`, `correction`, `corrigendum`, `erratum` | notice |
+| any other | notice, which names the type |
+
+A **notice** is worth knowing, but no problem of the reference: citing a corrected article is right. So it
+neither changes the status (`ok` stays `ok`) nor counts as a warning, which would hide the real ones: corrections
+are far more common than retractions. It is shown under the reference, counted in the summary, and in the JSON
+output and `custom.check` as `notices`.
+
+An unknown type is a notice even if its name speaks of a retraction, such as `retraction_and_replacement`.
+
+The same type and DOI from the publisher and from Retraction Watch, or in both fields, is one update, with the
+most precise of the dates. A date is shown as far as it is known: `on 2024-06-01`, `in 2024`.
+
+**Published version of a preprint**: the record of a preprint names it in a relation, not as an update:
+`"relation": { "is-preprint-of": [{ "id-type": "doi", "id": "10.5678/published" }] }`. It is a finding
+`version_changed`. Other relations, such as `has-preprint`, are ignored, and so are published versions without a DOI. An entry
+without `id-type` is read if its `id` has the form of a DOI, and is unreadable otherwise. The published version is
+reported at every check, also when the preprint is already marked as superseded by it.
+
+Sources: Crossref's [list of types](https://www.crossref.org/documentation/crossmark/participating-in-crossmark/),
+[direction of the fields](https://www.crossref.org/documentation/retrieve-metadata/retraction-watch/),
+[relations of preprints](https://www.crossref.org/documentation/schema-library/markup-guide-record-types/posted-content-includes-preprints/).
+
+**Note**: The Crossref REST API is queried directly, as citation-js does not expose these fields.
+
+See: `src/features/check/crossref-client.ts`, `src/features/check/crossref-updates.ts`
+
+### PubMed Publication Types
+
+Only `Retracted Publication` is a finding (`retracted`). According to NLM's
+[description of the types](https://www.nlm.nih.gov/mesh/pubtypes.html) and its
+[policy on errata and retractions](https://www.nlm.nih.gov/bsd/policy/errata.html), `Retraction of Publication`
+(now `Retraction Notice`) and `Expression of Concern` are the types of the notice, not of the article that it is about.
+
+- **A reference with only a PMID is not checked for expressions of concern**: the publication types of the article
+  do not tell. With a DOI, Crossref tells
+- NLM uses `Retracted Publication` also for an article retracted in part. So one that Crossref calls partially
+  retracted can have both findings, and is then `[RETRACTED]`
 
 ### Metadata Comparison (enabled by default)
 
@@ -101,11 +233,14 @@ The checker distinguishes two types of metadata drift:
 - Containment coefficient = |A∩B| / min(|A|, |B|)
 - Title is "similar" if: Jaccard ≥ 0.5 OR Containment ≥ 0.8
 
-**Author similarity** (family name overlap):
+**Author similarity** (overlap of family names, and of whole names of organizations):
 - Overlap = |local_families ∩ remote_families| / |local_families|
 - Asymmetric: measures how many local authors appear in remote record
 - Author is "similar" if: overlap ≥ 0.5
 - Skipped if either side has no authors
+
+**Organizations** (#187): Crossref gives one as `name`, which is compared with and shown like a `literal`. It equals
+the same name stored as a `family` name without a given name.
 
 **Overall classification**:
 - Title mismatched OR author mismatched → `metadata_mismatch`
@@ -129,16 +264,17 @@ Uses existing rate limiters:
 ### Check Result Types
 
 ```typescript
-type CheckStatus = "ok" | "retracted" | "concern" | "version_changed"
-  | "metadata_mismatch" | "metadata_outdated";
+type CheckStatus = "ok" | "retracted" | "withdrawn" | "removed" | "partially_retracted"
+  | "concern" | "version_changed" | "metadata_mismatch" | "metadata_outdated";
 
 interface CheckFinding {
   type: CheckStatus;
   message: string;
   details?: {
-    retractionDoi?: string;
+    retractionDoi?: string;   // the notice, also of a withdrawal, removal or expression of concern
     retractionDate?: string;
     newDoi?: string;
+    updateType?: string;      // "new_version" | "new_edition"; absent for a published version
     updatedFields?: string[];
     fieldDiffs?: Array<{
       field: string;
@@ -146,15 +282,26 @@ interface CheckFinding {
       remote: string | null;
     }>;
   };
+  sources?: { crossref?: string; pubmed?: string };  // who found it, asked about which DOI / PMID
+  keptFrom?: string;          // kept from an earlier check: when it was found
+}
+
+interface CheckNotice {
+  type: string;               // Crossref's type: "correction", "erratum", ..., or an unknown one
+  message: string;
+  doi?: string;               // of the notice
+  date?: string;
 }
 
 interface CheckResult {
   id: string;
   uuid: string;
-  status: "ok" | "warning" | "skipped";
+  status: "ok" | "warning" | "unverified" | "skipped";
   findings: CheckFinding[];
+  notices?: CheckNotice[];    // corrections etc.; absent if there are none
+  unverified?: Unverified[];  // absent if all was checked; see src/features/check/types.ts
   checkedAt: string;          // ISO 8601
-  checkedSources: string[];   // ["crossref", "pubmed"]
+  checkedSources: string[];   // the sources that answered: ["crossref", "pubmed"]
 }
 ```
 
@@ -166,12 +313,14 @@ Check results are saved to `custom.check` by default:
 "custom": {
   "check": {
     "checked_at": "2026-02-15T10:00:00.000Z",
+    "identifiers": { "DOI": "10.1234/smith" },
     "status": "retracted",
     "findings": [
       {
         "type": "retracted",
         "message": "This article was retracted on 2024-06-01",
-        "details": { "retraction_doi": "10.1234/retraction" }
+        "details": { "retraction_doi": "10.1234/retraction" },
+        "sources": { "crossref": "10.1234/smith" }
       }
     ]
   }
@@ -184,12 +333,44 @@ Metadata drift example (only `updated_fields` saved; full diffs in output only):
 "custom": {
   "check": {
     "checked_at": "2026-02-16T10:00:00.000Z",
+    "identifiers": { "DOI": "10.1234/jones" },
     "status": "metadata_outdated",
     "findings": [
       {
         "type": "metadata_outdated",
         "message": "Remote metadata has been updated since import",
-        "details": { "updated_fields": ["page", "volume", "issued"] }
+        "details": { "updated_fields": ["page", "volume", "issued"] },
+        "sources": { "crossref": "10.1234/jones" }
+      }
+    ]
+  }
+}
+```
+
+Notices are saved as they are, beside `findings` (`status` is that of the most severe finding, or `ok`):
+
+```json
+"notices": [
+  { "type": "correction", "message": "Correction published on 2024-06-01", "doi": "10.1234/correction", "date": "2024-06-01" }
+]
+```
+
+A DOI of another agency (`status` is that of the finding if there is one):
+
+```json
+"custom": {
+  "check": {
+    "checked_at": "2026-12-23T10:00:00.000Z",
+    "identifiers": { "DOI": "10.11307/example" },
+    "status": "unverified",
+    "findings": [],
+    "unverified": [
+      {
+        "source": "crossref",
+        "parts": ["metadata", "updates"],
+        "reason": "other_agency",
+        "agency": "JaLC",
+        "message": "Not covered by Crossref: metadata and updates such as retractions. The DOI is registered with another agency, JaLC"
       }
     ]
   }
@@ -197,7 +378,9 @@ Metadata drift example (only `updated_fields` saved; full diffs in output only):
 ```
 
 - Saved by default; use `--no-save` to skip saving
-- `--days <n>` skips re-checking references whose `custom.check.checked_at` is within n days
+- `--days <n>` skips re-checking references whose `custom.check.checked_at` is within n days, unless a service failed in that check, or its
+  `identifiers` (the DOI and PMID that it was about) are not those of the reference now. A check of 0.39.0 or before
+  has no `identifiers`: only its age counts
 - `custom.check` follows the passthrough convention (preserved by other operations)
 
 ## Output Formats
@@ -205,14 +388,17 @@ Metadata drift example (only `updated_fields` saved; full diffs in output only):
 ### Text Output (default)
 
 ```
-Checking 5 references...
-
 [RETRACTED] Smith-2024
   This article was retracted on 2024-06-01
   Retraction notice: https://doi.org/10.1234/retraction
 
+[WITHDRAWN] brown-2020
+  This article was withdrawn on 2023-02-01
+  Withdrawal notice: https://doi.org/10.1234/withdrawal
+
 [VERSION] preprint-2023a
   Published version available: 10.5678/published
+  New DOI: https://doi.org/10.5678/published
 
 [MISMATCH] wrong-doi-2024
   title: "Wrong Title" → "Correct Title"
@@ -226,10 +412,21 @@ Checking 5 references...
   ℹ Remote metadata has been updated since import.
   → Run: ref update jones-2023
 
-[OK] tanaka-2024
+[UNVERIFIED] yamada-2022
+  Not covered by Crossref: metadata and updates such as retractions. The DOI is registered with another agency, JaLC
 
-Summary: 5 checked, 1 retracted, 1 version changed, 1 mismatch, 1 outdated, 1 ok
+[UNVERIFIED] lee-2021
+  Not checked with Crossref: metadata and updates such as retractions. Crossref API returned 503 Service Unavailable
+
+[OK] tanaka-2024
+  ℹ Correction published on 2024-06-01: https://doi.org/10.1234/correction
+
+Summary: 8 checked, 1 retracted, 1 withdrawn, 1 mismatch, 1 outdated, 1 version changed, 2 unverified, 1 ok, 1 with notices
 ```
+
+What could not be verified follows the findings of a reference that has some. `unverified` in the summary
+counts the references with that status, not those with findings. `with notices` counts the references that
+have notices, whatever their status.
 
 ### JSON Output
 
@@ -275,8 +472,7 @@ Summary: 5 checked, 1 retracted, 1 version changed, 1 mismatch, 1 outdated, 1 ok
     "total": 5,
     "ok": 1,
     "warnings": 3,
-    "mismatch": 1,
-    "outdated": 1,
+    "unverified": 0,
     "skipped": 1
   }
 }
@@ -316,15 +512,23 @@ When findings are detected, `--fix` presents actions interactively (TTY only):
   4) Skip
 ```
 
+A withdrawal and a removal have the same actions with their own words: the tags `withdrawn` and `removed`. For
+a partial retraction (tag `partially-retracted`) removing the reference is not offered, as the rest of the
+article stands. Notices have no actions.
+
 ### Version Change
 
 ```
 [VERSION] preprint-2023a
   Actions:
-  1) Update metadata from published version
-  2) Add tag "has-published-version"
-  3) Skip
+  1) Add published version as a new record, supersede this one
+  2) Update metadata from published version
+  3) Add tag "has-published-version"
+  4) Skip
 ```
+
+For a new version or edition the labels say so, the tag is `has-new-version` or `has-new-edition`, and the
+reason of the superseded reference is `other`, not `published_version`.
 
 ### Metadata Mismatch
 
@@ -370,8 +574,11 @@ Each fix is one write, computed from the reference as it is then (ADR-018, secti
 - The reference of a result is found by its uuid, not by an id that another reference may have (#156)
 
 `check` itself saves all results in one write, setting only `custom.check` of the current references. The
-results of a reference removed since the check began, or of one that is not certain, are not saved. The text
+results of a reference that was removed or got another DOI or PMID since the check began, or of one that is not
+certain, are not saved. The text
 output lists them (`Not saved: the result of 1 reference`, then `  <id>: <reason>`); JSON has them in `notSaved`.
+A result that was saved beside a finding of another check that it does not show is listed there, too, with the
+types in `kept`; the text output has it under `Saved beside a finding of another check`.
 The exit code stays 0: the check itself ran and its results are shown, and the reasons say what to do. Unlike
 `--fix`, nothing the user chose was lost.
 
@@ -396,6 +603,7 @@ interface CheckOperationResult {
     total: number;
     ok: number;
     warnings: number;
+    unverified: number;
     skipped: number;
   };
 }
@@ -411,10 +619,10 @@ check(options: CheckOperationOptions): Promise<CheckOperationResult>;
 
 | Code | Meaning |
 |------|---------|
-| `0` | Success (all OK, or warnings found and reported) |
-| `1` | Error (fetch failure, invalid input) |
+| `0` | Success (all OK, or warnings or unverified references reported) |
+| `1` | Error (invalid input, library not readable or writable) |
 
-**Note**: Warnings (retraction, version change) are NOT errors. Exit code 0 even when issues are found — the findings are in the output.
+**Note**: Warnings (retraction, version change) are NOT errors. Exit code 0 even when issues are found, or when a service failed: the output says so (`unverified`).
 
 ## Examples
 

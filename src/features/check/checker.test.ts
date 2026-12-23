@@ -108,7 +108,7 @@ describe("checkReference", () => {
       success: true,
       updates: [
         {
-          type: "expression-of-concern",
+          type: "expression_of_concern",
           doi: "10.1234/concern",
           date: "2024-03-15",
         },
@@ -187,6 +187,7 @@ describe("checkReference", () => {
     mockQuery.mockResolvedValueOnce({
       success: false,
       error: "Network error",
+      reason: "fetch_error",
     } as CrossrefResult);
 
     const item: CslItem = {
@@ -198,9 +199,9 @@ describe("checkReference", () => {
 
     const result = await checkReference(item);
 
-    // Even with API errors, the check completes (it just reports ok with no findings)
-    expect(result.status).toBe("ok");
-    expect(result.checkedSources).toContain("crossref");
+    // The check completes, and says that it could not verify the reference
+    expect(result.status).toBe("unverified");
+    expect(result.checkedSources).toEqual([]);
   });
 
   it("should include correct id, uuid, and checkedAt", async () => {
@@ -235,7 +236,7 @@ describe("checkReference", () => {
           date: "2024-06-01",
         },
         {
-          type: "expression-of-concern",
+          type: "expression_of_concern",
           doi: "10.1234/concern",
           date: "2024-03-01",
         },
@@ -265,7 +266,6 @@ describe("checkReference", () => {
       mockPubmed.mockResolvedValueOnce({
         success: true,
         isRetracted: true,
-        hasConcern: false,
       });
 
       const item: CslItem = {
@@ -294,7 +294,6 @@ describe("checkReference", () => {
       mockPubmed.mockResolvedValueOnce({
         success: true,
         isRetracted: false,
-        hasConcern: false,
       });
 
       const item: CslItem = {
@@ -312,35 +311,13 @@ describe("checkReference", () => {
       expect(result.checkedSources).toContain("pubmed");
     });
 
-    it("should detect PubMed expression of concern", async () => {
-      const { queryPubmed } = await import("./pubmed-client.js");
-      const mockPubmed = vi.mocked(queryPubmed);
-      mockPubmed.mockResolvedValueOnce({
-        success: true,
-        isRetracted: false,
-        hasConcern: true,
-      });
-
-      const item: CslItem = {
-        id: "concern-pmid-2024",
-        type: "article-journal",
-        PMID: "12345678",
-        custom: { uuid: "uuid-concern-pmid" },
-      };
-
-      const result = await checkReference(item);
-
-      expect(result.status).toBe("warning");
-      expect(result.findings).toHaveLength(1);
-      expect(result.findings[0].type).toBe("concern");
-    });
-
     it("should handle PubMed API errors gracefully", async () => {
       const { queryPubmed } = await import("./pubmed-client.js");
       const mockPubmed = vi.mocked(queryPubmed);
       mockPubmed.mockResolvedValueOnce({
         success: false,
         error: "PubMed error",
+        reason: "fetch_error",
       });
 
       const item: CslItem = {
@@ -352,8 +329,8 @@ describe("checkReference", () => {
 
       const result = await checkReference(item);
 
-      expect(result.status).toBe("ok");
-      expect(result.checkedSources).toContain("pubmed");
+      expect(result.status).toBe("unverified");
+      expect(result.checkedSources).toEqual([]);
     });
   });
 
@@ -471,7 +448,7 @@ describe("checkReference", () => {
       expect(mockCompare).not.toHaveBeenCalled();
     });
 
-    it("should skip metadata comparison when no Crossref metadata available", async () => {
+    it("should report the metadata as unverified when no Crossref metadata available", async () => {
       const { queryCrossref } = await import("./crossref-client.js");
       const { compareMetadata } = await import("./metadata-comparator.js");
       const mockQuery = vi.mocked(queryCrossref);
@@ -492,7 +469,8 @@ describe("checkReference", () => {
 
       const result = await checkReference(item);
 
-      expect(result.status).toBe("ok");
+      expect(result.status).toBe("unverified");
+      expect(result.unverified).toMatchObject([{ reason: "service_failed", parts: ["metadata"] }]);
       expect(mockCompare).not.toHaveBeenCalled();
     });
 
@@ -527,7 +505,6 @@ describe("checkReference", () => {
         mockPubmed.mockResolvedValueOnce({
           success: true,
           isRetracted: false,
-          hasConcern: false,
         });
 
         mockFetchPmids.mockResolvedValueOnce([
@@ -581,7 +558,6 @@ describe("checkReference", () => {
         mockPubmed.mockResolvedValueOnce({
           success: true,
           isRetracted: false,
-          hasConcern: false,
         });
 
         mockFetchPmids.mockResolvedValueOnce([
@@ -619,7 +595,6 @@ describe("checkReference", () => {
         mockPubmed.mockResolvedValueOnce({
           success: true,
           isRetracted: false,
-          hasConcern: false,
         });
 
         const item: CslItem = {
@@ -647,7 +622,6 @@ describe("checkReference", () => {
         mockPubmed.mockResolvedValueOnce({
           success: true,
           isRetracted: false,
-          hasConcern: false,
         });
 
         const item: CslItem = {

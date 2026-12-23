@@ -470,7 +470,7 @@ Files are organized by reference in directories named `Author-Year-ID-UUID` unde
 
 ### Reference Checking
 
-Check your references for retractions, expressions of concern, preprint-to-published version changes, and metadata drift:
+Check your references for retractions, withdrawals, expressions of concern, preprint-to-published version changes, and metadata drift:
 
 ```bash
 # Check specific references
@@ -498,8 +498,11 @@ ref check --all --fix
 ```
 
 Sources queried:
-- **Crossref** (when DOI is present): Retractions, expressions of concern, version changes via `update-to` field, metadata comparison
-- **PubMed** (when PMID is present): Retraction status, expression of concern
+- **Crossref** (when DOI is present): Retractions (also partial), withdrawals, removals, expressions of concern, corrections, the published version of a preprint, new versions and editions, metadata comparison
+- **PubMed** (when PMID is present): Retraction status (not expressions of concern: these are found by DOI only)
+
+**Corrections**, errata and the like are shown as notices (`ℹ Correction published on ...`) under the
+reference and counted as `with notices`. They do not make it a warning: an article with a correction is still `[OK]`.
 
 **Metadata comparison** detects drift between local and remote records:
 - **Mismatch**: Title or author significantly differs from remote (likely wrong registration). Example: `[MISMATCH] smith-2024 — title: "Wrong Title" → "Correct Title"`
@@ -512,6 +515,19 @@ as a new record and mark the preprint as superseded by it**. That option is list
 the preprint's metadata in place silently changes what its citation key resolves to, so a
 manuscript citing the preprint would render the published article under a key that no longer
 describes it. If the published DOI is already in your library, the existing record is reused.
+
+**`[UNVERIFIED]`** means that a reference was not, or not fully, checked, so it may be
+retracted without `ref check` noticing; the line below it says why:
+- The DOI is registered with an agency other than Crossref, such as JaLC (J-STAGE) or DataCite: `ref check`
+  covers neither its metadata nor its updates. Check such a reference on the publisher's page
+- The DOI is not registered, PubMed does not have the PMID, or the PMID is malformed: the identifier may be mistyped.
+  After you correct it, the next run asks again
+- A service failed or did not answer: run `ref check` again later. The next run asks again,
+  whatever `--days` says
+
+A finding of one source, such as a retraction in PubMed, is shown and saved even if the other could not be
+asked. A finding of an earlier check stays until its source answers again: it is shown with `Kept from the check
+of <date>`.
 
 Results are saved to `custom.check` by default for skip-if-recent logic.
 

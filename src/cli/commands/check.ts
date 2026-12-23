@@ -3,8 +3,9 @@ import { type SerializedCslItem, toSerializableCslItem } from "../../core/csl-js
 import type { CslItem } from "../../core/csl-json/types.js";
 import { Library } from "../../core/library.js";
 import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
+import { findingLabel, mostSevereType } from "../../features/check/finding-types.js";
 import type { FixInteractionResult } from "../../features/check/fix-interaction.js";
-import type { CheckFinding, CheckResult } from "../../features/check/types.js";
+import type { CheckFinding, CheckNotice, CheckResult } from "../../features/check/types.js";
 import {
   type Selection,
   identifiersOfSelected,
@@ -13,6 +14,7 @@ import type {
   CheckOperationOptions,
   CheckOperationResult,
 } from "../../features/operations/check.js";
+import { toPrintable, toPrintableLine } from "../../utils/printable.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   ExitCode,
@@ -97,41 +99,8 @@ export async function executeCheck(
 function getStatusLabel(result: CheckResult): string {
   if (result.status === "skipped") return "[SKIPPED]";
   if (result.status === "ok") return "[OK]";
-  if (result.findings.length === 0) return "[WARNING]";
-
-  // Priority order: most severe first
-  const priorityOrder: Record<string, number> = {
-    retracted: 0,
-    concern: 1,
-    version_changed: 2,
-    metadata_mismatch: 3,
-    metadata_outdated: 4,
-  };
-
-  let highestPriority = Number.MAX_SAFE_INTEGER;
-  let highestType = "unknown";
-  for (const finding of result.findings) {
-    const priority = priorityOrder[finding.type] ?? 99;
-    if (priority < highestPriority) {
-      highestPriority = priority;
-      highestType = finding.type;
-    }
-  }
-
-  switch (highestType) {
-    case "retracted":
-      return "[RETRACTED]";
-    case "concern":
-      return "[CONCERN]";
-    case "version_changed":
-      return "[VERSION]";
-    case "metadata_mismatch":
-      return "[MISMATCH]";
-    case "metadata_outdated":
-      return "[OUTDATED]";
-    default:
-      return "[WARNING]";
-  }
+  if (result.status === "unverified") return "[UNVERIFIED]";
+  return `[${findingLabel(mostSevereType(result.findings))}]`;
 }
 
 /**
@@ -145,6 +114,18 @@ function formatFieldDiff(diff: {
   const local = diff.local ?? "(none)";
   const remote = diff.remote ?? "(none)";
   return `  ${diff.field}: "${local}" → "${remote}"`;
+}
+
+/** What the DOI of a finding is */
+const NOTICE_NAMES: { [type in CheckFinding["type"]]?: string } = {
+  retracted: "Retraction notice",
+  partially_retracted: "Retraction notice",
+  withdrawn: "Withdrawal notice",
+  removed: "Removal notice",
+};
+
+function formatNotice({ message, doi }: CheckNotice): string {
+  return `  \u2139 ${message}${doi ? `: https://doi.org/${doi}` : ""}`;
 }
 
 /**
@@ -168,34 +149,40 @@ function formatFindingDetails(finding: CheckFinding, refArgument: string): strin
   } else {
     lines.push(`  ${finding.message}`);
     if (finding.details?.retractionDoi) {
-      lines.push(`  Retraction notice: https://doi.org/${finding.details.retractionDoi}`);
+      const name = NOTICE_NAMES[finding.type] ?? "Notice";
+      lines.push(`  ${name}: https://doi.org/${finding.details.retractionDoi}`);
     }
     if (finding.details?.newDoi) {
       lines.push(`  New DOI: https://doi.org/${finding.details.newDoi}`);
     }
   }
+  if (finding.keptFrom !== undefined) {
+    const day = finding.keptFrom.slice(0, 10);
+    lines.push(`  Kept from the check of ${day}: it could not be checked again this time`);
+  }
   return lines;
 }
 
-const FINDING_TYPE_KEYS: Record<string, string> = {
-  retracted: "retracted",
-  concern: "concern",
-  metadata_mismatch: "mismatch",
-  metadata_outdated: "outdated",
-  version_changed: "versionChanged",
-};
+/** How the summary names the findings of each type, in its order */
+const SUMMARY_NAMES: [CheckFinding["type"], string][] = [
+  ["retracted", "retracted"],
+  ["withdrawn", "withdrawn"],
+  ["removed", "removed by the publisher"],
+  ["partially_retracted", "partially retracted"],
+  ["concern", "concern"],
+  ["metadata_mismatch", "mismatch"],
+  ["metadata_outdated", "outdated"],
+  ["version_changed", "version changed"],
+];
 
-/**
- * Count finding types across all results.
- */
-function countFindingTypes(result: CheckOperationResult): Record<string, number> {
-  const counts: Record<string, number> = {};
-  const allFindings = result.results.flatMap((r) => r.findings);
-  for (const f of allFindings) {
-    const key = FINDING_TYPE_KEYS[f.type] ?? f.type;
-    counts[key] = (counts[key] ?? 0) + 1;
+/** The findings of all results by type, such as `1 retracted`; those of unknown types come last */
+function countFindings(result: CheckOperationResult): string[] {
+  const names = new Map<string, string>(SUMMARY_NAMES);
+  const counts = new Map([...names.keys()].map((type) => [type, 0]));
+  for (const { type } of result.results.flatMap((r) => r.findings)) {
+    counts.set(type, (counts.get(type) ?? 0) + 1);
   }
-  return counts;
+  return [...counts].flatMap(([type, n]) => (n > 0 ? [`${n} ${names.get(type) ?? type}`] : []));
 }
 
 /**
@@ -205,36 +192,22 @@ export function formatCheckTextOutput(result: CheckOperationResult): string {
   const lines = formatResults(result);
 
   const { summary } = result;
-  const parts: string[] = [`${summary.total} checked`];
-  // Count specific finding types
-  const fc = countFindingTypes(result);
-  const summaryItems: [string, string][] = [
-    ["retracted", "retracted"],
-    ["concern", "concern"],
-    ["mismatch", "mismatch"],
-    ["outdated", "outdated"],
-    ["versionChanged", "version changed"],
-  ];
-  const knownKeys = new Set(summaryItems.map(([key]) => key));
-  for (const [key, label] of summaryItems) {
-    const count = fc[key] ?? 0;
-    if (count > 0) parts.push(`${count} ${label}`);
-  }
-  // Include any finding types not in the known mapping
-  for (const [key, count] of Object.entries(fc)) {
-    if (!knownKeys.has(key) && count > 0) parts.push(`${count} ${key}`);
-  }
+  const parts: string[] = [`${summary.total} checked`, ...countFindings(result)];
+  if (summary.unverified > 0) parts.push(`${summary.unverified} unverified`);
   if (summary.ok > 0) parts.push(`${summary.ok} ok`);
   if (summary.skipped > 0) parts.push(`${summary.skipped} skipped`);
+  const withNotices = result.results.filter(({ notices = [] }) => notices.length > 0).length;
+  if (withNotices > 0) parts.push(`${withNotices} with notices`);
   lines.push(`Summary: ${parts.join(", ")}`);
 
   lines.push(...formatNotSaved(result.notSaved ?? []));
   lines.push(...formatRepeated(result.repeated ?? []));
 
-  return lines.join("\n");
+  // The texts of the services and of the library are not ours
+  return lines.map(toPrintableLine).join("\n");
 }
 
-/** Each result with its findings, followed by an empty line. */
+/** Each result with its findings and what could not be checked, followed by an empty line. */
 function formatResults(result: CheckOperationResult): string[] {
   const lines: string[] = [];
   const argumentOf = commandArgumentOf(result.repeated ?? []);
@@ -243,6 +216,8 @@ function formatResults(result: CheckOperationResult): string[] {
     for (const finding of r.findings) {
       lines.push(...formatFindingDetails(finding, argumentOf(r)));
     }
+    lines.push(...(r.notices ?? []).map(formatNotice));
+    lines.push(...(r.unverified ?? []).map(({ message }) => `  ${message}`));
     lines.push("");
   }
   return lines;
@@ -276,13 +251,25 @@ function formatRepeated(repeated: NonNullable<CheckOperationResult["repeated"]>)
   ];
 }
 
-/** Results that could not be saved into their references, and why. */
+/** Results that could not be saved into their references, or only beside another finding, and why. */
 function formatNotSaved(notSaved: NonNullable<CheckOperationResult["notSaved"]>): string[] {
-  if (notSaved.length === 0) return [];
-  const references = notSaved.length === 1 ? "reference" : "references";
+  const list = (heading: string, entries: typeof notSaved) => {
+    if (entries.length === 0) return [];
+    const references = entries.length === 1 ? "reference" : "references";
+    return [
+      `${heading}: the result of ${entries.length} ${references}`,
+      ...entries.map(({ id, reason }) => `  ${id}: ${reason}`),
+    ];
+  };
   return [
-    `Not saved: the result of ${notSaved.length} ${references}`,
-    ...notSaved.map(({ id, reason }) => `  ${id}: ${reason}`),
+    ...list(
+      "Not saved",
+      notSaved.filter(({ kept }) => !kept)
+    ),
+    ...list(
+      "Saved beside a finding of another check",
+      notSaved.filter(({ kept }) => kept)
+    ),
   ];
 }
 
@@ -396,12 +383,13 @@ export function formatFixSummary(result: FixInteractionResult): string {
   const removed = result.removed.length > 0 ? `, ${result.removed.length} removed` : "";
   const summary = `Fix summary: ${result.applied} applied, ${result.skipped} skipped${removed}`;
   if (!result.error) return summary;
-  if (result.applied === 0) return `${summary}\nStopped: ${result.error}. No fix was saved.`;
+  const error = toPrintable(result.error);
+  if (result.applied === 0) return `${summary}\nStopped: ${error}. No fix was saved.`;
   const saved =
     result.applied === 1
       ? "The 1 fix applied before was saved"
       : `The ${result.applied} fixes applied before were saved`;
-  return `${summary}\nStopped: ${result.error}. ${saved}; the others were not.`;
+  return `${summary}\nStopped: ${error}. ${saved}; the others were not.`;
 }
 
 /**
@@ -481,7 +469,7 @@ function outputCheckError(error: unknown, format: string): void {
   if (format === "json") {
     process.stdout.write(`${JSON.stringify({ error: message })}\n`);
   } else {
-    process.stderr.write(`Error: ${message}\n`);
+    process.stderr.write(`Error: ${toPrintable(message)}\n`);
   }
 }
 

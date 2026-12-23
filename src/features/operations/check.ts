@@ -4,7 +4,17 @@ import {
 } from "../../core/ambiguous-reference-error.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
+import type { CheckConfig } from "../check/checker.js";
+import {
+  type CheckedReference,
+  hasSameIdentifiers,
+  hasSavedFailure,
+  isAboutOtherWork,
+  toSavedCheck,
+  withPreviousCheck,
+} from "../check/saved-check.js";
 import type { CheckResult } from "../check/types.js";
+import { checkFailed, checkedParts } from "../check/unverified.js";
 import { describeAmbiguity } from "./ambiguity.js";
 
 export interface CheckOperationOptions {
@@ -18,10 +28,12 @@ export interface CheckOperationOptions {
   config?: { email?: string; pubmed?: { email?: string; apiKey?: string } };
 }
 
-/** A result that was not saved into its reference, and why. */
+/** A result that was not saved into its reference as it is, and why. */
 export interface UnsavedCheckResult {
   id: string;
   reason: string;
+  /** Set if it was saved, but beside findings of these types of another check, which it does not show */
+  kept?: string[];
 }
 
 /**
@@ -39,7 +51,7 @@ export interface RepeatedIdentifier {
 
 export interface CheckOperationResult {
   results: CheckResult[];
-  /** Results that could not be saved; absent if all were */
+  /** Results that could not be saved, or not as they are here; absent if all were */
   notSaved?: UnsavedCheckResult[];
   /** Of the whole library, not only of the checked references; absent if there are none */
   repeated?: RepeatedIdentifier[];
@@ -47,6 +59,8 @@ export interface CheckOperationResult {
     total: number;
     ok: number;
     warnings: number;
+    /** Not fully checked, and without findings; those with findings count as warnings */
+    unverified: number;
     skipped: number;
   };
 }
@@ -64,6 +78,13 @@ interface IndexedTask {
   index: number;
   item: CslItem;
   skip: boolean;
+}
+
+/** What the sources said of a reference, without anything of its previous check */
+interface Answer extends CheckedReference {
+  result: CheckResult;
+  /** With what is kept of the previous check: the result that the user gets */
+  shown: CheckResult;
 }
 
 export async function checkReferences(
@@ -93,7 +114,15 @@ export async function checkReferences(
   };
   await checkInParallel(toCheck, results, checkReference, checkConfig);
 
-  const notSaved = save ? await saveAllResults(library, toCheck, results) : [];
+  const metadata = checkConfig.metadata !== false;
+  const answers = toCheck.flatMap(({ item, index }) => {
+    const result = results[index];
+    if (!result || result.status === "skipped") return [];
+    const shown = withPreviousCheck(result, item.custom?.check, { item, metadata });
+    results[index] = shown;
+    return [{ item, result, shown, metadata }];
+  });
+  const notSaved = save ? await saveAllResults(library, answers) : [];
 
   return {
     results,
@@ -171,8 +200,8 @@ function fillSkippedResults(tasks: IndexedTask[], results: CheckResult[]): void 
 async function checkInParallel(
   tasks: IndexedTask[],
   results: CheckResult[],
-  checkFn: (item: CslItem, config?: CheckOperationOptions["config"]) => Promise<CheckResult>,
-  config?: CheckOperationOptions["config"]
+  checkFn: (item: CslItem, config?: CheckConfig) => Promise<CheckResult>,
+  config: CheckConfig
 ): Promise<void> {
   for (let i = 0; i < tasks.length; i += CHECK_CONCURRENCY) {
     const chunk = tasks.slice(i, i + CHECK_CONCURRENCY);
@@ -181,43 +210,43 @@ async function checkInParallel(
     for (const [j, task] of chunk.entries()) {
       const outcome = settled[j];
       results[task.index] =
-        outcome?.status === "fulfilled" ? outcome.value : buildFallbackResult(task.item);
+        outcome?.status === "fulfilled"
+          ? outcome.value
+          : buildFailedResult(task.item, outcome?.reason, config);
     }
   }
 }
 
 /**
- * Build a fallback result when an API call fails.
+ * The result of a reference whose check threw: nothing is known of it.
  */
-function buildFallbackResult(item: CslItem): CheckResult {
+function buildFailedResult(item: CslItem, error: unknown, config: CheckConfig): CheckResult {
   return {
     id: item.id,
     uuid: item.custom?.uuid ?? "",
-    status: "ok",
+    status: "unverified",
     findings: [],
+    unverified: [checkFailed(checkedParts(config.metadata !== false), error)],
     checkedAt: new Date().toISOString(),
     checkedSources: [],
   };
 }
 
 /**
- * Save all results in one write, into the references as they are now.
- * @returns Those that could not be saved: the reference was removed since the check began, or it
- *   cannot be told apart from another one
+ * Save all results in one write, into the references as they are now, with the findings of the check
+ * saved there that these results leave open.
+ * @returns Those that could not be saved: the reference was removed or got another DOI or PMID since
+ *   the check began, or it cannot be told apart from another one. Also those saved with a finding of
+ *   another check that they do not show
  */
 async function saveAllResults(
   library: LibraryAccess,
-  tasks: IndexedTask[],
-  results: CheckResult[]
+  answers: Answer[]
 ): Promise<UnsavedCheckResult[]> {
-  const checked = tasks.flatMap(({ item, index }) => {
-    const result = results[index];
-    return result && result.status !== "skipped" ? [{ item, result }] : [];
-  });
-  if (checked.length === 0) return [];
+  if (answers.length === 0) return [];
   return library.write((draft) => {
     const notSaved: UnsavedCheckResult[] = [];
-    for (const { item, result } of checked) {
+    for (const { item, result, shown, metadata } of answers) {
       const found = draft.findAgain(item);
       if (!found.item) {
         const reason =
@@ -227,11 +256,30 @@ async function saveAllResults(
         notSaved.push({ id: item.id, reason });
         continue;
       }
+      if (!hasSameIdentifiers(found.item, item)) {
+        notSaved.push({ id: item.id, reason: "Its DOI or PMID was changed meanwhile" });
+        continue;
+      }
       // Only this field: the others may have changed since the item was read
-      draft.update(found.item, { custom: { check: toCheckData(result) } } as Partial<CslItem>);
+      const saved = found.item.custom?.check;
+      const merged = withPreviousCheck(result, saved, { item, metadata });
+      draft.update(found.item, {
+        custom: { check: toSavedCheck(merged, item) },
+      } as Partial<CslItem>);
+      const others = typesNotShown(merged, shown);
+      if (others.length > 0) {
+        const reason = `Another check saved a finding meanwhile (${others.join(", ")}), which stays in the library. Check again with \`--days 0\``;
+        notSaved.push({ id: item.id, reason, kept: others });
+      }
     }
     return notSaved;
   });
+}
+
+/** The types of the saved findings that the result shown to the user does not have */
+function typesNotShown(saved: CheckResult, shown: CheckResult): string[] {
+  const known = new Set(shown.findings.map(({ type }) => type));
+  return [...new Set(saved.findings.map(({ type }) => type))].filter((type) => !known.has(type));
 }
 
 /**
@@ -273,38 +321,15 @@ async function resolveItems(
 function shouldSkipRecentCheck(item: CslItem, skipDays: number): boolean {
   if (skipDays <= 0) return false;
 
-  const checkedAt = item.custom?.check?.checked_at;
-  if (!checkedAt) return false;
+  const check = item.custom?.check;
+  // What failed, or is about another DOI or PMID, is asked again however recent it is (#192)
+  if (!check?.checked_at || hasSavedFailure(check) || isAboutOtherWork(check, item)) return false;
+  const checkedAt = check.checked_at;
 
   const checkedAtDate = new Date(checkedAt);
   const now = new Date();
   const daysSince = (now.getTime() - checkedAtDate.getTime()) / (1000 * 60 * 60 * 24);
   return daysSince < skipDays;
-}
-
-/** Convert a check result to the custom.check field of a reference. */
-function toCheckData(result: CheckResult) {
-  return {
-    checked_at: result.checkedAt,
-    status: result.status === "warning" ? (result.findings[0]?.type ?? "warning") : result.status,
-    findings: result.findings.map((f) => ({
-      type: f.type,
-      message: f.message,
-      ...(f.details ? { details: snakeCaseKeys(f.details) } : {}),
-    })),
-  };
-}
-
-/**
- * Convert camelCase keys to snake_case for storage.
- */
-function snakeCaseKeys(obj: Record<string, unknown>): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(obj)) {
-    const snakeKey = key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
-    result[snakeKey] = value;
-  }
-  return result;
 }
 
 /**
@@ -315,6 +340,7 @@ function computeSummary(results: CheckResult[]): CheckOperationResult["summary"]
     total: results.length,
     ok: results.filter((r) => r.status === "ok").length,
     warnings: results.filter((r) => r.status === "warning").length,
+    unverified: results.filter((r) => r.status === "unverified").length,
     skipped: results.filter((r) => r.status === "skipped").length,
   };
 }

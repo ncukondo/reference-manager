@@ -93,6 +93,75 @@ describe("getFixActionsForFinding", () => {
   });
 });
 
+describe("the findings of #199", () => {
+  const item: CslItem = {
+    id: "ref",
+    type: "article-journal",
+    DOI: "10.1234/x",
+    custom: { uuid: uuidOf("1") },
+  };
+  const details = { retractionDoi: "10.1234/notice", retractionDate: "2024-06-01" };
+
+  it.each([
+    ["withdrawn", "withdrawn", "withdrawal", "WITHDRAWN"],
+    ["removed", "removed", "removal", "REMOVED BY PUBLISHER"],
+    ["partially_retracted", "partially-retracted", "retraction", "PARTIALLY RETRACTED"],
+  ] as const)(
+    "offers a tag and a note that say what happened: %s",
+    async (type, tag, noun, note) => {
+      const finding: CheckFinding = { type, message: "Message", details };
+      const actions = getFixActionsForFinding(finding);
+      expect(actions.slice(0, 2)).toEqual([
+        { type: "add_retracted_tag", label: `Add tag "${tag}"` },
+        { type: "add_retraction_note", label: `Add note with ${noun} details` },
+      ]);
+
+      const library = new InMemoryLibrary([item]);
+      await applyFixAction(library, item, finding, "add_retracted_tag");
+      expect(library.items[0]?.custom?.tags).toEqual([tag]);
+      await applyFixAction(library, library.items[0] as CslItem, finding, "add_retraction_note");
+      expect(library.items[0]?.note).toBe(`${note}. Date: 2024-06-01. DOI: 10.1234/notice`);
+    }
+  );
+
+  it("offers to remove the reference if nothing of the article stands", () => {
+    const offersRemoval = (type: CheckFinding["type"]) =>
+      getFixActionsForFinding({ type, message: "" }).some((a) => a.type === "remove_from_library");
+    expect(offersRemoval("withdrawn")).toBe(true);
+    expect(offersRemoval("removed")).toBe(true);
+    expect(offersRemoval("partially_retracted")).toBe(false);
+  });
+
+  it.each([
+    ["new_version", "new version", "has-new-version"],
+    ["new_edition", "new edition", "has-new-edition"],
+  ])("does not call a %s the published version", async (updateType, noun, tag) => {
+    const finding: CheckFinding = {
+      type: "version_changed",
+      message: "Message",
+      details: { newDoi: "10.1234/x.v2", updateType },
+    };
+    expect(getFixActionsForFinding(finding).map(({ label }) => label)).toEqual([
+      `Add ${noun} as a new record, supersede this one`,
+      `Update metadata from ${noun}`,
+      `Add tag "${tag}"`,
+      "Skip",
+    ]);
+
+    const other = { ...item, id: "v2", DOI: "10.1234/x.v2", custom: { uuid: uuidOf("2") } };
+    const library = new InMemoryLibrary([item, other]);
+    await applyFixAction(library, item, finding, "add_version_tag");
+    expect(library.items[0]?.custom?.tags).toEqual([tag]);
+    const tagged = library.items[0] as CslItem;
+    const result = await applyFixAction(library, tagged, finding, "add_published_and_supersede");
+    expect(result.applied).toBe(true);
+    expect(library.items[0]?.custom).toMatchObject({
+      superseded_by: uuidOf("2"),
+      superseded_reason: "other",
+    });
+  });
+});
+
 describe("applyFixAction", () => {
   let library: InMemoryLibrary;
 
