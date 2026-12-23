@@ -17,6 +17,8 @@ declare module "@citation-js/core" {
   export class Cite {
     constructor(data: unknown, options?: CiteOptions);
     static async(data: unknown, options?: CiteOptions): Promise<Cite>;
+    /** The parsed records, before `get` cleans them (absent in the stand-ins of tests) */
+    data?: unknown[];
     format(
       format: "bibliography" | "citation",
       options?: {
