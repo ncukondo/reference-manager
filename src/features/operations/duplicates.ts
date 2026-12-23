@@ -1,11 +1,13 @@
 import type { CslItem, SupersededReason } from "../../core/csl-json/types.js";
-import type { LibraryAccess } from "../../core/library-interface.js";
+import type { LibraryAccess, LibraryDraft } from "../../core/library-interface.js";
 import {
   type DuplicateGroup,
   type DuplicateKeyType,
   scanDuplicates,
 } from "../duplicate/scanner.js";
-import { deprecateReference } from "./deprecate.js";
+import { describeAmbiguity } from "./ambiguity.js";
+import { deprecateInDraft } from "./deprecate.js";
+import { findShownReference } from "./shown-reference.js";
 
 export interface DuplicatesOperationOptions {
   /** Key types to group by (default: DEFAULT_DUPLICATE_KEY_TYPES) */
@@ -48,39 +50,52 @@ export interface MarkGroupResult {
 /**
  * Point every member of a group at the chosen keeper.
  *
- * Each member goes through `deprecateReference`, so the existence and cycle checks apply here
+ * Each member goes through `deprecateInDraft`, so the existence and cycle checks apply here
  * exactly as they do for a hand-typed `ref deprecate` — a group assembled from a stale scan
  * cannot write a pointer the command itself would have refused.
+ *
+ * All are marked in one write: if it fails, none is.
  *
  * @param library - The library to modify
  * @param keeper - The reference to keep citing
  * @param others - The members to mark; the keeper is skipped if present
  * @param reason - Recorded as custom.superseded_reason (default: 'duplicate')
+ * @param nameOf - How the result names a member (default: its citation key)
  */
 export async function markGroupDuplicates(
   library: LibraryAccess,
   keeper: CslItem,
   others: CslItem[],
-  reason: SupersededReason = "duplicate"
+  reason: SupersededReason = "duplicate",
+  nameOf: (item: CslItem) => string = (item) => item.id
 ): Promise<MarkGroupResult> {
-  const result: MarkGroupResult = { marked: [], failed: [] };
-  const keeperUuid = keeper.custom?.uuid;
+  return library.write((draft) => {
+    const result: MarkGroupResult = { marked: [], failed: [] };
+    const target = findShownReference(draft, keeper);
 
-  for (const item of others) {
-    if (item.custom?.uuid === keeperUuid) continue;
-
-    const outcome = await deprecateReference(library, {
-      identifier: item,
-      target: keeper,
-      reason,
-    });
-
-    if (outcome.applied) {
-      result.marked.push(item.id);
-    } else {
-      result.failed.push({ id: item.id, error: outcome.errorType ?? "unknown" });
+    for (const item of others) {
+      if (item === keeper) continue;
+      const found = findShownReference(draft, item);
+      const ambiguity = found.ambiguity ?? target.ambiguity;
+      const error = ambiguity
+        ? describeAmbiguity(item.id, ambiguity)
+        : markInDraft(draft, found.item, target.item, reason);
+      if (error) result.failed.push({ id: nameOf(item), error });
+      else result.marked.push(nameOf(item));
     }
-  }
+    return result;
+  });
+}
 
-  return result;
+/** @returns Why the reference could not be marked, or undefined if it was */
+function markInDraft(
+  draft: LibraryDraft,
+  item: CslItem | undefined,
+  target: CslItem | undefined,
+  reason: SupersededReason
+): string | undefined {
+  if (!item) return "not_found";
+  if (!target) return "target_not_found";
+  const outcome = deprecateInDraft(draft, { identifier: item, target, reason });
+  return outcome.applied ? undefined : (outcome.errorType ?? "unknown");
 }

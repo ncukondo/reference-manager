@@ -1,9 +1,11 @@
 import type { CslItem, SupersededReason } from "../../core/csl-json/types.js";
-import type { LibraryAccess } from "../../core/library-interface.js";
+import type { FoundAgain, LibraryAccess } from "../../core/library-interface.js";
 import { type AttachmentLocations, formatAttachmentCleanup } from "../attachments/cleanup.js";
 import type { ContactOptions } from "../import/fetcher.js";
 import { describeAmbiguity } from "../operations/ambiguity.js";
-import { AmbiguousReferenceError, removeReference } from "../operations/remove.js";
+import type { DeprecateResult } from "../operations/deprecate.js";
+import { removeReference } from "../operations/remove.js";
+import { findShownReference } from "../operations/shown-reference.js";
 import { applyUserChanges } from "../operations/user-changes.js";
 import type { CheckFinding } from "./types.js";
 
@@ -29,6 +31,8 @@ export interface FixActionResult {
   applied: boolean;
   message: string;
   removed?: boolean;
+  /** Set if the reference is not in the library any more: another process has removed it */
+  gone?: boolean;
   /** The reference after the fix, for the next one */
   item?: CslItem;
 }
@@ -150,6 +154,16 @@ function appendNote(existingNote: string | undefined, newNote: string): string {
   return newNote;
 }
 
+/** Why nothing was done: the reference that was shown is not there, or not certain. */
+function notFoundResult(
+  item: CslItem,
+  { ambiguity }: Exclude<FoundAgain, { item: CslItem }>
+): FixActionResult {
+  return ambiguity
+    ? { applied: false, message: `Not applied: ${describeAmbiguity(item.id, ambiguity)}` }
+    : { applied: false, message: `Reference ${item.id} does not exist any more`, gone: true };
+}
+
 /**
  * Write the fields of a fix to the reference as it is now, and report the outcome. Tags and notes
  * are added to; another field that has changed since the check leaves the reference alone
@@ -164,7 +178,11 @@ async function applyUpdates(
   updates: Partial<CslItem>,
   message: string
 ): Promise<FixActionResult> {
-  const result = await library.write((draft) => applyUserChanges(draft, item, updates));
+  const result = await library.write((draft) => {
+    const found = findShownReference(draft, item);
+    return found.item ? applyUserChanges(draft, item, updates) : { notFound: found };
+  });
+  if ("notFound" in result) return notFoundResult(item, result.notFound);
   if (result.errorType === "conflict") {
     const fields = result.conflicts.join(", ");
     return {
@@ -173,14 +191,11 @@ async function applyUpdates(
     };
   }
   if (result.errorType === "ambiguous" && "ambiguity" in result) {
-    return {
-      applied: false,
-      message: `Not applied: ${describeAmbiguity(item.id, result.ambiguity)}`,
-    };
+    return notFoundResult(item, { problem: "ambiguous", ambiguity: result.ambiguity });
   }
   return result.item
     ? { applied: true, message, item: result.item }
-    : { applied: false, message: `Reference ${item.id} does not exist any more` };
+    : notFoundResult(item, { problem: "removed" });
 }
 
 async function applyTagAction(
@@ -262,17 +277,20 @@ async function applyAddPublishedAndSupersede(
   }
 
   const { deprecateInDraft } = await import("../operations/deprecate.js");
-  const { published, outcome } = await library.write((draft) => {
+  const { found, published, outcome } = await library.write((draft) => {
+    const found = findShownReference(draft, item);
     const published =
       draft.find(newDoi, { idType: "doi" }) ?? (metadata ? draft.add(metadata) : undefined);
-    const outcome =
+    const outcome: DeprecateResult | undefined =
       published &&
-      deprecateInDraft(draft, {
-        identifier: item,
-        target: published,
-        reason: versionWords(finding).reason,
-      });
-    return { published, outcome };
+      (found.item
+        ? deprecateInDraft(draft, {
+            identifier: found.item,
+            target: published,
+            reason: versionWords(finding).reason,
+          })
+        : { applied: false, errorType: "not_found" });
+    return { found, published, outcome };
   });
 
   if (!published || !outcome) {
@@ -283,6 +301,7 @@ async function applyAddPublishedAndSupersede(
     return {
       applied: false,
       message: `Added ${published.id}, but could not mark ${item.id} as superseded (${outcome.errorType ?? "unknown"})`,
+      ...(found.problem === "removed" && { gone: true }),
     };
   }
 
@@ -345,23 +364,13 @@ async function applyRemoval(
   item: CslItem,
   locations: AttachmentLocations | undefined
 ): Promise<FixActionResult> {
-  try {
-    // By id, as the finding is: an id that occurs twice is refused
-    const result = await removeReference(library, {
-      identifier: item.id,
-      ...(locations && { locations }),
-    });
-    if (!result.removed) {
-      return { applied: false, message: `Failed to remove ${item.id}` };
-    }
-    const attachments = result.attachments
-      ? `\n${formatAttachmentCleanup(result.attachments)}`
-      : "";
-    return { applied: true, message: `Removed ${item.id}${attachments}`, removed: true };
-  } catch (error) {
-    if (!(error instanceof AmbiguousReferenceError)) throw error;
-    return { applied: false, message: error.message };
-  }
+  const { removed, notFound, attachments } = await removeReference(library, {
+    identifier: item,
+    ...(locations && { locations }),
+  });
+  if (!removed) return notFoundResult(item, notFound ?? { problem: "removed" });
+  const files = attachments ? `\n${formatAttachmentCleanup(attachments)}` : "";
+  return { applied: true, message: `Removed ${item.id}${files}`, removed: true };
 }
 
 export async function applyFixAction(

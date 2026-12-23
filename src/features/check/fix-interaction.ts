@@ -5,6 +5,7 @@ import { toPrintable, toPrintableLine } from "../../utils/printable.js";
 import type { AttachmentLocations } from "../attachments/cleanup.js";
 import type { ContactOptions } from "../import/fetcher.js";
 import type { SelectOption } from "../interactive/components/index.js";
+import { referenceName } from "../interactive/reference-name.js";
 import { runSelectPrompt } from "../interactive/select-prompt.js";
 import { findingLabel } from "./finding-types.js";
 import { type FixActionType, applyFixAction, getFixActionsForFinding } from "./fix-actions.js";
@@ -14,6 +15,8 @@ export interface FixInteractionResult {
   totalFindings: number;
   applied: number;
   skipped: number;
+  /** Findings whose fix could not be applied, and those not asked as the reference was gone */
+  notApplied: number;
   removed: string[];
   /**
    * Why the fixes stopped: one could not be saved. The fixes counted as applied were saved, this one
@@ -44,17 +47,18 @@ async function processFinding(
   result: FixInteractionResult,
   library: LibraryAccess,
   item: CslItem,
-  resultId: string,
+  /** The id, and what tells the reference apart from another one with this id */
+  name: string,
   finding: CheckFinding,
   locations: AttachmentLocations | undefined,
   contact: ContactOptions
-): Promise<CslItem | "removed" | "interrupted"> {
+): Promise<CslItem | "removed" | "gone" | "interrupted"> {
   result.totalFindings++;
   const options = buildSelectOptions(finding);
   if (options.length === 0) return item;
 
   const label = findingLabel(finding.type);
-  const message = toPrintableLine(`[${label}] ${resultId}: ${finding.message}`);
+  const message = toPrintableLine(`[${label}] ${name}: ${finding.message}`);
   const answer = await runSelectPrompt(message, options);
 
   if (answer.type === "interrupted") return "interrupted";
@@ -70,13 +74,15 @@ async function processFinding(
   } catch (error) {
     // The value of this fix cannot be saved (#157); the other findings can still be fixed
     if (!(error instanceof CslValidationError)) throw error;
+    result.notApplied++;
     writeError(`  Not applied: ${error.message.replaceAll("\n", "\n  ")}\n`);
     return item;
   }
 
   if (!actionResult.applied) {
+    result.notApplied++;
     writeError(`  Error: ${actionResult.message}\n`);
-    return item;
+    return actionResult.gone ? "gone" : item;
   }
 
   writeError(`  ${actionResult.message}\n`);
@@ -85,7 +91,7 @@ async function processFinding(
   } else {
     result.applied++;
     if (actionResult.removed) {
-      result.removed.push(resultId);
+      result.removed.push(item.id);
       return "removed";
     }
   }
@@ -93,30 +99,37 @@ async function processFinding(
   return actionResult.item ?? item;
 }
 
-/** Ask about the findings of one reference, until it is removed or the user ends the fixes */
+/**
+ * Ask about the findings of one reference, until it is not in the library any more or the user ends
+ * the fixes.
+ * @returns Whether to go on with the next reference
+ */
 async function processResult(
   result: FixInteractionResult,
   library: LibraryAccess,
   checkedItem: CslItem,
-  checkResult: CheckResult,
+  name: string,
+  findings: CheckFinding[],
   locations: AttachmentLocations | undefined,
   contact: ContactOptions
-): Promise<"done" | "removed" | "interrupted"> {
+): Promise<boolean> {
   let item = checkedItem;
-  for (const finding of checkResult.findings) {
-    const next = await processFinding(
-      result,
-      library,
-      item,
-      checkResult.id,
-      finding,
-      locations,
-      contact
-    );
-    if (next === "removed" || next === "interrupted") return next;
+  for (const [index, finding] of findings.entries()) {
+    const next = await processFinding(result, library, item, name, finding, locations, contact);
+    if (next === "interrupted") {
+      result.interrupted = true;
+      return false;
+    }
+    if (next === "removed") return true;
+    if (next === "gone") {
+      const unasked = findings.length - index - 1;
+      result.totalFindings += unasked;
+      result.notApplied += unasked;
+      return true;
+    }
     item = next;
   }
-  return "done";
+  return true;
 }
 
 export async function runFixInteraction(
@@ -132,31 +145,28 @@ export async function runFixInteraction(
     totalFindings: 0,
     applied: 0,
     skipped: 0,
+    notApplied: 0,
     removed: [],
   };
 
-  // A reference can have several results: `ref check <id> <id>`
-  const removedItems = new Set<CslItem>();
-
+  // Each reference once, also if it has several results: `ref check <id> <id>`
+  const findingsOf = new Map<CslItem, CheckFinding[]>();
   for (const checkResult of results.filter((r) => r.status === "warning")) {
     const item = findItem(checkResult);
-    if (!item || removedItems.has(item)) continue;
-
-    try {
-      const end = await processResult(result, library, item, checkResult, locations, contact);
-      if (end === "removed") removedItems.add(item);
-      if (end === "interrupted") {
-        result.interrupted = true;
-        return result;
-      }
-    } catch (error) {
-      // Such as a lock that is not free: the next fixes would fail the same way
-      const reason = error instanceof Error ? error.message : String(error);
-      writeError(`  Error: ${reason}. Not saved\n`);
-      result.error = reason;
-      return result;
-    }
+    if (item && !findingsOf.has(item)) findingsOf.set(item, checkResult.findings);
   }
+  const items = [...findingsOf.keys()];
 
+  try {
+    for (const [item, findings] of findingsOf) {
+      const name = referenceName(item, items);
+      if (!(await processResult(result, library, item, name, findings, locations, contact))) break;
+    }
+  } catch (error) {
+    // Such as a lock that is not free: the next fixes would fail the same way
+    const reason = error instanceof Error ? error.message : String(error);
+    writeError(`  Error: ${reason}. Not saved\n`);
+    result.error = reason;
+  }
   return result;
 }

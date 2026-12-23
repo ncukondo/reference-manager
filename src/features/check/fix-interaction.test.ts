@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeTerminal } from "../../../test-fixtures/fake-terminal.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { CslValidationError } from "../../core/csl-json/validator.js";
+import { ENTER_GUARD } from "../interactive/select-prompt.js";
 import type { FixInteractionResult } from "./fix-interaction.js";
 import type { CheckResult } from "./types.js";
 
@@ -15,6 +16,8 @@ vi.mock("./fix-actions.js", () => ({
 vi.hoisted(() => {
   process.env.CI = "false";
 });
+
+Object.assign(ENTER_GUARD, { afterQuestion: 0 });
 
 describe("fix-interaction", () => {
   let mockLibrary: {
@@ -101,7 +104,13 @@ describe("fix-interaction", () => {
 
     const result = await runFixInteraction([unverified], mockLibrary as never, () => items[1]);
 
-    expect(result).toEqual({ totalFindings: 0, applied: 0, skipped: 0, removed: [] });
+    expect(result).toEqual({
+      totalFindings: 0,
+      applied: 0,
+      skipped: 0,
+      notApplied: 0,
+      removed: [],
+    });
   });
 
   it("should skip results with skipped status", async () => {
