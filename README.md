@@ -508,7 +508,12 @@ reference and counted as `with notices`. They do not make it a warning: an artic
 - **Mismatch**: Title or author significantly differs from remote (likely wrong registration). Example: `[MISMATCH] smith-2024 — title: "Wrong Title" → "Correct Title"`
 - **Outdated**: Publication fields (page, volume, issue, type) updated remotely since import. Example: `[OUTDATED] jones-2023 — page: (none) → "123-145"`
 
-Use `--fix` to interactively update changed fields from the remote source.
+Differences only in notation are not reported, such as an abbreviated journal title (`Med. Teach.`), initials with or
+without dots, upper and lower case, `<i>` tags, or a date without the day. The line after the summary has their number
+(`Not reported: 12 differences only in notation, in 5 references`).
+
+Use `--fix` to interactively update changed fields from the remote source. This takes the notation of the remote record,
+too: the question shows every field that would change.
 
 For a preprint whose published version has appeared, `--fix` offers to **add the published version
 as a new record and mark the preprint as superseded by it**. That option is listed first: updating

@@ -40,14 +40,14 @@ same data. Real updates, such as page numbers added after publication, are lost 
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] Comparison by field, table tests
-- [ ] Classification, with mismatches that are notation, and wrong registrations that must stay mismatches
-- [ ] Text and JSON output with the counts; saved findings go
-- [ ] `--fix` preview
-- [ ] Specs and CHANGELOG
+- [x] Comparison by field, table tests
+- [x] Classification, with mismatches that are notation, and wrong registrations that must stay mismatches
+- [x] Text and JSON output with the counts; saved findings go
+- [x] `--fix` preview
+- [x] Specs and CHANGELOG
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
 - [ ] PR created
