@@ -15,6 +15,7 @@ import {
 } from "../check/saved-check.js";
 import type { CheckResult } from "../check/types.js";
 import { checkFailed, checkedParts } from "../check/unverified.js";
+import { RequestRun, type ServiceWait } from "../import/request-run.js";
 import { describeAmbiguity } from "./ambiguity.js";
 
 export interface CheckOperationOptions {
@@ -26,6 +27,21 @@ export interface CheckOperationOptions {
   save?: boolean;
   metadata?: boolean;
   config?: { email?: string; pubmed?: { email?: string; apiKey?: string } };
+  /**
+   * Stops the checks: no request is sent any more, and the results until then are saved and returned,
+   * with the number of references that were not checked. It does not keep them from being saved.
+   */
+  stop?: AbortSignal;
+  /** Called before the first check, after each one, and when a service has to be waited for */
+  onProgress?: (progress: CheckProgress) => void;
+}
+
+/** How far the checks are. Only references that are checked count, not those skipped as checked recently. */
+export interface CheckProgress {
+  checked: number;
+  total: number;
+  /** Given once for each wait: all requests to the service wait until then */
+  waiting?: ServiceWait;
 }
 
 /** A result that was not saved into its reference as it is, and why. */
@@ -55,6 +71,8 @@ export interface CheckOperationResult {
   notSaved?: UnsavedCheckResult[];
   /** Of the whole library, not only of the checked references; absent if there are none */
   repeated?: RepeatedIdentifier[];
+  /** How many references are missing in `results`, as the checks were stopped; absent if none are */
+  notChecked?: number;
   summary: {
     total: number;
     ok: number;
@@ -65,13 +83,6 @@ export interface CheckOperationResult {
   };
 }
 
-/**
- * Check references for status changes (retractions, version updates, etc.).
- *
- * @param library - The library to check references in
- * @param options - Check operation options
- * @returns Check results with summary
- */
 const CHECK_CONCURRENCY = 5;
 
 interface IndexedTask {
@@ -87,6 +98,13 @@ interface Answer extends CheckedReference {
   shown: CheckResult;
 }
 
+/**
+ * Check references for status changes (retractions, version updates, etc.).
+ *
+ * @param library - The library to check references in
+ * @param options - Check operation options
+ * @returns Check results with summary
+ */
 export async function checkReferences(
   library: LibraryAccess,
   options: CheckOperationOptions
@@ -103,7 +121,8 @@ export async function checkReferences(
     skip: shouldSkipRecentCheck(item, skipDays),
   }));
 
-  const results: CheckResult[] = new Array(items.length);
+  // By the index of the reference; one that was not checked has none
+  const results: (CheckResult | undefined)[] = new Array(items.length).fill(undefined);
 
   fillSkippedResults(tasks, results);
 
@@ -112,7 +131,7 @@ export async function checkReferences(
     ...options.config,
     ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
   };
-  await checkInParallel(toCheck, results, checkReference, checkConfig);
+  await checkInParallel(toCheck, results, checkReference, checkConfig, options);
 
   const metadata = checkConfig.metadata !== false;
   const answers = toCheck.flatMap(({ item, index }) => {
@@ -124,11 +143,14 @@ export async function checkReferences(
   });
   const notSaved = save ? await saveAllResults(library, answers) : [];
 
+  const given = results.filter((result) => result !== undefined);
+  const notChecked = results.length - given.length;
   return {
-    results,
+    results: given,
     ...(notSaved.length > 0 && { notSaved }),
     ...(repeated.length > 0 && { repeated }),
-    summary: computeSummary(results),
+    ...(notChecked > 0 && { notChecked }),
+    summary: computeSummary(given),
   };
 }
 
@@ -179,7 +201,7 @@ async function describeRepeated(
 /**
  * Fill results for items that should be skipped (recently checked).
  */
-function fillSkippedResults(tasks: IndexedTask[], results: CheckResult[]): void {
+function fillSkippedResults(tasks: IndexedTask[], results: (CheckResult | undefined)[]): void {
   for (const task of tasks) {
     if (task.skip) {
       results[task.index] = {
@@ -195,25 +217,40 @@ function fillSkippedResults(tasks: IndexedTask[], results: CheckResult[]): void 
 }
 
 /**
- * Check items in parallel with concurrency control.
+ * Check items in parallel with concurrency control, until `stop` is aborted.
  */
 async function checkInParallel(
   tasks: IndexedTask[],
-  results: CheckResult[],
+  results: (CheckResult | undefined)[],
   checkFn: (item: CslItem, config?: CheckConfig) => Promise<CheckResult>,
-  config: CheckConfig
+  checkConfig: CheckConfig,
+  { stop, onProgress }: Pick<CheckOperationOptions, "stop" | "onProgress">
 ): Promise<void> {
-  for (let i = 0; i < tasks.length; i += CHECK_CONCURRENCY) {
-    const chunk = tasks.slice(i, i + CHECK_CONCURRENCY);
-    const settled = await Promise.allSettled(chunk.map((task) => checkFn(task.item, config)));
+  const total = tasks.length;
+  let checked = 0;
+  const run = new RequestRun({
+    signal: stop,
+    onWait: (waiting) => onProgress?.({ checked, total, waiting }),
+  });
+  const config = { ...checkConfig, run };
 
-    for (const [j, task] of chunk.entries()) {
-      const outcome = settled[j];
-      results[task.index] =
-        outcome?.status === "fulfilled"
-          ? outcome.value
-          : buildFailedResult(task.item, outcome?.reason, config);
+  const check = async (task: IndexedTask) => {
+    let result: CheckResult;
+    try {
+      result = await checkFn(task.item, config);
+    } catch (error) {
+      result = buildFailedResult(task.item, error, config);
     }
+    // Its requests may have failed only because they were given up, which says nothing of the services
+    if (stop?.aborted) return;
+    results[task.index] = result;
+    checked++;
+    onProgress?.({ checked, total });
+  };
+
+  if (total > 0) onProgress?.({ checked, total });
+  for (let i = 0; i < total && !stop?.aborted; i += CHECK_CONCURRENCY) {
+    await Promise.all(tasks.slice(i, i + CHECK_CONCURRENCY).map(check));
   }
 }
 
@@ -233,7 +270,8 @@ function buildFailedResult(item: CslItem, error: unknown, config: CheckConfig): 
 }
 
 /**
- * Save all results in one write, into the references as they are now, with the findings of the check
+ * Save all results in one write (not at intervals: each write makes a backup, which pushes out the
+ * older ones that `ref conflicts merge` needs), into the references as they are now, with the findings of the check
  * saved there that these results leave open.
  * @returns Those that could not be saved: the reference was removed or got another DOI or PMID since
  *   the check began, or it cannot be told apart from another one. Also those saved with a finding of
