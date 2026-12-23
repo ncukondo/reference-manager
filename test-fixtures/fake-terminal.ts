@@ -16,13 +16,19 @@ const KEYS = {
   enter: "\r",
   space: " ",
   backspace: "\x7f",
+  escape: "\x1b",
+  ctrlC: "\x03",
 };
 
 export class FakeTerminal {
   private screen = "";
+  private isRaw = false;
+  private isCursorHidden = false;
   private readonly stdin = Object.assign(new PassThrough(), {
     isTTY: true,
-    setRawMode: () => {},
+    setRawMode: (isRaw: boolean) => {
+      this.isRaw = isRaw;
+    },
     ref: () => {},
     unref: () => {},
   });
@@ -34,6 +40,8 @@ export class FakeTerminal {
 
   constructor() {
     const show = (text: string) => {
+      const cursor = [text.lastIndexOf("\x1b[?25l"), text.lastIndexOf("\x1b[?25h")] as const;
+      if (cursor[0] !== cursor[1]) this.isCursorHidden = cursor[0] > cursor[1];
       // Ink draws the whole screen at once; the rest are control sequences
       if (stripVTControlCharacters(text).trim()) this.screen = stripVTControlCharacters(text);
     };
@@ -56,6 +64,11 @@ export class FakeTerminal {
     }
   }
 
+  /** Whether a shell could go on in it: keys are not taken any more, and the cursor is shown. */
+  isUsable(): boolean {
+    return !this.isRaw && !this.isCursorHidden && this.stdin.listenerCount("readable") === 0;
+  }
+
   /** Wait until something is on the screen, and keys act on it. */
   async waitFor(isShown: (screen: string) => boolean, what: string): Promise<void> {
     const end = Date.now() + 3000;
@@ -70,6 +83,18 @@ export class FakeTerminal {
 
   press(key: keyof typeof KEYS): void {
     this.stdin.write(KEYS[key]);
+  }
+
+  /** Wait for a `Select` with this message, and choose the option with this label. */
+  async choose(message: string, label: string): Promise<void> {
+    await this.waitFor((screen) => screen.includes(message), message);
+    const focused = () => /❯ (.*?) *$/m.exec(this.screen)?.[1] ?? "";
+    while (focused() !== label) {
+      const before = focused();
+      this.press("down");
+      await this.waitFor(() => focused() !== before, `${label} after ${before}`);
+    }
+    this.press("enter");
   }
 
   /** Type into the search field. */

@@ -796,6 +796,12 @@ describe("check command", () => {
       );
     });
 
+    it("should say that Ctrl-C stopped the fixes (#204)", () => {
+      expect(formatFixSummary({ ...counts, interrupted: true })).toBe(
+        "Fix summary: 1 applied, 1 skipped\nStopped with Ctrl-C. The other findings were left as they are."
+      );
+    });
+
     it("should say that the applied fixes were saved and the others not", () => {
       expect(formatFixSummary({ ...counts, error: "The lock was not free" })).toBe(
         "Fix summary: 1 applied, 1 skipped\n" +

@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeTerminal } from "../../../test-fixtures/fake-terminal.js";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { CslValidationError } from "../../core/csl-json/validator.js";
 import type { FixInteractionResult } from "./fix-interaction.js";
@@ -10,25 +11,10 @@ vi.mock("./fix-actions.js", () => ({
   applyFixAction: vi.fn(),
 }));
 
-// Mock ink and react (since we can't render in test environment)
-vi.mock("ink", () => ({
-  render: vi.fn(() => ({
-    waitUntilExit: () => Promise.resolve(),
-  })),
-}));
-
-vi.mock("react", () => ({
-  // The props, so that a test can answer the prompt
-  createElement: vi.fn((_component, props) => props),
-}));
-
-vi.mock("../interactive/alternate-screen.js", () => ({
-  restoreStdinAfterInk: vi.fn(),
-}));
-
-vi.mock("../interactive/components/index.js", () => ({
-  Select: vi.fn(),
-}));
+// The real screen is used, so Ink must draw also in CI
+vi.hoisted(() => {
+  process.env.CI = "false";
+});
 
 describe("fix-interaction", () => {
   let mockLibrary: {
@@ -95,7 +81,6 @@ describe("fix-interaction", () => {
 
   it("should offer nothing for an unverified result (#192)", async () => {
     const { runFixInteraction } = await import("./fix-interaction.js");
-    const { render } = await import("ink");
     const unverified: CheckResult = {
       id: "ok-2024",
       uuid: "uuid-2",
@@ -117,7 +102,6 @@ describe("fix-interaction", () => {
     const result = await runFixInteraction([unverified], mockLibrary as never, () => items[1]);
 
     expect(result).toEqual({ totalFindings: 0, applied: 0, skipped: 0, removed: [] });
-    expect(render).not.toHaveBeenCalled();
   });
 
   it("should skip results with skipped status", async () => {
@@ -217,25 +201,37 @@ describe("fix-interaction", () => {
 
   describe("applying fixes", () => {
     const item = items[0] as CslItem;
-    const finding = (type: "retracted" | "concern") => ({ type, message: type });
+    const finding = (type: "retracted" | "concern", message: string) => ({ type, message });
+    const messages = ["First finding", "Second finding", "Third finding"] as const;
     const results: CheckResult[] = [
       {
         id: "retracted-2024",
         uuid: "uuid-1",
         status: "warning",
-        findings: [finding("retracted"), finding("concern"), finding("retracted")],
+        findings: [
+          finding("retracted", messages[0]),
+          finding("concern", messages[1]),
+          finding("retracted", messages[2]),
+        ],
         checkedAt: "2026-02-15T10:00:00.000Z",
         checkedSources: ["crossref"],
       },
     ];
     let stderr: string;
+    let terminal: FakeTerminal;
+
+    /** Choose the only action for these findings, one after the other */
+    const fix = async (asked: readonly string[]) => {
+      for (const message of asked) await terminal.choose(message, "Tag");
+    };
+
+    afterEach(() => {
+      terminal.restore();
+      vi.restoreAllMocks();
+    });
 
     beforeEach(async () => {
-      const { render } = await import("ink");
-      vi.mocked(render).mockImplementation((props) => {
-        (props as unknown as { onSelect: (value: string) => void }).onSelect("add_retracted_tag");
-        return { waitUntilExit: () => Promise.resolve() } as never;
-      });
+      terminal = new FakeTerminal();
       const { getFixActionsForFinding } = await import("./fix-actions.js");
       vi.mocked(getFixActionsForFinding).mockReturnValue([
         { type: "add_retracted_tag", label: "Tag" },
@@ -256,7 +252,9 @@ describe("fix-interaction", () => {
         .mockResolvedValueOnce({ applied: true, message: "three", item: changed(3) });
       const { runFixInteraction } = await import("./fix-interaction.js");
 
-      const result = await runFixInteraction(results, mockLibrary as never, () => item);
+      const running = runFixInteraction(results, mockLibrary as never, () => item);
+      await fix(messages);
+      const result = await running;
 
       const given = vi.mocked(applyFixAction).mock.calls.map(([, reference]) => reference);
       expect(given).toEqual([item, changed(1), changed(1)]);
@@ -269,7 +267,15 @@ describe("fix-interaction", () => {
       const { runFixInteraction } = await import("./fix-interaction.js");
       const contact = { email: "user@example.com" };
 
-      await runFixInteraction(results, mockLibrary as never, () => item, undefined, contact);
+      const running = runFixInteraction(
+        results,
+        mockLibrary as never,
+        () => item,
+        undefined,
+        contact
+      );
+      await fix(messages);
+      await running;
 
       for (const call of vi.mocked(applyFixAction).mock.calls) {
         expect(call[5]).toEqual(contact);
@@ -286,7 +292,9 @@ describe("fix-interaction", () => {
         .mockResolvedValue({ applied: true, message: "Added tag", item });
       const { runFixInteraction } = await import("./fix-interaction.js");
 
-      const result = await runFixInteraction(results, mockLibrary as never, () => item);
+      const running = runFixInteraction(results, mockLibrary as never, () => item);
+      await fix(messages);
+      const result = await running;
 
       expect(applyFixAction).toHaveBeenCalledTimes(3);
       expect(result).toMatchObject({ applied: 2, totalFindings: 3 });
@@ -305,7 +313,9 @@ describe("fix-interaction", () => {
       });
       const { runFixInteraction } = await import("./fix-interaction.js");
 
-      await runFixInteraction(results, mockLibrary as never, () => item);
+      const running = runFixInteraction(results, mockLibrary as never, () => item);
+      await fix(messages);
+      await running;
 
       expect(stderr).toContain("  Added note: a[2Jb\nKept\n");
     });
@@ -317,7 +327,9 @@ describe("fix-interaction", () => {
         .mockRejectedValueOnce(new Error("The lock was not free"));
       const { runFixInteraction } = await import("./fix-interaction.js");
 
-      const result = await runFixInteraction(results, mockLibrary as never, () => item);
+      const running = runFixInteraction(results, mockLibrary as never, () => item);
+      await fix(messages.slice(0, 2));
+      const result = await running;
 
       expect(applyFixAction).toHaveBeenCalledTimes(2);
       expect(result).toMatchObject({ applied: 1, error: "The lock was not free" });

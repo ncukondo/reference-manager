@@ -382,6 +382,9 @@ export async function handleCheckAction(
 export function formatFixSummary(result: FixInteractionResult): string {
   const removed = result.removed.length > 0 ? `, ${result.removed.length} removed` : "";
   const summary = `Fix summary: ${result.applied} applied, ${result.skipped} skipped${removed}`;
+  if (result.interrupted) {
+    return `${summary}\nStopped with Ctrl-C. The other findings were left as they are.`;
+  }
   if (!result.error) return summary;
   const error = toPrintable(result.error);
   if (result.applied === 0) return `${summary}\nStopped: ${error}. No fix was saved.`;
