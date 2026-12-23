@@ -1,14 +1,6 @@
 import type { CslItem } from "@customTypes/csl-json.js";
 import { describe, expect, it, vi } from "vitest";
 
-// Mock ink to prevent actual rendering
-vi.mock("ink", () => ({
-  render: vi.fn(() => ({
-    unmount: vi.fn(),
-    waitUntilExit: () => Promise.resolve(),
-  })),
-}));
-
 // Mock format functions
 vi.mock("../format/index.js", () => ({
   formatBibtex: vi.fn((items: CslItem[]) => items.map((i) => `@article{${i.id}}`).join("\n\n")),
@@ -305,7 +297,3 @@ describe("isSideEffectAction", () => {
     expect(isSideEffectAction("cancel")).toBe(false);
   });
 });
-
-// Note: runActionMenu and runStyleSelectPrompt are now using React Ink and require different testing approach.
-// The integration tests (e2e) cover the end-to-end behavior.
-// Unit tests for the React Ink components should use ink-testing-library if needed.

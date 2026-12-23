@@ -280,15 +280,16 @@ export interface FormatCheckJsonOptions {
 }
 
 /**
- * The reference of a check result: by its uuid, or by its id if only one reference has it. A uuid
- * that the file lacks is made up again if the file has changed since the check read it.
+ * The reference of a check result: by its uuid (and its id, if several have the uuid), or by its id if
+ * only one reference has it. A uuid that the file lacks is made up again if the file has changed since
+ * the check read it.
  */
 export function itemOfResult(
   items: CslItem[],
   { id, uuid }: Pick<CheckResult, "id" | "uuid">
 ): CslItem | undefined {
-  const byUuid = items.find((item) => item.custom?.uuid === uuid);
-  if (byUuid) return byUuid;
+  const withUuid = items.filter((item) => item.custom?.uuid === uuid);
+  if (withUuid.length > 0) return withUuid.find((item) => item.id === id) ?? withUuid[0];
   const withId = items.filter((item) => item.id === id);
   return withId.length === 1 ? withId[0] : undefined;
 }
@@ -358,6 +359,7 @@ export async function handleCheckAction(
         result.results,
         context.library,
         findItem,
+        allRefs,
         getAttachmentLocations(config),
         config.email !== undefined ? { email: config.email } : {}
       );
@@ -381,7 +383,11 @@ export async function handleCheckAction(
  */
 export function formatFixSummary(result: FixInteractionResult): string {
   const removed = result.removed.length > 0 ? `, ${result.removed.length} removed` : "";
-  const summary = `Fix summary: ${result.applied} applied, ${result.skipped} skipped${removed}`;
+  const notApplied = result.notApplied > 0 ? `, ${result.notApplied} not applied` : "";
+  const summary = `Fix summary: ${result.applied} applied, ${result.skipped} skipped${notApplied}${removed}`;
+  if (result.interrupted) {
+    return `${summary}\nStopped with Ctrl-C. The other findings were left as they are.`;
+  }
   if (!result.error) return summary;
   const error = toPrintable(result.error);
   if (result.applied === 0) return `${summary}\nStopped: ${error}. No fix was saved.`;

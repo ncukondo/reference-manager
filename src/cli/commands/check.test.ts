@@ -473,6 +473,13 @@ describe("check command", () => {
       expect(output.results.map((r) => r.item?.title)).toEqual(["First", "Second"]);
     });
 
+    it("should prefer the reference with the id if several have the uuid", () => {
+      const custom = { uuid: "same-uuid" };
+      const refs = ["a", "b"].map((id): CslItem => ({ id, type: "book", custom }));
+      const result = { id: "b", uuid: "same-uuid" } as CheckResult;
+      expect(itemOfResult(refs, result)).toBe(refs[1]);
+    });
+
     it("should find a reference by a unique id if its uuid is not known", () => {
       const refs: CslItem[] = [
         { id: "a", type: "book", custom: { uuid: "new-uuid", created_at: "", timestamp: "" } },
@@ -783,7 +790,7 @@ describe("check command", () => {
   });
 
   describe("formatFixSummary", () => {
-    const counts = { totalFindings: 3, applied: 1, skipped: 1, removed: [] };
+    const counts = { totalFindings: 3, applied: 1, skipped: 1, notApplied: 0, removed: [] };
 
     it("should show the error as printable text", () => {
       const summary = formatFixSummary({ ...counts, applied: 0, error: "a\u001b[2Jb" });
@@ -793,6 +800,18 @@ describe("check command", () => {
     it("should count the fixes", () => {
       expect(formatFixSummary({ ...counts, removed: ["a"] })).toBe(
         "Fix summary: 1 applied, 1 skipped, 1 removed"
+      );
+    });
+
+    it("should count the fixes that could not be applied", () => {
+      expect(formatFixSummary({ ...counts, notApplied: 2 })).toBe(
+        "Fix summary: 1 applied, 1 skipped, 2 not applied"
+      );
+    });
+
+    it("should say that Ctrl-C stopped the fixes (#204)", () => {
+      expect(formatFixSummary({ ...counts, interrupted: true })).toBe(
+        "Fix summary: 1 applied, 1 skipped\nStopped with Ctrl-C. The other findings were left as they are."
       );
     });
 

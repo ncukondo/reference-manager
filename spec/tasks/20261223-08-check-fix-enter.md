@@ -21,12 +21,12 @@ then applies the choice. After a reference was removed, `--fix` still asks about
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] Enter, Esc and Ctrl-C
-- [ ] Removal ends the questions about that reference
-- [ ] Two and more findings in a row; the terminal is left in a usable state
+- [x] Enter, Esc and Ctrl-C
+- [x] Removal ends the questions about that reference
+- [x] Two and more findings in a row; the terminal is left in a usable state
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; driven once in a pseudo-terminal with replaced services
-- [ ] Spec and CHANGELOG.md updated
-- [ ] PR created
+- [x] Unit tests, lint, typecheck and build pass; driven once in a pseudo-terminal with replaced services
+- [x] Spec and CHANGELOG.md updated
+- [x] PR created

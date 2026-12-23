@@ -3,7 +3,12 @@ import {
   canBeChosenOnScreen,
 } from "../../core/ambiguous-reference-error.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import type { IdentifierType, LibraryAccess } from "../../core/library-interface.js";
+import type {
+  FoundAgain,
+  IdentifierType,
+  LibraryAccess,
+  ReferenceTarget,
+} from "../../core/library-interface.js";
 import {
   type AttachmentCleanupResult,
   type AttachmentLocations,
@@ -12,14 +17,15 @@ import {
 import type { FulltextType } from "../fulltext/index.js";
 import { checkingTheCurrentLibrary } from "./attachments/current-library.js";
 import { extensionToFormat, findFulltextFiles } from "./fulltext-adapter/index.js";
+import { findShownReference } from "./shown-reference.js";
 
 /**
  * Options for removeReference operation
  */
 export interface RemoveOperationOptions {
-  /** Reference ID or UUID */
-  identifier: string;
-  /** Identifier type: 'id' (default), 'uuid', 'doi', 'pmid', or 'isbn' */
+  /** Reference ID or UUID, or the reference as the user was shown it (see findShownReference()) */
+  identifier: ReferenceTarget;
+  /** Identifier type: 'id' (default), 'uuid', 'doi', 'pmid', or 'isbn'. Applies to a string only */
   idType?: IdentifierType;
   /** Where the attachments are. Without it, they are neither deleted nor reported */
   locations?: AttachmentLocations;
@@ -35,6 +41,8 @@ export interface RemoveResult {
   removed: boolean;
   /** The removed item (if found and removal succeeded) */
   removedItem?: CslItem;
+  /** Why a reference that was shown was not removed */
+  notFound?: Exclude<FoundAgain, { item: CslItem }>;
   /** Deleted and remaining attachment files (only if there were any on disk) */
   attachments?: AttachmentCleanupResult;
 }
@@ -49,7 +57,7 @@ export { AmbiguousReferenceError };
  */
 export async function assertUnambiguous(
   library: LibraryAccess,
-  target: Pick<RemoveOperationOptions, "identifier" | "idType">
+  target: { identifier: string; idType?: IdentifierType }
 ): Promise<void> {
   try {
     await library.find(target.identifier, { idType: target.idType ?? "id" });
@@ -72,9 +80,7 @@ function withSelectionHint(error: unknown): unknown {
 }
 
 /** Options that remove exactly this reference: ids can occur twice, and can be reassigned. */
-export function removalTargetOf(
-  item: CslItem
-): Pick<RemoveOperationOptions, "identifier" | "idType"> {
+export function removalTargetOf(item: CslItem): { identifier: string; idType: IdentifierType } {
   const uuid = item.custom?.uuid;
   return uuid ? { identifier: uuid, idType: "uuid" } : { identifier: item.id, idType: "id" };
 }
@@ -113,13 +119,17 @@ export async function removeReference(
 ): Promise<RemoveResult> {
   const { identifier, idType = "id", locations, deleteAttachments = false } = options;
 
-  const { removed, removedItem } = await library
-    .write((draft) => draft.remove(identifier, { idType }))
+  const { removed, removedItem, notFound } = await library
+    .write((draft): RemoveResult => {
+      if (typeof identifier === "string") return draft.remove(identifier, { idType });
+      const found = findShownReference(draft, identifier);
+      return found.item ? draft.remove(found.item) : { removed: false, notFound: found };
+    })
     .catch((error: unknown) => {
       throw withSelectionHint(error);
     });
   if (!removed) {
-    return { removed: false };
+    return { removed: false, ...(notFound && { notFound }) };
   }
 
   // Files cannot be brought back, so they are touched only now that the removal is on disk. Another

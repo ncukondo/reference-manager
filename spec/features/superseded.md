@@ -163,8 +163,14 @@ suggestion, plus a skip option. The suggestion ranks by metadata completeness fi
 publication year — that ordering is what separates an online-first record from its version of
 record, which is the one that gained volume, issue and page numbers.
 
-Marking goes through the same `deprecate` path, so a stale group cannot write a pointer the
-command itself would have refused.
+The keys work as in `check --fix` (`check.md`, "Answering"): Enter goes on to the next group, Esc
+skips the group, and Ctrl-C ends `--fix` and keeps what was marked before. Members are found by
+uuid as there, and members with the same id are shown with their titles.
+
+Marking applies the checks of `deprecate`, so a stale group cannot write a pointer the command
+itself would have refused. The reason is shown, and the summary counts such members (`1 not marked`).
+A group is marked in one write. If that fails, nothing of the group is
+marked, `--fix` ends with the summary of the groups before it, and the exit code is 1.
 
 ## `check --fix`: preprint → published
 

@@ -8,6 +8,7 @@ import {
   type DuplicatesOperationResult,
   findDuplicates,
 } from "../../features/operations/duplicates.js";
+import { toPrintable } from "../../utils/printable.js";
 import { type ExecutionContext, createExecutionContext } from "../execution-context.js";
 import {
   type CliOptions,
@@ -138,22 +139,38 @@ export interface DuplicatesActionOptions extends CliOptions {
   output?: string;
 }
 
-/** Walk the actionable groups interactively and report what changed. */
-async function runFix(result: DuplicatesCommandResult, context: ExecutionContext): Promise<void> {
+/**
+ * Walk the actionable groups interactively and report what changed.
+ * @returns Whether every chosen fix could be saved
+ */
+async function runFix(
+  result: DuplicatesCommandResult,
+  context: ExecutionContext
+): Promise<boolean> {
   const { runDuplicateFixInteraction } = await import(
     "../../features/duplicate/fix-interaction.js"
   );
   // Already-linked groups have nothing left to decide
   const actionable = result.groups.filter((group) => !group.resolved);
   if (actionable.length === 0) {
-    return;
+    return true;
   }
 
   const fixResult = await runDuplicateFixInteraction(actionable, context.library);
+  const failed = fixResult.failed.length > 0 ? `, ${fixResult.failed.length} not marked` : "";
   process.stderr.write(
     `Fixed ${fixResult.fixed} group${fixResult.fixed === 1 ? "" : "s"}, ` +
-      `marked ${fixResult.marked.length}, skipped ${fixResult.skipped}.\n`
+      `marked ${fixResult.marked.length}, skipped ${fixResult.skipped}${failed}.\n`
   );
+  if (fixResult.interrupted) {
+    process.stderr.write("Stopped with Ctrl-C. The other groups were left as they are.\n");
+  }
+  if (fixResult.error) {
+    process.stderr.write(
+      `Stopped: ${toPrintable(fixResult.error)}. This group and those after it were not changed.\n`
+    );
+  }
+  return !fixResult.error;
 }
 
 export async function handleDuplicatesAction(
@@ -197,8 +214,9 @@ export async function handleDuplicatesAction(
 
     process.stdout.write(`${formatDuplicatesOutput(result)}\n`);
 
-    if (options.fix) {
-      await runFix(result, context);
+    if (options.fix && !(await runFix(result, context))) {
+      setExitCode(ExitCode.ERROR);
+      return;
     }
 
     setExitCode(ExitCode.SUCCESS);
