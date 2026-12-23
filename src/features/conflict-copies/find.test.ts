@@ -236,6 +236,102 @@ describe("findConflictCopies", () => {
       expect(await verdicts()).toEqual(["known-state"]);
     });
 
+    describe("remembers what was given up", () => {
+      const hash = computeHash(Buffer.from(second)).slice(0, 12);
+      const cache = () => JSON.parse(readFileSync(cachePath(), "utf-8"));
+      const search = (overrides: Partial<FindConflictCopiesOptions> = {}) => {
+        const library = { getCurrentHash: () => computeHash(readFileSync(libraryPath)), getAll };
+        return findConflictCopies(options({ library, ...overrides }));
+      };
+      /** Thinning has deleted the first backup of the state that was restored */
+      const deleteFirstBackup = () => {
+        const backups = listBackups(getLibraryBackupDirectory(libraryPath, backupDirectory));
+        rmSync(backups.at(-1)?.path ?? "");
+      };
+      const restoreAndWrite = async () => {
+        writeFileSync(libraryPath, first);
+        await search();
+        replace(serialize([item("a", "u1", "First"), item("b", "u2", "Other")]));
+      };
+      beforeEach(() => rmSync(join(folder, "library-PC.json")));
+
+      it("at the first search, also without copies", async () => {
+        await search();
+        expect(existsSync(cachePath())).toBe(false);
+        await restoreAndWrite();
+        expect(Object.keys(cache().givenUp)).toEqual([hash]);
+        deleteFirstBackup();
+        writeFileSync(join(folder, "library-PC.json"), second);
+        expect(await verdicts()).toEqual(["has-changes"]);
+        // Other changes of the cache keep it
+        const [copy] = await search();
+        if (copy) await ignoreConflictCopy(copy, options());
+        expect(Object.keys(cache().givenUp)).toEqual([hash]);
+      });
+
+      it("until the library has it again", async () => {
+        await restoreAndWrite();
+        deleteFirstBackup();
+        replace(second);
+        await search();
+        expect(cache().givenUp ?? {}).not.toHaveProperty(hash);
+        replace(serialize([item("a", "u1", "Fourth"), item("b", "u2")]));
+        writeFileSync(join(folder, "library-PC.json"), second);
+        expect(await verdicts()).toEqual(["known-state"]);
+      });
+
+      it.each([
+        ["damaged", { [hash]: "yesterday", x: 1 }],
+        ["not an object", 7],
+        ["missing", undefined],
+      ])("and goes by the backups alone if that is %s", async (_name, givenUp) => {
+        await restoreAndWrite();
+        writeFileSync(cachePath(), JSON.stringify({ ...cache(), givenUp }));
+        writeFileSync(join(folder, "library-PC.json"), second);
+        expect(await verdicts()).toEqual(["has-changes"]);
+        writeFileSync(cachePath(), JSON.stringify({ version: 1, copies: {}, givenUp }));
+        deleteFirstBackup();
+        expect(await verdicts()).toEqual(["known-state"]);
+      });
+
+      it("without waiting for the lock in a notice; a later command does it", async () => {
+        writeFileSync(libraryPath, first);
+        const release = await holdLock(libraryPath);
+        try {
+          const start = performance.now();
+          expect(await search({ lockTimeoutMs: 20_000 })).toEqual([]);
+          expect(performance.now() - start).toBeLessThan(5000);
+          expect(existsSync(cachePath())).toBe(false);
+        } finally {
+          await release();
+        }
+        await search({ lockTimeoutMs: 20_000 });
+        expect(Object.keys(cache().givenUp)).toEqual([hash]);
+      });
+
+      it("not if only a write of another process made it look so", async () => {
+        const stale = computeHash(Buffer.from(first));
+        await search({ library: { getCurrentHash: () => stale, getAll } });
+        expect(cache().givenUp).toBeUndefined();
+      });
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "if it can: a read-only backup directory changes nothing else",
+        async () => {
+          writeFileSync(libraryPath, first);
+          writeFileSync(join(folder, "library-PC.json"), second);
+          const directory = getLibraryBackupDirectory(libraryPath, backupDirectory);
+          chmodSync(directory, 0o500);
+          try {
+            expect(await verdicts()).toEqual(["has-changes"]);
+            expect(existsSync(cachePath())).toBe(false);
+          } finally {
+            chmodSync(directory, 0o700);
+          }
+        }
+      );
+    });
+
     it("keeps the verdict of a known state whose backup was deleted for its age", async () => {
       expect(await verdicts()).toEqual(["known-state"]);
       const directory = getLibraryBackupDirectory(libraryPath, backupDirectory);

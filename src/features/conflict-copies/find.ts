@@ -22,7 +22,7 @@ import {
   resolveLibraryPath,
 } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
-import { type CurrentLine, findCurrentLine } from "./current-line";
+import { type CurrentLine, type GivenUpStates, findCurrentLine } from "./current-line";
 import { isClientMarkedName, isConflictCopyName, originalNameOf } from "./names";
 import { type LibraryKeys, compareWithLibrary, getLibraryKeys } from "./similarity";
 
@@ -121,7 +121,9 @@ type Cache = Record<string, CacheEntry>;
 
 const VERDICTS = new Set<string>(["known-state", "unreadable", "not-a-library", "has-changes"]);
 
-function getCachePath(options: FindConflictCopiesOptions): string {
+function getCachePath(
+  options: Pick<FindConflictCopiesOptions, "libraryPath" | "backupDirectory">
+): string {
   return join(
     getLibraryBackupDirectory(options.libraryPath, options.backupDirectory),
     CACHE_FILE_NAME
@@ -144,29 +146,61 @@ function isCacheEntry(value: unknown): value is CacheEntry {
   );
 }
 
+interface CacheFile {
+  copies: Cache;
+  /** States of the library that were given up by restoring a backup, as far as noticed */
+  givenUp: GivenUpStates;
+}
+
+/** What is damaged is left out: then only the backups tell */
+function parseGivenUp(value: unknown): GivenUpStates {
+  if (typeof value !== "object" || value === null) return new Map();
+  return new Map(
+    Object.entries(value).filter(
+      (entry): entry is [string, number] =>
+        /^[0-9a-f]{12}$/.test(entry[0]) && Number.isFinite(entry[1])
+    )
+  );
+}
+
 /** A cache that is missing or damaged is empty. */
-async function readCache(path: string, fs: ConflictCopyFileSystem): Promise<Cache> {
+async function readCache(path: string, fs: ConflictCopyFileSystem): Promise<CacheFile> {
   try {
     const parsed = JSON.parse((await fs.readFile(path)).toString("utf-8"));
-    if (parsed?.version !== CACHE_VERSION || typeof parsed.copies !== "object") return {};
-    const cache: Cache = {};
+    if (parsed?.version !== CACHE_VERSION) return { copies: {}, givenUp: new Map() };
+    const copies: Cache = {};
     for (const [name, entry] of Object.entries(parsed.copies ?? {})) {
-      if (isCacheEntry(entry)) cache[name] = entry;
+      if (isCacheEntry(entry)) copies[name] = entry;
     }
-    return cache;
+    return { copies, givenUp: parseGivenUp(parsed.givenUp) };
   } catch {
-    return {};
+    return { copies: {}, givenUp: new Map() };
   }
 }
 
+/** The states of the library that are known to have been given up, for the choice of a common ancestor */
+export async function readGivenUpStates(
+  options: Pick<FindConflictCopiesOptions, "libraryPath" | "backupDirectory">
+): Promise<GivenUpStates> {
+  return (await readCache(getCachePath(options), defaultFileSystem)).givenUp;
+}
+
 /** @throws if the cache cannot be written */
-async function writeCache(path: string, cache: Cache): Promise<void> {
+async function writeCache(path: string, { copies, givenUp }: CacheFile): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
   try {
     await writeFile(
       temporary,
-      `${JSON.stringify({ version: CACHE_VERSION, copies: cache }, null, 2)}\n`,
+      `${JSON.stringify(
+        {
+          version: CACHE_VERSION,
+          copies,
+          ...(givenUp.size > 0 && { givenUp: Object.fromEntries(givenUp) }),
+        },
+        null,
+        2
+      )}\n`,
       {
         mode: 0o600,
       }
@@ -211,6 +245,9 @@ interface Judgement {
   likeLibrary: boolean;
 }
 
+const isSameStates = (a: GivenUpStates, b: GivenUpStates) =>
+  a.size === b.size && [...a].every(([hash, time]) => b.get(hash) === time);
+
 /** Judges copies against the library, reading what it needs once. */
 class Judge {
   private libraryKeys: LibraryKeys | undefined;
@@ -218,7 +255,8 @@ class Judge {
 
   constructor(
     private readonly options: FindConflictCopiesOptions,
-    private readonly backupDir: string
+    private readonly backupDir: string,
+    private readonly remembered: GivenUpStates
   ) {}
 
   /**
@@ -264,6 +302,11 @@ class Judge {
     return judgement(isVersion ? "has-changes" : "not-a-library", true, likeLibrary);
   }
 
+  /** Whether states were given up, or came back, that are not remembered so */
+  hasNewStates(): boolean {
+    return !isSameStates(this.getLine().givenUp, this.remembered);
+  }
+
   private getLine(): CurrentLine {
     if (!this.line) {
       let backups: BackupEntry[] = [];
@@ -272,7 +315,7 @@ class Judge {
       } catch {
         // Without them, only the library itself is a known state
       }
-      this.line = findCurrentLine(backups, this.options.library?.getCurrentHash());
+      this.line = findCurrentLine(backups, this.options.library?.getCurrentHash(), this.remembered);
     }
     return this.line;
   }
@@ -439,24 +482,22 @@ export async function findConflictCopies(
   const backupDir = getBackupDirectoryOfRealPath(realPath, options.backupDirectory);
   const cachePath = join(backupDir, CACHE_FILE_NAME);
   // Read also without candidates, to forget name marks of files that are gone: one local file
-  const cache = await readCache(cachePath, fs);
-  const judge = new Judge(options, backupDir);
+  const { copies: cache, givenUp } = await readCache(cachePath, fs);
+  const judge = new Judge(options, backupDir, givenUp);
   const copies: ConflictCopy[] = [];
   const next: Cache = {};
 
   for (const candidate of candidates) {
-    const known = cache[candidate.name];
-    const judged = await judgeCandidate(candidate, known, fs, judge);
+    const judged = await judgeCandidate(candidate, cache[candidate.name], fs, judge);
     if (!judged) {
-      // Not readable at the moment, but there: what is known of it stays
-      if (known) next[candidate.name] = known;
+      unavailable.push(candidate.name);
       continue;
     }
     const { copy, entry } = describeCopy(candidate, cache, judged);
     copies.push(copy);
     next[candidate.name] = entry;
   }
-  // There, but not to be looked at now: what is known of them stays
+  // There, but not to be looked at or read now: what is known of them stays
   for (const name of unavailable) {
     const known = cache[name];
     if (known) next[name] = known;
@@ -464,8 +505,14 @@ export async function findConflictCopies(
   const present = { ...next };
   keepMarksOfAbsentFiles(next, cache);
 
-  if (JSON.stringify(next) !== JSON.stringify(cache)) {
-    await saveVerdicts(cachePath, present, cache, options).catch(() => {
+  const hasNewVerdicts = JSON.stringify(next) !== JSON.stringify(cache);
+  const hasNewStates = judge.hasNewStates();
+  if (hasNewVerdicts || hasNewStates) {
+    // The first command that sees that a backup was restored remembers it. The backups show it for some more
+    // commands, so that alone is no reason for a notice to wait
+    const isBrief = !hasNewVerdicts && options.lockTimeoutMs !== undefined;
+    const saving = isBrief ? { ...options, lockTimeoutMs: 0 } : options;
+    await saveVerdicts(cachePath, present, cache, saving, hasNewStates).catch(() => {
       // Only a cache: the verdicts are found again next time
     });
   }
@@ -515,13 +562,33 @@ function keepMarksOfAbsentFiles(next: Cache, cache: Cache, seen: Cache = cache):
 }
 
 /**
+ * With the backups and the library's file as they are under the lock: seen without it, a write of another
+ * command can look as if the library had been taken back
+ */
+async function updateGivenUp(
+  remembered: GivenUpStates,
+  libraryPath: string,
+  backupDir: string
+): Promise<GivenUpStates> {
+  try {
+    const backups = listBackups(backupDir);
+    const hash = computeHash(await readFile(libraryPath));
+    return findCurrentLine(backups, hash, remembered).givenUp;
+  } catch {
+    // Looked at again by the next command
+    return remembered;
+  }
+}
+
+/**
  * Change the cache under the library's lock, on the cache as it is then: the notice of every command
  * and `ref conflicts ignore` can save at the same time, and neither may lose what the other saved.
  */
 async function updateCache(
   cachePath: string,
   options: FindConflictCopiesOptions,
-  update: (current: Cache) => Cache
+  update: (current: Cache) => Cache,
+  hasNewStates = false
 ): Promise<void> {
   await withLibraryLock(
     options.libraryPath,
@@ -531,8 +598,13 @@ async function updateCache(
       ...(options.onLockWaiting && { onWaiting: options.onLockWaiting }),
     },
     async () => {
-      const current = await readCache(cachePath, defaultFileSystem);
-      await writeCache(cachePath, update(current));
+      const { copies, givenUp } = await readCache(cachePath, defaultFileSystem);
+      await writeCache(cachePath, {
+        copies: update(copies),
+        givenUp: hasNewStates
+          ? await updateGivenUp(givenUp, options.libraryPath, dirname(cachePath))
+          : givenUp,
+      });
     }
   );
 }
@@ -549,16 +621,22 @@ async function saveVerdicts(
   cachePath: string,
   present: Cache,
   seen: Cache,
-  options: FindConflictCopiesOptions
+  options: FindConflictCopiesOptions,
+  hasNewStates: boolean
 ): Promise<void> {
-  await updateCache(cachePath, options, (current) => {
-    const merged: Cache = {};
-    for (const [name, entry] of Object.entries(present)) {
-      merged[name] = { ...withoutMarks(entry), ...takeMarks(current[name]) };
-    }
-    keepMarksOfAbsentFiles(merged, current, seen);
-    return merged;
-  });
+  await updateCache(
+    cachePath,
+    options,
+    (current) => {
+      const merged: Cache = {};
+      for (const [name, entry] of Object.entries(present)) {
+        merged[name] = { ...withoutMarks(entry), ...takeMarks(current[name]) };
+      }
+      keepMarksOfAbsentFiles(merged, current, seen);
+      return merged;
+    },
+    hasNewStates
+  );
 }
 
 /**

@@ -88,7 +88,8 @@ command.
 
 `conflict-copies.json` in the library's backup directory (`backup.directory`, also with `--no-backup`) keeps for
 each candidate its size, mtime, hash, verdict, whether it is like the library, and the marks of `ignore` (by
-content or by name) and `merge` (the content that was merged). A candidate whose size and mtime are
+content or by name) and `merge` (the content that was merged); and the states that were given up ("Restored backups").
+A candidate whose size and mtime are
 unchanged is not read again; one whose content is unchanged is not judged again, except that its hash is
 compared with the library's and the backups' each time: a copy whose content the library has taken over
 becomes `known-state`. A known state whose backup was deleted stays one, unless it may have been given up. A verdict made while the library has no references is not kept: a library not yet
@@ -323,9 +324,13 @@ content that the library has now: all newer ones were given up. Of equal states 
 candidate, so that a merge after the undoing is like the first one.
 
 - If the library goes back to an earlier content in another way, copies of the states between are named again
-- This is only seen while both backups of such a pair are there. **Once thinning has deleted one of them** (from about 8
-  writes after the restoring on), a state that was given up can count as known again
-- It is not seen either if something other than `ref` replaces the restored library before a command of `ref` has run
+- Thinning can delete one of the backups that show this, from about 8 writes after the restoring on. So the first command
+  that looks for copies and sees it (any that loads the library) **remembers** the hashes in the cache (`givenUp`, each
+  with the time of its latest backup). One is forgotten once the library has that content, or has a later backup of it.
+  The latest 200 are kept
+- They are found again under the library's lock, with the library's file as it is then, before they are saved. A notice
+  does not wait for the lock for them. If they cannot be saved, are damaged or missing, the backups alone tell
+- It is not seen if something other than `ref` replaces the restored library before a command of `ref` has run
 
 See: `src/features/conflict-copies/base.ts`, `current-line.ts`, `similarity.ts`
 

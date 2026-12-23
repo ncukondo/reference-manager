@@ -103,6 +103,8 @@ On each command that loads the library (section 2), `ref`:
 
 A backup made after one that was since decompressed over the library is no such proof: the library no longer has what came
 after. Two backups with one hash, or one with the hash of the library now, show that; what is newer than the first was given up.
+Thinning can delete one of the two, so the first command that sees it keeps the hashes in the verdict cache, until the library
+has that content again (200 at most).
 
 Either the uuid or the id is enough to count a reference as shared: two PCs that write a library without uuids
 give its references different ones (review of #191). A JSON array is a version of the library if:

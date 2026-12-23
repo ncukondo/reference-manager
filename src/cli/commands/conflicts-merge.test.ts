@@ -4,6 +4,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -15,7 +16,8 @@ import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } fr
 import { uuidOf } from "../../../test-fixtures/in-memory-library";
 import type { CslItem } from "../../core/csl-json/types";
 import { Library } from "../../core/library";
-import { getLibraryBackupDirectory } from "../../utils/backup";
+import { getLibraryBackupDirectory, listBackups } from "../../utils/backup";
+import { computeHash } from "../../utils/hash";
 import {
   handleConflictsIgnoreAction,
   handleConflictsListAction,
@@ -1079,6 +1081,48 @@ describe("ref conflicts merge", () => {
         else expect(c).toEqual(merged[2]);
       }
     );
+
+    it("is merged again also long after the undoing, when the backups that show it are thinned out", async () => {
+      await writeCopyByRef("library (1).json", [["b", { title: "First" }]]);
+      await writeCopyByRef("library (2).json", [["b", { title: "Second" }]]);
+      const folder = getLibraryBackupDirectory(libraryPath, backupDir);
+      const content = readFileSync(join(testDir, "library (1).json"));
+      answer = true;
+      choices = [COPYS];
+      await run({ yes: false });
+      const text = out();
+      // Hours ago: before the split, the split 10 minutes later, and the first copy's content after an hour
+      const HOUR = 60 * 60 * 1000;
+      const [state, split, merge] = listBackups(folder).reverse();
+      expect(computeHash(content).startsWith(merge?.hash ?? "-")).toBe(true);
+      for (const [backup, hours] of [
+        [state, 5],
+        [split, 4.8],
+        [merge, 3.9],
+      ] as const) {
+        const time = new Date(Date.now() - hours * HOUR).toISOString().replace(/[-:.]/g, "");
+        if (backup) renameSync(backup.path, join(folder, `${time}-${backup.hash}.json.gz`));
+      }
+
+      const restored = gunzipSync(readFileSync(join(folder, readdirSync(folder).sort()[1] ?? "")));
+      writeFileSync(libraryPath, restored);
+      // Not a merge: any command that looks for copies
+      expect(await list()).toEqual([]);
+      for (let i = 0; i < 22; i++) await update("c", { note: `After ${i}` });
+      const left = listBackups(folder).map(({ hash }) => hash);
+      expect(left).toContain(merge?.hash);
+      expect(left.filter((hash) => hash === split?.hash)).toHaveLength(1);
+
+      for (const [, stored = "", target = ""] of text.matchAll(/^ {2}(\S.*\.gz) -> (.*)$/gm)) {
+        writeFileSync(target, gunzipSync(readFileSync(stored)));
+      }
+      expect(await list()).toMatchObject([{ verdict: "has-changes" }, { verdict: "has-changes" }]);
+      choices = [COPYS];
+      await run({ yes: false });
+      expect(process.exitCode, err()).toBe(0);
+      expect(conflictQuestions).toHaveLength(1);
+      expect(library()).toMatchObject([{}, { title: "Second" }, { note: "After 21" }]);
+    });
 
     /** Ctrl+C while the library is being written: the merge is saved */
     const interruptWrite = () => {

@@ -14,7 +14,7 @@ import { toVisibleLine } from "../../utils/printable";
 import { applyMerge, mergeLibraries, openConflicts } from "../merge/merge-libraries";
 import type { FieldConflict, LibraryVersion, MergeOptions, MergeResult } from "../merge/types";
 import { type MergeBase, chooseBase, readChosenBase } from "./base";
-import type { ConflictCopy } from "./find";
+import { type ConflictCopy, readGivenUpStates } from "./find";
 import { ConflictCopyChangedError } from "./set-aside";
 import { compareWithLibrary, getLibraryKeys } from "./similarity";
 
@@ -153,6 +153,7 @@ async function findBase(
   return chooseBase({
     ...sides,
     libraryHash,
+    givenUp: await readGivenUpStates({ libraryPath, backupDirectory: backup.directory }),
     backups: listBackups(getLibraryBackupDirectory(libraryPath, backup.directory)),
     copyTime: copy.mtimeMs,
     maxGenerations: backup.maxGenerations,
