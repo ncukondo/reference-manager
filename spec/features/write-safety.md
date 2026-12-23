@@ -23,7 +23,7 @@ See: `src/core/library.ts` (`write`, `writeUnderLock`), `src/core/replace-librar
 
 ### The Change
 
-- Gets the draft with `find`, `getAll`, `add`, `update` and `remove`. Whatever it decides (duplicates, new ids,
+- Gets the draft with `find`, `getAll`, `add`, `update`, `remove` and `replace` (a complete item, for merging). Whatever it decides (duplicates, new ids,
   the target of an update) must come from the draft, not from what was read earlier
 - Synchronous, and may run more than once. Files, network and prompts come before or after the write
 - To find a reference that was read earlier, give the reference itself: it is found by uuid, or by id if the
@@ -190,10 +190,10 @@ PowerShell has no `gunzip`; see the README for the equivalent.
 
 Two computers that change the library before the sync client has passed the first change on make the client
 keep one version as a conflict copy beside the library. `ref` names such copies on every command, and
-`ref conflicts` lists, sets aside and ignores them: `features/conflict-copies.md`, ADR-019. Merging them is
-not implemented yet (ADR-019, steps 2 and 3). It will match references by uuid, merge field by field from a
-common ancestor among the backups, and ask about a field changed on both sides; there is no last-write-wins
-by `custom.timestamp`, and no conflict file is written.
+`ref conflicts` lists, merges, sets aside and ignores them: `features/conflict-copies.md`, ADR-019. A merge
+matches references by uuid and goes field by field from a common ancestor among the backups; it is a change on
+the draft like any other, so concurrent writes stay. A field changed on both sides needs `--prefer`: there is
+no last-write-wins by `custom.timestamp`, and no conflict file is written.
 
 ## Timestamp Update
 
@@ -207,7 +207,8 @@ by `custom.timestamp`, and no conflict file is written.
 ## Exit Codes
 
 - `0` success
-- `2` stopped without a change because a decision is missing: a cancelled prompt, and (with merging) a
-  conflict without `--prefer`
+- `2` stopped without a change because a decision is missing: a cancelled prompt, or, for
+  `ref conflicts merge`, a conflict without `--prefer`, many removals without `--allow-removals`, or, without a
+  terminal, dropped values without `--yes`
 - `3` parse error
 - `4` I/O error

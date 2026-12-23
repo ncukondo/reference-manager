@@ -30,6 +30,7 @@ import {
 import { handleCheckAction } from "./commands/check.js";
 import { handleCiteAction } from "./commands/cite.js";
 import { registerConfigCommand } from "./commands/config.js";
+import { handleConflictsMergeAction } from "./commands/conflicts-merge.js";
 import {
   handleConflictsIgnoreAction,
   handleConflictsListAction,
@@ -695,6 +696,44 @@ function registerConflictsCommand(program: Command): void {
     .option("-o, --output <format>", "Output format: text|json", "text")
     .action(async (options) => {
       await handleConflictsListAction(options, program.opts());
+    });
+
+  const baseOptions = new Set<string>();
+  conflictsCmd
+    .command("merge")
+    .description(
+      "Merge copies with changes into the library, from the common ancestor among the backups. " +
+        "Without files: all copies with changes. Shows what is taken and what is dropped, and asks. " +
+        "Nothing is written, and the exit code is 2, if a field that both sides changed needs --prefer, " +
+        "many removals need --allow-removals, or something is dropped without a terminal and without --yes"
+    )
+    .argument("[files...]", "File names in the library's folder, or paths")
+    .option("--dry-run", "Show what would be done; change nothing")
+    .addOption(
+      new Option("--prefer <side>", "Whose value to take for every conflict").choices([
+        "library",
+        "copy",
+      ])
+    )
+    .option("--base <file>", "Backup to use as the common ancestor (file name or path)")
+    .option("--no-base", "Merge without a common ancestor: every differing field is a conflict")
+    .option(
+      "--allow-removals",
+      "Merge also if many references are removed, or the copy is not like the library"
+    )
+    .option("--yes", "Do not ask, and merge without a terminal although values are dropped")
+    // Commander keeps only the last one of the two
+    .on("option:base", () => baseOptions.add("--base"))
+    .on("option:no-base", () => baseOptions.add("--no-base"))
+    .option("-o, --output <format>", "Output format: text|json")
+    .action(async (files: string[], options) => {
+      // Commander gives -o to the parent command, which has it too, also after the subcommand
+      const { output } = conflictsCmd.opts();
+      await handleConflictsMergeAction(
+        files,
+        { ...options, output, isBaseContradictory: baseOptions.size > 1 },
+        program.opts()
+      );
     });
 
   conflictsCmd

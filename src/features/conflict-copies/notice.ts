@@ -2,6 +2,7 @@
  * Tell the user about conflict copies on every command that loads the library (ADR-019, section 2).
  */
 
+import { toVisibleLine } from "../../utils/printable";
 import { reportWarning } from "../../utils/warnings";
 import { type ConflictCopy, type FindConflictCopiesOptions, findConflictCopies } from "./find";
 
@@ -18,12 +19,12 @@ const WHAT: Partial<Record<ConflictCopy["verdict"], string>> = {
 const NOTICE_LOCK_TIMEOUT_MS = 2000;
 
 export function formatConflictCopyNotice(copy: Pick<ConflictCopy, "name" | "verdict">): string {
-  return `${copy.name} beside the library ${WHAT[copy.verdict]}. Run 'ref conflicts' to see what to do.`;
+  return `${toVisibleLine(copy.name)} beside the library ${WHAT[copy.verdict]}. Run 'ref conflicts' to see what to do.`;
 }
 
 /**
- * Warn on stderr about each copy with changes, or that cannot be read, that is not ignored. Never fails: the command goes on
- * whatever happens here.
+ * Warn on stderr about each copy with changes, or that cannot be read, that is neither ignored nor
+ * merged. Never fails: the command goes on whatever happens here.
  */
 export async function noticeConflictCopies(options: FindConflictCopiesOptions): Promise<void> {
   try {
@@ -33,7 +34,8 @@ export async function noticeConflictCopies(options: FindConflictCopiesOptions): 
       ...options,
     });
     for (const copy of found) {
-      if (WHAT[copy.verdict] && !copy.ignored) reportWarning(formatConflictCopyNotice(copy));
+      if (copy.ignored || copy.merged) continue;
+      if (WHAT[copy.verdict]) reportWarning(formatConflictCopyNotice(copy));
     }
   } catch {
     // The folder cannot be listed now; the next command looks again

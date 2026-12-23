@@ -8,6 +8,7 @@ import {
   assertValidNewItem,
   assertValidValues,
 } from "./csl-json/validator";
+import { resolveIdCollision } from "./identifier/id-collision";
 import {
   type Ambiguity,
   type FindOptions,
@@ -208,6 +209,10 @@ export class ReferenceCollection implements LibraryDraft {
     return this.uuidIndex.has(uuid);
   }
 
+  isGeneratedUuid(uuid: string): boolean {
+    return this.generatedUuids.has(uuid);
+  }
+
   getAll(): CslItem[] {
     return this.references.map((ref) => ref.getItem());
   }
@@ -279,6 +284,29 @@ export class ReferenceCollection implements LibraryDraft {
     }
     const ref = this.resolve(target, idType);
     return ref ? this.updateReference(ref, updates, updateOptions) : { updated: false };
+  }
+
+  /**
+   * Put a complete item in the place of the reference with its uuid, as it is: no field stays that it
+   * does not have, and its timestamp is kept.
+   * @throws CslValidationError if the item does not match the schema
+   * @throws if the reference was removed, or several have its uuid
+   */
+  replace(item: CslItem): void {
+    const ref = this.locate(item);
+    if (typeof ref === "string") {
+      throw new Error(`Cannot replace the reference ${item.id}: it is ${ref}`);
+    }
+    if (isEqual(ref.getItem(), item)) return;
+    assertValidCslItem(item, { id: item.id, heading: "Cannot save an invalid reference" });
+    const replaced = new Reference({
+      ...item,
+      custom: { ...item.custom, uuid: ref.getUuid() },
+    });
+    this.removeFromIndices(ref);
+    this.references[this.references.indexOf(ref)] = replaced;
+    this.addToIndices(replaced);
+    this.changed = true;
   }
 
   remove(target: ReferenceTarget, options: RemoveOptions = {}): RemoveResult {
@@ -521,7 +549,7 @@ export class ReferenceCollection implements LibraryDraft {
     // onIdCollision === "suffix": resolve by adding suffix
     const existingIds = new Set(this.references.map((r) => r.getId()));
     existingIds.delete(currentId);
-    const resolvedId = this.resolveIdCollision(requestedId, existingIds);
+    const resolvedId = resolveIdCollision(requestedId, existingIds);
     return { newId: resolvedId, idChanged: true, collision: false };
   }
 
@@ -629,42 +657,5 @@ export class ReferenceCollection implements LibraryDraft {
     const remaining = another();
     if (remaining) index.set(key, remaining);
     else index.delete(key);
-  }
-
-  /**
-   * Generate an alphabetic suffix for ID collision resolution.
-   * 0 -> 'a', 1 -> 'b', ..., 25 -> 'z', 26 -> 'aa', etc.
-   */
-  private generateSuffix(index: number): string {
-    const alphabet = "abcdefghijklmnopqrstuvwxyz";
-    let suffix = "";
-    let n = index;
-
-    do {
-      suffix = alphabet[n % 26] + suffix;
-      n = Math.floor(n / 26) - 1;
-    } while (n >= 0);
-
-    return suffix;
-  }
-
-  /**
-   * Resolve ID collision by appending alphabetic suffix.
-   */
-  private resolveIdCollision(baseId: string, existingIds: Set<string>): string {
-    if (!existingIds.has(baseId)) {
-      return baseId;
-    }
-
-    let index = 0;
-    let newId: string;
-
-    do {
-      const suffix = this.generateSuffix(index);
-      newId = `${baseId}${suffix}`;
-      index++;
-    } while (existingIds.has(newId));
-
-    return newId;
   }
 }

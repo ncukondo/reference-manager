@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { toVisibleLine } from "../../utils/printable";
 import { CslItemSchema, CslLibrarySchema } from "./types";
 import type { CslItem, CslLibrary } from "./types";
 import { findInvalidValues } from "./value-checks";
@@ -113,7 +114,10 @@ function buildError(
   entries: { issue: CslValidationIssue; line: string }[],
   { heading = DEFAULT_HEADING, footer }: ValidateCslJsonOptions
 ): CslValidationError {
-  const lines = [`${heading}:`, ...entries.slice(0, MAX_LISTED_ISSUES).map((e) => e.line)];
+  const lines = [
+    `${heading}:`,
+    ...entries.slice(0, MAX_LISTED_ISSUES).map((e) => toVisibleLine(e.line)),
+  ];
   if (entries.length > MAX_LISTED_ISSUES) {
     lines.push(`  ... and ${entries.length - MAX_LISTED_ISSUES} more`);
   }

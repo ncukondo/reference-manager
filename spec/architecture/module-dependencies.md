@@ -165,7 +165,7 @@ export class Library {
 **Modules**:
 - `search/`: Search functionality (tokenize, match, sort)
 - `duplicate/`: Duplicate detection
-- `merge/`: 3-way merge conflict resolution
+- `merge/`: Merge of two versions of a library (used by `conflict-copies/`)
 - `import/`: Multi-format import (BibTeX, RIS, PMID, DOI)
 - `operations/`: Unified library operations (add, remove, list, etc.)
 

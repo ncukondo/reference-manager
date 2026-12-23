@@ -15,6 +15,7 @@ import {
 } from "../../features/conflict-copies/find.js";
 import { setAsideConflictCopy } from "../../features/conflict-copies/set-aside.js";
 import { displayWidth, padEndToWidth } from "../../utils/display-width.js";
+import { toVisible, toVisibleJson, toVisibleLine } from "../../utils/printable.js";
 import { ExitCode, exitWithError, loadConfigWithOverrides, setExitCode } from "../helpers.js";
 import { interruptionSignal } from "../interruption.js";
 
@@ -25,15 +26,17 @@ const VERDICT_LABELS: Record<ConflictCopy["verdict"], string> = {
   "not-a-library": "not a library",
 };
 
-interface Context {
+export interface ConflictsContext {
   config: Config;
+  /** Absent if it cannot be loaded */
+  library?: Library;
   findOptions: FindConflictCopiesOptions;
   copies: ConflictCopy[];
   /** Why the library could not be loaded. The copies are still found: one may be its good version */
   libraryError?: Error;
 }
 
-async function loadContext(globalOpts: Record<string, unknown>): Promise<Context> {
+export async function loadContext(globalOpts: Record<string, unknown>): Promise<ConflictsContext> {
   const config = await loadConfigWithOverrides(globalOpts);
   let library: Library | undefined;
   let libraryError: Error | undefined;
@@ -55,9 +58,17 @@ async function loadContext(globalOpts: Record<string, unknown>): Promise<Context
     config,
     findOptions,
     copies: await findConflictCopies(findOptions),
+    ...(library && { library }),
     ...(libraryError && { libraryError }),
   };
 }
+
+/** For the output */
+export const nameOf = ({ name }: Pick<ConflictCopy, "name">) => toVisibleLine(name);
+
+/** For the output */
+export const messageOf = (error: unknown) =>
+  toVisible(error instanceof Error ? error.message : String(error));
 
 const fold = (text: string) => text.normalize("NFC").toLowerCase();
 
@@ -75,7 +86,7 @@ function matchCopies(copies: ConflictCopy[], file: string, path: string | undefi
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
-function formatTime(mtimeMs: number): string {
+export function formatTime(mtimeMs: number): string {
   const date = new Date(mtimeMs);
   const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -88,7 +99,9 @@ function formatSize(size: number): string {
 }
 
 function describeVerdict(copy: ConflictCopy): string {
-  const label = VERDICT_LABELS[copy.verdict];
+  const label = copy.merged
+    ? `${VERDICT_LABELS[copy.verdict]}, merged`
+    : VERDICT_LABELS[copy.verdict];
   if (copy.ignoredByName) return `${label}, ignored by name`;
   if (copy.nameMarkLapsed) return `${label}, no longer ignored by name`;
   return copy.ignored ? `${label}, ignored` : label;
@@ -107,38 +120,43 @@ const ADVICE_WITHOUT_LIBRARY = [
  * A file name as an argument that cmd.exe, PowerShell and POSIX shells all take as it is: bare if it
  * needs no quotes in any of them, otherwise in double quotes, which all three know. None if a shell
  * expands one of its characters even in double quotes: `$` and backquotes (POSIX shells, PowerShell),
- * `\` and `!` (POSIX shells), `%` and `!` (cmd.exe), or a double quote.
+ * `\` and `!` (POSIX shells), `%` and `!` (cmd.exe), or a double quote; or if it has characters that are not
+ * seen, which would have to be shown.
  */
 export function formatFileArgument(name: string): string | undefined {
   if (/^[\w.+:=-]+$/.test(name)) return name;
-  if (/["$`\\!%]/.test(name)) return undefined;
+  if (/["$`\\!%]/.test(name) || toVisibleLine(name) !== name) return undefined;
   return `"${name}"`;
 }
 
 /** A command with a file name, or with `<file>` and the name after it if it cannot be given safely */
-function suggestCommand(command: string, name: string): string {
+export function suggestCommand(command: string, name: string): string {
   const argument = formatFileArgument(name);
   return argument === undefined
-    ? `${command} <file> (<file>: ${name}, quoted for your shell)`
+    ? `${command} <file> (<file>: ${toVisibleLine(name)}, quoted for your shell)`
     : `${command} ${argument}`;
 }
 
 /** What the user can do about the copies listed */
 function formatAdvice(copies: ConflictCopy[]): string[] {
   const lines: string[] = [];
-  const withChanges = copies.filter((copy) => copy.verdict === "has-changes" && !copy.ignored);
+  const withChanges = copies.filter(
+    (copy) => copy.verdict === "has-changes" && !copy.ignored && !copy.merged
+  );
   if (withChanges.length > 0) {
     lines.push(
       "",
       "A copy with changes may hold what another computer saved while this one saved too, which",
-      "is not in the library. Merging copies is not available yet. Until then, compare the copy",
-      "with the library, add what is missing with 'ref update' or 'ref edit', and then run:",
-      "  ref conflicts set-aside --force <file>"
+      "is not in the library. See what a merge would change, and then merge it:",
+      "  ref conflicts merge --dry-run <file>",
+      "  ref conflicts merge <file>",
+      "To discard the changes instead: ref conflicts set-aside --force <file>"
     );
     if (withChanges.some((copy) => !copy.clientMarked)) {
       lines.push(
-        "Do not set aside a file that you named yourself and keep there on purpose, such as another",
-        "library: ignore it by name (below)."
+        "Do not merge or set aside a file that you named yourself and keep there on purpose, such as",
+        "another library: references that it does not have could be removed from this one. Ignore it",
+        "by name (below)."
       );
     }
     if (withChanges.some((copy) => copy.clientMarked)) {
@@ -148,6 +166,15 @@ function formatAdvice(copies: ConflictCopy[]): string[] {
         "it a name of your own, or set it aside."
       );
     }
+  }
+  if (copies.some((copy) => copy.merged)) {
+    lines.push(
+      "",
+      "A merged copy is not named again until it changes. Move it out of the folder with:",
+      "  ref conflicts set-aside <file>",
+      "If you have restored the library from a backup since, 'ref conflicts ignore --undo <file>'",
+      "makes it possible to merge it again."
+    );
   }
   if (copies.some((copy) => copy.nameMarkLapsed && !copy.ignored)) {
     lines.push(
@@ -196,11 +223,11 @@ export function formatConflictsList(
 ): string {
   if (copies.length === 0) return `No conflict copies beside ${libraryPath}.`;
   // By columns on the terminal: names can hold wide characters, such as a Japanese computer name
-  const nameWidth = Math.max(...copies.map((copy) => displayWidth(copy.name)));
+  const nameWidth = Math.max(...copies.map((copy) => displayWidth(nameOf(copy))));
   const verdictWidth = Math.max(...copies.map((copy) => describeVerdict(copy).length));
   const rows = copies.map((copy) =>
     [
-      `  ${padEndToWidth(copy.name, nameWidth)}`,
+      `  ${padEndToWidth(nameOf(copy), nameWidth)}`,
       describeVerdict(copy).padEnd(verdictWidth),
       formatTime(copy.mtimeMs),
       formatSize(copy.size),
@@ -224,6 +251,7 @@ function toJson(libraryPath: string, copies: ConflictCopy[]) {
       ignored: copy.ignored,
       ignoredByName: copy.ignoredByName,
       nameMarkLapsed: copy.nameMarkLapsed,
+      merged: copy.merged,
       size: copy.size,
       modified: new Date(copy.mtimeMs).toISOString(),
     })),
@@ -234,9 +262,9 @@ function toJson(libraryPath: string, copies: ConflictCopy[]) {
  * The copies that the arguments name: a file name in the library's folder, or a path.
  * @returns undefined after reporting the arguments that name no copy
  */
-async function selectCopies(
+export async function selectCopies(
   files: string[],
-  context: Context
+  context: ConflictsContext
 ): Promise<ConflictCopy[] | undefined> {
   const selected: ConflictCopy[] = [];
   const errors: string[] = [];
@@ -247,13 +275,15 @@ async function selectCopies(
     const matches = matchCopies(context.copies, file, path);
     const [copy] = matches;
     if (matches.length > 1) {
-      const names = matches.map((match) => match.name).join(", ");
-      errors.push(`${file} can mean more than one copy: ${names}. Give the name exactly.`);
+      const names = matches.map(nameOf).join(", ");
+      errors.push(
+        `${toVisibleLine(file)} can mean more than one copy: ${names}. Give the name exactly.`
+      );
     } else if (copy) {
       if (!selected.includes(copy)) selected.push(copy);
     } else {
       errors.push(
-        `${file} is not a conflict copy beside ${context.config.library}. 'ref conflicts' lists them.`
+        `${toVisibleLine(file)} is not a conflict copy beside ${context.config.library}. 'ref conflicts' lists them.`
       );
     }
   }
@@ -277,25 +307,27 @@ export async function handleConflictsListAction(
     const libraryPath = context.config.library;
     process.stdout.write(
       output === "json"
-        ? `${JSON.stringify(toJson(libraryPath, context.copies), null, 2)}\n`
+        ? `${toVisibleJson(JSON.stringify(toJson(libraryPath, context.copies), null, 2))}\n`
         : `${formatConflictsList(libraryPath, context.copies, { libraryAvailable: !context.libraryError })}\n`
     );
     // As `ref list` does with a library that cannot be loaded
-    if (context.libraryError) exitWithError(context.libraryError.message, ExitCode.INTERNAL_ERROR);
+    if (context.libraryError)
+      exitWithError(messageOf(context.libraryError), ExitCode.INTERNAL_ERROR);
     else setExitCode(ExitCode.SUCCESS);
   } catch (error) {
-    exitWithError(error instanceof Error ? error.message : String(error), ExitCode.INTERNAL_ERROR);
+    exitWithError(messageOf(error), ExitCode.INTERNAL_ERROR);
   }
 }
 
 /**
- * Without arguments, the copies in a known state. Copies of another state only with `--force`.
+ * Without arguments, the copies in a known state. Copies of another state only with `--force`, unless
+ * they were merged.
  * @returns undefined after reporting why there is nothing to do
  */
 async function chooseCopiesToSetAside(
   files: string[],
   force: boolean,
-  context: Context
+  context: ConflictsContext
 ): Promise<ConflictCopy[] | undefined> {
   if (files.length === 0) {
     const copies = context.copies.filter((copy) => copy.verdict === "known-state");
@@ -306,7 +338,9 @@ async function chooseCopiesToSetAside(
   }
   const copies = await selectCopies(files, context);
   if (!copies) return undefined;
-  const refused = force ? [] : copies.filter((copy) => copy.verdict !== "known-state");
+  const refused = force
+    ? []
+    : copies.filter((copy) => copy.verdict !== "known-state" && !copy.merged);
   if (refused.length === 0) return copies;
   for (const copy of refused) {
     const reason = {
@@ -315,7 +349,7 @@ async function chooseCopiesToSetAside(
       "not-a-library": "is not a state of the library",
       "known-state": "",
     }[copy.verdict];
-    process.stderr.write(`Error: ${copy.name} ${reason}. Use --force to set it aside anyway.\n`);
+    process.stderr.write(`Error: ${nameOf(copy)} ${reason}. Use --force to set it aside anyway.\n`);
   }
   setExitCode(ExitCode.ERROR);
   return undefined;
@@ -325,17 +359,17 @@ async function chooseCopiesToSetAside(
  * Without the library, which copies hold nothing new cannot be told: only `ref conflicts` lists them.
  * @returns whether the command must stop
  */
-function refuseWithoutLibrary(context: Context): boolean {
+export function refuseWithoutLibrary(context: ConflictsContext): boolean {
   if (!context.libraryError) return false;
   exitWithError(
-    `${context.libraryError.message}\nRun 'ref conflicts' to list the copies beside the library.`,
+    `${messageOf(context.libraryError)}\nRun 'ref conflicts' to list the copies beside the library.`,
     ExitCode.INTERNAL_ERROR
   );
   return true;
 }
 
 /** @returns whether all were set aside */
-async function setAsideAll(copies: ConflictCopy[], context: Context): Promise<boolean> {
+async function setAsideAll(copies: ConflictCopy[], context: ConflictsContext): Promise<boolean> {
   const { config } = context;
   let isComplete = true;
   for (const copy of copies) {
@@ -345,18 +379,18 @@ async function setAsideAll(copies: ConflictCopy[], context: Context): Promise<bo
         backupDirectory: config.backup.directory,
         maxAgeDays: config.backup.maxAgeDays,
       });
-      process.stdout.write(`Set aside ${copy.name}: ${path}\n`);
+      process.stdout.write(`Set aside ${nameOf(copy)}: ${toVisibleLine(path)}\n`);
       await forgetConflictCopy(copy.name, context.findOptions).catch((error: unknown) => {
         // A new copy under the name would not be told about if it was ignored
-        const reason = error instanceof Error ? error.message : String(error);
+        const reason = messageOf(error);
         process.stderr.write(
-          `Warning: what ref knew of ${copy.name}, such as a mark to ignore it, could not be removed: ${reason}. Once a new copy has that name, run: ${suggestCommand("ref conflicts ignore --undo", copy.name)}\n`
+          `Warning: what ref knew of ${nameOf(copy)}, such as a mark to ignore it, could not be removed: ${reason}. Once a new copy has that name, run: ${suggestCommand("ref conflicts ignore --undo", copy.name)}\n`
         );
       });
     } catch (error) {
       isComplete = false;
-      const reason = error instanceof Error ? error.message : String(error);
-      process.stderr.write(`Error: ${copy.name} was not set aside: ${reason}\n`);
+      const reason = messageOf(error);
+      process.stderr.write(`Error: ${nameOf(copy)} was not set aside: ${reason}\n`);
     }
   }
   return isComplete;
@@ -375,7 +409,7 @@ export async function handleConflictsSetAsideAction(
     const isComplete = await setAsideAll(copies, context);
     setExitCode(isComplete ? ExitCode.SUCCESS : ExitCode.ERROR);
   } catch (error) {
-    exitWithError(error instanceof Error ? error.message : String(error));
+    exitWithError(messageOf(error));
   }
 }
 
@@ -388,7 +422,7 @@ function refuseClientNames(copies: ConflictCopy[]): boolean {
   const refused = copies.filter((copy) => copy.clientMarked);
   for (const copy of refused) {
     process.stderr.write(
-      `Error: ${copy.name} has a name that a sync client gives to conflict copies, and reuses for new ones: --by-name is for files that you named yourself. If you keep it there on purpose, give it a name of your own, or set it aside. To ignore it until it changes: ${suggestCommand("ref conflicts ignore", copy.name)}\n`
+      `Error: ${nameOf(copy)} has a name that a sync client gives to conflict copies, and reuses for new ones: --by-name is for files that you named yourself. If you keep it there on purpose, give it a name of your own, or set it aside. To ignore it until it changes: ${suggestCommand("ref conflicts ignore", copy.name)}\n`
     );
   }
   if (refused.length > 0) setExitCode(ExitCode.ERROR);
@@ -418,10 +452,10 @@ export async function handleConflictsIgnoreAction(
         undo: options.undo === true,
         byName: options.byName === true,
       });
-      process.stdout.write(`${describeIgnoring(copy.name, options)}\n`);
+      process.stdout.write(`${describeIgnoring(nameOf(copy), options)}\n`);
     }
     setExitCode(ExitCode.SUCCESS);
   } catch (error) {
-    exitWithError(error instanceof Error ? error.message : String(error));
+    exitWithError(messageOf(error));
   }
 }

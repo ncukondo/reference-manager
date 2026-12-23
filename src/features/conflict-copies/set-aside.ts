@@ -18,6 +18,7 @@ import { basename, dirname, extname, join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { getLibraryBackupDirectory } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
+import { toVisibleLine } from "../../utils/printable";
 import type { ConflictCopy } from "./find";
 import { originalNameOf } from "./names";
 
@@ -235,13 +236,14 @@ export async function setAsideConflictCopy(
   const base = `${new Date(now).toISOString().replace(/[-:.]/g, "")}-${originalNameOf(copy.name)}`;
 
   const heldPath = getHeldPath(copy, now);
-  if (await exists(heldPath)) throw new Error(`${basename(heldPath)} exists already`);
+  if (await exists(heldPath))
+    throw new Error(`${toVisibleLine(basename(heldPath))} exists already`);
   try {
     await fs.rename(copy.path, heldPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     throw new ConflictCopyChangedError(
-      `${copy.name} is no longer there: a sync client or another command may have moved or deleted it. Run 'ref conflicts' to see the copies now.`
+      `${toVisibleLine(copy.name)} is no longer there: a sync client or another command may have moved or deleted it. Run 'ref conflicts' to see the copies now.`
     );
   }
   let path: string | undefined;
@@ -249,7 +251,7 @@ export async function setAsideConflictCopy(
     const content = await fs.readFile(heldPath);
     if (computeHash(content) !== copy.hash) {
       throw new ConflictCopyChangedError(
-        `${copy.name} has changed since it was listed. It was kept; run the command again.`
+        `${toVisibleLine(copy.name)} has changed since it was listed. It was kept; run the command again.`
       );
     }
     path = await storeCompressed(content, folder, base, fs);
@@ -258,7 +260,7 @@ export async function setAsideConflictCopy(
     if (path) await rm(path, { force: true }).catch(() => {});
     const keptAt = await putBack(heldPath, copy, fs);
     if (keptAt !== copy.path && error instanceof Error) {
-      error.message += ` The copy is kept as ${basename(keptAt)} beside the library; 'ref conflicts' lists it.`;
+      error.message += ` The copy is kept as ${toVisibleLine(basename(keptAt))} beside the library; 'ref conflicts' lists it.`;
     }
     throw error;
   }

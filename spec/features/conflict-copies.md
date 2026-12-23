@@ -2,9 +2,9 @@
 
 When two computers change the library before the sync client has passed the first change on, the client keeps
 one version as the library and renames the other into a conflict copy beside it. `ref` finds such copies,
-names them on every command, and lets the user list, set aside and ignore them. Reasons, sources and the plan
-for merging: `spec/decisions/ADR-019-conflict-copies.md`. Merging (ADR-019, steps 2 and 3) is not
-implemented yet.
+names them on every command, and lets the user list, merge, set aside and ignore them. Reasons and sources:
+`spec/decisions/ADR-019-conflict-copies.md`. Questions about single conflicts in a terminal, and setting a copy
+aside after its merge (ADR-019, step 3), are not implemented yet.
 
 ## Names
 
@@ -41,8 +41,9 @@ Nextcloud), `.sync-conflict-<date>-<time>[-<device>]` (Syncthing), ` <1–3 digi
 `(<1–3 digits>)` (iCloud for Windows, Google). The word alone elsewhere does not mark a name
 (`library_conflicts_notes.json`, `library-conflicts.json`, `library (conflict notes).json`,
 `library (競合メモ).json`). Not marked either, and found by content only: Dropbox in the other languages
-(such as German `Konflikt` and French `conflit`), and a client's numbered duplicate of a marked name
-(`library [Conflict] (1).json`). A copy held by an interrupted `set-aside` (`<name>.set-aside-<pid>-<ms>`)
+(such as German `Konflikt` and French `conflit`), and a numbered duplicate of a name with Google's, ownCloud's
+or Syncthing's mark (`library [Conflict] (1).json`). One of a name with the words in parentheses is marked:
+`library (Taro's conflicted copy 2026-12-22) (1).json`. A copy held by an interrupted `set-aside` (`<name>.set-aside-<pid>-<ms>`)
 keeps the mark of its name. Users rarely give such names. OneDrive's `-<computer name>` and Box's
 `(<address>)` look like names that a user gives (`library-thesis.json`), so they are not marked.
 
@@ -88,19 +89,19 @@ command.
 
 `conflict-copies.json` in the library's backup directory (`backup.directory`, also with `--no-backup`) keeps for
 each candidate its size, mtime, hash, verdict, whether it is like the library, and the marks of `ignore` (by
-content or by name). A candidate whose size and mtime are
+content or by name) and `merge` (the content that was merged). A candidate whose size and mtime are
 unchanged is not read again; one whose content is unchanged is not judged again, except that its hash is
 compared with the library's and the backups' each time: a copy whose content the library has taken over
 becomes `known-state`. A verdict made while the library has no references is not kept: a library not yet
-synced to this computer can still get them. Entries of files that are gone are dropped, except marks to
-ignore a content: a mark to ignore a name goes with its file, since a client may give the name to a new copy.
+synced to this computer can still get them. Entries of files that are gone are dropped, except marks on a
+content (ignored, merged): a mark to ignore a name goes with its file, since a client may give the name to a new copy.
 A file that is there but cannot be examined or read at the moment (`lstat` or the read fails with anything
 but ENOENT) keeps its entry, and a folder that is missing (a drive not mounted) changes nothing. A search
 that saves keeps, for a file that it did not see, an entry that another command made or changed since the
 search read the cache (such as a mark set by `ignore --by-name` on a file that came back after the search
 listed the folder). A cache that cannot be read is empty; one that cannot be written is not an error.
 
-The marks to ignore belong to `ref conflicts ignore`. The cache is changed under the library's lock
+The marks belong to `ref conflicts ignore` and `merge`. The cache is changed under the library's lock
 (ADR-018), on the cache as it is then: a search takes the marks from it, and `ignore` changes only the mark of
 its file, keeping the verdict that the search saved (or none, such as one made while the library was empty).
 So a search, an `ignore` or an `--undo` running at the same time lose nothing of each other. While it waits for
@@ -115,8 +116,8 @@ See: `src/features/conflict-copies/find.ts`
 ## Notice
 
 Every command that loads the library through `createExecutionContext()` (all but `config`, `completion`,
-`conflicts` and `--help`) writes one warning per copy with changes, or unreadable, that is not ignored, to
-stderr, before any TUI starts:
+`conflicts` and `--help`) writes one warning per copy with changes, or unreadable, that is neither ignored nor
+merged, to stderr, before any TUI starts:
 
 ```
 Warning: library-DESKTOP-1AB2C3D.json beside the library may be a sync conflict copy with changes that are not in the library. Run 'ref conflicts' to see what to do.
@@ -139,6 +140,8 @@ See: `src/features/conflict-copies/notice.ts`, `src/cli/execution-context.ts`
 
 ```
 ref conflicts [-o text|json]
+ref conflicts merge [files...] [--dry-run] [--yes] [--prefer library|copy] [--allow-removals]
+                    [--base <file> | --no-base] [-o text|json]
 ref conflicts set-aside [files...] [--force]
 ref conflicts ignore <files...> [--by-name] [--undo]
 ```
@@ -147,14 +150,14 @@ A file is a name in the library's folder, or a path (it contains `/` or `\`). It
 and otherwise without case, as on the file systems of Windows and macOS. One that is not a candidate, or that
 matches more than one without case (the error names them), is an error, and nothing is done.
 
-If the library cannot be loaded, `set-aside` and `ignore` change nothing, give its error and exit with 4.
+If the library cannot be loaded, `merge`, `set-aside` and `ignore` change nothing, give its error and exit with 4.
 
 ### `ref conflicts`
 
-Lists the candidates, oldest first, with verdict, `ignored`, `ignored by name` or `no longer ignored by name`,
-local modification time and size, lined up by terminal columns (names can hold wide characters), and what can
-be done. For a copy with changes that is: compare it, add what
-is missing, then `set-aside --force`; for a file that the user named and keeps there on purpose, such as another
+Lists the candidates, oldest first, with verdict, `merged`, `ignored`, `ignored by name` or `no longer ignored by
+name`, local modification time and size, lined up by terminal columns (names can hold wide characters), and what can
+be done. For a copy with changes that is: `merge --dry-run`,
+then `merge`, or `set-aside --force` to discard them; for a merged one, `set-aside`; for a file that the user named and keeps there on purpose, such as another
 library, not that, but `ignore --by-name`; for a copy with a name marked by a client, never that, but giving
 the file a name of one's own or `set-aside`. `-o json`:
 
@@ -163,7 +166,7 @@ the file a name of one's own or `set-aside`. `-o json`:
   "library": "/path/library.json",
   "copies": [
     { "name": "library-PC.json", "path": "/path/library-PC.json", "verdict": "has-changes",
-      "ignored": false, "ignoredByName": false, "nameMarkLapsed": false, "size": 4523011, "modified": "2026-12-22T01:31:00.000Z" }
+      "ignored": false, "ignoredByName": false, "nameMarkLapsed": false, "merged": false, "size": 4523011, "modified": "2026-12-22T01:31:00.000Z" }
   ]
 }
 ```
@@ -173,10 +176,332 @@ cannot be loaded, the copies are still listed (one may be its good version), wit
 from a backup rather than to set aside or ignore, which cannot be done then; its error is given and the exit
 code is 4, as with `ref list`.
 
+### `ref conflicts merge`
+
+Without files: all copies with changes that are neither ignored nor merged. A file that is named is merged also
+if it is ignored; one in a known state or merged already has nothing to merge (said on stderr, exit 0); an
+unreadable one and one that is `not-a-library` are refused (exit 1), since references that another library
+does not have could be removed. If that is because the library is empty, the message advises to restore a backup.
+
+1. **Plan**, without the lock: read each copy, choose the common ancestor, merge. The copies are planned oldest
+   first, each into the library as the ones before leave it
+2. Print the plan (with `-o json`, at the end). It names **everything that is dropped, of either version** (below)
+3. If a conflict has no decision, or a merge would drop many references without `--allow-removals` (below), write
+   nothing for any copy and exit with **2**, also with `--dry-run`. In a terminal too, until ADR-019, step 3.
+   Otherwise `--dry-run` ends here, with 0
+4. **Confirm**, once for all copies (below)
+5. **Write**, one `Library.write()` per copy: the merge runs again on the draft, under the lock. The result must be
+   just what the plan says, also what is only kept. So **nearly any write by others since the plan stops the merge**,
+   also `ref add` of an unrelated reference, which would be one more that only the library has. Then nothing of this copy
+   is saved, what the others wrote stays, the command says so, names the copies merged before, and exits with 1
+6. Name the backup of the library from before the first copy, to undo the merge, and the `ignore --undo` that is needed
+   after that to merge the copies again: they are recorded as merged (7)
+7. Record the copy as merged: it is not named or merged again until its content changes. It stays in the
+   folder; `set-aside` takes it without `--force`. After restoring the library from a backup,
+   `ignore --undo` takes the record back
+
+| Before writing | Terminal | No terminal, or `-o json` |
+|---|---|---|
+| Something is dropped | Asks `This drops 2 value(s), 1 reference(s). Merge as shown? (y/N)` | Exit 2, nothing written; `--yes` writes |
+| Nothing is dropped | Asks `Merge as shown? (y/N)` | Writes |
+| `--yes` | Writes | Writes |
+
+Dropped means: a value, tag or attachment entry of either version is not in the result, a reference is removed or left
+out, or gets another id, or a finding or notice of `ref check` goes (below). What several copies of a run drop alike
+counts once. An answer other than yes, or Ctrl+C: `Cancelled.`, exit 2. `--yes` stands only for the confirmation, as
+with `attach sync` (`remove` has `--force`, and does not ask without a terminal): not for `--prefer`, nor for
+`--allow-removals`. If several of them are missing, the message names all. With an open conflict it names `--yes` too,
+although nothing may be dropped yet, as the decision drops one of the two values, and advises to look at the plan with
+the decision first. In a terminal, what drops nothing is asked too, as the common ancestor is only inferred and the
+user has just seen the plan.
+
+`--prefer library|copy` decides all conflicts; the other changes of both sides are merged all the same. There is
+no last-write-wins. It does not apply to an attachment that both sides describe differently: the library's entry
+stays, and this is reported. `--base` and `--no-base` together are refused (exit 1).
+
+An error (an unreadable copy, a file missing, a library that cannot be loaded, unknown options) is told in
+words on stderr with exit 1 or 4, also with `-o json`: then there is no JSON on stdout. If only a write fails, the
+JSON is printed too, with `status: "failed"`.
+
+See: `src/features/conflict-copies/merge.ts`, `src/cli/commands/conflicts-merge.ts`
+
+#### Common ancestor
+
+The backups are the states that the library had on this computer. The state from which both versions were made is the
+**split**. Either version can be the copy:
+
+- the other computer's version; or
+- **this computer's own**: a sync client (OneDrive, Dropbox, Nextcloud) renames the version of the computer that
+  synced last, and puts the other one in its place
+
+The backups are **not one line of versions**. After a version that came by sync, and after a merge, they go on with
+something that was not made from the backup before it. So an older backup need not be an ancestor of a newer one, or
+of the copy. A backup can also have a change that one of the two versions never had; taken as the ancestor, it makes
+that version look as if it had undone the change.
+
+- For one version, the split is **the oldest backup from which it differs in the fewest references**: what the
+  version did not change is in it as it was at the split. A reference differs if its content or its
+  `custom.timestamp` does, or if only one of the two has it (unless the other version does not have it either)
+- This is looked for **from the copy**, then, among that backup and the older ones, **from the library**, then
+  again from the copy, and so on **until both give the same backup**
+- Candidates: backups made until the copy's mtime, and the next one if no reference in it was changed after that
+  mtime, as the time of a backup is when its content was *replaced*. The newest 10 are looked at, and older ones
+  while the oldest of these fits best
+- **States can be missing everywhere**, also among the newest backups: a version that came by sync, an edit in a
+  text editor and a write with `--no-backup` are replaced without a backup. So a backup is only taken if it does
+  not look later than the split: no reference in it was changed after the version's, and the version has all that
+  changed since the backup before it. Otherwise the backup before it is tried. The oldest one is not taken if it
+  looks later, or if there are `max_generations` backups, so that older ones may have been deleted
+- What the **oldest** backup has already cannot be compared with a state before it. A reference that is still like
+  that in the ancestor is not used, but merged as if both sides had added it, if a side does not have it like that
+  and it was changed after all that this side is known to have from the ancestor
+- **No common ancestor** if the backup and the copy, or the backup and the library, share too few references:
+  less than half of the smaller of the two (one, if that has fewer than 5), as in "Verdicts". An example is a
+  computer on which `ref add` ran before the library had been synced to it
+- None left, or `--no-base`: a **two-way** merge, which removes nothing. `--base <file>` (a name in the library's
+  backup directory, or a path; compressed or not) is taken without these checks
+
+See: `src/features/conflict-copies/base.ts`, `similarity.ts`
+
+#### What older backups say
+
+A side that differs from the ancestor, while the other side does not, would normally be the one that made a change.
+But if a backup **older** than the ancestor differs from the ancestor there, the side may come from that one, and
+never have had the change that the ancestor has. Then it is not taken for a change:
+
+- A field: a **conflict** (`isUncertain`), if **any** older backup has a value other than the ancestor's, not only if the
+  side has just that value: the side can have changed the field itself after it had missed the change
+- A tag or an attachment entry: it stays, and is listed (`keptElements`)
+- A reference that the side does not have, while an older backup does not have it either, or has it with other values:
+  it stays, and is listed (`kept` with the reason `unseen`)
+
+The cost is a question or a kept reference where the side really went back to an earlier state.
+
+#### What the times say
+
+Each change that `ref` makes gives the reference the time of the change (`custom.timestamp`). It never decides which
+value is right. It shows where the common ancestor may not be the split for a reference, and then a field of
+which only one side differs from the ancestor is a **conflict** (`isUncertain`) instead of being taken, and of tags and
+attachment entries all stay that either side has (`keptElements`):
+
+- The reference of the side that differs is **not later** than the ancestor's: that side cannot simply have changed
+  it. The ancestor may have a change of the other side
+- The reference of the *other* side is as in the ancestor, but **later**: it was changed and changed back, or it undid
+  a change that is not in the ancestor
+
+| Case | Treatment |
+|---|---|
+| Clock of one computer behind, so that a real change is not later than the ancestor | A conflict that would not be needed; nothing is lost |
+| Changed by another program or in a text editor, which leaves the time as it was | Mostly the same. **It can be lost**: see "What is not promised" |
+| The ancestor's reference has no uuid in the file | No time to compare (`ref` never wrote it): merged by the rules below only |
+| A side's reference has no uuid, but the ancestor's has one | Not later: a conflict |
+| No `timestamp`, but a uuid | `created_at` counts as the time, as everywhere |
+
+#### Many removals
+
+What a file lacks looks like removed. So nothing is written (exit 2, also with `--dry-run`) if references would go and
+
+- the version without them has less than half of the other one's references (`unlike`), or
+- they are more than a tenth of the version that has them, and more than 5 (`many`); or
+- they are half of it or more, and more than one (`many`)
+
+The numbers are `MAX_REMOVALS` in `src/features/conflict-copies/merge.ts`. The removals of **all copies of a run**
+count together, for the library against its size at the start of the run. If one copy is over the limit, none is
+merged.
+
+This holds for references removed from the library, and also for references of the copy that are left out because
+the library does not have them (`omitted`): the library can be the small one, if another computer's version took its
+place. The number and the ids are told. `--allow-removals` accepts them. A merge that drops nothing is not stopped,
+however little the copy has in common with the library.
+
+#### Rules
+
+References are matched by `custom.uuid`, and by `id` where a version has no uuid in its file. So a library to which
+both computers gave uuids of their own is matched through a backup without uuids; without such a backup its
+references are taken for different ones, and all of the copy's are added (`--dry-run` shows it). A field is a
+top-level CSL field, or one key of `custom`.
+
+| Situation | Result |
+|---|---|
+| Field changed on one side, or on both to the same value | That value |
+| Changed on both to different values, or changed and removed | **Conflict** |
+| `custom.tags`, file list of `custom.attachments` | Additions and removals of both sides; in doubt (above), all that either side has |
+| `custom.tags` or the file list only in another order | No difference: the library's order stays, nothing is written |
+| `custom.check` | **Never a conflict**: the record with the later `checked_at` (the library's if none is later), or the only one there is, since `ref check` can be run again. Taken as a whole, and only counted in the plan (`checks`), unless a finding or notice goes: see "Records of `ref check`" |
+| A file that both sides describe differently (label, role) | The library's entry, reported |
+| Attachments of both sides in different folders | One conflict for `custom.attachments`: the lists cannot be joined |
+| Attachment entry removed on one side, changed on the other | The entry stays, reported (`keptAttachments`) |
+| `custom.superseded_by`, `superseded_reason`, `superseded_at` | One field, `custom.superseded_by`: its value in a conflict is an object of the three |
+| The merge leaves a `superseded_by` whose successor is missing, or a circle | Kept, reported (`successorProblems`), unless the library had it before |
+| `custom.uuid`, `custom.created_at` | Those of the library |
+| `custom.timestamp` | The later one |
+| Reference added on one side | Added. If another reference has its id, it gets a new one as in `add`, reported |
+| On both sides with the same uuid, but not in the ancestor | Merged two-way: both have it from a state that the ancestor is older than |
+| Added in the copy, and a duplicate of one in the library | Both stay, reported for `ref duplicates` |
+| Removed on one side, unchanged on the other | Removed, unless an older backup makes it doubtful (above). Attached files are left alone |
+| Removed on one side, changed on the other (also if only its `timestamp` is later) | Kept with the changes, reported (`kept` with the reason `changed`) |
+| In the copy only, not in the ancestor, but in another backup | Added; the output says that it may have been removed from the library (`wasInBackup`) |
+| Two-way: on one side only | Kept |
+| Two-way: same reference, a field differs or only one side has it | Conflict; tags and files are joined |
+
+`uuid`, `created_at` and `timestamp` do not count as changed fields. A later `timestamp` alone still keeps a reference
+that the other side removed: it was changed, and the change undone. Where only the `timestamp` is later in the copy,
+the reference is listed as such, and not counted as changed. If a `custom.superseded_by` of the copy holds a uuid that
+the library does not use for that reference, it is translated. The merge is refused (exit 1) if a uuid occurs twice in
+the library or in the copy, or if an id would occur twice in the result; the message for the latter names the uuid of
+the library's reference, for `ref update --uuid`.
+
+Of lists, some rare cases are not told apart:
+
+- Two attachment entries with the same file name, which only an edit by hand makes, are looked up by the name: if one
+  of them goes, it can be missing in the plan
+- The order of the files matters where `attach get` or `attach open` takes the first one of a role. The library's order
+  stays, and that the copy has another is not said
+- A tag that is there twice counts as one: the library's stay as they are, and one that only the copy has, twice, is
+  added twice
+
+See: `src/features/merge/` (`mergeLibraries()`, `Merge` in the library API)
+
+#### Records of `ref check`
+
+`custom.check` is taken as a whole from one side, with its `unverified`, `identifiers`, `sources` and `kept_from`. The
+later check need not have looked at everything: a service can have failed, or `--no-metadata` was given, which the
+record does not say. So a reference is listed with what the other record has and the one taken lacks
+(`droppedFindings`, `droppedNotices`). This counts as dropped, and needs the confirmation:
+
+| In the record left out | Not listed if |
+|---|---|
+| A finding about the work: `retracted`, `withdrawn`, `removed`, `partially_retracted`, `concern`, `version_changed`, or any type not known here | The record taken has one of the same type with the same DOI of the notice or new version. If just one of them has a DOI (PubMed gives none), the type is enough; if none has, the message must be the same |
+| `metadata_mismatch`, `metadata_outdated` | The result has other values in all fields that it names, or another DOI or PMID; or the record taken has a finding about the metadata too, of a comparison of its own (no `kept_from`) or with all these fields |
+| A notice, such as a correction | The record taken has one of the same type and DOI |
+| `unverified` | Always: it finds nothing |
+
+If the two checks were of different works, nothing in the one stands for something in the other: what both
+`identifiers` have of DOI and PMID must be the same, and at least one must be in both. Records without `identifiers`
+(0.39.0 or before) count as of the same work.
+
+The plan advises `ref check --days 0 <id>`: without `--days 0`, a reference that was checked in the last days is
+skipped. A finding about the metadata is also listed if the later check did compare and found the record corrected at
+the source, as this looks the same as `--no-metadata`.
+
+See: `src/features/merge/check-records.ts`
+
+#### Output
+
+Text, for each copy: its common ancestor; conflicts without a decision, with both values and the side whose reference
+was changed later; what is dropped; then, apart from that, what drops nothing (values that only one side has,
+references added, kept or only in the library); then what to check (likely duplicates, kept tags, successors). All are
+listed, none is cut off. Only the number is given for records of `ref check` (all references whose record is not the
+same on both sides, also if only one side has one), and where nothing but `custom.timestamp`, or `uuid` and
+`created_at`, differ.
+
+```
+library-PC.json:
+  Common ancestor: backup of 2026-12-22 10:31 (/cache/20261222T013100000Z-0123456789ab.json.gz); the copy differs from it in 2 reference(s)
+  Values that are dropped: 2
+    Smith-2020 title
+      taken:   "C" (copy)
+      dropped: "B" (library)
+    Lee-2019 custom.tags review
+      taken:   (none) (library)
+      dropped: "review" (copy)
+  Nothing is dropped by the following
+  Added: 1
+    Doe-2021a
+```
+
+The dropped values are found by **comparing both versions with the result**, not from the reasons of the merge: so a
+choice that is wrong because the ancestor was is shown like any other.
+
+- A value of more than 200 characters is cut to the part around the first difference, and marked `(shortened, N
+  characters)`, with `; it differs further on too` if that is not the only one
+- If two values look the same or nearly, such as `é` as one character and as two, other spaces, dashes or Cyrillic
+  letters, the characters that differ are given by number: `Caf<U+00E9>` and `Cafe<U+0301>`
+- Texts from files are tidied for the output (`src/utils/printable.ts`): each entry is one line, with characters that
+  are not visible given by number, in JSON as `\uXXXX`
+- A conflict decided by `--prefer` is marked, also where the other side does not have the field, so that nothing is dropped
+- With several copies, a first line says that they are merged one after another: each plan is for the library as the copies
+  before it leave it. So a reference can be in several plans, a value can be under an id that a later copy changes, and
+  a reference left out for one copy can be added from the next
+
+`-o json` has all, in full:
+
+```json
+{
+  "library": "/path/library.json",
+  "dryRun": false,
+  "backup": "/cache/20261222T093000000Z-ba9876543210.json.gz",
+  "copies": [
+    { "name": "library-PC.json", "path": "/path/library-PC.json", "status": "merged",
+      "base": { "path": "/cache/20261222T013100000Z-0123456789ab.json.gz", "time": "2026-12-22T01:31:00.000Z", "differences": 2 },
+      "updated": [{ "uuid": "...", "id": "Smith-2020", "fields": ["title", "custom.tags"] }],
+      "added": [{ "uuid": "...", "id": "Doe-2021a" }],
+      "needsAllowRemovals": false, "needsYes": true,
+      "droppedValues": [{ "uuid": "...", "id": "Smith-2020", "field": "title", "droppedFrom": "library", "dropped": "B", "taken": "C", "isConflict": true }],
+      "filledValues": [{ "uuid": "...", "id": "Smith-2020", "field": "note", "missingFrom": "copy", "taken": "n" }],
+      "checks": [{ "uuid": "...", "id": "Lee-2019", "takenFrom": "copy", "taken": {}, "dropped": {},
+                   "droppedFindings": [{ "type": "retracted", "message": "..." }], "droppedNotices": [] }],
+      "timeOnly": [], "otherIdentity": [],
+      "removed": [], "omitted": [], "kept": [{ "uuid": "...", "id": "Lee-2019", "removedFrom": "copy", "reason": "unseen" }],
+      "renamed": [{ "uuid": "...", "id": "Doe-2021a", "originalId": "Doe-2021" }],
+      "onlyInLibrary": [],
+      "duplicates": [{ "uuid": "...", "id": "Doe-2021a", "type": "doi", "existing": { "uuid": "...", "id": "Doe-2021" } }],
+      "attachmentDifferences": [], "keptAttachments": [], "successorProblems": [],
+      "keptElements": [{ "uuid": "...", "id": "Smith-2020", "field": "custom.tags", "name": "review", "missingFrom": "copy" }],
+      "conflicts": [{ "uuid": "...", "id": "Smith-2020", "field": "title", "base": "A", "library": "B", "copy": "C",
+                      "later": "copy", "resolution": "copy" }] }
+  ]
+}
+```
+
+`status`: `merged`; `conflicts` (without a decision); `removals` (needs `--allow-removals`; `needsAllowRemovals` and
+`refusedRemovals`, with `reason`, `fromLibrary`, `fromCopy` and, for copies before it in the run, `before`, tell it
+also beside conflicts); `unconfirmed` (needs `--yes`); `failed`; or `planned` (not written, because of `--dry-run` or
+because another copy has conflicts or failed). `needsYes` is true wherever something is dropped or a conflict is open,
+whatever the status. A dropped value has `name` for a tag or a file, no `taken` if the result has nothing there, and
+`isConflict` if `--prefer` decided it, as has a filled one. `backup` is the library from before the merge; it is there
+only after one, and not with `--no-backup`. `base` is `null` for a two-way merge. A conflict has `isUncertain` if only
+one side differs from the ancestor (above); in it, `base`, `library` and `copy` are absent where the field is, and
+`resolution` as long as there is no decision.
+
+#### What is not promised
+
+The common ancestor is inferred: nothing records from which state a version was made. Two property tests show how well
+this works; `MERGE_HISTORIES=1000` runs that many histories for each condition and prints counts:
+
+Both also check that the plan names every value of either version that is not in the result (`unshown`), in all
+histories.
+
+- `merge-histories.test.ts`: one conflict of two computers, with the copy as the other computer's version and as this
+  one's, and with backups complete, thinned, missing at random or without the split
+- `sync-histories.test.ts`: two or three computers in a synced folder, up to three conflicts one after another, copies
+  merged on several computers and several in one run, with 100 and with 8 references. A backup of every write
+
+So the merge can still choose the wrong value. **It does not do so without a word**: whatever is dropped is in the
+plan, with the value taken, and is written only after a yes. Known cases in which the merge does not ask as for a
+conflict, but only lists the choice:
+
+- **A value that a side set back** to what the ancestor has looks unchanged, and the other side's value is taken. The
+  side can have done that by an edit (after `x`, `y`, `x` again), or by the decision of an earlier conflict. It needs an
+  ancestor older than the split, or one that does not know of the earlier decision. Issue #206 (a record of the changes)
+  would close it
+- **A change made in a text editor can be lost.** It leaves the time of the reference as it was, and no backup. If it is
+  the first change after the split, no backup has the state of the split, and all of them have the change already: then
+  it looks as if the other side had undone it
+- **A removal can come back**: with an older ancestor, a tag, file or field that one side removed looks like an addition
+  of the other. It is listed under what drops nothing; a reference that a backup has, as `Added again`
+- If both sides made the same change and one then changed it again, that last value can be taken without a conflict
+- With `--base`, the file is taken as the ancestor as it is: what older backups say is not looked at
+- With `--yes`, nobody sees the plan before the write. Its output still has all, and the backup is named
+
+And without a loss: a clock that is wrong hides what the times tell, or makes needless conflicts; a reference added or
+changed shortly before the split can become one too.
+
 ### `ref conflicts set-aside`
 
-Without files: all copies in a known state (`No copy in a known state to set aside.` on stderr if there are
-none, exit 0). Other copies only with `--force`; without it, each is named on stderr, nothing is done, exit 1.
+Without files: all copies in a known state (`No copy in a known state to set aside.` on stderr if there are none, exit
+0). A merged copy only if it is named. Other copies only with `--force`; without it, each is named on stderr, nothing
+is done, exit 1.
 
 For each copy:
 
@@ -211,19 +536,18 @@ See: `src/features/conflict-copies/set-aside.ts`
 
 ### `ref conflicts ignore`
 
-Marks each copy in the cache, with its hash: it is no longer named until its content changes, also while the
-file is away for a while. With `--by-name`, it is no longer named whatever its content, until `--undo`,
-`set-aside` or the file is gone: for a file that the user named and keeps there on purpose, such as another
-library. It is refused (exit 1, nothing marked) for a name marked by a client, which the client reuses for new
-copies; the error offers giving the file a name of one's own, or `set-aside`. A name mark stops holding, and
-the file is named again (`no longer ignored by name`), once the file is like the library while it was not
-when ignored: a client may have reused a name such as `library-<computer>.json` for a copy. Ignoring it by name
-again renews the mark for its present state. `--undo` takes both marks back, also given with `--by-name`.
-A command suggested in a message gives a name bare if no shell needs quotes for it, otherwise in double quotes
-(`"library (Taro's conflicted copy).json"`), which cmd.exe, PowerShell and POSIX shells all take. A name with a
-character that one of them expands even in double quotes (`$`, a backquote, `\`, `!`, `%`, `"`) is given as
-`<file>`, with the name after it. The marks
-are kept on this computer only. stdout: `Ignoring <name> until it changes.` / `Ignoring <name> by name, whatever its
-content.` / `No longer ignoring <name>.`
+Marks each copy in the cache, with its hash: it is no longer named until its content changes, also while the file is
+away for a while. With `--by-name`, it is no longer named whatever its content, until `--undo`, `set-aside` or the
+file is gone: for a file that the user named and keeps there on purpose, such as another library. It is refused (exit
+1, nothing marked) for a name marked by a client, which the client reuses for new copies; the error offers giving the
+file a name of one's own, or `set-aside`. A name mark stops holding, and the file is named again (`no longer ignored
+by name`), once the file is like the library while it was not when ignored: a client may have reused a name such as
+`library-<computer>.json` for a copy. Ignoring it by name again renews the mark for its present state. `--undo` takes
+both marks back, also given with `--by-name`, and the record of a merge. A command suggested in a message gives a name
+bare if no shell needs quotes for it, otherwise in double quotes (`"library (Taro's conflicted copy).json"`), which
+cmd.exe, PowerShell and POSIX shells all take. A name with a character that one of them expands even in double quotes
+(`$`, a backquote, `\`, `!`, `%`, `"`) is given as `<file>`, with the name after it. The marks are kept on this
+computer only. stdout: `Ignoring <name> until it changes.` / `Ignoring <name> by name, whatever its content.` / `No
+longer ignoring <name>.`
 
 See: `src/cli/commands/conflicts.ts`

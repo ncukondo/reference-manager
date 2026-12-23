@@ -22,6 +22,7 @@ import {
 } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
 import { isClientMarkedName, isConflictCopyName } from "./names";
+import { type LibraryKeys, compareWithLibrary, getLibraryKeys } from "./similarity";
 
 /**
  * - `known-state`: the library has had this content on this computer, so nothing in it can be missing
@@ -50,6 +51,8 @@ export interface ConflictCopy {
    * the name for a copy
    */
   nameMarkLapsed: boolean;
+  /** Its present content was merged into the library, so nothing is left to do */
+  merged: boolean;
   /** At least half of the library's references are in it: a copy of the whole library */
   likeLibrary: boolean;
   /** Its name has a mark that only a sync client gives, such as `conflicted copy` (`isClientMarkedName`) */
@@ -104,6 +107,8 @@ interface CacheEntry {
   /** With the verdict: at least half of the library's references are in it */
   likeLibrary?: boolean;
   ignoredHash?: string;
+  /** By `ref conflicts merge`: the content that was merged */
+  mergedHash?: string;
   ignoredByName?: boolean;
   /** `likeLibrary` when it was ignored by name */
   ignoredLikeLibrary?: boolean;
@@ -129,6 +134,7 @@ function isCacheEntry(value: unknown): value is CacheEntry {
     typeof entry.hash === "string" &&
     (entry.verdict === undefined || VERDICTS.has(String(entry.verdict))) &&
     (entry.ignoredHash === undefined || typeof entry.ignoredHash === "string") &&
+    (entry.mergedHash === undefined || typeof entry.mergedHash === "string") &&
     (entry.likeLibrary === undefined || typeof entry.likeLibrary === "boolean") &&
     (entry.ignoredByName === undefined || typeof entry.ignoredByName === "boolean") &&
     (entry.ignoredLikeLibrary === undefined || typeof entry.ignoredLikeLibrary === "boolean")
@@ -195,46 +201,6 @@ function parseJson(content: Buffer): { value: unknown } | undefined {
   }
 }
 
-interface LibraryKeys {
-  uuids: Set<string>;
-  ids: Set<string>;
-  count: number;
-}
-
-/** Whether a reference of the copy is in the library: by uuid or by id, either is enough */
-function isShared(item: unknown, keys: LibraryKeys): boolean {
-  if (typeof item !== "object" || item === null) return false;
-  const { id, custom } = item as { id?: unknown; custom?: { uuid?: unknown } };
-  // Two computers can give one reference different uuids: each writes new ones for references
-  // that had none in the file. So the id counts too
-  if (typeof custom?.uuid === "string" && keys.uuids.has(custom.uuid)) return true;
-  return typeof id === "string" && keys.ids.has(id);
-}
-
-/** Below this many references in the smaller of the two, one shared reference makes a copy */
-const SMALL_LIBRARY = 5;
-
-/**
- * How a list of references compares with the library (ADR-019, section 1):
- *
- * - `isVersion`: it is a version of the library rather than another library kept beside it. At least
- *   half of the smaller of the two is shared; if the smaller has fewer than 5 references, one shared
- *   is enough. The smaller of the two, because a copy can have far more references than the library
- *   (the other computer imported many) or far fewer (it deleted many). A library made from some of this
- *   one's references passes too; such a file is ignored by name.
- * - `likeLibrary`: at least half of the library's references are in it, as with a copy of the whole
- *   library rather than a library made from part of it.
- */
-function compareWithLibrary(items: unknown[], keys: LibraryKeys) {
-  const smaller = Math.min(items.length, keys.count);
-  const shared = items.filter((item) => isShared(item, keys)).length;
-  const required = smaller < SMALL_LIBRARY ? 1 : Math.ceil(smaller / 2);
-  return {
-    isVersion: smaller > 0 && shared >= required,
-    likeLibrary: keys.count > 0 && shared >= Math.ceil(keys.count / 2),
-  };
-}
-
 interface Judgement {
   verdict: ConflictCopyVerdict;
   /** false if the verdict can change with the library */
@@ -296,11 +262,7 @@ class Judge {
     if (!this.options.library) return undefined;
     if (!this.libraryKeys) {
       const items = await this.options.library.getAll();
-      this.libraryKeys = {
-        uuids: new Set(items.flatMap((item) => (item.custom?.uuid ? [item.custom.uuid] : []))),
-        ids: new Set(items.map((item) => item.id)),
-        count: items.length,
-      };
+      this.libraryKeys = getLibraryKeys(items);
     }
     return this.libraryKeys;
   }
@@ -404,6 +366,7 @@ function describeCopy(
       ignored: ignoredByName || known?.ignoredHash === hash,
       ignoredByName,
       nameMarkLapsed,
+      merged: known?.mergedHash === hash,
       likeLibrary,
     },
     entry: {
@@ -471,11 +434,12 @@ export async function findConflictCopies(
   return copies.sort((a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name));
 }
 
-/** The marks of `ref conflicts ignore` in an entry */
+/** The marks of `ref conflicts ignore` and `ref conflicts merge` in an entry */
 function takeMarks(
   entry: CacheEntry | undefined
-): Pick<CacheEntry, "ignoredHash" | "ignoredByName" | "ignoredLikeLibrary"> {
+): Pick<CacheEntry, "ignoredHash" | "mergedHash" | "ignoredByName" | "ignoredLikeLibrary"> {
   return {
+    ...(entry?.mergedHash && { mergedHash: entry.mergedHash }),
     ...(entry?.ignoredHash && { ignoredHash: entry.ignoredHash }),
     ...(entry?.ignoredByName && { ignoredByName: true }),
     ...(entry?.ignoredLikeLibrary && { ignoredLikeLibrary: true }),
@@ -483,13 +447,19 @@ function takeMarks(
 }
 
 function withoutMarks(entry: CacheEntry): CacheEntry {
-  const { ignoredHash: _hash, ignoredByName: _name, ignoredLikeLibrary: _like, ...rest } = entry;
+  const {
+    ignoredHash: _hash,
+    mergedHash: _merged,
+    ignoredByName: _name,
+    ignoredLikeLibrary: _like,
+    ...rest
+  } = entry;
   return rest;
 }
 
 /**
- * A mark to ignore a content stays while the file is away, as a sync client may bring it back. A mark
- * to ignore a name goes: a client may give the name to a new copy.
+ * A mark on a content (ignored, merged) stays while the file is away, as a sync client may bring it
+ * back. A mark to ignore a name goes: a client may give the name to a new copy.
  *
  * @param seen - The cache that the search read: an entry that differs from it, or that is not in it, was
  * changed since by another command, for a file that the search did not see, and stays as it is
@@ -499,7 +469,7 @@ function keepMarksOfAbsentFiles(next: Cache, cache: Cache, seen: Cache = cache):
     if (next[name]) continue;
     if (JSON.stringify(entry) !== JSON.stringify(seen[name])) {
       next[name] = entry;
-    } else if (entry.ignoredHash) {
+    } else if (entry.ignoredHash || entry.mergedHash) {
       const { ignoredByName: _name, ignoredLikeLibrary: _like, ...kept } = entry;
       next[name] = kept;
     }
@@ -575,7 +545,8 @@ export async function ignoreConflictCopy(
         : { size: copy.size, mtimeMs: copy.mtimeMs, hash: copy.hash };
     let marks: CacheEntry | undefined;
     if (flags.undo) {
-      // Both marks go, with or without byName
+      // All marks go, with or without byName. That of a merge too: it may have been undone by
+      // restoring a backup
     } else if (flags.byName) {
       // Renewed if it lapsed: the user has seen that it holds most of the library
       const { ignoredLikeLibrary: _like, ...kept } = takeMarks(saved);
@@ -585,6 +556,23 @@ export async function ignoreConflictCopy(
       marks = { ...entry, ...takeMarks(saved), ignoredHash: copy.hash };
     }
     cache[copy.name] = marks ?? entry;
+    return cache;
+  });
+}
+
+/**
+ * Remember that this content of a copy was merged into the library: it is not told about or merged
+ * again until it changes.
+ *
+ * @throws if the mark cannot be saved
+ */
+export async function markConflictCopyMerged(
+  copy: ConflictCopy,
+  options: FindConflictCopiesOptions
+): Promise<void> {
+  await updateCache(getCachePath(options), options, (cache) => {
+    const saved = cache[copy.name] ?? { size: copy.size, mtimeMs: copy.mtimeMs, hash: copy.hash };
+    cache[copy.name] = { ...saved, mergedHash: copy.hash };
     return cache;
   });
 }

@@ -68,10 +68,13 @@ reference-manager/
 │   │   │   ├── detector.ts
 │   │   │   ├── detector.test.ts
 │   │   │   └── types.ts           # Duplicate detection type definitions
-│   │   ├── merge/                 # 3-way merge
+│   │   ├── merge/                 # Merge of two versions of a library
 │   │   │   ├── index.ts
-│   │   │   ├── three-way.ts
-│   │   │   ├── three-way.test.ts
+│   │   │   ├── merge-libraries.ts # The merge, and applying it to a draft
+│   │   │   ├── check-records.ts   # What `ref check` recorded: the later one
+│   │   │   ├── choices.ts         # What was taken and dropped of each side
+│   │   │   ├── match.ts           # Which references are the same
+│   │   │   ├── fields.ts          # Fields of one reference
 │   │   │   └── types.ts           # Merge type definitions
 │   │   ├── fulltext/              # Full-text file management
 │   │   │   ├── index.ts

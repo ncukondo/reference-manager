@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Breaking changes, each described below:
+
+- Library API: `Merge.threeWayMerge()` is replaced by `Merge.mergeLibraries()`, which has other arguments, results and
+  types (Changed: #136)
+
+### Added
+
+- **`ref conflicts merge`** (#136, ADR-019, second step) merges conflict copies of sync clients into the library.
+  It finds the last state that both computers had among the backups and keeps the changes of both: different
+  fields of one reference, tags, attachment entries, additions and removals
+  - A field that both computers changed to different values is a conflict: both values are shown, nothing is
+    written, and the exit code is 2. `--prefer library` or `--prefer copy` decides all conflicts
+  - The plan lists every value, tag, attachment entry and reference of either version that is dropped, and what is taken
+    instead. In a terminal, the merge asks before it writes. Without one, or with `-o json`, it exits with 2 if something is
+    dropped, unless `--yes` is given. At the end it names the backup that undoes the merge
+  - Records of `ref check` are no conflict: the later one is taken, and the plan has only their number, unless a finding
+    such as a retraction, or a notice such as a correction, would go. Tags in another order are no difference
+  - `--dry-run` shows the plan, `-o json` gives plan, conflicts and result as JSON, `--base <file>` names the
+    backup to start from, and `--no-base` merges without one
+  - The copy can be the version of the other computer or of this one, and there can have been conflicts before
+  - If many references would be removed by all copies together, or one version has less than half of the other's,
+    nothing is written and the exit code is 2. `--allow-removals` accepts it
+  - A field is a conflict also if it is not certain which side changed it. A tag, attachment or reference stays then, and
+    is listed
+  - The common state is inferred from the backups, so look at the plan: where a change was made in a text editor, or a
+    value was set back to an earlier one, the wrong value can be taken, and only the plan shows it (see the README)
+  - A reference that one side removed and the other changed stays. Works added on both computers stay as two
+    references and are listed as likely duplicates
+  - A merged copy is not named or merged again until it changes, and `ref conflicts set-aside <file>` takes it
+    without `--force`. `ref conflicts` and its JSON (`merged`) show it
+- Shell completion offers the options of subcommands, such as `ref conflicts merge --<TAB>`, and the values of
+  `--prefer`
+
+### Changed
+
+- **BREAKING (library API): `Merge.threeWayMerge()` is replaced by `Merge.mergeLibraries()`** (#136). It follows the
+  rules above and reports conflicts instead of taking the value with the later timestamp. The types of the old
+  function (`ItemConflict`, `MergeStatus`, `PreferOption`) are gone, and `FieldConflict`, `MergeOptions` and
+  `MergeResult` have other fields. To move:
+  - `threeWayMerge(base, local, remote, options)` is now `mergeLibraries({ base, library, copy }, options)`. Each
+    version is an object with `items`; without `base` it merges two-way
+  - The option `prefer` is `decide`, a function that gives `"library"`, `"copy"` or `undefined` for each conflict
+  - In the result, `merged` is `items`, `localOnly` is `onlyInLibrary`, `remoteOnly` is `added`, `deletedInLocal` is
+    `omitted`, and `deletedInRemote` is `removed`. `conflicts` has one entry for each field, with `library`, `copy`
+    and `resolution` for `local`, `remote` and `resolved`. There is no `status`
+  - A conflict without a decision leaves the library's value in `items`, so check `openConflicts(result)` before you
+    save them
+
 ## [0.40.0] - 2026-12-23
 
 **After upgrading, run `ref check --all --days 0` once**: an `ok` that an earlier version saved may hide a retraction

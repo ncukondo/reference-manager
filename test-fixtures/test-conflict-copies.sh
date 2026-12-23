@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Manual verification for conflict copies made by sync clients (#136, ADR-019 step 1).
+# Manual verification for conflict copies made by sync clients (#136, ADR-019 steps 1 and 2).
 # Two computers are simulated in temporary folders: a sync conflict is a file renamed beside the
 # library. No cloud drive is used.
 # Usage: ./test-fixtures/test-conflict-copies.sh
@@ -140,6 +140,44 @@ cli conflicts set-aside --force library-thesis.json >/dev/null
 sed -E 's/"title": ?"[^"]*"/"title": "A new copy"/' "$LIB" > "$THESIS"
 ERR="$(cli show Smith2020 2>&1 >/dev/null)"
 expect_contains "after set-aside a new file of that name is named" "$ERR" "library-thesis.json beside the library $NOTICE"
+
+echo "ref conflicts merge"
+cli conflicts set-aside --force library-thesis.json >/dev/null
+COPY="$TEST_DIR/cloud/library-PC-B.json"
+rm -rf "$TEST_DIR/backups-b"
+cp "$LIB" "$LIB_B"
+cli_b update Smith2020 --set "volume=12" >/dev/null 2>&1
+cli update Smith2020 --set "note=Merged on A" >/dev/null 2>&1
+cp "$LIB_B" "$COPY"
+OUT="$(cli conflicts merge --dry-run 2>&1)"
+expect_contains "the plan names the common ancestor" "$OUT" "Common ancestor: backup of"
+expect_contains "the plan names the changed field" "$OUT" "Smith2020 volume: \"12\" (copy)"
+expect_not_contains "--dry-run changes nothing" "$(cat "$LIB")" '"volume"'
+expect_exit "writes without a terminal, as nothing is dropped" 0 cli conflicts merge
+OUT="$(cat "$LIB")"
+expect_contains "the change of B is in the library" "$OUT" '"volume": "12"'
+expect_contains "the change of A stays" "$OUT" "Merged on A"
+ERR="$(cli show Smith2020 2>&1 >/dev/null)"
+expect_not_contains "a merged copy is not named again" "$ERR" "$NOTICE"
+expect_exit "a merged copy is set aside without --force" 0 cli conflicts set-aside library-PC-B.json
+
+echo "ref conflicts merge with a conflict"
+cp "$LIB" "$LIB_B"
+cli_b update Smith2020 --set "title=Title of B" >/dev/null 2>&1
+cli update Smith2020 --set "title=Title of A" >/dev/null 2>&1
+cp "$LIB_B" "$COPY"
+expect_exit "exits with 2 without a decision" 2 cli conflicts merge
+OUT="$(cli conflicts merge -o json 2>/dev/null || true)"
+expect_contains "json gives the conflict" "$OUT" '"field": "title"'
+expect_contains "nothing was written" "$(cat "$LIB")" "Title of A"
+expect_exit "--prefer copy needs --yes, as a value is dropped" 2 cli conflicts merge --prefer copy
+OUT="$(cli conflicts merge --prefer copy 2>/dev/null || true)"
+expect_contains "the plan names the value that is taken" "$OUT" 'taken:   "Title of B" (copy)'
+expect_contains "the plan names the value that is dropped" "$OUT" 'dropped: "Title of A" (library)'
+expect_contains "nothing was written without --yes" "$(cat "$LIB")" "Title of A"
+OUT="$(cli conflicts merge --prefer copy --yes 2>&1)"
+expect_contains "the end tells how to undo the merge" "$OUT" "To undo the merge, decompress the backup"
+expect_contains "the value of the copy is taken" "$(cat "$LIB")" "Title of B"
 
 echo
 echo "PASS: $PASS  FAIL: $FAIL"

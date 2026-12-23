@@ -13,13 +13,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withLibraryLock } from "../../core/library-lock";
+import type { ConflictCopy } from "../../features/conflict-copies/find";
+import { formatConflictCopyNotice } from "../../features/conflict-copies/notice";
 import { getLibraryBackupDirectory } from "../../utils/backup";
 import { displayWidth } from "../../utils/display-width";
 import {
+  formatConflictsList,
   formatFileArgument,
   handleConflictsIgnoreAction,
   handleConflictsListAction,
   handleConflictsSetAsideAction,
+  suggestCommand,
 } from "./conflicts";
 
 /** Hold the library's lock, as another command would, until the function returned is called */
@@ -108,8 +112,9 @@ describe("ref conflicts", () => {
       expect(text).toMatch(/library-DESKTOP-1AB2C3D\.json +has changes +2026-12-20 10:31/);
       expect(text).toMatch(/library 2\.json +known state +2026-12-21 10:31/);
       expect(text).toMatch(/library-2024\.json +not a library +2026-12-22 10:31/);
+      expect(text).toContain("ref conflicts merge --dry-run <file>");
       expect(text).toContain("ref conflicts set-aside --force <file>");
-      expect(text).toContain("Do not set aside a file that you named yourself");
+      expect(text).toContain("Do not merge or set aside a file that you named yourself");
       expect(text).toContain("ref conflicts ignore --by-name <file>");
       expect(text.indexOf("DESKTOP")).toBeLessThan(text.indexOf("library 2.json"));
       expect(err()).toBe("");
@@ -131,6 +136,7 @@ describe("ref conflicts", () => {
             ignored: false,
             ignoredByName: false,
             nameMarkLapsed: false,
+            merged: false,
             size: expect.any(Number),
             modified: new Date(2026, 11, 20, 10, 31).toISOString(),
           },
@@ -453,6 +459,20 @@ describe("ref conflicts", () => {
 
       expect(out()).toMatch(/library-old\.json +has changes, ignored/);
     });
+  });
+});
+
+describe("names of files with characters that are not seen", () => {
+  it("are shown with them, and not suggested as they are", () => {
+    const name = "library-x\n\u202ey.json";
+    const shown = "library-x<U+000A><U+202E>y.json";
+    expect(formatFileArgument(name)).toBeUndefined();
+    expect(suggestCommand("ref x", name)).toBe(
+      `ref x <file> (<file>: ${shown}, quoted for your shell)`
+    );
+    const copy = { name, verdict: "has-changes", mtimeMs: 0, size: 1 } as ConflictCopy;
+    expect(formatConflictsList("/library.json", [copy])).toContain(`  ${shown}  has changes`);
+    expect(formatConflictCopyNotice(copy)).toMatch(/^library-x<U\+000A><U\+202E>y\.json beside/);
   });
 });
 
