@@ -6,13 +6,10 @@
  * option is pre-selected.
  */
 
-import { render } from "ink";
-import { createElement } from "react";
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { LibraryAccess } from "../../core/library-interface.js";
-import { restoreStdinAfterInk } from "../interactive/alternate-screen.js";
-import { Select } from "../interactive/components/index.js";
 import type { SelectOption } from "../interactive/components/index.js";
+import { runSelectPrompt } from "../interactive/select-prompt.js";
 import { markGroupDuplicates } from "../operations/duplicates.js";
 import type { DuplicateGroup } from "./scanner.js";
 import { suggestKeeper } from "./scanner.js";
@@ -28,39 +25,12 @@ export interface DuplicateFixResult {
   marked: string[];
   /** References that could not be marked, with the reason */
   failed: { id: string; error: string }[];
+  /** Set if the user ended the fixes with Ctrl-C: this group and those after it were left as they are */
+  interrupted?: true;
 }
 
 /** Sentinel value for the "leave this group alone" option. */
 const SKIP = "__skip__";
-
-function selectKeeper(message: string, options: SelectOption<string>[]): Promise<string | null> {
-  return new Promise<string | null>((resolve) => {
-    let selected: string | null = null;
-
-    const { waitUntilExit } = render(
-      createElement(Select<string>, {
-        options,
-        message,
-        onSelect: (value: string) => {
-          selected = value;
-        },
-        onCancel: () => {
-          selected = null;
-        },
-      })
-    );
-
-    waitUntilExit()
-      .then(() => {
-        restoreStdinAfterInk();
-        resolve(selected);
-      })
-      .catch(() => {
-        restoreStdinAfterInk();
-        resolve(null);
-      });
-  });
-}
 
 /** One-line description of a candidate, enough to tell versions of the same work apart. */
 export function describeCandidate(item: CslItem, suggested: boolean): string {
@@ -112,14 +82,18 @@ export async function runDuplicateFixInteraction(
 
   for (const group of groups) {
     const suggested = suggestKeeper(group.items);
-    const choice = await selectKeeper(describeGroup(group), buildOptions(group, suggested));
+    const answer = await runSelectPrompt(describeGroup(group), buildOptions(group, suggested));
 
-    if (choice === null || choice === SKIP) {
+    if (answer.type === "interrupted") {
+      result.interrupted = true;
+      break;
+    }
+    if (answer.type === "cancelled" || answer.value === SKIP) {
       result.skipped++;
       continue;
     }
 
-    const keeper = group.items.find((item) => item.id === choice);
+    const keeper = group.items.find((item) => item.id === answer.value);
     if (!keeper) {
       result.skipped++;
       continue;

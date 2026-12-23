@@ -154,6 +154,9 @@ async function runFix(result: DuplicatesCommandResult, context: ExecutionContext
     `Fixed ${fixResult.fixed} group${fixResult.fixed === 1 ? "" : "s"}, ` +
       `marked ${fixResult.marked.length}, skipped ${fixResult.skipped}.\n`
   );
+  if (fixResult.interrupted) {
+    process.stderr.write("Stopped with Ctrl-C. The other groups were left as they are.\n");
+  }
 }
 
 export async function handleDuplicatesAction(
