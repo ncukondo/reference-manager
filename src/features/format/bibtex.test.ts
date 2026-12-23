@@ -133,6 +133,13 @@ describe("BibTeX Output Formatter", () => {
       expect(result).toContain(`editor = ${expected}`);
     });
 
+    it("should write a family name alone as it is, also with a comma or 'and' (#187)", () => {
+      const author = [{ family: "Example, Group" }, { family: "Rock and Roll" }];
+      expect(formatBibtex([{ ...book, author }])).toContain(
+        "author = {Example, Group and Rock and Roll}"
+      );
+    });
+
     it("should format single author", () => {
       const result = formatBibtex([book]);
 

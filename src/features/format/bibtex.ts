@@ -29,6 +29,14 @@ type BibtexName = {
   suffix?: string | undefined;
 };
 
+/** What BibTeX reads as the end of a name or of its part, or (`=`) as the label of a part */
+const NAME_SEPARATOR = /[,=]|(?:^|\s)and(?:\s|$)/i;
+
+/** Put a part of a name in braces if it holds what BibTeX would read as a separator */
+function protectNamePart(part: string | undefined): string {
+  return part && NAME_SEPARATOR.test(part) ? `{${part}}` : part || "";
+}
+
 /**
  * Format a single name as "van Family, Jr, Given", or an organization in braces, without which
  * BibTeX reads its last word as the family name
@@ -37,13 +45,16 @@ function formatBibtexName(name: BibtexName): string {
   if (name.literal) {
     return `{${name.literal}}`;
   }
-  const family = [name["dropping-particle"], name["non-dropping-particle"], name.family]
-    .filter(Boolean)
-    .join(" ");
-  const given = name.given || "";
+  const particles = [name["dropping-particle"], name["non-dropping-particle"]].filter(Boolean);
+  if (particles.length === 0 && !name.given && !name.suffix) {
+    // Not in braces: alone in them, it would be an organization
+    return name.family || "";
+  }
+  const family = [...particles, name.family].filter(Boolean).map(protectNamePart).join(" ");
+  const given = protectNamePart(name.given);
   if (name.suffix) {
     // The comma after the suffix stays without a given name: with one comma, it would be that name
-    return `${family}, ${name.suffix}, ${given}`.trimEnd();
+    return `${family}, ${protectNamePart(name.suffix)}, ${given}`.trimEnd();
   }
   return given ? `${family}, ${given}` : family;
 }

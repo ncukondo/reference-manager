@@ -123,6 +123,36 @@ describe("organizations in BibTeX (#187)", () => {
     expect(item?.editor).toEqual(names);
   });
 
+  const berg = { family: "Berg", given: "Jan" };
+  it.each([
+    [{ family: "King", given: "Ann", suffix: "MD, PhD" }],
+    [{ family: "King", suffix: "MD, PhD" }],
+    [{ family: "King", given: "Ann", suffix: "MD and PhD" }],
+    [{ family: "King", given: "Ann", suffix: "and" }],
+    [{ family: "King", given: "Ann", suffix: "a=b" }],
+    [{ family: "King, Esq", given: "Ann, B", suffix: "Jr" }],
+    [{ family: "Rock and Roll", given: "and", suffix: "Jr" }],
+    [{ family: "King, Esq", given: "Ann" }],
+    [{ family: "King", given: "Ann and Bob" }],
+    [{ family: "Berg, X", given: "Jan", "non-dropping-particle": "van der" }],
+    [{ family: "Anderson", given: "Andy", suffix: "Jr" }],
+  ])("should give the same name after export and import: %j", (name) => {
+    const names = [berg, name, berg];
+    const items = [{ id: "a", type: "book", title: "T", author: names, editor: names }];
+    const [item] = parseBibtex(formatBibtex(items)).items;
+    expect(item?.author).toEqual(names);
+    expect(item?.editor).toEqual(names);
+  });
+
+  it("should keep the text of a particle with a separator, and the other parts", () => {
+    const name = { ...berg, "dropping-particle": "van, der", suffix: "Jr" };
+    const items = [{ id: "a", type: "book", title: "T", author: [name, berg] }];
+    expect(parseBibtex(formatBibtex(items)).items[0]?.author).toEqual([
+      { family: "van, der Berg", given: "Jan", suffix: "Jr" },
+      berg,
+    ]);
+  });
+
   // Far below a second; the limit is for slow machines
   it("should read long lists fast", () => {
     const start = performance.now();
@@ -219,6 +249,14 @@ describe("long values of RIS and NBIB", () => {
     expect(performance.now() - start).toBeLessThan(5_000);
   });
 
+  it("should read a value with a line separator (U+2028)", () => {
+    const spaces = " ".repeat(100_000);
+    const start = performance.now();
+    const { items } = parseNbib(`PMID- 1\nTI  - ${spaces}x\u2028y\nAB  - z\n`);
+    expect(items[0]).toMatchObject({ PMID: "1", title: "x\u2028y", abstract: "z" });
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
+
   it("should keep the identifiers without what follows them", () => {
     const [item] = parseNbib(
       "PMID- 1\nTI  - T\nAID - S1  [pii]\nAID - 10.1000/a   [doi] x [doi]\nIS  - 1234-5678   (Print)\n"
@@ -285,6 +323,15 @@ CN  -
     expect(items).toMatchObject([
       { PMID: "1", title: "T" },
       { PMID: "2", title: "U" },
+    ]);
+  });
+
+  it("should not take a private-use character of a name for an organization", () => {
+    const { items } = parseNbib(`PMID- 1\nTI  - T\nFAU - \ue0000\nAU  - \ue0010\nCN  - ${WHO}\n`);
+    expect(items[0]?.author).toEqual([
+      { family: "\ue0000" },
+      { family: "\ue0010" },
+      { literal: WHO },
     ]);
   });
 
