@@ -376,6 +376,58 @@ describe("check command", () => {
     });
   });
 
+  describe("differences only in notation (#209)", () => {
+    const diff = (field: string) => ({ field, local: "Med. Teach.", remote: "Medical Teacher" });
+    const base = { checkedAt: "2026-02-15T10:00:00.000Z", checkedSources: ["crossref"] };
+    const result = (counts: number[]): CheckOperationResult => ({
+      results: counts.map((n, i) => ({
+        ...base,
+        id: `ref-${i}`,
+        uuid: `uuid-${i}`,
+        status: "ok",
+        findings: [],
+        ...(n > 0 && { notationDiffs: Array.from({ length: n }, (_, j) => diff(`field-${j}`)) }),
+      })),
+      summary: {
+        total: counts.length,
+        ok: counts.length,
+        warnings: 0,
+        unverified: 0,
+        skipped: 0,
+        notationDifferences: counts.reduce((a, b) => a + b, 0),
+      },
+    });
+
+    it("are told once by their number, after the summary", () => {
+      const lines = formatCheckTextOutput(result([2, 0, 1])).split("\n");
+      expect(lines.slice(-2)).toEqual([
+        "Summary: 3 checked, 3 ok",
+        "Not reported: 3 differences only in notation, in 2 references",
+      ]);
+      expect(lines.join()).not.toContain("Teach");
+      expect(formatCheckTextOutput(result([1]))).toContain(
+        "Not reported: 1 difference only in notation, in 1 reference"
+      );
+      expect(formatCheckTextOutput(result([0]))).not.toContain("notation");
+    });
+
+    it("are a number for each result and in the summary of the JSON output", () => {
+      const output = formatCheckJsonOutput(result([2, 0]));
+      expect(output.results).toEqual([
+        {
+          ...base,
+          id: "ref-0",
+          uuid: "uuid-0",
+          status: "ok",
+          findings: [],
+          notationDifferences: 2,
+        },
+        { ...base, id: "ref-1", uuid: "uuid-1", status: "ok", findings: [] },
+      ]);
+      expect(output.summary.notationDifferences).toBe(2);
+    });
+  });
+
   describe("formatCheckJsonOutput", () => {
     it("should return valid JSON structure", () => {
       const result: CheckOperationResult = {

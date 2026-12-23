@@ -458,7 +458,7 @@ See `spec/features/pagination.md` for complete specification.
 |------|---------|
 | `0` | Success |
 | `1` | General error (validation, not found, duplicate) |
-| `2` | Stopped without a change because a decision is missing: user cancelled (`remove`, `completion install`, `attach sync`, `edit` aborted after a validation error); for `conflicts merge`, a conflict without `--prefer`, many removals without `--allow-removals`, or, without a terminal, dropped values without `--yes` (`features/conflict-copies.md`) |
+| `2` | Stopped without a change because a decision is missing: user cancelled (`remove`, `completion install`, `attach sync`, `edit` aborted after a validation error); for `conflicts merge`, many removals without `--allow-removals`, or, without a terminal, a conflict without `--prefer` or dropped values without `--yes` (`features/conflict-copies.md`) |
 | `3` | Parse error (invalid JSON) |
 | `4` | I/O error |
 | `130` | Ended by SIGINT (Ctrl+C) |
@@ -467,7 +467,7 @@ See `spec/features/pagination.md` for complete specification.
 A command that finished in spite of the signal exits with `0`. See `spec/features/write-safety.md`.
 
 At a prompt, Ctrl+C is read as a key, like Ctrl+D: the prompt ends without an answer, and a command that
-then stops (`remove`, `completion install`, the questions of `attach sync` and of `attach open` in a
+then stops (`remove`, `completion install`, the questions of `conflicts merge`, of `attach sync` and of `attach open` in a
 terminal) prints `Cancelled.` and exits with `2`, not `130`.
 
 ## Configuration

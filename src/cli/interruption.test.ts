@@ -43,6 +43,18 @@ describe("interruption", () => {
     expect(process.exitCode).toBe(0);
   });
 
+  it.each(signals)(
+    "changes nothing once the work is done, but a second one ends: %s",
+    async (signal) => {
+      setExitCode(ExitCode.SUCCESS);
+      interruption.ignoreInterruptions();
+      process.emit(signal, signal);
+      expect([process.exitCode, interruption.interruptionSignal.aborted]).toEqual([0, false]);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(countListeners()).toEqual(listenersBefore);
+    }
+  );
+
   it("aborts with an InterruptedError that names the signal", async () => {
     process.emit("SIGTERM", "SIGTERM");
     // The module is loaded again for each test, as is what it imports
@@ -66,9 +78,48 @@ describe("interruption", () => {
     expect(process.exitCode).toBe(0);
   });
 
-  it("leaves the second signal to Node, which ends the process", () => {
-    process.emit("SIGINT", "SIGINT");
-    expect(countListeners()).toEqual(listenersBefore);
+  it.each(signals)(
+    "leaves the second signal to Node, which ends the process: %s",
+    async (signal) => {
+      process.emit(signal, signal);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(countListeners()).toEqual(listenersBefore);
+    }
+  );
+
+  it("is still listening when the other listeners of the first SIGINT are called", () => {
+    // signal-exit, which Ink loads, ends the process if it is the only one
+    let others: number | undefined;
+    const signalExit = () => {
+      others = process.listenerCount("SIGINT") - 1;
+    };
+    process.on("SIGINT", signalExit);
+    try {
+      process.emit("SIGINT", "SIGINT");
+    } finally {
+      process.off("SIGINT", signalExit);
+    }
+    expect(others).toBe((listenersBefore[0] ?? 0) + 1);
+  });
+
+  describe("renewInterruptionHandlers", () => {
+    it("registers the handlers again, once each", () => {
+      const added = vi.spyOn(process, "on");
+      const before = countListeners();
+      interruption.renewInterruptionHandlers();
+      expect(added.mock.calls.map(([signal]) => signal)).toEqual(signals);
+      expect(countListeners()).toEqual(before);
+
+      process.emit("SIGINT", "SIGINT");
+      expect(interruption.interruptionSignal.aborted).toBe(true);
+    });
+
+    it("leaves the second signal to Node also if the first has arrived", async () => {
+      process.emit("SIGINT", "SIGINT");
+      await new Promise((resolve) => setImmediate(resolve));
+      interruption.renewInterruptionHandlers();
+      expect(countListeners()).toEqual(listenersBefore);
+    });
   });
 
   describe("savingOnInterruption (#210)", () => {

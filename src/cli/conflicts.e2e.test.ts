@@ -1,12 +1,15 @@
 /**
  * Conflict copies made by a sync client, with two computers simulated in temporary folders
- * (ADR-019, steps 1 and 2). No cloud drive is used: a sync client's conflict is a renamed file.
+ * (ADR-019). No cloud drive is used: a sync client's conflict is a renamed file.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isolateFrom, nodeCli, startProcess } from "../../test-fixtures/cli-process.js";
+import { uuidOf } from "../../test-fixtures/in-memory-library.js";
+import { Library } from "../core/library.js";
 
 let directory: string;
 let config: string;
@@ -226,8 +229,23 @@ describe("ref conflicts merge", () => {
     ]);
     expect(read(a.library)).toHaveLength(2);
 
+    // Moved out of the synced folder, into this computer's backups
+    expect(fs.existsSync(copy)).toBe(false);
+    const [, stored = ""] = /^Set aside library-PCB\.json: (.*)$/m.exec(merged.stdout) ?? [];
+    expect(stored.startsWith(a.backups)).toBe(true);
     expect(warnings((await run(a, "list")).stderr)).toBe("");
     expect((await run(a, "conflicts", "merge", "--yes")).stdout).toContain("No conflict copy");
+  }, 120_000);
+
+  it("leaves the copy with --keep, and does not name it again", async () => {
+    const { a, b, copy } = createPcs([reference("a", UUID_A), reference("b", UUID_B)]);
+    await run(a, "update", "a", "--set", "title=From A");
+    await run(b, "update", "b", "--set", "note=From B");
+    fs.renameSync(b.library, copy);
+    const merged = await run(a, "conflicts", "merge", "--yes", "--keep", "-o", "json");
+    expect(JSON.parse(merged.stdout).copies[0]).not.toHaveProperty("setAside");
+    expect(fs.existsSync(copy)).toBe(true);
+    expect(warnings((await run(a, "list")).stderr)).toBe("");
     await run(a, "conflicts", "set-aside", "library-PCB.json");
     expect(fs.existsSync(copy)).toBe(false);
   }, 120_000);
@@ -331,28 +349,40 @@ describe("ref conflicts merge", () => {
     ]);
   });
 
-  it("loses no write that runs at the same time", async () => {
-    for (let round = 0; round < 3; round++) {
-      const { a, b, copy } = createPcs([reference("a", UUID_A), reference("b", UUID_B)]);
-      await run(a, "update", "a", "--set", "title=From A");
-      await run(b, "update", "b", "--set", "title=From B");
-      fs.renameSync(b.library, copy);
+  it("loses no write of other processes that run at the same time, 20 of 20 times", async () => {
+    const items = ["a", "b", "c"].map((id) => reference(id, uuidOf(id)));
+    for (let round = 0; round < 20; round++) {
+      const { a, copy } = createPcs(items);
+      const backup = { directory: a.backups, maxGenerations: 50, maxAgeDays: 365 };
+      const library = await Library.load(a.library, { backup });
+      await library.write((draft) => draft.update("a", { title: "From A" }));
+      const time = "2027-01-01T00:00:00.000Z";
+      const changed = {
+        ...items[1],
+        title: "From B",
+        custom: { ...items[1]?.custom, timestamp: time },
+      };
+      fs.writeFileSync(copy, JSON.stringify([items[0], changed, items[2]]));
 
-      const [merge, update] = await Promise.all([
+      // The updates come at another moment of the merge each time
+      const [merge, ...updates] = await Promise.all([
         ref(a, "conflicts", "merge", "--yes"),
-        ref(a, "update", "b", "--set", "note=Meanwhile"),
+        setTimeout(round * 5).then(() => ref(a, "update", "b", "--set", "note=Meanwhile")),
+        setTimeout(round * 10).then(() => ref(a, "update", "c", "--set", "volume=9")),
       ]);
 
-      expect(update.code, update.stderr).toBe(0);
-      if (merge.code !== 0) {
-        // Between the plan and the write: the merge would no longer do what the plan shows
+      for (const { code, stderr } of updates) expect(code, stderr).toBe(0);
+      const isMerged = merge.code === 0;
+      if (!isMerged) {
         expect([merge.code, merge.stderr]).toEqual([1, expect.stringContaining("after the merge")]);
-        await run(a, "conflicts", "merge", "--yes");
       }
       expect(read(a.library)).toMatchObject([
         { title: "From A" },
-        { title: "From B", note: "Meanwhile" },
+        { title: isMerged ? "From B" : "Title b", note: "Meanwhile" },
+        { volume: "9" },
       ]);
+      // Set aside only if it is in the library
+      expect(fs.existsSync(copy)).toBe(!isMerged);
     }
-  }, 120_000);
+  }, 300_000);
 });

@@ -257,6 +257,30 @@ describe("an earlier finding", () => {
     expect(saved()?.status).toBe("ok");
   });
 
+  it("of a difference only in notation goes with the next comparison (#209)", async () => {
+    const message = {
+      DOI,
+      title: ["TITLE."],
+      "container-title": ["Medical Teacher"],
+      volume: "13",
+    };
+    const record = jsonResponse({ status: "ok", message });
+    const ids = { DOI, "container-title": "Med. Teach.", volume: "13" };
+    reference(ids, { ...previous(outdated), checked_at: new Date().toISOString() });
+
+    // Checked recently: not before --days
+    expect((await check({ crossref: record }, {}))?.status).toBe("skipped");
+    expect(savedTypes()).toEqual(["metadata_outdated"]);
+
+    const result = await check({ crossref: record });
+    expect(result?.status).toBe("ok");
+    expect(result?.notationDiffs?.map(({ field }) => field)).toEqual(["title", "container-title"]);
+    expect(saved()).toMatchObject({ status: "ok", findings: [] });
+    expect(JSON.stringify(saved())).not.toMatch(/notation|Medical Teacher/);
+    const { summary } = await checkReferences(library, { all: true, skipDays: 0 });
+    expect(summary).toMatchObject({ ok: 1, warnings: 0, notationDifferences: 2 });
+  });
+
   it("whose identifier was removed goes when the other source answers, and stays when it fails", async () => {
     for (const [ids, finding, clean, failed] of [
       [{ DOI }, byPubmed, { crossref: crossref.clean }, { crossref: down }],

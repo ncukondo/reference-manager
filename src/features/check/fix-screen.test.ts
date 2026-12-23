@@ -4,9 +4,12 @@ import { FakeTerminal } from "../../../test-fixtures/fake-terminal.js";
 import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import { itemOfResult } from "../../cli/commands/check.js";
 import type { CslItem } from "../../core/csl-json/types.js";
+import { fetchDoi } from "../import/fetcher.js";
 import { ENTER_GUARD } from "../interactive/select-prompt.js";
 import { runFixInteraction } from "./fix-interaction.js";
 import type { CheckFinding, CheckResult } from "./types.js";
+
+vi.mock("../import/fetcher.js", () => ({ fetchDoi: vi.fn() }));
 
 vi.hoisted(() => {
   process.env.CI = "false";
@@ -172,5 +175,93 @@ describe("check --fix in a terminal", () => {
     await terminal.choose('[RETRACTED] a "Second":', "Skip");
 
     expect(await running).toMatchObject({ skipped: 1 });
+  });
+
+  describe("of metadata (#209)", () => {
+    const stored = {
+      ...createItem("a"),
+      DOI: "10.1234/a",
+      "container-title": "Med. Teach.",
+      volume: "12",
+    } as CslItem;
+    const outdated: CheckFinding = {
+      type: "metadata_outdated",
+      message: "Updated",
+      details: {
+        updatedFields: ["page", "volume"],
+        fieldDiffs: [
+          { field: "page", local: null, remote: "1-2" },
+          { field: "volume", local: "12", remote: "13" },
+        ],
+      },
+    };
+    const notationDiffs = [
+      { field: "container-title", local: "Med. Teach.", remote: "Medical Teacher" },
+    ];
+    const UPDATE = "Update all changed fields from remote";
+
+    beforeEach(() => {
+      library = new InMemoryLibrary([stored]);
+      vi.mocked(fetchDoi).mockResolvedValue({
+        success: true,
+        item: {
+          id: "r",
+          type: "book",
+          page: "1-2",
+          volume: "13",
+          "container-title": "Medical Teacher",
+        },
+      });
+    });
+
+    it("shows what the fix changes, also what differs only in notation, and changes that", async () => {
+      const running = run([{ ...createResult("a", [outdated]), notationDiffs }]);
+      await shown("[OUTDATED] a: Updated");
+      await shown('page: (none) → "1-2"');
+      await shown('volume: "12" → "13"');
+      await shown("An update also changes how these are written:");
+      await terminal.choose('container-title: "Med. Teach." → "Medical Teacher"', UPDATE);
+
+      expect(await running).toMatchObject({ applied: 1 });
+      expect(library.items[0]).toMatchObject({
+        page: "1-2",
+        volume: "13",
+        "container-title": "Medical Teacher",
+      });
+    });
+
+    it("does not change the notation if it is not known and shown, as of a kept finding", async () => {
+      const kept = { ...outdated, keptFrom: "2026-02-14T10:00:00.000Z" };
+      const running = run([createResult("a", [kept])]);
+      await terminal.choose("[OUTDATED] a: Updated", UPDATE);
+
+      expect(await running).toMatchObject({ applied: 1 });
+      expect(library.items[0]).toMatchObject({ page: "1-2", "container-title": "Med. Teach." });
+    });
+
+    it("shows of a long value the part that differs, and characters that are not visible", async () => {
+      const start = "Same, A.; ".repeat(100);
+      const details = {
+        updatedFields: ["author"],
+        fieldDiffs: [
+          { field: "author", local: `${start}Old\u00ad, B.`, remote: `${start}New, B.` },
+        ],
+      };
+      const running = run([createResult("a", [{ ...outdated, details }])]);
+      await shown("Old<U+00AD>, B.");
+      await shown("New, B.");
+      await shown('author: "…');
+      await terminal.choose("[OUTDATED] a: Updated", "Skip");
+      await running;
+    });
+
+    it("shows no notation for another finding", async () => {
+      const running = run([{ ...createResult("a", [retracted]), notationDiffs }]);
+      const isAlone = (screen: string) =>
+        screen.includes("[RETRACTED] a:") && !screen.includes("container-title");
+      await terminal.waitFor(isAlone, "the finding without notation");
+      await terminal.choose("[RETRACTED] a:", "Skip");
+      await running;
+    });
   });
 });

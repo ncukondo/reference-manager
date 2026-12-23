@@ -13,6 +13,7 @@ type InterruptingSignal = keyof typeof EXIT_CODES;
 
 const controller = new AbortController();
 let isKeyboardIgnored = false;
+let isWorkDone = false;
 /** Of the work that is to be ended early, but saved */
 let stopper: AbortController | undefined;
 /** Set by an interruption of that work: resolves when the next signal ends the process */
@@ -33,8 +34,12 @@ function interrupt(signal: InterruptingSignal): void {
     return;
   }
   if (signal === "SIGINT" && isKeyboardIgnored) return;
-  // The next one ends the process at once, wherever it is. The library stays complete also then
-  stopHandlingInterruptions();
+  // The next one ends the process at once, wherever it is. The library stays complete also then.
+  // After a question, Ink's `signal-exit` listens too. It ends the process already now if it finds no other
+  // listener, so this one stays until all have been called. SIGTERM may end it: a question would not notice it
+  if (signal === "SIGINT") process.nextTick(stopHandlingInterruptions);
+  else stopHandlingInterruptions();
+  if (isWorkDone) return;
   process.exitCode = EXIT_CODES[signal];
   controller.abort(new InterruptedError(signal));
 }
@@ -54,6 +59,11 @@ function stopToSave(signal: InterruptingSignal, current: AbortController): void 
 export function handleInterruptions(): void {
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
+}
+
+/** The change is saved and reported: an interruption changes no exit code now. A second one still ends the process */
+export function ignoreInterruptions(): void {
+  isWorkDone = true;
 }
 
 export function stopHandlingInterruptions(): void {
@@ -84,6 +94,18 @@ export async function savingOnInterruption<T>(run: (stop: AbortSignal) => Promis
  */
 export async function untilNextSignalEnds(): Promise<void> {
   await handlersRemoved;
+}
+
+/**
+ * Handle interruptions again after a question of Ink, unless one has arrived already. When any listener of a
+ * signal is removed, Bun (1.3.10) stops listening for the signal although this one is still registered: Ctrl+C
+ * would end the process without a word.
+ */
+export function renewInterruptionHandlers(): void {
+  const listeners: unknown[] = process.listeners("SIGINT");
+  if (!listeners.includes(interrupt)) return;
+  stopHandlingInterruptions();
+  handleInterruptions();
 }
 
 /** Give signals that arrived while the process was blocked the time to be reported. */

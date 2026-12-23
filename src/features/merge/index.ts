@@ -17,6 +17,7 @@ export type {
   KeptReference,
   LibraryVersion,
   LikelyDuplicate,
+  MergeDecision,
   MergedReference,
   MergeOptions,
   MergeResult,

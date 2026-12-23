@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CslItem } from "../../core/csl-json/types";
 import { withLibraryLock } from "../../core/library-lock";
-import { backupLibraryFile, getLibraryBackupDirectory } from "../../utils/backup";
+import { backupLibraryFile, getLibraryBackupDirectory, listBackups } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
 import {
   type ConflictCopyFileSystem,
@@ -24,6 +24,7 @@ import {
   findConflictCopies,
   forgetConflictCopy,
   ignoreConflictCopy,
+  markConflictCopyMerged,
 } from "./find";
 
 const item = (id: string, uuid: string, title = id): CslItem =>
@@ -422,6 +423,98 @@ describe("findConflictCopies", () => {
     expect(await findConflictCopies(options())).toMatchObject([{ verdict: "has-changes" }]);
   });
 
+  describe("a known state stays one without a word of the user", () => {
+    const settings = () => ({ directory: backupDirectory, maxGenerations: 50, maxAgeDays: 365 });
+    const backUp = () => backupLibraryFile(libraryPath, settings());
+    const first = () => [item("a", "uuid-a"), item("b", "uuid-b")];
+    const changed = () => [item("a", "uuid-a", "Changed"), item("b", "uuid-b")];
+    const search = () => findConflictCopies(options());
+    const forgetBackups = () => {
+      const directory = getLibraryBackupDirectory(libraryPath, backupDirectory);
+      for (const { path } of listBackups(directory)) rmSync(path);
+    };
+    /** The library was `changed` between two times of `first`; a copy has that */
+    const goBack = () => {
+      backUp();
+      writeLibrary(changed());
+      backUp();
+      writeFileSync(join(folder, "library 2.json"), serialize(changed()));
+      writeLibrary(first());
+    };
+
+    it("when a reference is added and removed, or a sync client brings an older version for a while", async () => {
+      goBack();
+      expect(await search()).toMatchObject([{ verdict: "known-state" }]);
+      writeLibrary(changed());
+      expect(await search()).toMatchObject([{ verdict: "known-state" }]);
+      writeLibrary([...changed(), item("c", "uuid-c")]);
+      forgetBackups();
+      expect(await search()).toMatchObject([{ verdict: "known-state" }]);
+    });
+
+    it("when a write fails after its backup, or another command writes during the search", async () => {
+      backUp();
+      writeLibrary(changed());
+      // The backup of the content that the library still has
+      backUp();
+      writeFileSync(join(folder, "library 2.json"), serialize(changed()));
+      writeFileSync(join(folder, "library 3.json"), serialize(first()));
+      const known = [{ verdict: "known-state" }, { verdict: "known-state" }];
+      expect(await search()).toMatchObject(known);
+      // Loaded before the other command wrote
+      const outdated = {
+        getCurrentHash: () => computeHash(serialize(first())),
+        getAll: async () => first(),
+      };
+      expect(await findConflictCopies(options({ library: outdated }))).toMatchObject(known);
+      writeLibrary([...changed(), item("c", "uuid-c")]);
+      forgetBackups();
+      expect(await search()).toMatchObject(known);
+    });
+
+    it("until ignore --undo tells that its merge was undone, and only for that copy", async () => {
+      goBack();
+      const origin = {
+        library: computeHash(serialize([item("z", "uuid-z")])),
+        since: 0,
+        result: "after",
+      };
+      const other = serialize([...changed(), item("c", "uuid-c")]);
+      writeFileSync(join(folder, "library 3.json"), other);
+      writeLibrary([...changed(), item("c", "uuid-c")]);
+      backUp();
+      writeLibrary(first());
+      const byName = async (name: string) => {
+        const copy = (await search()).find((found) => found.name === name);
+        if (!copy) throw new Error(`${name} was not found`);
+        return copy;
+      };
+      const copy = await byName("library 2.json");
+      await markConflictCopyMerged(copy, options(), origin);
+      await forgetConflictCopy(copy, options());
+      expect(await byName(copy.name)).toMatchObject({
+        verdict: "known-state",
+        merged: true,
+        mergeRecorded: true,
+      });
+      expect(await byName("library 3.json")).toMatchObject({ merged: false });
+
+      await ignoreConflictCopy(await byName(copy.name), options(), { undo: true });
+      expect(await byName(copy.name)).toMatchObject({
+        verdict: "has-changes",
+        merged: false,
+      });
+      expect(await byName("library 3.json")).toMatchObject({ verdict: "known-state" });
+
+      // The library has it again, now knowingly
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      writeLibrary(changed());
+      backUp();
+      writeLibrary(first());
+      expect(await byName(copy.name)).toMatchObject({ verdict: "known-state" });
+    });
+  });
+
   describe("ignoreConflictCopy", () => {
     it("marks a copy as ignored until its content changes", async () => {
       const copyPath = join(folder, "library-old.json");
@@ -730,7 +823,7 @@ describe("findConflictCopies", () => {
       if (!copy) throw new Error("no copy");
       await ignoreConflictCopy(copy, options(), { byName: true });
 
-      await forgetConflictCopy("library-PC.json", options());
+      await forgetConflictCopy(copy, options());
 
       // A new copy under the reused name
       writeFileSync(path, serialize([item("a", "uuid-a", "New")]));

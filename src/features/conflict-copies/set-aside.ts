@@ -18,7 +18,7 @@ import { basename, dirname, extname, join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { getLibraryBackupDirectory } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
-import { toVisibleLine } from "../../utils/printable";
+import { asSentence, toVisibleLine } from "../../utils/printable";
 import type { ConflictCopy } from "./find";
 import { originalNameOf } from "./names";
 
@@ -187,16 +187,25 @@ function getHeldPath(copy: ConflictCopy, now: number): string {
  * Give the held copy its name back, without replacing a file that a sync client put there meanwhile:
  * through a hard link, which fails if the name is taken. Where there are none, the copy keeps the name
  * it was held by, as a rename could replace such a file.
- * @returns where the copy is
+ * @returns what has become of the copy, if it does not just have its name again
  */
-async function putBack(heldPath: string, copy: ConflictCopy, fs: SetAsideFileSystem) {
+async function putBack(
+  heldPath: string,
+  copy: ConflictCopy,
+  fs: SetAsideFileSystem
+): Promise<string | undefined> {
+  const held = toVisibleLine(basename(heldPath));
   try {
     await fs.link(heldPath, copy.path);
   } catch {
-    return heldPath;
+    return `The copy is kept as ${held} beside the library; 'ref conflicts' lists it.`;
   }
-  await rm(heldPath, { force: true }).catch(() => {});
-  return copy.path;
+  try {
+    await deleteHeld(heldPath, fs);
+    return undefined;
+  } catch {
+    return `The copy is now beside the library under two names, ${toVisibleLine(copy.name)} and ${held}; 'ref conflicts' lists both.`;
+  }
 }
 
 /** The held copy is gone, also if deleting it reported an error */
@@ -258,10 +267,8 @@ export async function setAsideConflictCopy(
     await deleteHeld(heldPath, fs);
   } catch (error) {
     if (path) await rm(path, { force: true }).catch(() => {});
-    const keptAt = await putBack(heldPath, copy, fs);
-    if (keptAt !== copy.path && error instanceof Error) {
-      error.message += ` The copy is kept as ${toVisibleLine(basename(keptAt))} beside the library; 'ref conflicts' lists it.`;
-    }
+    const kept = await putBack(heldPath, copy, fs);
+    if (kept && error instanceof Error) error.message = `${asSentence(error.message)} ${kept}`;
     throw error;
   }
 

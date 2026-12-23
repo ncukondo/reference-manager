@@ -269,11 +269,23 @@ export function formatCheckTextOutput(result: CheckOperationResult): string {
     lines.push(`Stopped before the end: ${references} not checked`);
   }
 
+  lines.push(...formatNotationCount(result));
   lines.push(...formatNotSaved(result.notSaved ?? []));
   lines.push(...formatRepeated(result.repeated ?? []));
 
   // The texts of the services and of the library are not ours
   return lines.map(toPrintableLine).join("\n");
+}
+
+/** How many differences are no findings, as only the notation differs (#209) */
+function formatNotationCount({ results, summary }: CheckOperationResult): string[] {
+  const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+  const differences = summary.notationDifferences;
+  if (!differences) return [];
+  const references = results.filter(({ notationDiffs = [] }) => notationDiffs.length > 0).length;
+  return [
+    `Not reported: ${count(differences, "difference")} only in notation, in ${count(references, "reference")}`,
+  ];
 }
 
 /** Each result with its findings and what could not be checked, followed by an empty line. */
@@ -363,20 +375,29 @@ export function itemOfResult(
   return withId.length === 1 ? withId[0] : undefined;
 }
 
+/** A result in the JSON output: of the differences only in notation, it has the number */
+export type CheckResultJson = Omit<CheckResult, "notationDiffs"> & {
+  /** Absent if there are none */
+  notationDifferences?: number;
+  item?: SerializedCslItem;
+};
+
+function toResultJson({ notationDiffs, ...result }: CheckResult): CheckResultJson {
+  if (!notationDiffs || notationDiffs.length === 0) return result;
+  return { ...result, notationDifferences: notationDiffs.length };
+}
+
 /**
  * Format check result as JSON output.
  */
 export function formatCheckJsonOutput(
   result: CheckOperationResult,
   options?: FormatCheckJsonOptions
-): CheckOperationResult & { results: (CheckResult & { item?: SerializedCslItem })[] } {
-  if (!options?.full || !options.items) {
-    return result;
-  }
-
+): Omit<CheckOperationResult, "results"> & { results: CheckResultJson[] } {
   const results = result.results.map((r) => {
-    const item = options.items?.get(r.uuid);
-    return item ? { ...r, item: toSerializableCslItem(item) } : r;
+    const item = options?.full ? options.items?.get(r.uuid) : undefined;
+    const json = toResultJson(r);
+    return item ? { ...json, item: toSerializableCslItem(item) } : json;
   });
 
   return { ...result, results };

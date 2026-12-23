@@ -8,6 +8,12 @@ import type { DuplicateType } from "../duplicate/types.js";
 /** The library, or the conflict copy that is merged into it */
 export type MergeSide = "library" | "copy";
 
+/**
+ * What to do about a conflict: take the value of one side, or leave the whole reference as it is in the
+ * library, without any change of the copy. That settles all conflicts of the reference.
+ */
+export type MergeDecision = MergeSide | "leave";
+
 /** A version of the library: what `parseLibraryFile()` returns, for example */
 export interface LibraryVersion {
   items: CslItem[];
@@ -40,10 +46,10 @@ export interface FieldConflict {
 
 export interface MergeOptions {
   /**
-   * Whose value to take for a conflict; undefined leaves it open. It is asked once for each conflict,
-   * must give the same answer each time, and must not wait.
+   * What to do about a conflict; undefined leaves it open. It is asked at most once for each conflict, and not
+   * about those of a reference after `leave`. It must give the same answer each time, and must not wait.
    */
-  decide?: (conflict: Readonly<FieldConflict>) => MergeSide | undefined;
+  decide?: (conflict: Readonly<FieldConflict>) => MergeDecision | undefined;
   /** What other backups than the base say about a reference, by uuid */
   otherStates?: ReadonlyMap<string, OtherStates>;
 }
@@ -208,6 +214,11 @@ export interface MergeResult {
   timeOnly: MergedReference[];
   /** The copy has another uuid or `created_at`: that of the library stays */
   otherIdentity: MergedReference[];
+  /**
+   * Those that `decide` has left as they are in the library. Their conflicts are resolved for the library, and
+   * all that the copy has otherwise is in `droppedValues`, `filledValues` and `checks`
+   */
+  leftReferences: MergedReference[];
   /** All conflicts, decided or not */
   conflicts: FieldConflict[];
 }

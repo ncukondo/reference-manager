@@ -4,15 +4,25 @@
 
 import type { RemoteMetadata } from "./crossref-client.js";
 import { isAuthorSimilar, isTitleSimilar } from "./metadata-similarity.js";
+import {
+  isSameAuthors,
+  isSameContainerTitle,
+  isSameIssued,
+  isSameNumber,
+  isSamePage,
+  isSameText,
+  isWithinOneYear,
+} from "./notation.js";
+import type { FieldDiff } from "./types.js";
 
 export interface MetadataComparisonResult {
   classification: "metadata_mismatch" | "metadata_outdated" | "no_change";
+  /** The fields of `fieldDiffs` */
   changedFields: string[];
-  fieldDiffs: Array<{
-    field: string;
-    local: string | null;
-    remote: string | null;
-  }>;
+  /** Real differences */
+  fieldDiffs: FieldDiff[];
+  /** Fields that both have, written in another way */
+  notationDiffs: FieldDiff[];
 }
 
 /**
@@ -66,109 +76,113 @@ function formatAuthors(
   );
 }
 
+/** Year, month and day as far as they are known; Crossref gives `[[null]]` for no date */
+function datePartsOf(issued: { "date-parts"?: number[][] } | undefined): number[] {
+  const parts: (number | null)[] = issued?.["date-parts"]?.[0] ?? [];
+  const missing = parts.findIndex((part) => part === null);
+  return (missing < 0 ? parts : parts.slice(0, missing)) as number[];
+}
+
 function formatDateParts(issued: { "date-parts"?: number[][] } | undefined): string | null {
-  const parts = issued?.["date-parts"]?.[0];
-  if (!parts || parts.length === 0) return null;
-  return parts.join("-");
+  return datePartsOf(issued).join("-") || null;
 }
 
-type FieldDiff = MetadataComparisonResult["fieldDiffs"][number];
-
-function addDiffIfChanged(
-  diffs: FieldDiff[],
-  fields: string[],
-  name: string,
-  local: string | null,
-  remote: string | null
-): void {
-  if (local === remote) return;
-  if (local === null && remote === null) return;
-  fields.push(name);
-  diffs.push({ field: name, local, remote });
+/** A field to compare: its two values as they are shown, and whether they differ only in notation */
+interface FieldPair extends FieldDiff {
+  isNotation: () => boolean;
 }
 
-function collectFieldDiffs(
-  local: LocalMetadataFields,
-  remote: RemoteMetadata
-): { changedFields: string[]; fieldDiffs: FieldDiff[] } {
-  const changedFields: string[] = [];
-  const fieldDiffs: FieldDiff[] = [];
+/** A value to show; a blank one is like none */
+const textOf = (value: string | undefined): string | null => (value?.trim() ? value : null);
 
-  // Title
-  addDiffIfChanged(fieldDiffs, changedFields, "title", local.title ?? null, remote.title ?? null);
+/** The two values of a text field. `isSame` is called with both only if there are both */
+function pairOf(
+  field: string,
+  local: string | undefined,
+  remote: string | undefined,
+  isSame: (local: string, remote: string) => boolean
+): FieldPair {
+  const values = { local: textOf(local), remote: textOf(remote) };
+  return { field, ...values, isNotation: () => isSame(local ?? "", remote ?? "") };
+}
 
-  // Author
-  addDiffIfChanged(
-    fieldDiffs,
-    changedFields,
-    "author",
-    formatAuthors(local.author),
-    formatAuthors(remote.author)
-  );
+/** Whether both have a value, and it is the same but for the notation */
+const isSamePair = ({ local, remote, isNotation }: FieldPair): boolean =>
+  local !== null && remote !== null && (local === remote || isNotation());
 
-  // Container title
-  // NOTE: Compared as raw strings. Abbreviation differences (e.g., "J. Am. Chem. Soc."
-  // vs "Journal of the American Chemical Society") will show as diffs. This is acceptable
-  // because such differences are classified as "outdated" (not "mismatch"), and updating
-  // to the canonical remote form is generally desirable.
-  addDiffIfChanged(
-    fieldDiffs,
-    changedFields,
+/** Whether the remote record has a value that is not that of the reference */
+const isRealDifference = (pair: FieldPair): boolean => pair.remote !== null && !isSamePair(pair);
+
+function pairFields(local: LocalMetadataFields, remote: RemoteMetadata): FieldPair[] {
+  const journal = pairOf(
     "container-title",
-    local["container-title"] ?? null,
-    remote.containerTitle ?? null
+    local["container-title"],
+    remote.containerTitle,
+    isSameContainerTitle
   );
+  const page = pairOf("page", local.page, remote.page, isSamePage);
+  const volume = pairOf("volume", local.volume, remote.volume, (a, b) =>
+    isSameNumber("volume", a, b)
+  );
+  const issue = pairOf("issue", local.issue, remote.issue, (a, b) => isSameNumber("issue", a, b));
+  // Then the dates can be those of the electronic and the printed version
+  const isSamePlace = () =>
+    isSamePair(volume) &&
+    [page, issue].some(isSamePair) &&
+    ![page, issue].some(isRealDifference) &&
+    (journal.local === null || !isRealDifference(journal));
+  const dates = [datePartsOf(local.issued), datePartsOf(remote.issued)] as const;
 
-  // Type (with mapping)
-  addDiffIfChanged(
-    fieldDiffs,
-    changedFields,
-    "type",
-    normalizeType(local.type, false),
-    normalizeType(remote.type, true)
-  );
-
-  // Publication fields
-  addDiffIfChanged(fieldDiffs, changedFields, "page", local.page ?? null, remote.page ?? null);
-  addDiffIfChanged(
-    fieldDiffs,
-    changedFields,
-    "volume",
-    local.volume ?? null,
-    remote.volume ?? null
-  );
-  addDiffIfChanged(fieldDiffs, changedFields, "issue", local.issue ?? null, remote.issue ?? null);
-  addDiffIfChanged(
-    fieldDiffs,
-    changedFields,
-    "issued",
-    formatDateParts(local.issued),
-    formatDateParts(remote.issued)
-  );
-
-  return { changedFields, fieldDiffs };
+  return [
+    pairOf("title", local.title, remote.title, isSameText),
+    {
+      field: "author",
+      local: formatAuthors(local.author),
+      remote: formatAuthors(remote.author),
+      isNotation: () => isSameAuthors(local.author ?? [], remote.author ?? []),
+    },
+    journal,
+    {
+      field: "type",
+      local: normalizeType(local.type, false),
+      remote: normalizeType(remote.type, true),
+      isNotation: () => false,
+    },
+    page,
+    volume,
+    issue,
+    {
+      field: "issued",
+      local: formatDateParts(local.issued),
+      remote: formatDateParts(remote.issued),
+      isNotation: () => isSameIssued(...dates) || (isWithinOneYear(...dates) && isSamePlace()),
+    },
+  ];
 }
 
 /**
  * Compare local metadata fields against remote (Crossref) metadata.
- * Classifies differences as metadata_mismatch, metadata_outdated, or no_change.
+ * Classifies differences as metadata_mismatch, metadata_outdated, or no_change. Differences only in
+ * notation are apart, and change nothing of this (#209).
  */
 export function compareMetadata(
   local: LocalMetadataFields,
   remote: RemoteMetadata
 ): MetadataComparisonResult {
-  const { changedFields, fieldDiffs } = collectFieldDiffs(local, remote);
-
-  if (changedFields.length === 0) {
-    return { classification: "no_change", changedFields, fieldDiffs };
+  const fieldDiffs: FieldDiff[] = [];
+  const notationDiffs: FieldDiff[] = [];
+  for (const pair of pairFields(local, remote)) {
+    const { isNotation: _isNotation, ...diff } = pair;
+    // What the remote record lacks, it cannot correct
+    if (diff.remote === null || diff.local === diff.remote) continue;
+    (isRealDifference(pair) ? fieldDiffs : notationDiffs).push(diff);
   }
+  const changedFields = fieldDiffs.map(({ field }) => field);
+  const result = { changedFields, fieldDiffs, notationDiffs };
+  if (fieldDiffs.length === 0) return { classification: "no_change", ...result };
 
-  const titleSimilar = isTitleSimilar(local.title, remote.title);
-  const authorSimilar = isAuthorSimilar(local.author, remote.author);
-
-  if (!titleSimilar || !authorSimilar) {
-    return { classification: "metadata_mismatch", changedFields, fieldDiffs };
-  }
-
-  return { classification: "metadata_outdated", changedFields, fieldDiffs };
+  const isSimilar =
+    (!changedFields.includes("title") || isTitleSimilar(local.title, remote.title)) &&
+    (!changedFields.includes("author") || isAuthorSimilar(local.author, remote.author));
+  return { classification: isSimilar ? "metadata_outdated" : "metadata_mismatch", ...result };
 }

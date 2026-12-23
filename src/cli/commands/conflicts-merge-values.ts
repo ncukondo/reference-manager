@@ -4,6 +4,7 @@
  */
 
 import { joinKeywords } from "../../core/csl-json/keyword.js";
+import type { FieldConflict, MergeSide } from "../../features/merge/index.js";
 import { toCodePoints, toVisibleLine } from "../../utils/printable.js";
 
 const MAX_LENGTH = 200;
@@ -99,4 +100,16 @@ export function formatValues(field: string, a: unknown, b: unknown): [string, st
   const cut = (characters: string[]) =>
     shorten(characters, { first: start, last: characters.length - end });
   return [cut(first), cut(second)];
+}
+
+/** The field of a conflict, and under it the values of both sides */
+export function describeConflict(conflict: FieldConflict): string[] {
+  const { field, library, copy, later, isUncertain } = conflict;
+  const [ofLibrary, ofCopy] = formatValues(field, library, copy);
+  const mark = (side: MergeSide) => (later === side ? " (reference changed later)" : "");
+  return [
+    `${field}${isUncertain ? " (not certain which side changed it)" : ""}`,
+    `  library: ${ofLibrary}${mark("library")}`,
+    `  copy:    ${ofCopy}${mark("copy")}`,
+  ];
 }

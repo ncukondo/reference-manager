@@ -51,4 +51,22 @@ describe("runSelectPrompt", () => {
 
     expect(await answer).toEqual({ type: "cancelled" });
   });
+
+  it("goes on ignoring Enter while its repeats arrive together, as in a slow terminal", async () => {
+    Object.assign(ENTER_GUARD, { afterQuestion: 300, afterIgnored: 400 });
+    let isAnswered = false;
+    const answer = ask().finally(() => {
+      isAnswered = true;
+    });
+    for (let i = 0; i < 8; i++) {
+      await setTimeout(100);
+      process.stdin.push("\r\r");
+    }
+    await setTimeout(50);
+    terminal.press("enter");
+    await setTimeout(50);
+    expect(isAnswered).toBe(false);
+    terminal.press("escape");
+    expect(await answer).toEqual({ type: "cancelled" });
+  });
 });
