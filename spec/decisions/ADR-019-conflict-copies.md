@@ -167,7 +167,7 @@ one parse (about 0.3 s), once.
   ```
 
 - **The command goes on**, writes included. Writing more does not make the merge harder: any backup older
-  than the split is still a common ancestor (section 3), and the copy itself is never written by `ref`.
+  than the split can still serve as the common ancestor (section 3), and the copy itself is never written by `ref`.
 
 ### 3. Merging: `ref conflicts`
 
@@ -187,20 +187,32 @@ ref conflicts ignore <file>           # stop noticing this file until its conten
 
 #### Common ancestor (base)
 
-Searched among this PC's backups, since only they hold earlier states. **It must not be later than the split on
-either side**: what a side changed between the split and a later state looks as if the other side had undone it,
-and the merge would silently undo it. An **older** base only makes a change appear on both sides, which merges
-cleanly or becomes a conflict the user sees. So: when unsure, older is safe; newer is not.
+Searched among this PC's backups, since only they hold earlier states. It should not be later than the split on
+either side: what a side changed between the split and a later state looks as if the other side had undone it, and
+the merge would silently undo it.
+
+The backups are **not one line of versions**. A version that came by sync follows a state that it was not made from,
+and so does every state after a merge: the backups hold this PC's own line, then the other PC's version, then the
+merged one. So "older" is not the same as "ancestor", and an older base is safer but not safe:
+
+- A base that has a change which one side never received makes that side look as if it had undone the change
+- With a base older than the split, something that a side removed looks like an addition of the other side, and a
+  field that a side set back to the value of the base looks unchanged
+
+Three rules follow:
 
 1. For one version, the split is the **oldest backup from which that version differs in the fewest references**. It
-   is looked for from the copy, then from the library among the backup found and the older ones. Candidates are
-   the backups until the copy's mtime and the first one after it (a backup's time is when its content was
-   replaced), the newest 10 first.
-2. No backup is trusted to follow directly on the one before it. A version that came by sync, or one made in a
-   text editor, is replaced without a backup. A backup is taken only if it does not look later than the split when
-   compared with the one before; otherwise the search goes back.
-3. If the backup shares few references with the copy or with the library (less than half of the smaller of the
-   two), there is no common ancestor.
+   is looked for from the copy, then from the library among the backup found and the older ones, then from the copy
+   again among those, and so on **until both give the same backup**. Candidates are the backups until the copy's
+   mtime and the first one after it (a backup's time is when its content was replaced), the newest 10 first.
+2. No backup is trusted to follow directly on the one before it. A backup is taken only if it does not look later
+   than the split when compared with the one before; otherwise the search goes back.
+3. **A side with the value of a backup older than the base may never have had the change** that the base has. Where
+   the other side is as in the base, this is not taken for a change: a field is a conflict, and a tag, an
+   attachment or a reference stays and is reported.
+
+If the backup shares few references with the copy or with the library (less than half of the smaller of the two),
+there is no common ancestor.
 
 Why not the sum: the first version of this ADR took the oldest backup with the fewest references that differ from the
 library *plus* those that differ from the copy, on the assumption that this sum is the same for every state between
@@ -217,7 +229,7 @@ different PC, all expired), it merges two-way: see the table.
 There is no last-write-wins, but `custom.timestamp` shows where the base may be wrong for a reference. If only one
 side differs from the base in a field, the change is taken only if that side's reference is later than the
 base's, and the other side's is not a later one with the content of the base. Otherwise it is a conflict. Clocks that
-differ, and edits in other programs, which leave the time as it was, so cost a question that was not needed. A base
+differ, and most edits in other programs, which leave the time as it was, so cost a question that was not needed. A base
 without a uuid in the file has no time, and then this is not checked.
 
 #### Removals
@@ -225,7 +237,23 @@ without a uuid in the file has no time, and then this is not checked.
 What a file lacks looks like removed, so a small file beside the library, or the first copy of a PC that had not
 synced yet, could empty it. A merge that would drop references stops with exit 2, unless `--allow-removals` is
 given, if one version has less than half of the other's references, or if it would drop more than a tenth of them
-and more than 5. This applies to references of the library, and to those of the copy that the library no longer has.
+and more than 5, or several that are half of them or more. This applies to references of the library, and to those of
+the copy that the library no longer has. The removals of all copies of a run count together.
+
+#### What this cannot find
+
+The base is inferred, as nothing records which state a version was made from. So these are still lost without a word,
+also with a backup of every write (examples in `features/conflict-copies.md`):
+
+- a value that a side set back to that of the base, by an edit or by the decision of an earlier conflict
+- after an earlier merge, a value that the base has but the other side never received, if that side changed the same
+  field itself
+
+A change made in a text editor can be lost where no backup shows the state before it.
+
+More rules for the choice of the base would not close this. Recording would: for example, how often each PC has changed
+a field, kept in the file and so in every copy, tells for two versions which one has seen the change of the other, also
+without backups. This is not decided.
 
 #### Rules
 
@@ -234,16 +262,16 @@ A field is a top-level CSL field, or one key of `custom`.
 
 | Situation | Result |
 |---|---|
-| Field changed on one side | That side's value; a conflict if the times say that it need not be a change of that side |
+| Field changed on one side | That side's value; a conflict if the times or an older backup say that it need not be a change of that side |
 | Changed on both sides to the same value | That value |
 | Changed on both to different values | **Conflict** (below) |
-| `custom.tags`, the file list of `custom.attachments` | Set merge: additions and removals of both sides apply. A conflict only if the times are in doubt, as above |
+| `custom.tags`, the file list of `custom.attachments` | Set merge: additions and removals of both sides apply. In doubt, as above, all that either side has stays, reported |
 | `custom.superseded_by`, `superseded_reason`, `superseded_at` | One field |
 | `custom.uuid`, `custom.created_at` | Unchanged. `custom.timestamp`: the later of the two |
 | Reference added on one side | Added. If its `id` is taken by another uuid, it gets a new id as in `add` (its attachment folder keeps its recorded name); reported |
-| Added on both with the same uuid | Merged with an empty base: equal fields stay, different ones are conflicts |
+| On both with the same uuid, but not in the base | Merged two-way: both have it from a state that the base is older than |
 | Added on one side, and a duplicate (DOI, PMID, …) of a reference on the other | Kept, and listed as a likely duplicate for `ref duplicates` |
-| Removed on one side, unchanged on the other | Removed; see "Removals" |
+| Removed on one side, unchanged on the other | Removed; see "Removals". Kept, reported, if an older backup lacks it or has it otherwise |
 | **Removed on one side, changed on the other** | **Kept with the changes**, and reported (losing a removal is cheaper than losing edits) |
 | Two-way (no base): present on one side only | Kept: whether it was added or removed cannot be known |
 | Two-way: same uuid, different values | Every differing field is a conflict, except the set merge above (as a union) |
@@ -314,7 +342,7 @@ One PR each, with specs, README and shell completion.
 | # | Step | Delivers | Accepted when |
 |---|---|---|---|
 | 1 | Finding and notice; `ref conflicts` (list), `set-aside`, `ignore`; `features/conflict-copies.md` | The user learns about copies on the next command, and can clear `known-state` ones | All names of the table detected; `library.jsonl`, `library.json.broken`, `.tmp` not. A copy whose references the PCs gave different uuids is `has-changes`, so are copies of small libraries sharing one reference and client-marked copies sharing none; `library-thesis.json` sharing 2 of 6 references with a library of 12 is `not-a-library`; a file ignored by name is not noticed whatever its content until it becomes like the library, and not after `set-aside`. One `readdir` per command (counted in a test); no parse on the second run |
-| 2 | Merge engine (replaces `three-way.ts`), base choice, `merge --dry-run`, `merge --prefer` (non-interactive), exit 2 | Copies can be merged in scripts and by agents | Table tests; random-history property test, with the copy as either PC's version; base choice picks the split or an older state, not a later one; files with few of the references remove nothing without `--allow-removals` |
+| 2 | Merge engine (replaces `three-way.ts`), base choice, `merge --dry-run`, `merge --prefer` (non-interactive), exit 2 | Copies can be merged in scripts and by agents | Table tests; random-history property tests, with the copy as either PC's version, and with several PCs and conflicts one after another; files with few of the references remove nothing without `--allow-removals` |
 | 3 | Prompts in a terminal, setting aside after the merge, two-way merge | The full flow for people | Cancelled prompt: nothing written. Concurrent `ref update` during a merge: kept or merge refused, 20 of 20 |
 | 4 | README for researchers (what a conflict copy is; clients' own folders such as `Lost & Found`) | | |
 

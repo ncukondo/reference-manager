@@ -180,7 +180,7 @@ code is 4, as with `ref list`.
 Without files: all copies with changes that are neither ignored nor merged. A file that is named is merged also
 if it is ignored; one in a known state or merged already has nothing to merge (said on stderr, exit 0); an
 unreadable one and one that is `not-a-library` are refused (exit 1), since references that another library
-does not have could be removed.
+does not have could be removed. If that is because the library is empty, the message advises to restore a backup.
 
 1. **Plan**, without the lock: read each copy, choose the common ancestor, merge. The copies are planned oldest
    first, each into the library as the ones before leave it
@@ -207,22 +207,23 @@ See: `src/features/conflict-copies/merge.ts`, `src/cli/commands/conflicts-merge.
 
 #### Common ancestor
 
-The backups are the states that the library had on this computer. The one from which both versions started is the
-**split**. After it, the backups go on with one of the two versions, and either can be the copy:
+The backups are the states that the library had on this computer. The state from which both versions were made is the
+**split**. Either version can be the copy:
 
-- the **library** goes on, and the copy is the other computer's version; or
-- the **copy** is this computer's own version: a sync client (OneDrive, Dropbox, Nextcloud) renames the version of
-  the computer that synced last, and puts the other one in its place. Backups made afterwards are the library's
+- the other computer's version; or
+- **this computer's own**: a sync client (OneDrive, Dropbox, Nextcloud) renames the version of the computer that
+  synced last, and puts the other one in its place
 
-A state after the split must not be taken: what one side changed between the two would look as if the other side
-had undone it. An older state only makes changes appear on both sides.
+The backups are **not one line of versions**. After a version that came by sync, and after a merge, they go on with
+something that was not made from the backup before it. So an older backup need not be an ancestor of a newer one, or
+of the copy. A backup can also have a change that one of the two versions never had; taken as the ancestor, it makes
+that version look as if it had undone the change.
 
 - For one version, the split is **the oldest backup from which it differs in the fewest references**: what the
   version did not change is in it as it was at the split. A reference differs if its content or its
   `custom.timestamp` does, or if only one of the two has it (unless the other version does not have it either)
-- This is looked for **from the copy**, and then, among that backup and the older ones, **from the library**. So the
-  result is not later than the split on either side. Newer ones are not looked at for the library: they are no
-  ancestors of the copy, but fit the library best if the copy is this computer's own version
+- This is looked for **from the copy**, then, among that backup and the older ones, **from the library**, then
+  again from the copy, and so on **until both give the same backup**
 - Candidates: backups made until the copy's mtime, and the next one if no reference in it was changed after that
   mtime, as the time of a backup is when its content was *replaced*. The newest 10 are looked at, and older ones
   while the oldest of these fits best
@@ -231,8 +232,6 @@ had undone it. An older state only makes changes appear on both sides.
   not look later than the split: no reference in it was changed after the version's, and the version has all that
   changed since the backup before it. Otherwise the backup before it is tried. The oldest one is not taken if it
   looks later, or if there are `max_generations` backups, so that older ones may have been deleted
-- From the one found, the next newer one is taken as long as the version has everything that changed in between.
-  Several states fit equally well if only references changed that the version changed too
 - What the **oldest** backup has already cannot be compared with a state before it. A reference that is still like
   that in the ancestor is not used, but merged as if both sides had added it, if a side does not have it like that
   and it was changed after all that this side is known to have from the ancestor
@@ -244,11 +243,25 @@ had undone it. An older state only makes changes appear on both sides.
 
 See: `src/features/conflict-copies/base.ts`, `similarity.ts`
 
+#### What older backups say
+
+A side that differs from the ancestor, while the other side does not, would normally be the one that made a change. But
+if it has what a backup **older** than the ancestor has, it may come from there, and never have had the change that the
+ancestor has. Then it is not taken for a change:
+
+- A field: a **conflict** (`isUncertain`)
+- A tag or an attachment entry: it stays, and is listed (`keptElements`)
+- A reference that the side does not have, while an older backup does not have it either, or has it with other values:
+  it stays, and is listed (`kept` with the reason `unseen`)
+
+The cost is a question or a kept reference where the side really went back to an earlier state.
+
 #### What the times say
 
 Each change that `ref` makes gives the reference the time of the change (`custom.timestamp`). It never decides which
 value is right. It shows where the common ancestor may not be the split for a reference, and then a field of
-which only one side differs from the ancestor is a **conflict** (`isUncertain`) instead of being taken:
+which only one side differs from the ancestor is a **conflict** (`isUncertain`) instead of being taken, and of tags and
+attachment entries all stay that either side has (`keptElements`):
 
 - The reference of the side that differs is **not later** than the ancestor's: that side cannot simply have changed
   it. The ancestor may have a change of the other side
@@ -258,24 +271,21 @@ which only one side differs from the ancestor is a **conflict** (`isUncertain`) 
 | Case | Treatment |
 |---|---|
 | Clock of one computer behind, so that a real change is not later than the ancestor | A conflict that would not be needed; nothing is lost |
-| Changed by another program or in a text editor, which leaves the time as it was | The same |
+| Changed by another program or in a text editor, which leaves the time as it was | Mostly the same. **It can be lost**: see "What is not promised" |
 | The ancestor's reference has no uuid in the file | No time to compare (`ref` never wrote it): merged by the rules below only |
 | A side's reference has no uuid, but the ancestor's has one | Not later: a conflict |
 | No `timestamp`, but a uuid | `created_at` counts as the time, as everywhere |
-
-If the ancestor is an older state, newer backups that could be the split too tell more: where one of them had
-changed a field already, one side has that change, and the other side has the ancestor's value but was changed
-after that backup, it may have undone the change, or never have had it. The change is taken, and the field is
-listed under "the other side may have undone it" (`uncertainChanges`). It is no conflict, as two people who change
-different fields of one reference look the same.
 
 #### Many removals
 
 What a file lacks looks like removed. So nothing is written (exit 2, also with `--dry-run`) if references would go and
 
 - the version without them has less than half of the other one's references (`unlike`), or
-- they are more than a tenth of the version that has them, and more than 5 (`many`): `MAX_REMOVALS` in
-  `src/features/conflict-copies/merge.ts`
+- they are more than a tenth of the version that has them, and more than 5 (`many`); or
+- they are half of it or more, and more than one (`many`)
+
+The numbers are `MAX_REMOVALS` in `src/features/conflict-copies/merge.ts`. The removals of **all copies of a run** count
+together, for the library against its size at the start of the run. If one copy is over the limit, none is merged.
 
 This holds for references removed from the library, and also for references of the copy that are left out because
 the library does not have them (`omitted`): the library can be the small one, if another computer's version took its
@@ -293,7 +303,7 @@ top-level CSL field, or one key of `custom`.
 |---|---|
 | Field changed on one side, or on both to the same value | That value |
 | Changed on both to different values, or changed and removed | **Conflict** |
-| `custom.tags`, file list of `custom.attachments` | Additions and removals of both sides |
+| `custom.tags`, file list of `custom.attachments` | Additions and removals of both sides; in doubt (above), all that either side has |
 | A file that both sides describe differently (label, role) | The library's entry, reported |
 | Attachments of both sides in different folders | One conflict for `custom.attachments`: the lists cannot be joined |
 | Attachment entry removed on one side, changed on the other | The entry stays, reported (`keptAttachments`) |
@@ -302,10 +312,11 @@ top-level CSL field, or one key of `custom`.
 | `custom.uuid`, `custom.created_at` | Those of the library |
 | `custom.timestamp` | The later one |
 | Reference added on one side | Added. If another reference has its id, it gets a new one as in `add`, reported |
-| Added on both sides with the same uuid | Merged with an empty base |
+| On both sides with the same uuid, but not in the ancestor | Merged two-way: both have it from a state that the ancestor is older than |
 | Added in the copy, and a duplicate of one in the library | Both stay, reported for `ref duplicates` |
-| Removed on one side, unchanged on the other | Removed. Attached files are left alone |
-| Removed on one side, changed on the other (also if only its `timestamp` is later) | Kept with the changes, reported |
+| Removed on one side, unchanged on the other | Removed, unless an older backup makes it doubtful (above). Attached files are left alone |
+| Removed on one side, changed on the other (also if only its `timestamp` is later) | Kept with the changes, reported (`kept` with the reason `changed`) |
+| In the copy only, not in the ancestor, but in another backup | Added; the output says that it may have been removed from the library (`wasInBackup`) |
 | Two-way: on one side only | Kept |
 | Two-way: same reference, a field differs or only one side has it | Conflict; tags and files are joined |
 
@@ -313,14 +324,15 @@ top-level CSL field, or one key of `custom`.
 reference that the other side removed: it was changed, and the change undone. Where only the `timestamp` is later in
 the copy, the reference is listed as such, and not counted as changed. If a `custom.superseded_by` of the copy holds a uuid
 that the library does not use for that reference, it is translated. The merge is refused (exit 1) if a uuid occurs
-twice in the library or in the copy, or if an id would occur twice in the result.
+twice in the library or in the copy, or if an id would occur twice in the result; the message for the latter names the
+uuid of the library's reference, for `ref update --uuid`.
 
 See: `src/features/merge/` (`mergeLibraries()`, `Merge` in the library API)
 
 #### Output
 
 Text: for each copy its common ancestor, then what is changed (with the fields), added, removed, kept, given
-another id, likely duplicates and conflicts with both values, the side whose reference was changed later, and
+another id, only in the library, likely duplicates and conflicts with both values, the side whose reference was changed later, and
 the side taken; at most 20 of each. `-o json` has all:
 
 ```json
@@ -333,12 +345,12 @@ the side taken; at most 20 of each. `-o json` has all:
       "updated": [{ "uuid": "...", "id": "Smith-2020", "fields": ["title", "custom.tags"] }],
       "added": [{ "uuid": "...", "id": "Doe-2021a" }],
       "needsAllowRemovals": false,
-      "removed": [], "omitted": [], "kept": [{ "uuid": "...", "id": "Lee-2019", "removedFrom": "copy" }],
+      "removed": [], "omitted": [], "kept": [{ "uuid": "...", "id": "Lee-2019", "removedFrom": "copy", "reason": "unseen" }],
       "renamed": [{ "uuid": "...", "id": "Doe-2021a", "originalId": "Doe-2021" }],
       "onlyInLibrary": [],
       "duplicates": [{ "uuid": "...", "id": "Doe-2021a", "type": "doi", "existing": { "uuid": "...", "id": "Doe-2021" } }],
       "attachmentDifferences": [], "keptAttachments": [], "successorProblems": [],
-      "uncertainChanges": [{ "uuid": "...", "id": "Smith-2020", "field": "volume", "from": "library" }],
+      "keptElements": [{ "uuid": "...", "id": "Smith-2020", "field": "custom.tags", "name": "review", "missingFrom": "copy" }],
       "conflicts": [{ "uuid": "...", "id": "Smith-2020", "field": "title", "base": "A", "library": "B", "copy": "C",
                       "later": "copy", "resolution": "copy" }] }
   ]
@@ -346,25 +358,40 @@ the side taken; at most 20 of each. `-o json` has all:
 ```
 
 `status`: `merged`; `conflicts` (without a decision); `removals` (needs `--allow-removals`; `needsAllowRemovals` and
-`refusedRemovals`, with `reason`, `fromLibrary` and `fromCopy`, tell it also beside conflicts); `failed`; or `planned` (not written, because of `--dry-run` or
+`refusedRemovals`, with `reason`, `fromLibrary`, `fromCopy` and, for copies before it in the run, `before`, tell it also beside conflicts); `failed`; or `planned` (not written, because of `--dry-run` or
 because another copy has conflicts or failed). `base` is `null` for a two-way merge. A conflict has `isUncertain` if only one side
 differs from the ancestor (above); in it, `base`,
 `library` and `copy` are absent where the field is, and `resolution` as long as there is no decision.
 
 #### What is not promised
 
-`merge-histories.test.ts` merges random histories of two computers, with the copy as the other computer's version and
-as this one's, and with backups complete, thinned, missing at random or without the split. A value, tag,
-attachment or reference that a side added or changed since the split is in the result, or reported as a conflict or as
-an uncertain change. `MERGE_HISTORIES=1000` runs that many for each condition and prints counts. Known limits:
+The common ancestor is inferred: nothing records from which state a version was made. Two property tests show how well
+this works; `MERGE_HISTORIES=1000` runs that many histories for each condition and prints counts:
 
-- **A removal can come back without a word**: with an older ancestor, a tag, file, field or reference that one
-  side removed since looks like an addition of the other. The test counts these cases, but does not fail
-- With an older ancestor, a change that the other side undid exactly stays; it is listed as uncertain only where a
-  backup shows it
+- `merge-histories.test.ts`: one conflict of two computers, with the copy as the other computer's version and as this
+  one's, and with backups complete, thinned, missing at random or without the split
+- `sync-histories.test.ts`: two or three computers in a synced folder, up to three conflicts one after another, copies
+  merged on several computers and several in one run, with 100 and with 8 references. A backup of every write
+
+Known limits. **Each of these can happen without a word**, so look at the plan:
+
+- **A value that a side set back** to what the ancestor has looks unchanged, and the other side's value is taken. The
+  side can have done that by an edit (after `x`, `y`, `x` again), or by the decision of an earlier conflict. It needs an
+  ancestor older than the split, or one that does not know of the earlier decision
+- **After an earlier merge, one of two values for the same field can be lost**: if the ancestor has a change that a side
+  never received, and that side has changed the same field itself, so that no older backup has its value. Example: this
+  computer sets a field, both computers merge the same copy, the other computer sets the same field, and its version
+  becomes the next copy. In random histories it is rare, and was seen only with 8 references and many edits
+- **A change made in a text editor can be lost.** It leaves the time of the reference as it was, and no backup. If it is
+  the first change after the split, no backup has the state of the split, and all of them have the change already: then
+  it looks as if the other side had undone it
+- **A removal can come back**: with an older ancestor, a tag, file or field that one side removed looks like an addition
+  of the other. A reference that comes back is named in the output, with the reason
 - If both sides made the same change and one then changed it again, that last value can be taken without a conflict
-- A clock that is wrong can hide what the times tell
-- A field changed shortly before the split and again after it can be a conflict that would not be needed
+- With `--base`, the file is taken as the ancestor as it is: what older backups say is not looked at
+
+And without a loss: a clock that is wrong hides what the times tell, or makes needless conflicts; a reference added or
+changed shortly before the split can become one too.
 
 ### `ref conflicts set-aside`
 

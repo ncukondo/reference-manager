@@ -33,6 +33,7 @@ without a decision. Questions in a terminal come in step 3. It is merged after 0
 - [x] Merge inside `Library.write()`: a concurrent write is kept or stops the merge
 - [x] CLI: plan as text and JSON, `--dry-run`, `--prefer`, `--base`, `--no-base`, exit codes, completion
 - [x] Review of #202: the copy as this computer's own version, missing backups, `--allow-removals`
+- [x] Second review of #202: conflicts after a merge (search until both agree, older backups), several PCs and copies
 - [x] Two simulated PCs as e2e test and in `test-fixtures/test-conflict-copies.sh`
 
 ## Completion Checklist
