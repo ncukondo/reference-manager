@@ -490,15 +490,15 @@ describe("findConflictCopies", () => {
       await forgetConflictCopy(copy, options());
       expect(await byName(copy.name)).toMatchObject({
         verdict: "known-state",
-        merged: false,
-        mergeRecorded: true,
+        merged: true,
+        cameBack: true,
       });
-      expect(await byName("library 3.json")).toMatchObject({ mergeRecorded: false });
+      expect(await byName("library 3.json")).toMatchObject({ merged: false });
 
       await ignoreConflictCopy(await byName(copy.name), options(), { undo: true });
       expect(await byName(copy.name)).toMatchObject({
         verdict: "has-changes",
-        mergeRecorded: false,
+        merged: false,
       });
       expect(await byName("library 3.json")).toMatchObject({ verdict: "known-state" });
 

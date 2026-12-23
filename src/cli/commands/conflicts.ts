@@ -446,7 +446,7 @@ function describeIgnoring(
   options: { undo?: boolean; byName?: boolean }
 ): string {
   const name = nameOf(copy);
-  if (options.undo && (copy.merged || copy.mergeRecorded))
+  if (options.undo && copy.merged)
     return `${name} no longer counts as merged, and can be merged again.`;
   if (options.undo) return `No longer ignoring ${name}.`;
   return options.byName

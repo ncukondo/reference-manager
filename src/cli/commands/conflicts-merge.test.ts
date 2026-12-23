@@ -16,6 +16,7 @@ import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } fr
 import { uuidOf } from "../../../test-fixtures/in-memory-library";
 import type { CslItem } from "../../core/csl-json/types";
 import { Library } from "../../core/library";
+import { noticeConflictCopies } from "../../features/conflict-copies/notice";
 import { getLibraryBackupDirectory, listBackups } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
 import {
@@ -1171,13 +1172,40 @@ describe("ref conflicts merge", () => {
       await run();
       undoWithoutTelling(out());
       const before = readFileSync(libraryPath, "utf-8");
-      expect(await list()).toMatchObject([{ verdict: "has-changes", merged: false }]);
+      expect(await list()).toMatchObject([{ verdict: "has-changes", merged: true }]);
       for (const files of [[], ["library (1).json"]]) {
         await run({}, files);
         expect([err(), process.exitCode]).toEqual([expect.stringMatching(ADVICE), 0]);
       }
       expect(readFileSync(libraryPath, "utf-8")).toBe(before);
     });
+
+    const notice = async () => {
+      const opened = await Library.load(libraryPath);
+      stderr.mockClear();
+      await noticeConflictCopies({ libraryPath, backupDirectory: backupDir, library: opened });
+      return err();
+    };
+
+    it.each(["library-PC.json", "library (3).json"])(
+      "counts as merged if a sync client brings it back as %s",
+      async (name) => {
+        writeCopy("library-PC.json", cleanCopy());
+        await run();
+        await update("b", { note: "Later" });
+        writeCopy(name, cleanCopy());
+
+        expect(await notice()).toBe("");
+        expect(await list()).toMatchObject([{ name, verdict: "has-changes", merged: true }]);
+        await handleConflictsSetAsideAction([name], {}, globalOpts());
+        expect([existsSync(join(testDir, name)), process.exitCode]).toEqual([false, 0]);
+
+        // Another content is a new copy
+        writeCopy(name, conflictingCopy());
+        expect(await notice()).toContain(name);
+        expect(await list()).toMatchObject([{ merged: false }]);
+      }
+    );
 
     it("no longer has its exit code changed by Ctrl+C once it is merged", async () => {
       writeCopy("library-PC.json", conflictingCopy());

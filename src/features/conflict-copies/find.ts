@@ -62,13 +62,13 @@ export interface ConflictCopy {
    * the name for a copy
    */
   nameMarkLapsed: boolean;
-  /** Its present content was merged into the library, so nothing is left to do */
-  merged: boolean;
   /**
-   * Its content was merged into the library, whatever became of the file since, and `ref conflicts ignore
-   * --undo` has not told that the merge was undone
+   * Its present content was merged into the library, under whatever name, so nothing is left to do; and `ref
+   * conflicts ignore --undo` has not told that the merge was undone
    */
-  mergeRecorded: boolean;
+  merged: boolean;
+  /** Merged, but not marked so under this name: it was set aside, and came back or was put back */
+  cameBack: boolean;
   /** At least half of the library's references are in it: a copy of the whole library */
   likeLibrary: boolean;
   /** Its name has a mark that only a sync client gives, such as `conflicted copy` (`isClientMarkedName`) */
@@ -409,6 +409,8 @@ function describeCopy(
   const nameMarkLapsed =
     known?.ignoredByName === true && likeLibrary && known.ignoredLikeLibrary !== true;
   const ignoredByName = known?.ignoredByName === true && !nameMarkLapsed;
+  const isMarked = [...namesOf(candidate.name)].some((name) => cache[name]?.mergedHash === hash);
+  const isRecorded = isMergeRecorded(merges, hash);
   return {
     copy: {
       ...candidate,
@@ -417,8 +419,8 @@ function describeCopy(
       ignored: ignoredByName || known?.ignoredHash === hash,
       ignoredByName,
       nameMarkLapsed,
-      merged: [...namesOf(candidate.name)].some((name) => cache[name]?.mergedHash === hash),
-      mergeRecorded: isMergeRecorded(merges, hash),
+      merged: isMarked || isRecorded,
+      cameBack: isRecorded && !isMarked,
       likeLibrary,
     },
     entry: {

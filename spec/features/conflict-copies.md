@@ -293,11 +293,13 @@ copy is set aside. `--undo` adds the time (`undone`). From then on, **for a copy
 - The backup of the origin that the run made is a candidate only once the library has changed again, so that the merge
   asks the same questions and gives the same result as the first time
 
-While a merge is recorded and not undone, `merge` does not merge the copy, whatever its verdict: it says that it was merged
-already, and that after restoring a backup `ignore --undo` comes first. Without that, the states from the merge would make the
-library look as if it had undone the changes of the copy. The verdicts and the notice do not change. So **a limit**: if the
-library was restored without `--undo`, a copy with just the content of a backup stays a `known-state`: no command names it,
-and `set-aside` without files takes it (it is kept, compressed).
+While a merge is recorded and not undone, **a copy with that content counts as merged**, whatever its name and verdict, also if
+a sync client brings it back after it was set aside: no command names it, `ref conflicts` shows it as `merged`, and
+`set-aside` takes it without `--force`. `merge` does not merge it: it says that it was merged already, and that after
+restoring a backup `ignore --undo` comes first (without files, only of a copy that is back after it was set aside). Without
+that, the states from the merge would make the library look as if it had undone the changes of the copy. So **a limit**: if the
+library was restored without `--undo`, no command names the copy, and one with just the content of a backup is a
+`known-state` that `set-aside` without files takes (it is kept, compressed).
 
 See: `src/features/conflict-copies/merge-records.ts`
 

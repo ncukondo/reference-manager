@@ -408,7 +408,7 @@ function toJson(
 /** Why a copy that the user named has nothing to merge; undefined if it has */
 function describeNothingToMerge(copy: ConflictCopy): string | undefined {
   // First: after a restored backup, a known state can be one only because of the merge
-  if (copy.merged || copy.mergeRecorded) {
+  if (copy.merged) {
     return `it was merged already. If you have restored the library from a backup since, run '${suggestCommand("ref conflicts ignore --undo", copy.name)}' first`;
   }
   if (copy.verdict === "known-state") {
@@ -425,16 +425,16 @@ function reportNothingToMerge(copy: ConflictCopy): boolean {
 }
 
 /**
- * A copy that was put back without telling that its merge was undone is reported: the states from the merge would
- * make it look as if the library had undone the changes of the copy.
+ * A merged copy that is back after it was set aside is reported: the user may have put it back to merge it again,
+ * without telling that its merge was undone.
  */
 function chooseChangedCopies(copies: ConflictCopy[]): ConflictCopy[] {
   return copies.filter(
     (copy) =>
       copy.verdict === "has-changes" &&
       !copy.ignored &&
-      !copy.merged &&
-      !(copy.mergeRecorded && reportNothingToMerge(copy))
+      !(copy.cameBack && reportNothingToMerge(copy)) &&
+      !copy.merged
   );
 }
 

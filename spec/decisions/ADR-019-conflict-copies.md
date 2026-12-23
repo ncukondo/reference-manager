@@ -352,6 +352,7 @@ merged in the verdict cache instead, and not noticed again until it changes. The
 that could not be moved, so a second run does not ask the same questions again.
 
 `set-aside` does the same without merging, and forgets the name in the verdict cache, marks included.
+The record of a merge stays (section 3): the same content counts as merged also if a sync client brings it back.
 `ignore` writes `(name, SHA-256)` to the verdict cache, and `ignore --by-name` the name, with whether the file
 was like the library then. The cache is changed under the library's lock, on its state at that time,
 so a notice and an `ignore` at the same time lose nothing.
