@@ -234,6 +234,61 @@ ER  - `;
       expect(result.stderr).toContain("RIS entry 1 has no fields that could be read");
       expect(JSON.parse(await fs.readFile(libraryPath, "utf-8"))).toEqual([]);
     });
+
+    it("should add the RIS records it can read and report the others (#190)", async () => {
+      const risPath = path.join(testDir, "mixed.ris");
+      const ris = [
+        "TY  - JOUR\nTI  - First\nAU  - Smith, John\nDA  - 2020\nER  -",
+        "TY  -\nTI  - Second\nAU  - Doe, Jane\nDA  - 2021\nER  -",
+        "TY  - JOUR\nTI  - Third\nPY  - 2020\nPY  - 2021\nER  -",
+      ];
+      await fs.writeFile(risPath, ris.join("\r\n"), "utf-8");
+
+      const text = await runCli(["add", "--library", libraryPath, risPath]);
+
+      expect(text.exitCode).toBe(0);
+      expect(text.stderr).toContain("Added 2 reference(s)");
+      expect(text.stderr).toContain(
+        "Warning: RIS entry 2 has an empty type (TY), imported as document"
+      );
+      expect(text.stderr).toContain("Failed to add 1 item(s)");
+      expect(text.stderr).toContain(
+        "RIS entry 3: Failed to convert DA,PY to issued (PY given 2 times)"
+      );
+      const saved = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
+      expect(saved.map((item: { id: string }) => item.id)).toEqual(["smith-2020", "doe-2021"]);
+
+      const json = await runCli([
+        "add",
+        "--library",
+        libraryPath,
+        "--force",
+        "-o",
+        "json",
+        risPath,
+      ]);
+
+      const output = JSON.parse(json.stdout);
+      expect(output.summary).toMatchObject({ total: 3, added: 2, failed: 1 });
+      expect(output.added[0].warnings).toBeUndefined();
+      expect(output.added[1].warnings).toEqual([
+        "RIS entry 2 has an empty type (TY), imported as document",
+      ]);
+      expect(output.failed[0].reason).toBe("parse_error");
+
+      await fs.writeFile(risPath, ris[2] ?? "", "utf-8");
+      const failed = await runCli(["add", "--library", libraryPath, "-o", "json", risPath]);
+      expect(failed.exitCode).toBe(1);
+      expect(JSON.parse(failed.stdout)).toMatchObject({
+        summary: { total: 1, added: 0, failed: 1 },
+        failed: [
+          {
+            reason: "parse_error",
+            error: "RIS entry 1: Failed to convert DA,PY to issued (PY given 2 times)",
+          },
+        ],
+      });
+    });
   });
 
   describe("identifier input via CLI", () => {

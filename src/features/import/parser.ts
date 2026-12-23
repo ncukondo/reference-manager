@@ -8,29 +8,56 @@
 
 import { Cite, plugins } from "@citation-js/core";
 import "@citation-js/plugin-bibtex";
-import "@citation-js/plugin-ris";
 import type { CslItem } from "../../core/csl-json/types.js";
 import { cleanBibtexField } from "./bibtex-fields.js";
-import { prepareBibtexKeywords, prepareRisKeywords, splitImportedKeywords } from "./keywords.js";
+import {
+  chooseStandIn,
+  protectFieldSpaces,
+  protectKeySpaces,
+  restoreSpaces,
+  trimNames,
+} from "./bibtex-spaces.js";
+import { prepareBibtexKeywords, splitImportedKeywords } from "./keywords.js";
+import { type RisRecord, countTags, formatRisRecord, splitRisRecords } from "./ris-records.js";
+import {
+  DEFAULT_RIS_TYPE,
+  convertRis,
+  resolveRisType,
+  unreadTagsOfDefaultType,
+} from "./ris-types.js";
+
+/**
+ * What was read from one record of a RIS or NBIB file: an item, with anything the user should know
+ * about how it was read, or the reason why it could not be read
+ */
+export type ParsedRecord = { item: CslItem; warnings: string[] } | { error: string };
 
 /**
  * Result of a parse operation
  */
 export type ParseResult = {
+  /** False if nothing could be read from content that is not empty */
   success: boolean;
+  /** Every item that was read */
   items: CslItem[];
   error?: string;
+  /** RIS and NBIB: the outcome of each record, in the order of the file (#190) */
+  records?: ParsedRecord[];
 };
 
 /**
- * Convert CRLF and CR line endings to LF
+ * Convert CRLF and CR line endings to LF, and drop a byte order mark
  *
  * Files exported on Windows, or by older Mac applications, use them. The tag parsers match whole
  * lines, so a line that kept its CR was not read at all.
  */
 function normalizeLineEndings(content: string): string {
-  return content.replace(/\r\n?/g, "\n");
+  return content.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 }
+
+/** citation-js types of a BibTeX file and of its entries: the format is given, never guessed */
+const BIBTEX_FILE_TYPE = "@biblatex/text";
+const BIBTEX_ENTRIES_TYPE = "@biblatex/entries+list";
 
 /**
  * Parse BibTeX content to CSL-JSON
@@ -39,17 +66,113 @@ function normalizeLineEndings(content: string): string {
  * @returns Parse result with CSL-JSON items
  */
 export function parseBibtex(content: string): ParseResult {
-  return parseWithCitationJs(content, "bibtex");
+  const trimmed = normalizeLineEndings(content).trim();
+  if (isEmptyBibtex(trimmed)) {
+    return { success: true, items: [] };
+  }
+
+  const standIn = chooseStandIn(trimmed);
+  const restore = <T>(value: T): T => (standIn ? restoreSpaces(value, standIn) : value);
+  try {
+    const entries = prepareBibtex(trimmed, standIn);
+    const cite = new Cite(entries, { forceType: BIBTEX_ENTRIES_TYPE });
+    const items = restore(cite.get({ format: "real", type: "json" }) as CslItem[]).map(trimNames);
+    if (items.length === 0) {
+      return { success: false, items: [], error: "No valid BIBTEX entries found" };
+    }
+    return { success: true, items: items.map(normalizeItem) };
+  } catch (error) {
+    const message = restore(error instanceof Error ? error.message : String(error));
+    return { success: false, items: [], error: `Failed to parse BIBTEX: ${message}` };
+  }
 }
 
 /**
  * Parse RIS content to CSL-JSON
  *
+ * Each record is converted on its own, so that one that cannot be read does not affect the others.
+ *
  * @param content - RIS content string
- * @returns Parse result with CSL-JSON items
+ * @returns Parse result with CSL-JSON items, and the outcome of each record
  */
 export function parseRis(content: string): ParseResult {
-  return parseWithCitationJs(content, "ris");
+  const normalized = normalizeLineEndings(content);
+  if (!normalized.trim()) {
+    return { success: true, items: [] };
+  }
+
+  const records = splitRisRecords(normalized);
+  if (records.length === 0) {
+    return { success: false, items: [], error: "No valid RIS entries found" };
+  }
+  return toParseResult(records.map(parseRisRecord));
+}
+
+/**
+ * Combine the outcomes of the records of a file
+ */
+function toParseResult(records: ParsedRecord[]): ParseResult {
+  const items = records.flatMap((record) => ("item" in record ? [record.item] : []));
+  if (items.length > 0) {
+    return { success: true, items, records };
+  }
+  const errors = records.flatMap((record) => ("error" in record ? [record.error] : []));
+  return { success: false, items, error: errors.join("\n"), records };
+}
+
+/**
+ * The type to read a record as, and a warning if that is not its own. The warning names the tags
+ * that are dropped with that type.
+ */
+function chooseRisType(record: RisRecord): { type: string; warnings: string[] } {
+  const known = record.type ? resolveRisType(record.type) : undefined;
+  if (known) {
+    return { type: known, warnings: [] };
+  }
+  const problem =
+    record.type === undefined
+      ? "no TY line"
+      : record.type === ""
+        ? "an empty type (TY)"
+        : `the unknown type "${record.type}"`;
+  const unread = unreadTagsOfDefaultType(new Set(countTags(record).keys()));
+  const dropped = unread.length > 0 ? ` without ${unread.join(", ")}` : "";
+  return {
+    type: DEFAULT_RIS_TYPE,
+    warnings: [`has ${problem}, imported as document${dropped}`],
+  };
+}
+
+/**
+ * Explain why citation-js could not convert a record: usually a tag that may be given only once
+ * ("Failed to convert DA,PY to issued") is repeated
+ */
+function describeRisError(error: unknown, record: RisRecord): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const tags = /^Failed to convert (\S+) to /.exec(message)?.[1]?.split(",") ?? [];
+  const counts = countTags(record);
+  const causes = tags.flatMap((tag) => {
+    const count = counts.get(tag) ?? 0;
+    return count > 1 ? [`${tag} given ${count} times`] : [];
+  });
+  return causes.length > 0 ? `${message} (${causes.join(", ")})` : message;
+}
+
+/**
+ * Convert one RIS record
+ */
+function parseRisRecord(record: RisRecord): ParsedRecord {
+  try {
+    const { type, warnings } = chooseRisType(record);
+    const items = convertRis(formatRisRecord(record, type));
+    const [item] = items;
+    if (!item || items.length !== 1) {
+      return { error: `was read as ${items.length} references` };
+    }
+    return { item: normalizeItem(item), warnings };
+  } catch (error) {
+    return { error: describeRisError(error, record) };
+  }
 }
 
 /**
@@ -93,7 +216,7 @@ export type NbibTag = { tag: string; value: string };
 /**
  * Parse a single NBIB entry into tag-value pairs
  */
-function parseNbibEntry(entry: string): NbibTag[] {
+function parseNbibTags(entry: string): NbibTag[] {
   const result: NbibTag[] = [];
   const lines = entry.split("\n");
 
@@ -128,7 +251,7 @@ function parseNbibEntry(entry: string): NbibTag[] {
 /**
  * Split NBIB content into its entries, leaving out blocks without a tag
  */
-function splitNbibEntries(content: string): NbibTag[][] {
+export function splitNbibEntries(content: string): NbibTag[][] {
   const trimmed = normalizeLineEndings(content).trim();
   if (!trimmed) {
     return [];
@@ -137,7 +260,7 @@ function splitNbibEntries(content: string): NbibTag[][] {
   // Entries are separated by blank lines (PMID- starts each entry)
   return trimmed
     .split(/\n\s*\n/)
-    .map(parseNbibEntry)
+    .map(parseNbibTags)
     .filter((tags) => tags.length > 0);
 }
 
@@ -252,8 +375,10 @@ function convertNbibTagToRisLine(tag: string, value: string): string | null {
 
 /**
  * Convert a single NBIB entry to one RIS record
+ *
+ * The PMID and PMCID are not written: see `parseNbib`.
  */
-function convertNbibEntryToRis(tags: NbibTag[]): string {
+export function convertNbibEntryToRis(tags: NbibTag[]): string {
   const risLines = [`TY  - ${nbibRisType(tags)}`];
 
   for (const { tag, value } of tags) {
@@ -303,22 +428,10 @@ function nbibIdentifiers(tags: NbibTag[]): Pick<CslItem, "PMID" | "PMCID"> {
 }
 
 /**
- * Convert NBIB (PubMed MEDLINE) format to RIS format
- *
- * Each entry becomes one RIS record. The PMID and PMCID are not written: see `parseNbib`.
- *
- * @param content - NBIB content string
- * @returns RIS format string
- */
-export function convertNbibToRis(content: string): string {
-  return splitNbibEntries(content).map(convertNbibEntryToRis).join("\n\n");
-}
-
-/**
  * Parse NBIB (PubMed MEDLINE) content to CSL-JSON
  *
- * Converts NBIB to RIS format first, then parses with citation-js. The PMID and PMCID are then set
- * on the item read from the same entry: citation-js keeps no RIS tag they could become (#167).
+ * Converts each entry to a RIS record first, then parses it with citation-js. The PMID and PMCID are
+ * then set on the item read from it: citation-js keeps no RIS tag they could become (#167).
  *
  * @param content - NBIB content string
  * @returns Parse result with CSL-JSON items
@@ -338,66 +451,57 @@ export function parseNbib(content: string): ParseResult {
     };
   }
 
-  const result = parseRis(entries.map(convertNbibEntryToRis).join("\n\n"));
-  if (!result.success) {
-    return result;
-  }
-
-  return attachNbibIdentifiers(entries, result.items);
+  return toParseResult(entries.map(parseNbibEntry));
 }
 
 /**
- * Set the identifiers of each NBIB entry on the item citation-js read from it
+ * Convert one NBIB entry and set its identifiers on the item read from it
  *
- * Each entry is one RIS record, so the items are in the order of the entries. Exported for tests.
- *
- * @param entries - Tags of each entry
- * @param items - Items read by citation-js from the RIS of these entries
+ * Each entry is converted on its own, so the identifiers cannot end up on another one.
  */
-export function attachNbibIdentifiers(entries: NbibTag[][], items: CslItem[]): ParseResult {
-  if (items.length !== entries.length) {
-    return {
-      success: false,
-      items: [],
-      error: `Failed to parse NBIB: ${entries.length} entries were read as ${items.length}`,
-    };
+function parseNbibEntry(tags: NbibTag[]): ParsedRecord {
+  const records = splitRisRecords(convertNbibEntryToRis(tags));
+  const [record] = records;
+  if (!record || records.length !== 1) {
+    return { error: `was read as ${records.length} records` };
   }
-
-  return {
-    success: true,
-    items: items.map((item, index) => ({
-      ...item,
-      ...nbibIdentifiers(entries[index] ?? []),
-    })),
-  };
+  const parsed = parseRisRecord(record);
+  return "item" in parsed
+    ? { ...parsed, item: { ...parsed.item, ...nbibIdentifiers(tags) } }
+    : parsed;
 }
 
 /**
- * Build the citation-js input: clean the raw BibTeX values (see `cleanBibtexField`) and prepare
- * the keywords (see `keywords.ts`)
+ * Build the citation-js input: clean the raw BibTeX values (see `cleanBibtexField`), prepare the
+ * keywords (see `keywords.ts`) and protect the ideographic spaces (see `bibtex-spaces.ts`)
  */
-function prepareInput(content: string, format: string): unknown {
-  if (format === "ris") {
-    return prepareRisKeywords(content);
-  }
-
+function prepareBibtex(content: string, standIn: string | undefined): unknown {
   // Run only the first parsing step, which yields entries with their raw field values
-  const entries = plugins.input.chainLink(content);
-  if (Array.isArray(entries)) {
-    for (const entry of entries) {
-      const properties: Record<string, unknown> | undefined = entry?.properties;
-      if (!properties) {
-        continue;
-      }
-      for (const [field, value] of Object.entries(properties)) {
-        properties[field] = cleanBibtexField(field, value);
-      }
-      if (typeof properties.keywords === "string") {
-        properties.keywords = prepareBibtexKeywords(properties.keywords);
-      }
-    }
+  const entries = plugins.input.data(
+    standIn ? protectKeySpaces(content, standIn) : content,
+    BIBTEX_FILE_TYPE
+  ) as Array<{ properties: Record<string, unknown> }>;
+  for (const { properties } of entries) {
+    prepareBibtexFields(properties, standIn);
   }
   return entries;
+}
+
+/**
+ * Prepare the raw field values of one BibTeX entry, in place
+ */
+function prepareBibtexFields(
+  properties: Record<string, unknown>,
+  standIn: string | undefined
+): void {
+  for (const [field, raw] of Object.entries(properties)) {
+    let value = cleanBibtexField(field, raw);
+    if (field === "keywords" && typeof value === "string") {
+      value = prepareBibtexKeywords(value);
+    }
+    // Last, because keywords may hold the space as an entity
+    properties[field] = standIn ? protectFieldSpaces(field, value, standIn) : value;
+  }
 }
 
 /**
@@ -432,67 +536,11 @@ function normalizeItem(item: Omit<CslItem, "keyword"> & { keyword?: unknown }): 
 }
 
 /**
- * Parse content using citation-js
+ * Whether BibTeX content is empty: only blank lines and comments, which start with %
  */
-function parseWithCitationJs(content: string, format: string): ParseResult {
-  const trimmed = normalizeLineEndings(content).trim();
-
-  // Handle empty input
-  if (!trimmed) {
-    return { success: true, items: [] };
-  }
-
-  try {
-    // Parse with citation-js (auto-detection works well for bibtex/ris)
-    const cite = new Cite(prepareInput(trimmed, format));
-
-    // Get CSL-JSON output
-    const items = cite.get({ format: "real", type: "json" }) as CslItem[];
-
-    // Handle case where parsing produces no results
-    if (!items || items.length === 0) {
-      // Check if input looks like valid format but has no entries
-      if (isEmptyFormat(trimmed, format)) {
-        return { success: true, items: [] };
-      }
-
-      return {
-        success: false,
-        items: [],
-        error: `No valid ${format.toUpperCase()} entries found`,
-      };
-    }
-
-    return { success: true, items: items.map(normalizeItem) };
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-
-    // Check if this is truly empty content (comments only for bibtex)
-    if (isEmptyFormat(trimmed, format)) {
-      return { success: true, items: [] };
-    }
-
-    return {
-      success: false,
-      items: [],
-      error: `Failed to parse ${format.toUpperCase()}: ${errorMessage}`,
-    };
-  }
-}
-
-/**
- * Check if content is "empty" for the given format
- * (e.g., only comments for BibTeX)
- */
-function isEmptyFormat(content: string, format: string): boolean {
-  if (format === "bibtex") {
-    // BibTeX comments start with %
-    const lines = content.split("\n");
-    return lines.every((line) => {
-      const trimmed = line.trim();
-      return trimmed === "" || trimmed.startsWith("%");
-    });
-  }
-
-  return false;
+function isEmptyBibtex(content: string): boolean {
+  return content.split("\n").every((line) => {
+    const trimmed = line.trim();
+    return trimmed === "" || trimmed.startsWith("%");
+  });
 }
