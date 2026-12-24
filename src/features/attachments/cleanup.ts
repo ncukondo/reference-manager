@@ -137,7 +137,7 @@ const SYSTEM_ERRORS: Record<string, string> = {
 };
 
 /** The problem in words for the user. Messages of Node.js name system calls and code instead. */
-function describeProblem(error: unknown): string {
+export function describeProblem(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   if (error instanceof TypeError || error instanceof SyntaxError) return "unexpected data";
   // After the save: only the check was interrupted

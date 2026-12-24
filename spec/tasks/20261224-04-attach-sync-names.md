@@ -37,12 +37,12 @@ No file is lost in either case.
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] Reproduce both problems in tests (the second has only been read in the code)
-- [ ] Specs, then names, existing pairs, unreadable entries and folders
-- [ ] CLI output (text, JSON, TUI), CHANGELOG, README (en/ja) where concerned
+- [x] Reproduce both problems in tests (the second has only been read in the code)
+- [x] Specs, then names, existing pairs, unreadable entries and folders
+- [x] CLI output (text, JSON, TUI), CHANGELOG, README (en/ja) where concerned
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
-- [ ] PR created
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
+- [x] PR created

@@ -1605,6 +1605,127 @@ describe("Attach Command E2E", () => {
       });
     });
   });
+
+  describe("attach sync, names and unreadable entries (#200)", () => {
+    const id = "Smith-2024";
+    const mmc1 = { filename: "supplement-mmc1.pdf", role: "supplement" };
+    let folder: string;
+    const run = (...args: string[]) =>
+      runWithAttachments(["--library", libraryPath, "--no-update-check", ...args]);
+    const recorded = async () =>
+      JSON.parse(await fs.readFile(libraryPath, "utf-8"))[0].custom.attachments.files;
+
+    async function record(...files: { filename: string; role: string; label?: string }[]) {
+      const items = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
+      items[0].custom.attachments = { directory: "Smith-2024-123e4567", files };
+      await fs.writeFile(libraryPath, JSON.stringify(items), "utf-8");
+    }
+
+    beforeEach(async () => {
+      folder = path.join(attachmentsDir, "Smith-2024-123e4567");
+      await fs.mkdir(folder);
+    });
+
+    it("should give a new file a free name, and keep the entry of an unreadable one", async () => {
+      const notes = { filename: "notes.md", role: "notes" };
+      const fulltext = { filename: "fulltext.pdf", role: "fulltext" };
+      await record(fulltext, mmc1, notes, notes);
+      for (const name of ["fulltext.pdf", "mmc1.pdf"]) {
+        await fs.writeFile(path.join(folder, name), name, "utf-8");
+      }
+      // A junction needs no privilege on Windows
+      await fs.symlink(path.join(testDir, "gone"), path.join(folder, "notes.md"), "junction");
+
+      const preview = await run("attach", "sync", id);
+      expect(preview.stderr).toContain("rename: supplement-mmc1-2.pdf");
+      expect(preview.stderr).toContain("notes.md (a broken link, its entry in metadata is kept)");
+
+      const applied = await run("attach", "sync", id, "--yes");
+      expect(applied.exitCode).toBe(0);
+      const added = { filename: "supplement-mmc1-2.pdf", role: "supplement" };
+      expect(await recorded()).toEqual([fulltext, mmc1, notes, added]);
+      expect(await fs.readFile(path.join(folder, added.filename), "utf-8")).toBe("mmc1.pdf");
+
+      expect((await run("attach", "sync", id, "--fix")).exitCode).toBe(0);
+      expect(await recorded()).toEqual([fulltext, notes, added]);
+    });
+
+    // As they are shown; the README and the CHANGELOG describe them, too
+    describe("the commands that keep one of entries that differ", () => {
+      const notes = { filename: "notes.md", role: "notes" };
+      const role = "supplement";
+      const inFolder = async () => (await fs.readdir(folder)).sort();
+      const contentOf = (name: string) => fs.readFile(path.join(folder, name), "utf-8");
+      const put = (name: string) => fs.writeFile(path.join(folder, name), `of ${name}`, "utf-8");
+
+      async function shownCommands() {
+        const { stderr } = await run("attach", "sync", id, "--yes");
+        return stderr
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line.startsWith("ref attach"))
+          .map((line) =>
+            [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)]
+              .map((match) => match[1] ?? match[2] ?? (match[3] as string))
+              .slice(1)
+          );
+      }
+
+      it.each([
+        { label: "Table 1", filename: "supplement-table-1.pdf", newLabel: "Table 1" },
+        { label: "mmc1", filename: "supplement-mmc1.pdf", newLabel: "mmc1" },
+        // Another file has the name
+        { label: "Other", filename: "supplement-other-2.pdf", newLabel: "Other 2" },
+      ])("should work for the label $label", async ({ label, filename, newLabel }) => {
+        const other = { filename: "supplement-other.pdf", role };
+        await put("notes.md");
+        await put(mmc1.filename);
+        await put(other.filename);
+        await record(notes, other, mmc1, { ...mmc1, label });
+
+        const [detach, , add] = await shownCommands();
+        expect((await run(...(detach as string[]))).exitCode).toBe(0);
+        expect((await run(...(add as string[]))).exitCode).toBe(0);
+
+        expect(await recorded()).toEqual([notes, other, { filename, role, label: newLabel }]);
+        expect(await inFolder()).toEqual(["notes.md", other.filename, filename].sort());
+        expect(await contentOf(filename)).toBe("of supplement-mmc1.pdf");
+        expect(await contentOf(other.filename)).toBe("of supplement-other.pdf");
+      });
+
+      it("should work after the same run renamed a file to the wanted name", async () => {
+        const entry = { filename: "t.pdf", role, label: "one" };
+        const fulltext = { filename: "fulltext.pdf", role: "fulltext" };
+        await put(fulltext.filename);
+        await put("t.pdf");
+        await put("two.pdf");
+        await record(fulltext, entry, { ...entry, label: "two" });
+        const [detach, , add] = await shownCommands();
+        expect((await run(...(detach as string[]))).exitCode).toBe(0);
+        expect((await run(...(add as string[]))).exitCode).toBe(0);
+        expect(await recorded()).toEqual([
+          fulltext,
+          { filename: "supplement-two.pdf", role },
+          { filename: "supplement-two-2.pdf", role, label: "two 2" },
+        ]);
+        expect(await contentOf("supplement-two.pdf")).toBe("of two.pdf");
+        expect(await contentOf("supplement-two-2.pdf")).toBe("of t.pdf");
+      });
+
+      it("should work for a name that starts with a hyphen", async () => {
+        const entry = { filename: "-a b.pdf", role: "other" };
+        await put("notes.md");
+        await put(entry.filename);
+        await record(notes, entry, { ...entry, label: "b" });
+        const [detach, add] = await shownCommands();
+        expect((await run(...(detach as string[]))).exitCode).toBe(0);
+        expect(await recorded()).toEqual([notes]);
+        expect((await run(...(add as string[]))).exitCode).toBe(0);
+        expect(await recorded()).toEqual([notes, { filename: "other.pdf", role: "other" }]);
+        expect(await contentOf("other.pdf")).toBe("of -a b.pdf");
+      });
+    });
+  });
 });
 
 const CLI_PATH = path.resolve("bin/cli.js");

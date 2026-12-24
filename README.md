@@ -454,7 +454,8 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # Also delete f
 is the fulltext). A Markdown or text file with another name (`readme.md`, `memo.txt`) becomes `notes`
 (`notes-readme.md`): `fulltext.md` keeps its role. With `--yes`, it reports each file as recorded:
 `supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`. Run it without `--yes` to see the
-suggestions first, or with `--no-rename` to keep the names.
+suggestions first, or with `--no-rename` to keep the names. If a new name is taken, by a file in the folder or by an
+entry whose file is missing, a number is added: `supplement-mmc1-2.pdf`.
 
 If only the case of a recorded file's name changed (`fulltext.pdf` renamed to `Fulltext.pdf` in a file manager),
 it stays the same attachment: `--yes` records the new name and keeps the role and label
@@ -465,6 +466,16 @@ on disk)`), and their entries are kept. With `--fix`, sync removes those entries
 (`Removed 1 missing file from metadata`). In a terminal, `ref attach sync smith2024` asks first whether to remove
 the entries of missing files, then for the roles of new files. Ctrl+C or Ctrl+D at a question cancels: nothing is
 changed, and the command prints `Cancelled.` and exits with code 2.
+
+A file that is there but cannot be read, such as a broken link, is not missing: sync names it with the reason and
+keeps its entry, also with `--fix`.
+
+If the list has several entries for one file, `--yes` and `--fix` keep one if they are equal in everything. If they
+differ, for example in the label, sync changes none. It shows them with the commands to keep one: `ref attach detach`
+removes them from the list (the file stays in the folder), and `ref attach add` records the file again.
+
+If a file changes while sync runs, or can be read only part of the time, as on a cloud drive, sync leaves it as it is, says
+so and exits with code 1. Run it again.
 
 Files are organized by reference in directories named `Author-Year-ID-UUID` under the attachments directory.
 

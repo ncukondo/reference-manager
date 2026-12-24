@@ -485,7 +485,7 @@ ref attach sync --all                        # Sync all references
 
 1. Scan directory for files not in metadata, and for recorded files under a changed name (see below).
    Files that other commands are adding or deleting (`.refmgr-<uuid>.tmp`, `.refmgr-<uuid>.deleted`) are
-   ignored; those older than a day are deleted
+   ignored; those older than a day are deleted. An entry that cannot be read is left out alone (see below)
 2. Infer role/label from filename pattern
 3. For ambiguous files (role = "other"), apply context-based role suggestion; a file named as the
    fulltext of a format that has one gets another role (see below)
@@ -498,6 +498,7 @@ When `--yes` is specified, all changes are applied without confirmation, includi
 - Context-based role suggestions (e.g., `.pdf` → `fulltext`, `.md` → `notes`)
 - File renames to match the naming convention
 - Names in the list that changed only in letter case or Unicode form (below)
+- Names that the list records more than once, with equal entries (below)
 
 Use `--no-rename` to opt out of file renames while still applying role suggestions.
 
@@ -511,7 +512,8 @@ and the list takes the name that the folder gives. The file is not renamed, what
 
 - The rule is the same on every file system. It applies only if exactly one recorded name and exactly one
   file fit each other. If both names are in the folder, or several files or entries fit, they are different
-  files: new, missing or recorded, each for itself. Two entries with exactly the same name count as several
+  files: new, missing or recorded, each for itself. Entries with exactly the same name count as several if they
+  differ in anything, and as one if they are equal (see "Names recorded more than once")
 - Letter case is compared with `toLowerCase()` after NFC normalization, not with full case folding, so a few
   names are not matched, such as Greek ones that end with a sigma (`notes-οδος.md`, `notes-ΟΔΟΣ.md`)
 - Where they are different files, `--fix` removes the entries of the missing names. The list of missing or
@@ -527,6 +529,58 @@ and the list takes the name that the folder gives. The file is not renamed, what
   added if the names differ only in that, because they look the same
 
 See: `src/features/operations/attachments/changed-names.ts`
+
+**Names recorded more than once (#200):**
+
+Sync of earlier versions could add a second entry with the name of a missing file.
+
+- If all entries of a name are equal in everything, `--yes` and `--fix` keep the first one. The preview has
+  `Recorded more than once, with equal entries: 1 file`, the report `Kept one of the equal entries of 1 file in
+  metadata:`, each with the names. In TTY mode, `attach sync` and `attach open` ask `Keep only one entry of
+  each?`
+- If any of them differs in role, label or anything else, none is removed, also not the equal ones among
+  them: only the user can tell which one is right. Every run shows the entries and the commands that solve it:
+  `ref attach detach <id> <name>` removes them and keeps the file, then one of `ref attach add <id> <path> --role
+  <role> --label <label> --move`, one for each entry, records the file again
+  - The commands work as they are shown (`--` before a name that starts with `-`) and replace no other file: if
+    another file has the name that role and label give, the label gets a number. `--force` is there only if the
+    file keeps its own name
+  - The names that the same run gives to new files count as taken. In a terminal, also after `attach open`, the
+    entries and commands are therefore shown after the changes, not before the questions
+  - If a name cannot be quoted so that bash, zsh and PowerShell all read it alike (for example with both `'` and
+    `$`), the commands have a placeholder such as `<filename>` in its place, which the user fills in
+  - A second fulltext of a format is not offered, and other fields that the commands do not keep are named
+  - While the file cannot be read, the commands would lose role and label, so sync says to make it readable first
+- The entries of a missing file are all removed by `--fix`, whether they differ or not. The file is listed once
+- If another command changed one of the equal entries before the lock, they are kept
+
+See: `src/features/operations/attachments/repeated-entries.ts`
+
+**Entries and folders that cannot be read (#200):**
+
+- An entry of the folder that cannot be read (`stat` fails), such as a broken link, does not hinder the
+  others. It is shown with the reason: `Cannot read 1 entry of the folder:`, `  notes.md (a broken link)`. It is
+  no new file. If it is in the list, also under a name that differs only in letter case or Unicode form, it is
+  neither missing nor corrected, and `--fix` keeps its entry, also if several entries fit
+- An entry that was deleted after the folder was listed is not there
+- If the folder itself cannot be read, sync fails with exit code 1 and changes nothing: `Cannot read the
+  attachments directory <directory>: <reason>`. Only a folder that is not there "does not exist"
+
+See: `src/features/operations/attachments/folder-content.ts`
+
+**What changes between the two looks at the folder (#200):** `--yes` and the questions of a terminal (also of
+`attach open`) look at the folder first, to choose roles and names, and again to make the changes. Only what
+the first look showed is changed: a file is renamed only if it is recorded with its new name in the same run.
+Anything else is left as it is, for example a file of a cloud drive that could be read only one of the two
+times, or a file that was missing only once. The report names it with the reason (`Left out 1 file, which
+changed while sync ran. Run the command again:`), and the exit code is 1; the other changes are made. What
+another command has recorded, corrected or removed meanwhile is not counted: before it reports a file, sync
+compares with the list as it is in the library file then. A new file that is gone counts as recorded if the
+name that this run would have given it was recorded meanwhile and is in the folder.
+
+If the sync itself fails, the exit code is 1 in a terminal, too, in `attach sync` and after `attach open`.
+
+See: `src/features/operations/attachments/seen.ts`
 
 **Filename inference:**
 
@@ -635,6 +689,21 @@ After role and label assignment, if the file's current name doesn't match the na
 | `--yes` | Rename automatically |
 | `--yes --no-rename` | Keep original filename |
 
+**A new name that is taken (#200):** the new name must be free in the folder (files, folders and entries
+that cannot be read) and in the list, also in names that differ only in letter case or Unicode form. If it is
+taken, a number is added before the extension: `supplement-mmc1-2.pdf`, `-3`, ... (before `.tar.gz` as a
+whole). The same applies to two new files that would get one name. The label stays that of the suggestion.
+
+- The name of a missing file is taken as long as the list has its entry. The new file need not be the same
+  one, so it does not take over the entry, which stays missing. If the same run removes the entry (`--fix`),
+  its name is free
+- The preview and the questions show the name with its number. The preview without flags shows the names that
+  `--yes` alone gives
+- If the name was taken after that, by a file or by an entry of another command, nothing is changed, and the
+  command says to run it again. The same holds for a caller of the operation whose `renames` has a taken name
+
+See: `src/features/operations/attachments/taken-names.ts`
+
 When rename is applied:
 - The file is renamed on disk
 - Metadata records the new filename
@@ -675,6 +744,13 @@ Unicode form are `changedNames` (`filename`, the name in the folder; `recordedAs
 those that were corrected `correctedNames`. The option `correctNames` corrects them, or not, independently of
 `yes`, which is its default. `similarFiles` has the same form, for files whose names differ only so from a
 missing entry but that are not taken for the same file.
+
+`unreadable` has the entries of the folder that cannot be read (`filename`, `reason`), `duplicateNames` the
+names with several equal entries, `mergedNames` those that have one entry now, and `differingEntries` the names
+whose entries differ (`filename`, `entries`). The option `mergeEntries` merges equal entries, or not; its default
+is true with `yes` or `fix`. The option `seen` takes the result of a dry run: only the new files, missing files and
+changed names in it are changed, and `leftOut` (`filename`, `reason`) has the others. `folderNames` has all names in the folder: together with the list, those that a new
+name in `renames` must differ from.
 
 **Role overrides (programmatic):**
 
@@ -880,10 +956,11 @@ reference (and, for `sync`, the removal of the old name), at most 5 s together.
 - If the folder of a reference disappears during a copy, because a parallel `remove` deletes it, it is
   created again.
 - `attach sync --yes` / `--fix` lists the folder without the lock. Under the lock it checks the files again:
-  a new file to record must still be there, a missing file whose entry it removes must still be missing,
+  a new file to record must still be there, a missing file whose entry it removes must still be missing (a folder of that name is not the file),
   and a file it renames must be the same file and still unrecorded. The names are compared as the folder
   lists them, because a file system that ignores case also finds a file under other names. The same files
-  must have changed only in case or Unicode form as before; a name that another command has corrected
+  must have changed only in case or Unicode form as before, and the new names must still be free in the folder and in
+  the list, also in names that differ only so; a name that another command has corrected
   meanwhile is left as it is. Otherwise another command changed the
   folder meanwhile (`attach add --force`, `detach --remove-files`, ...): nothing is changed, and the command
   says `<name> was changed meanwhile by another command. Nothing was changed: run the command again` (exit
