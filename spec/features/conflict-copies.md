@@ -236,20 +236,23 @@ See: `src/features/conflict-copies/merge.ts`, `src/cli/commands/conflicts-merge.
 #### A known state that is named
 
 `ref conflicts merge <file>` merges it **two-way**, as with `--no-base`, and does not look for a common ancestor. The backup
-with its own content would fit best, and every difference would be read as a change that the library made since, so that
-nothing would come from the copy.
+with its own content would fit best, and differences would be read as changes that the library made since, so that
+little or nothing would come from the copy.
 
 - Nothing is removed. References that only the copy has are added, and listed as `Added again` (`wasInBackup`). Tags and
   files are joined. A field with two values, or that only one side has, is a conflict
-- So **what was removed from the library since then comes back**, as no one can tell it from what was lost. The plan says so,
-  and why there is no ancestor. In the JSON, `base` is `null`
+- So **what was removed from the library since then comes back**, as no one can tell it from what was lost. The plan starts
+  with this, and lists the tags and attachment entries among it apart from other values (`Tags and attachments that come
+  back`). In the JSON, `base` is `null`
 - `--prefer copy` takes the older value of every field that differs, also of those changed on purpose since,
   and removes a field that only the library has
 - `--base <file>` decides, if it is given. **A file with just the content of the copy** (compressed or not) **is refused**, exit 1,
-  nothing written, for a copy of any verdict: nothing would be taken from the copy
+  nothing written, for a copy of any verdict: little or nothing would be taken from the copy
 - **Nothing to merge**: if it is the same as the library now, or if nothing would be added, asked about or dropped (a
   difference in times alone does not count), stderr says so, exit 0. It is not in the plans, not recorded as merged and
-  not set aside; `set-aside` takes it, as any known state
+  not set aside; `set-aside` takes it, as any known state. That the library **has all that is in it** is said only of the
+  library as it is after the command. If only the copies before it would bring that, and they are not written (`--dry-run`,
+  exit 2, an answer other than yes), it says that nothing is left to merge after them
 - **With other copies** in one command, each is merged in its own way: one with changes from its ancestor, a known state
   two-way. The known states come **last**, whatever their times: a file from a version history has the time of the
   download. If one came first, the library would have older values when the ancestor of the next copy is looked for,
@@ -341,7 +344,8 @@ While a merge is recorded and not undone, **a copy with that content counts as m
 also if a sync client brings it back after it was set aside: no command names it, `ref conflicts` shows it as `merged`,
 and `set-aside` takes it without `--force`. **Not if the library is the origin**: then what came from the copy is
 certainly not in it, so the copy is named again and is no `known-state`. In both cases `merge` does not merge it: it says
-that it was merged already, and that after restoring a backup `ignore --undo` comes first. Otherwise the states from the
+that it was merged already, and that `ignore --undo` comes first if a backup was restored since, or if a sync client has
+replaced the library again (then no backup need be restored). Otherwise the states from the
 merge would make the library look as if it had undone the changes of the copy.
 
 Limits:

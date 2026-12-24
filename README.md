@@ -980,6 +980,8 @@ ref conflicts ignore --undo library-DESKTOP-1AB2C3D.json
 ref conflicts merge
 ```
 
+If one of the copies was a [`known state`](#copies-that-ref-cannot-find), step 4 needs the names of the files, as `merge` prints them: `ref conflicts merge "library (1).json"`.
+
 #### How to avoid conflicts
 
 - Let the sync finish before you change the library on the other computer.
@@ -1002,7 +1004,7 @@ ref conflicts merge --dry-run "library (1).json"
 ref conflicts merge "library (1).json"
 ```
 
-It cannot tell what has got lost since then from what you have changed or removed. So references that you have removed since come back, and `merge` asks about every field that differs. With `--prefer copy`, all of these fields get the older value, and those that the file does not have are removed.
+It cannot tell what has got lost since then from what you have changed or removed. So references, tags and attachment entries that you have removed since come back, without a question for each: look for them in the plan. About every other field that differs, `merge` asks. With `--prefer copy`, all of these other fields get the older value, and those that the file does not have are removed.
 
 #### For scripts and AI agents
 

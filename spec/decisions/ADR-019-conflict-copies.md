@@ -273,12 +273,12 @@ another version in its place, a change can be in a backup and not in the library
 client's version history, and it is a `known-state` (#215). Decided:
 
 - **Merged only if named**, without a new warning: after an ordinary conflict a known state is the normal case
-- **Two-way**. Its own backup would be the best ancestor, and then nothing is taken from it. Another ancestor would have to
+- **Two-way**. Its own backup would be the best ancestor, and then little or nothing is taken from it. Another ancestor would have to
   be older than the split of the version that came by sync, which nothing records (#206). The price: what was
-  removed since comes back, and each field that differs is a question
+  removed since comes back (also tags and attachment entries), and each other field that differs is a question
 - **After the other copies** of the command: it would disturb the choice of their ancestors, and they could remove again
   what it brings back. The price: fields that the other copies have changed are asked about
-- `--base` with the copy's own content is refused, rather than doing nothing
+- `--base` with the copy's own content is refused, rather than taking little or nothing
 
 #### Rules
 
