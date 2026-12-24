@@ -55,6 +55,8 @@ Most severe first; `retracted`, `withdrawn` and `removed` are equally severe:
 |--------|-----------|-------------|
 | **Crossref REST API** (`/works/{DOI}`) | DOI present | `updated-by` field (retraction, correction, version); `relation` (published version of a preprint); full metadata for comparison |
 | **PubMed E-utilities** | PMID present | Whether the article is retracted |
+| **JaLC REST API** (`/dois/{DOI}`) | DOI of JaLC | Metadata for comparison, in all its languages |
+| **doi.org** content negotiation (CSL-JSON) | DOI of any other agency than Crossref and JaLC | Metadata for comparison |
 
 - DOI present → Crossref (primary)
 - PMID only → PubMed
@@ -71,7 +73,10 @@ A reference is `ok` only if every source that should know it has answered (#192)
 
 | Situation | `reason` | Asked again |
 |-----------|----------|-------|
-| Crossref 404; doi.org's doiRA names another agency (JaLC, DataCite, ...) | `other_agency`, with `agency` | after `--days` |
+| Crossref 404; doi.org's doiRA names another agency (JaLC, DataCite, ...) | `other_agency`, with `agency`, for the `updates` | after `--days` |
+| The record of that agency has nothing that could be compared | the same entry, also for the `metadata` | after `--days` |
+| JaLC or doi.org has no record of it to give: 404, 406, or an answer that is not JSON, such as a page | `no_record` for the `metadata`, with `source: "agency"`, `agency`, `service` and `error`, beside `other_agency` | after `--days` |
+| JaLC or doi.org fails: 429, 5xx or another error status, a timeout, a network error, JSON without a usable record | `service_failed` for the `metadata`, with `source: "agency"`, `agency` and `service` (`"jalc"` or `"doi.org"`), beside `other_agency` | on the next run |
 | Crossref 404; doiRA says that the DOI is not registered | `not_found` | after `--days` |
 | PubMed has no such PMID, or no record to compare the metadata with | `not_found` | after `--days` |
 | The PMID is malformed (not digits only): PubMed is not asked | `invalid_identifier` | after `--days` |
@@ -87,8 +92,8 @@ A reference is `ok` only if every source that should know it has answered (#192)
   a reason to skip the reference: the next run asks again, however recent it is. The other reasons are what
   another try cannot change, so `--days` applies. A failure that lasts, such as a Crossref record without
   fields to compare, is asked about on every run
-- Of a DOI of another agency neither the metadata nor updates are checked: Crossref alone publishes the
-  updates, and the metadata is not compared with the record of doi.org or the agency
+- A DOI of another agency is never `ok`: Crossref alone publishes the updates. Its metadata is compared with the record
+  of the agency (see Records of Other Agencies), and the message of `other_agency` says what came of it
 - doiRA is asked only after a Crossref 404
 - A usable record: from Crossref a DOI or a field to compare, and well-formed `updated-by` and `relation`; from PubMed's
   esummary a list `pubtype`. Of a record that is usable in part, only the rest is unverified (`parts`), and
@@ -104,7 +109,7 @@ A new result replaces the saved one, except for the findings that it could neith
 stored retraction must not go because a service was down, nor behind a lesser finding of another source.
 
 - Each finding has `sources`: the sources that found it, with the DOI or PMID each was asked about
-  (`{ "crossref": "10.1234/x" }`)
+  (`{ "crossref": "10.1234/x" }`). `agency` is the agency of a DOI that Crossref does not hold, for `metadata_*` only
 - A finding stays for the sources that did not answer this time about its part (`updates`; `metadata` for
   `metadata_*`): they failed, did not know the reference (`other_agency`, `not_found`,
   `invalid_identifier`), or were not asked (`--no-metadata`)
@@ -129,6 +134,10 @@ stored retraction must not go because a service was down, nor behind a lesser fi
 - Only findings and notices are kept. An earlier `ok` is not: a failure after it is saved as `unverified`
 - A check with `--no-metadata` also keeps the entry of a failed comparison of the metadata, so that the next
   run asks again
+- **Versions**: `metadata_*` found with the record of an agency is saved with `agency` and `agency_fields` in its details, not
+  `updated_fields`. 0.41.0 does not compare such a DOI: it keeps the finding, and its `--fix` answers `No fields to update`. With
+  `updated_fields` it would take these fields from doi.org in the main language of the record, and so replace an
+  English title by the Japanese one. A finding that an earlier version saved for such a DOI goes with the next comparison
 - **Changed while the check ran**: if the reference has another DOI or PMID when the results are saved, the
   result is not saved and is listed in `notSaved`. If another check has been saved meanwhile, all its findings stay;
   if this result has none of their type, `notSaved` names the types, as the output does not show them
@@ -231,12 +240,12 @@ written, and real updates were lost among them (#209). So such a difference is *
 
 | Field | Only notation | Real differences, for example |
 |-------|---------------|-------------------------------|
-| `title`, `container-title`, names | Case; kinds of hyphens and dashes, quotation marks and spaces; Unicode form (NFKC), invisible characters; HTML entities; tags such as `<i>`, `<sub>`, `<jats:italic>`, `<mml:mi>` and the spaces around them; spaces next to punctuation; punctuation at the end | Accents (`Müller`, `Muller`); a missing hyphen; a space between two letters; `and` and `&` in a title; `Part I` and `Part II`; a superscript number after a digit (`10²`, `10<sup>2</sup>`) and the same digits without it (`102`) |
+| `title`, `container-title`, names | Case; kinds of hyphens and dashes, quotation marks and spaces; Unicode form (NFKC), invisible characters; HTML entities; tags such as `<i>`, `<sub>`, `<jats:italic>`, `<mml:mi>` and the spaces around them; spaces next to punctuation, or next to kana or kanji; the wave dash U+301C and the fullwidth tilde U+FF5E; punctuation at the end | Accents (`Müller`, `Muller`); a missing hyphen; a space between two letters; `and` and `&` in a title; `Part I` and `Part II`; a superscript number after a digit (`10²`, `10<sup>2</sup>`) and the same digits without it (`102`); a long vowel mark (`コンピュータ`, `コンピューター`), old forms of characters (`學`, `学`), a middle dot |
 | `container-title` | One abbreviates the other: each word of the short one begins a word of the long one, in order, and only words such as "of", "the" and "and" are left out. `&` is "and". Only one has a subtitle or the place of publication, as the NLM adds them (see below), or `™` or `®` at the end | `Journal A` and `Journal A: Section B`; other text in both parentheses; `J Clin Med` and `J Clin Medicine Res`; `Natl` and `National`; the exceptions below |
 | `author` | An initial and the name (`Megan J`, `M. J.`, `MJ`); dots after initials; hyphen or space in a given name; the initials after the family name in one field (`Good T.L.` as `family` or `literal`, and `Good`, `Thomas Lee`) | Another number or order of authors; a missing given name or middle initial; `Meg` and `Megan` |
 | `issued` | One is the other with less detail (`2016-7`, `2016-7-1`); the dates of the electronic and the printed version (see below) | Another year, month or day |
 | `page` | Case; a last page that is written short (`123-9`, `S12-19`); spaces around the dash; one page as a range (`1`, `1-1`); the remote record has only the first page (`581-587` locally, `581` remotely) | `e123` and `123`; `123` locally and `123-129` remotely |
-| `volume`, `issue` | Case; the label (`Volume 13`, `No. 3`); leading zeros | `13` and `31`; `1` and `1-2` |
+| `volume`, `issue` | Case; the label (`Volume 13`, `No. 3`, `第61巻`, `22号`); leading zeros | `13` and `31`; `1` and `1-2` |
 | `type` | None | |
 
 **Two dates of one version**: the dates of the electronic and the printed version are often a year apart. Dates are taken for
@@ -285,6 +294,51 @@ It also counts such differences of references that have findings. They are not s
 
 See: `src/features/check/notation.ts`
 
+#### Records of Other Agencies
+
+For a DOI that Crossref does not hold, the record of its agency is compared (#194): one more request, after the one to doiRA, and
+none with `--no-metadata`. JaLC's own API is asked for its DOIs, as doi.org gives only one language of them. Such a
+record can have the title, the authors and the journal in several languages, or not in that of the reference, so:
+
+- **Language**: a value is Japanese if it has kana or kanji. `lang` and `content_language` are not read, as they are often missing
+  or wrong. Only values of the same language are compared, for each of the three fields by itself. Of several
+  values of that language, one that is the same is enough. A value that the reference lacks is taken in the language of its title
+  (else its journal, else its authors)
+- **Not compared**: a field that the record does not have in that language is no difference. The result names it in `notCompared`
+  with the `reason`: `only_in_japanese`, `not_in_japanese`, or `no_full_title` (of the journal)
+- **Title**: with its subtitle. If the record has a subtitle only in another language, the title of the reference may have
+  one after a colon or a dash
+- **Authors**: if both have the same number, each is compared in the language that it has in the reference, and all are left out if one
+  has no name in it. Otherwise the lists of one language are compared: a Japanese one can have authors without a Japanese
+  name, but one that is not Japanese must be complete. A name in one field that is the same as one in two fields (`Ann
+  Sample`, as `ref add` stores the authors of arXiv, `見本太郎`) differs only in notation
+- **Journal**: the full titles (`type: "full"`). Abbreviations, earlier titles (`before`), entries without a type and each side of
+  ` = ` can only be the same, and are never offered as the new value
+- **Pages**: the pages or the article number
+- **Date**: not compared if the record or the reference is a `dataset` or `software`: a DOI for all versions has the date of the
+  newest one
+- **Type**: not compared, as the types of the agencies are coarser than those of CSL: JaLC has one for all articles and one for
+  all books, and DataCite's `article` can be a thesis
+- Volume, issue, pages and date are compared in any language, with the notation rules above
+
+**Mismatch**: a title or authors that could be compared decide as below. If both have one author, the name can be in another
+spelling: a Japanese one with one other character (`髙橋`, `高橋`), or another romanization (`Omihon` and `Ohmihon`, `si` and
+`shi`). That alone is no mismatch if the title is the same, or no other field that both have differs. If neither could, the reference is a `metadata_mismatch`
+only if at least two of journal, year (by more than one), volume and pages differ, and none of them is the same. A journal
+that differs, but has a similar Japanese name (from 0.5, see below), counts for neither: it can be the same in old characters
+(`醫學`, `医学`) or another one (`内科`, `外科`), which only the other fields tell. So a wrong registration is found, but never
+from the language alone.
+
+`--fix` asks for the record again and takes the values in the same way, so an English title is never replaced by the
+Japanese one or the reverse. If they are not those that were shown, nothing is written.
+
+Known limits:
+- Chinese is taken for Japanese
+- The record of arXiv has the year of the first version, so a reference with the year of a later one has a difference
+- `Data from: ` at the beginning of the title of a dataset is a difference if only one has it
+
+See: `src/features/check/agency-record.ts`, `src/features/check/agency-comparator.ts`
+
 #### Classification Logic
 
 The checker distinguishes two types of metadata drift:
@@ -297,6 +351,14 @@ The checker distinguishes two types of metadata drift:
 - Jaccard similarity = |A∩B| / |A∪B|
 - Containment coefficient = |A∩B| / min(|A|, |B|)
 - Title is "similar" if: Jaccard ≥ 0.5 OR Containment ≥ 0.8
+
+**Japanese titles** have no spaces between words, so two of them are also compared by their characters: by the share that they have in
+common in the same order, 2 × common / (length of both), without the long vowel mark, punctuation, hiragana and words of any title
+such as `研究`. A word in other letters counts as one character.
+- From 0.65, or if one is a part of the other (at least 3 characters), they are similar
+- From 0.5 they are similar only if no other field that both have differs (journal, volume, issue, pages, date). In a short title
+  an old form of two characters is as much as another subject (`看護教育` and `栄養教育`), which only the other fields tell
+- There is no table of old forms
 
 **Author similarity** (overlap of family names, and of whole names of organizations):
 - Overlap = |local_families ∩ remote_families| / |local_families|
@@ -328,8 +390,8 @@ The rate limiters and their limits are those of `ref add`: see `spec/features/ad
 A run over thousands of references takes long, and a service refuses some of its requests (#210). So a request that
 is answered with 429 or 503 is sent again:
 
-- Up to 3 retries, for all requests of the checks: Crossref, PubMed (both the status and the record) and doi.org's
-  doiRA. Other errors and timeouts are not retried
+- Up to 3 retries, for all requests of the checks: Crossref, PubMed (both the status and the record), JaLC and doi.org
+  (doiRA and the records). Other errors and timeouts are not retried
 - The wait is what `Retry-After` says (seconds or an HTTP date). Without it, or if it names no time to come, 1, 2 and 4
   seconds, each up to 25% longer at random. If it asks for more than 60 seconds, the request fails at once
 - While one request waits, all others to the same service wait, too: the rate limiter is paused. A retry goes
@@ -412,13 +474,14 @@ interface CheckFinding {
     newDoi?: string;
     updateType?: string;      // "new_version" | "new_edition"; absent for a published version
     updatedFields?: string[];
+    agency?: string;          // whose record was compared; absent for Crossref and PubMed
     fieldDiffs?: Array<{
       field: string;
       local: string | null;
       remote: string | null;
     }>;
   };
-  sources?: { crossref?: string; pubmed?: string };  // who found it, asked about which DOI / PMID
+  sources?: { crossref?: string; pubmed?: string; agency?: string };  // who found it, asked about which DOI / PMID
   keptFrom?: string;          // kept from an earlier check: when it was found
 }
 
@@ -435,10 +498,11 @@ interface CheckResult {
   status: "ok" | "warning" | "unverified" | "skipped";
   findings: CheckFinding[];
   notationDiffs?: FieldDiff[]; // only another notation, as { field, local, remote }; JSON has their number instead
+  notCompared?: NotCompared[]; // fields that the record of an agency lacks in this language, as { field, reason }
   notices?: CheckNotice[];    // corrections etc.; absent if there are none
   unverified?: Unverified[];  // absent if all was checked; see src/features/check/types.ts
   checkedAt: string;          // ISO 8601
-  checkedSources: string[];   // the sources that answered: ["crossref", "pubmed"]
+  checkedSources: string[];   // the sources that answered: ["crossref", "pubmed"]; "agency" if the metadata was compared with its record
 }
 ```
 
@@ -492,7 +556,8 @@ Notices are saved as they are, beside `findings` (`status` is that of the most s
 ]
 ```
 
-A DOI of another agency (`status` is that of the finding if there is one):
+A DOI of another agency (`status` is that of the finding if there is one). `not_compared` is absent if all fields that
+the record has were compared:
 
 ```json
 "custom": {
@@ -501,13 +566,14 @@ A DOI of another agency (`status` is that of the finding if there is one):
     "identifiers": { "DOI": "10.11307/example" },
     "status": "unverified",
     "findings": [],
+    "not_compared": [{ "field": "title", "reason": "only_in_japanese" }],
     "unverified": [
       {
         "source": "crossref",
-        "parts": ["metadata", "updates"],
+        "parts": ["updates"],
         "reason": "other_agency",
         "agency": "JaLC",
-        "message": "Not covered by Crossref: metadata and updates such as retractions. The DOI is registered with another agency, JaLC"
+        "message": "Not covered by Crossref: updates such as retractions. The DOI is registered with another agency, JaLC. The metadata that could be compared is the same as in its record"
       }
     ]
   }
@@ -550,7 +616,8 @@ A DOI of another agency (`status` is that of the finding if there is one):
   → Run: ref update jones-2023
 
 [UNVERIFIED] yamada-2022
-  Not covered by Crossref: metadata and updates such as retractions. The DOI is registered with another agency, JaLC
+  Not compared: title, author (the record has them only in Japanese)
+  Not covered by Crossref: updates such as retractions. The DOI is registered with another agency, JaLC. The metadata that could be compared is the same as in its record
 
 [UNVERIFIED] lee-2021
   Not checked with Crossref: metadata and updates such as retractions. Crossref API returned 503 Service Unavailable
@@ -844,4 +911,5 @@ ref check --all --no-metadata
 
 - Crossref REST API (direct HTTP, no additional npm packages)
 - PubMed E-utilities (existing infrastructure)
+- JaLC REST API and doi.org content negotiation (direct HTTP, not through citation-js, which has no time limit)
 - Rate limiter (`src/features/import/rate-limiter.ts`)

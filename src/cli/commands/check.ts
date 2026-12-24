@@ -5,7 +5,12 @@ import { Library } from "../../core/library.js";
 import { getAttachmentLocations } from "../../features/attachments/cleanup.js";
 import { findingLabel, mostSevereType } from "../../features/check/finding-types.js";
 import type { FixInteractionResult } from "../../features/check/fix-interaction.js";
-import type { CheckFinding, CheckNotice, CheckResult } from "../../features/check/types.js";
+import type {
+  CheckFinding,
+  CheckNotice,
+  CheckResult,
+  NotCompared,
+} from "../../features/check/types.js";
 import type { ApiType } from "../../features/import/rate-limiter.js";
 import { type RequestService, SERVICE_NAMES } from "../../features/import/request-run.js";
 import {
@@ -192,6 +197,21 @@ function formatNotice({ message, doi }: CheckNotice): string {
   return `  \u2139 ${message}${doi ? `: https://doi.org/${doi}` : ""}`;
 }
 
+const NOT_COMPARED_REASONS: [NotCompared["reason"], (count: number) => string][] = [
+  ["only_in_japanese", (n) => `the record has ${n === 1 ? "it" : "them"} only in Japanese`],
+  ["not_in_japanese", (n) => `the record does not have ${n === 1 ? "it" : "them"} in Japanese`],
+  ["no_full_title", () => "the record has no full title of the journal"],
+];
+
+/** The fields that were not compared, by reason, in one line; none if all were */
+function formatNotCompared(notCompared: NotCompared[] = []): string[] {
+  const groups = NOT_COMPARED_REASONS.flatMap(([reason, describe]) => {
+    const fields = notCompared.filter((entry) => entry.reason === reason).map(({ field }) => field);
+    return fields.length > 0 ? [`${fields.join(", ")} (${describe(fields.length)})`] : [];
+  });
+  return groups.length > 0 ? [`  Not compared: ${groups.join("; ")}`] : [];
+}
+
 /**
  * Format a single finding's details.
  */
@@ -298,6 +318,7 @@ function formatResults(result: CheckOperationResult): string[] {
       lines.push(...formatFindingDetails(finding, argumentOf(r)));
     }
     lines.push(...(r.notices ?? []).map(formatNotice));
+    lines.push(...formatNotCompared(r.notCompared));
     lines.push(...(r.unverified ?? []).map(({ message }) => `  ${message}`));
     lines.push("");
   }

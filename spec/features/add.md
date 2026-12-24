@@ -484,7 +484,7 @@ other programs use it, and an address set for them is not one the user chose to 
 | Service | Gets `email` as | Why |
 |---------|-----------------|-----|
 | Crossref (DOI: doi.org content negotiation, REST API fallback) | `mailto:` in the User-Agent | Optional; puts requests in the polite pool (higher limits) and lets Crossref contact the user before blocking |
-| doi.org registration agency lookup, JaLC REST API (DOI fallback) | Not sent | Not asked |
+| doi.org registration agency lookup, JaLC REST API (DOI fallback, `ref check`), records of other agencies at doi.org (`ref check`) | Not sent | Not asked |
 | Google Books, Open Library (ISBN, through citation-js) | `mailto:` in the User-Agent | Open Library asks frequent clients for a contact (higher limit). citation-js has one User-Agent for both |
 | PMC Citation Exporter (PMID) | `email` query parameter, from `pubmed.email` (fallback: `email`) | Not asked; sent as before |
 | arXiv | Not sent | Not asked |
