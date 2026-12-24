@@ -14,6 +14,9 @@ Step 3 (2026-12-23) adds two answers to the questions about conflicts: one side'
 follow in the copy. The plan is shown again with the answers before the confirmation. Each merge is recorded, and `ref
 conflicts ignore --undo` tells that it was undone (section 3, review of #211).
 
+Amended 2026-12-24 (#215): a change in a `known-state` can be missing from the library, if a sync client has put another
+version in its place. So such a copy can be merged, two-way, if the user names it ("Known states", section 3).
+
 ## Context
 
 ADR-018 keeps every change between `ref` processes of one account. Outside it (section 6): two PCs write the
@@ -94,7 +97,7 @@ On each command that loads the library (section 2), `ref`:
 
 | Verdict | Test | Notice |
 |---|---|---|
-| `known-state` | Its SHA-256 matches the library or the hash in a backup's file name: a state this PC had, so everything in it was seen here and nothing can be lost | None; `ref conflicts` lists it, and `set-aside` clears it |
+| `known-state` | Its SHA-256 matches the library or the hash in a backup's file name: a state this PC had. It is in a backup, so nothing is lost by clearing it; a change in it can still be missing from the library (section 3, "Known states") | None; `ref conflicts` lists it, and `set-aside` clears it |
 | `unreadable` | Not JSON: damaged, cut off, or still being written | Yes, until it becomes readable, is set aside or ignored |
 | `not-a-library` | JSON but not an array, or a name not marked by a client and too few of its references in the library (below): another library kept beside it | None |
 | `has-changes` | Anything else | Yes, until merged, set aside or ignored |
@@ -262,6 +265,20 @@ These are not told apart from a change of one side, so they are no conflicts. Bu
 More rules for the choice of the base would not close this. Recording would: for example, how often each PC has changed
 a field, kept in the file and so in every copy, tells for two versions which one has seen the change of the other, also
 without backups. Issue #206 is about that.
+
+#### Known states
+
+A known state holds nothing new only as long as the library goes on from its own backups. After a sync client has put
+another version in its place, a change can be in a backup and not in the library; the user finds the right version in the
+client's version history, and it is a `known-state` (#215). Decided:
+
+- **Merged only if named**, without a new warning: after an ordinary conflict a known state is the normal case
+- **Two-way**. Its own backup would be the best ancestor, and then little or nothing is taken from it. Another ancestor would have to
+  be older than the split of the version that came by sync, which nothing records (#206). The price: what was
+  removed since comes back (also tags and attachment entries), and each other field that differs is a question
+- **After the other copies** of the command: it would disturb the choice of their ancestors, and they could remove again
+  what it brings back. The price: fields that the other copies have changed are asked about
+- `--base` with the copy's own content is refused, rather than taking little or nothing
 
 #### Rules
 

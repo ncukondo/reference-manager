@@ -988,6 +988,8 @@ ref conflicts ignore --undo library-DESKTOP-1AB2C3D.json
 ref conflicts merge
 ```
 
+If one of the copies was a [`known state`](#copies-that-ref-cannot-find), step 4 needs the names of the files, as `merge` prints them: `ref conflicts merge "library (1).json"`.
+
 #### How to avoid conflicts
 
 - Let the sync finish before you change the library on the other computer.
@@ -1001,7 +1003,16 @@ ref conflicts merge
 - OneDrive, Dropbox, Google Drive and others: the version history of the file
 - iCloud: a copy that is not downloaded yet (a placeholder such as `.library 2.json.icloud`). Once it is downloaded, `ref` finds it
 
-Put a file from the first two beside the library, under an unused name such as `library (1).json`, and go on with `ref conflicts` as above. From a version history, take the newest version that has the missing changes. `ref` may list an older one as `known state`, because the library once had just this content on this computer. Then it does not merge it, even if these changes have gone from the library since.
+Put a file from the first two beside the library, under an unused name such as `library (1).json`, and go on with `ref conflicts` as above. From a version history, take the newest version that has the missing changes.
+
+`ref` may list such a version as `known state`, because the library once had just this content on this computer. There is no warning then, and `merge` takes the file only if you name it:
+
+```bash
+ref conflicts merge --dry-run "library (1).json"
+ref conflicts merge "library (1).json"
+```
+
+It cannot tell what has got lost since then from what you have changed or removed. So references, tags and attachment entries that you have removed since come back, without a question for each: look for them in the plan. About every other field that differs, `merge` asks. With `--prefer copy`, all of these other fields get the older value, and those that the file does not have are removed.
 
 #### For scripts and AI agents
 
@@ -1043,7 +1054,7 @@ With `--dry-run`, the code is 2 too if there are open conflicts or `--allow-remo
 
 - A file with a name that only sync clients give, such as `library (Taro's conflicted copy 2026-12-22).json`, `library [Conflict].json`, `library.sync-conflict-….json`, `library 2.json` or `library (1).json`, always counts as a copy. Any other, such as `library-….json`, counts as one if at least half of its references are in the library (half of the library's, if the library has fewer). If the smaller of the two has fewer than 5 references, one in common is enough.
 - **So a copy is missed** if its name is not one of those (OneDrive, Box) and the other computer replaced more than half of the references that both had, for example deleted 11 of 20 and added 10. There is no warning, but `ref conflicts` lists it as `not a library`: look there after a sync conflict.
-- `known state`: the library has had this content on this computer (a backup). There is no warning. `ref conflicts set-aside` moves such copies out of the folder.
+- `known state`: the library has, or had before, this content on this computer (a backup). There is no warning. `ref conflicts set-aside` moves such copies out of the folder. If the library now lacks a change that is in one, [merge it by its name](#copies-that-ref-cannot-find).
 - `unreadable`: damaged, or not completely synced yet. Every command warns of it too, with `it cannot be read`. If it stays so after the sync, open it in an editor to see what it holds.
 
 ##### Other libraries in the folder

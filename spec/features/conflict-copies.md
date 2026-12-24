@@ -52,10 +52,16 @@ See: `src/features/conflict-copies/names.ts`
 
 | Verdict | Test, in this order | Named on every command |
 |---|---|---|
-| `known-state` | Its SHA-256 is the library's, or the hash in the name of one of this computer's backups, except those from a merge of it that was undone ("After the merge"). Nothing in it can be missing | No |
+| `known-state` | Its SHA-256 is the library's, or the hash in the name of one of this computer's backups, except those from a merge of it that was undone ("After the merge"). See below | No |
 | `unreadable` | Not JSON: damaged, cut off, empty, or still being written by the client | Yes, unless ignored |
 | `not-a-library` | JSON but not an array, or a name not marked by a client and too few of its references in the library (below): another library kept beside it | No |
 | `has-changes` | Anything else | Yes, unless ignored |
+
+A `known-state` need not be merged after an ordinary conflict, so no command names it, and `merge` takes it only if the
+user names it. But **a change in it can be missing**: the backups say that the library had it, not that the library still
+goes on from them. If a sync client has put another version in the place of the library since, a change made here can be in
+a backup only. Then the user can put the version from the client's version history beside the library and merge it by its
+name ("A known state that is named"). `ref conflicts` says so (#215).
 
 A reference of the copy is **shared** if its `custom.uuid` **or** its `id` is in the library. Both count,
 because two computers give a library without uuids different ones: each write saves a new uuid for every
@@ -180,12 +186,12 @@ code is 4, as with `ref list`.
 
 Without files: all copies with changes that are neither ignored nor merged. Each copy whose merge is recorded is named on
 stderr with the advice about undoing ("After the merge"), whatever its verdict. A file that is named is merged also
-if it is ignored; one in a known state or merged already has nothing to merge (said on stderr, exit 0); an
-unreadable one and one that is `not-a-library` are refused (exit 1), since references that another library
-does not have could be removed. If that is because the library is empty, the message advises to restore a backup.
+if it is ignored, or in a known state (below); one that is the same as the library now or merged already has nothing to
+merge (said on stderr, exit 0); an unreadable one and one that is `not-a-library` are refused (exit 1), since references
+that another library does not have could be removed. If that is because the library is empty, the message advises to restore a backup.
 
 1. **Plan**, without the lock: read each copy, choose the common ancestor, merge. The copies are planned oldest
-   first, each into the library as the ones before leave it
+   first, those in a known state after all others, each into the library as the ones before leave it
 2. Print the plan (with `-o json`, at the end). It names **everything that is dropped, of either version** (below)
 3. If a merge would drop many references without `--allow-removals` (below), or a conflict has no decision and
    cannot be asked about, write nothing for any copy and exit with **2**, also with `--dry-run`.
@@ -226,6 +232,36 @@ words on stderr with exit 1 or 4, also with `-o json`: then there is no JSON on 
 JSON is printed too, with `status: "failed"`.
 
 See: `src/features/conflict-copies/merge.ts`, `src/cli/commands/conflicts-merge.ts`
+
+#### A known state that is named
+
+`ref conflicts merge <file>` merges it **two-way**, as with `--no-base`, and does not look for a common ancestor. The backup
+with its own content would fit best, and differences would be read as changes that the library made since, so that
+little or nothing would come from the copy.
+
+- Nothing is removed. References that only the copy has are added, and listed as `Added again` (`wasInBackup`). Tags and
+  files are joined. A field with two values, or that only one side has, is a conflict
+- So **what was removed from the library since then comes back**, as no one can tell it from what was lost. The plan starts
+  with this, and lists the tags and attachment entries among it apart from other values (`Tags and attachments that come
+  back`). In the JSON, `base` is `null`
+- `--prefer copy` takes the older value of every field that differs, also of those changed on purpose since,
+  and removes a field that only the library has
+- `--base <file>` decides, if it is given. **A file with just the content of the copy** (compressed or not) **is refused**, exit 1,
+  nothing written, for a copy of any verdict: little or nothing would be taken from the copy
+- **Nothing to merge**: if it is the same as the library now, or if nothing would be added, asked about or dropped (a
+  difference in times alone does not count), stderr says so, exit 0. It is not in the plans, not recorded as merged and
+  not set aside; `set-aside` takes it, as any known state. That the library **has all that is in it** is said only of the
+  library as it is after the command. If only the copies before it would bring that, and they are not written (`--dry-run`,
+  exit 2, an answer other than yes), it says that nothing is left to merge after them
+- **With other copies** in one command, each is merged in its own way: one with changes from its ancestor, a known state
+  two-way. The known states come **last**, whatever their times: a file from a version history has the time of the
+  download. If one came first, the library would have older values when the ancestor of the next copy is looked for,
+  and that copy could remove again what has just come back. A two-way merge removes nothing, so it never needs
+  `--allow-removals` itself; if another copy needs it, none is written
+- Setting aside, `--keep`, the record of the merge and its undoing work as for other copies. As a known state is left out
+  without its name, the last step of the undoing names the copies then: `ref conflicts merge <names>`
+- One that was merged is reported as such first ("After the merge"). One that is a known state only because of a merge
+  that was undone is `has-changes` after `ignore --undo`, and is merged from its ancestor
 
 #### Questions about conflicts
 
@@ -286,7 +322,7 @@ then `set-aside` takes it without `--force`.
 2. Decompress each copy that was set aside back into the folder of the library, under its own name
 3. `ref conflicts ignore --undo <names>`: only this tells `ref` that the merge was undone. Nothing is inferred from the
    backups: the same content twice among them can come from many other things
-4. `ref conflicts merge`
+4. `ref conflicts merge`, with the names if one of them is a known state
 
 The paths and names are given as arguments for a shell ("`ref conflicts ignore`"). A path that cannot be given so is
 shown without quotes, and characters that are not seen by their numbers. The JSON has the paths as they are.
@@ -308,7 +344,8 @@ While a merge is recorded and not undone, **a copy with that content counts as m
 also if a sync client brings it back after it was set aside: no command names it, `ref conflicts` shows it as `merged`,
 and `set-aside` takes it without `--force`. **Not if the library is the origin**: then what came from the copy is
 certainly not in it, so the copy is named again and is no `known-state`. In both cases `merge` does not merge it: it says
-that it was merged already, and that after restoring a backup `ignore --undo` comes first. Otherwise the states from the
+that it was merged already, and that `ignore --undo` comes first if a backup was restored since, or if a sync client has
+replaced the library again (then no backup need be restored). Otherwise the states from the
 merge would make the library look as if it had undone the changes of the copy.
 
 Limits:
@@ -355,7 +392,8 @@ that version look as if it had undone the change.
   less than half of the smaller of the two (one, if that has fewer than 5), as in "Verdicts". An example is a
   computer on which `ref add` ran before the library had been synced to it
 - None left, or `--no-base`: a **two-way** merge, which removes nothing. `--base <file>` (a name in the library's
-  backup directory, or a path; compressed or not) is taken without these checks
+  backup directory, or a path; compressed or not) is taken without these checks, unless it has just the content of the
+  copy: that is refused
 
 See: `src/features/conflict-copies/base.ts`, `similarity.ts`
 
@@ -597,8 +635,8 @@ changed shortly before the split can become one too.
 
 ### `ref conflicts set-aside`
 
-Without files: all copies in a known state (`No copy in a known state to set aside.` on stderr if there are none, exit
-0). A merged copy only if it is named. Other copies only with `--force`; without it, each is named on stderr, nothing
+Without files: all copies in a known state, as their content is in a backup already, and is kept
+compressed (`No copy in a known state to set aside.` on stderr if there are none, exit 0). A merged copy only if it is named. Other copies only with `--force`; without it, each is named on stderr, nothing
 is done, exit 1.
 
 For each copy:
