@@ -387,6 +387,8 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # ファイル�
 役割は変えません。`--yes` のときは、
 記録したとおりに表示します: `supplement-mmc1.pdf (renamed from mmc1.pdf) → role: supplement`。
 `--yes` なしで先に勧めを確かめられます。名前を変えないときは `--no-rename` を付けます。
+新しい名前がすでにフォルダのファイルや、欠落ファイルの記録に使われているときは、番号を付けます
+（`supplement-mmc1-2.pdf`）。
 
 記録されているファイルの名前が大文字小文字だけ変わったとき（ファイルマネージャで `fulltext.pdf` を `Fulltext.pdf` に
 変えたときなど）は、同じ添付ファイルとして扱います。`--yes` で新しい名前を記録し、役割とラベルは残します
@@ -396,6 +398,13 @@ ref attach detach smith2024 supplement-data.xlsx --remove-files  # ファイル�
 記録は残します。`--fix` を付けるとその記録を削除し、削除したものを表示します（`Removed 1 missing file from metadata`）。
 端末で `ref attach sync smith2024` を実行すると、まず欠落ファイルの記録を削除するかを、次に新しいファイルの役割を尋ねます。
 質問の途中で Ctrl+C または Ctrl+D を押すと取り消します。何も変更せず、`Cancelled.` と表示して終了コード 2 で終わります。
+
+フォルダにあるのに読めないファイル（リンク切れなど）は、欠落とはみなしません。名前と理由を表示し、`--fix` を付けても
+記録を残します。
+
+1つのファイルに複数の記録があるとき、すべて同じ内容なら、`--yes` と `--fix` で1つだけ残します。ラベルなどが違うときは、
+内容を表示するだけで、どれも変更しません。1つにするには、`ref attach detach` にファイル名を付けて記録を削除し
+（ファイルはフォルダに残ります）、`ref attach add` にそのファイルのパス、役割、ラベルと `--move` を付けて記録し直します。
 
 ファイルは添付ファイルディレクトリ配下の`著者-年-ID-UUID`形式のディレクトリに整理されます。
 

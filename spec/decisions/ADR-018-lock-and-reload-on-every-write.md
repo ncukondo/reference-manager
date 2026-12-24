@@ -88,7 +88,7 @@ A crash can leave an extra file, never a reference without its file. `attach syn
 
 Notes from step 5 (how the implementation differs from the table; the decision is unchanged):
 
-- Rename (`sync`): the old name is removed under the lock, together with the other renames. Before that, sync checks under the lock that each file is still the one it listed without the lock: a file to rename or record must not have been recorded, replaced or deleted meanwhile, and a missing file must still be missing. Otherwise it changes nothing and asks the user to run it again.
+- Rename (`sync`): the old name is removed under the lock, together with the other renames. Before that, sync checks under the lock that each file is still the one it listed without the lock: a file to rename or record must not have been recorded, replaced or deleted meanwhile, and a missing file must still be missing. The new names must still be free in the folder and in the list, also in names that differ only in letter case or Unicode form (#200). Otherwise it changes nothing and asks the user to run it again.
 - `detach --remove-files`: if the list records one of the detached names again by the time of the second lock, all the detached files are kept, not only that one.
 - `fulltext detach --remove-files` does not pass the paths of the library and its backups to the checks of #137. Only `fulltext.pdf` and `fulltext.md` can be deleted there, so the risk is low; passing the paths is left for later.
 
