@@ -471,8 +471,11 @@ A file that is there but cannot be read, such as a broken link, is not missing: 
 keeps its entry, also with `--fix`.
 
 If the list has several entries for one file, `--yes` and `--fix` keep one if they are equal in everything. If they
-differ, for example in the label, sync shows them and changes none. To keep one, run `ref attach detach` with the file
-name (the file stays in the folder), then `ref attach add` with the path of the file, its role and label, and `--move`.
+differ, for example in the label, sync changes none. It shows them with the commands to keep one: `ref attach detach`
+removes them from the list (the file stays in the folder), and `ref attach add` records the file again.
+
+If a file changes while sync runs, or can be read only part of the time, as on a cloud drive, sync leaves it as it is, says
+so and exits with code 1. Run it again.
 
 Files are organized by reference in directories named `Author-Year-ID-UUID` under the attachments directory.
 

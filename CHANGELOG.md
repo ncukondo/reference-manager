@@ -19,12 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     the folder or in the list, also in another letter case, gets a number: `supplement-mmc1-2.pdf`. The preview and the
     questions show it. The entry of the missing file stays until `--fix` removes it
   - Lists that have a name twice are repaired: if the entries are equal, `--yes` and `--fix` keep one (a terminal asks
-    first). If they differ, for example in the label, they are shown with the commands to solve it, and none is changed
+    first). If they differ, for example in the label, they are shown with commands that keep one, and none is changed
 - **`ref attach sync` tells files that it cannot read from missing ones** (#200)
   - One entry of the folder that cannot be read, such as a broken link, made all files look missing. Now it is named with
     the reason, the other files are read, and its entry in the list is kept, also with `--fix`
   - If the folder itself cannot be read, the command says so with the reason, and changes nothing. Before, it said that the
     folder does not exist, or listed all files as missing
+  - A file that changes between the preview or questions and the change itself, or can be read only one of the two times, is
+    left as it is and named, and the exit code is 1. In a terminal, `attach sync` and `attach open` also exit with 1 now if
+    the sync fails
+  - If a file cannot be checked before it is renamed, the message says so in words, and no temporary file is left
+- `ref attach sync --fix` removes the entry of a missing file also if a folder has its name. Before, it always ended with
+  `changed meanwhile by another command` (#200)
 
 ## [0.41.0] - 2026-12-24
 
