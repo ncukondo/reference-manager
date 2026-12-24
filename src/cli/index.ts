@@ -92,7 +92,7 @@ import {
   setExitCode,
   writeOutputWithClipboard,
 } from "./helpers.js";
-import { handleInterruptions } from "./interruption.js";
+import { handleInterruptions, renewInterruptionHandlers } from "./interruption.js";
 import { reportSuperseded } from "./superseded-report.js";
 
 /**
@@ -1200,7 +1200,8 @@ export async function main(argv: string[]): Promise<void> {
   // its own exit listener to print the notice after the user's command.
   maybeStartUpdateCheck(commandName, {
     noUpdateCheck: hasNoUpdateCheckFlag(normalizedArgv),
-  });
+    // Writing its cache removes a listener for signals (`signal-exit` of write-file-atomic)
+  }).then(renewInterruptionHandlers);
 
   await program.parseAsync(normalizedArgv);
   endIfFilesDoNotAnswer();

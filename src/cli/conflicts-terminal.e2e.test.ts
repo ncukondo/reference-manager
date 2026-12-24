@@ -225,6 +225,24 @@ const suite = (name: string, prepare: () => Runtime) =>
       expect(titles()).toEqual(["A a", "A b", "A c"]);
     });
 
+    it.each<[string, Step[]]>([
+      // While the merge is planned, or as the question appears
+      ["before the first question", [{ wait: "library-PC.json:" }, { signal: "SIGINT" }]],
+      ["as the first question appears", [{ wait: "Conflict 1/3" }, { signal: "SIGINT" }]],
+      ["at the first question", [...question(1), { signal: "SIGINT" }]],
+      ["just after an answer", [...question(1), READ, { send: ENTER }, { signal: "SIGINT" }]],
+      [
+        "at the second question",
+        [...question(1), READ, { send: ENTER }, ...question(2), { signal: "SIGINT" }],
+      ],
+    ])("cancels on SIGINT %s", (_name, steps) => {
+      const { code, output } = merge(steps);
+      const isCancelled = output.includes("Cancelled.");
+      expect({ code, isCancelled }, output).toEqual({ code: 2, isCancelled: true });
+      expect(titles()).toEqual(["A a", "A b", "A c"]);
+      expect(fs.existsSync(copyPath())).toBe(true);
+    });
+
     /** Answers the first question, and the others with the library's value */
     const answerAll: Step[] = [
       READ,

@@ -36,7 +36,7 @@ function interrupt(signal: InterruptingSignal): void {
   if (signal === "SIGINT" && isKeyboardIgnored) return;
   // The next one ends the process at once, wherever it is. The library stays complete also then.
   // After a question, Ink's `signal-exit` listens too. It ends the process already now if it finds no other
-  // listener, so this one stays until all have been called. SIGTERM may end it: a question would not notice it
+  // listener, so this one stays until all have been called. SIGTERM may end it
   if (signal === "SIGINT") process.nextTick(stopHandlingInterruptions);
   else stopHandlingInterruptions();
   if (isWorkDone) return;
@@ -97,7 +97,7 @@ export async function untilNextSignalEnds(): Promise<void> {
 }
 
 /**
- * Handle interruptions again after a question of Ink, unless one has arrived already. When any listener of a
+ * Handle interruptions again after a question of Ink, or a write of `write-file-atomic`, unless one has arrived already. When any listener of a
  * signal is removed, Bun (1.3.10) stops listening for the signal although this one is still registered: Ctrl+C
  * would end the process without a word.
  */
