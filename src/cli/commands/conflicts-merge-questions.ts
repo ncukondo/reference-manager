@@ -59,13 +59,14 @@ function createOptions(following: number): SelectOption<Answer>[] {
 }
 
 async function ask(message: string, options: SelectOption<Answer>[]): Promise<Answer> {
-  // Ctrl+C while no question was open: the terminal gave it as a signal
+  // Ctrl+C while no question was open: the terminal gave it as a signal. One that came while the plan was made
+  // may be reported only once the question is open, which then ends
   if (interruptionSignal.aborted) throw new PromptCancelledError();
   // The question before stays on the screen
   process.stdout.write("\n");
-  const answer = await runSelectPrompt(message, options);
+  const answer = await runSelectPrompt(message, options, interruptionSignal);
   renewInterruptionHandlers();
-  if (answer.type !== "selected") throw new PromptCancelledError();
+  if (answer.type !== "selected" || interruptionSignal.aborted) throw new PromptCancelledError();
   return answer.value;
 }
 

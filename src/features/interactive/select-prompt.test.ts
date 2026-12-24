@@ -28,6 +28,36 @@ describe("runSelectPrompt", () => {
     return answer;
   };
 
+  it("ends as interrupted when the signal is aborted while it is open, and gives the terminal back", async () => {
+    const controller = new AbortController();
+    const options = [{ label: "Yes", value: "yes" }];
+    const answer = runSelectPrompt("Question", options, controller.signal);
+    await terminal.waitFor((screen) => screen.includes("❯ Yes"), "the question");
+    controller.abort();
+
+    expect(await answer).toEqual({ type: "interrupted" });
+    expect(terminal.isUsable()).toBe(true);
+  });
+
+  it("ends when the signal is aborted before the question could be read", async () => {
+    const controller = new AbortController();
+    const answer = runSelectPrompt("Question", [{ label: "Yes", value: "yes" }], controller.signal);
+    controller.abort();
+
+    expect(await answer).toEqual({ type: "interrupted" });
+    expect(terminal.isUsable()).toBe(true);
+  });
+
+  it("does not ask if the signal is aborted already", async () => {
+    const answer = runSelectPrompt(
+      "Question",
+      [{ label: "Yes", value: "yes" }],
+      AbortSignal.abort()
+    );
+
+    expect(await answer).toEqual({ type: "interrupted" });
+  });
+
   it("ignores Enter right after the question appeared, and takes it later", async () => {
     Object.assign(ENTER_GUARD, { afterQuestion: 1000, afterIgnored: 0 });
     let isAnswered = false;

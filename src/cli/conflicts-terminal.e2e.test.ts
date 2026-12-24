@@ -83,8 +83,17 @@ function run(steps: Step[]): Ended {
       ...["--config", path.join(root, "config.toml"), "--library", libraryPath()],
       ...["--backup-dir", path.join(directory, "backups")],
     ],
-    // Ink draws nothing until the end if it takes the terminal for that of a CI
-    { env: { ...isolateFrom(directory), CI: "false", TERM: "xterm-256color" }, encoding: "utf-8" }
+    {
+      env: {
+        ...isolateFrom(directory),
+        // Ink draws nothing until the end if it takes the terminal for that of a CI
+        CI: "false",
+        TERM: "xterm-256color",
+        // It asks GitHub. See update-check-signals.e2e.test.ts for signals after it
+        REFERENCE_MANAGER_NO_UPDATE_CHECK: "1",
+      },
+      encoding: "utf-8",
+    }
   );
   return JSON.parse(output);
 }
@@ -223,6 +232,24 @@ const suite = (name: string, prepare: () => Runtime) =>
       expect(output).toContain("Cancelled.");
       expect(code).toBe(2);
       expect(titles()).toEqual(["A a", "A b", "A c"]);
+    });
+
+    it.each<[string, Step[]]>([
+      // While the merge is planned, or as the question appears
+      ["before the first question", [{ wait: "library-PC.json:" }, { signal: "SIGINT" }]],
+      ["as the first question appears", [{ wait: "Conflict 1/3" }, { signal: "SIGINT" }]],
+      ["at the first question", [...question(1), { signal: "SIGINT" }]],
+      ["just after an answer", [...question(1), READ, { send: ENTER }, { signal: "SIGINT" }]],
+      [
+        "at the second question",
+        [...question(1), READ, { send: ENTER }, ...question(2), { signal: "SIGINT" }],
+      ],
+    ])("cancels on SIGINT %s", (_name, steps) => {
+      const { code, output } = merge(steps);
+      const isCancelled = output.includes("Cancelled.");
+      expect({ code, isCancelled }, output).toEqual({ code: 2, isCancelled: true });
+      expect(titles()).toEqual(["A a", "A b", "A c"]);
+      expect(fs.existsSync(copyPath())).toBe(true);
     });
 
     /** Answers the first question, and the others with the library's value */

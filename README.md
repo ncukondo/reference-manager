@@ -966,16 +966,16 @@ To discard a copy without merging it, use `ref conflicts set-aside --force "libr
 
 #### If the merge was wrong
 
-`merge` ends with the steps to undo it, with the paths of your files. Undoing also takes back all that you changed in the library after the merge. Make sure that no `ref` command is running, go to the folder of the library, and keep this order. Put the paths and names in double quotes, as here: many copies have spaces or parentheses in their names. The example is for Linux; on Windows, decompress as shown in [Backups](#backups).
+`merge` ends with the steps to undo it, with the paths of your files. Undoing also takes back all that you changed in the library after the merge. Make sure that no `ref` command is running, go to the folder of the library, and keep this order. Paste the paths and names as `merge` prints them: those that need quotes in a shell, such as names with spaces or parentheses, have them. A few names cannot be pasted into every shell as they are: they are given as `<file>`, and their paths without quotes, so put them in quotes for your shell. The example is for Linux; on Windows, decompress as shown in [Backups](#backups), and replace the paths there together with their quotes.
 
 ```bash
 cp library.json library.json.broken                    # keep the current file
 # 1. Restore the library from before the merge
-gunzip -c "/home/taro/.cache/reference-manager/backups/library-39c07ee2/20261223T224233162Z-d922efb701df.json.gz" > "library.json"
+gunzip -c /home/taro/.cache/reference-manager/backups/library-39c07ee2/20261223T224233162Z-d922efb701df.json.gz > library.json
 # 2. Put the copy back beside it (not needed after a merge with --keep)
-gunzip -c "/home/taro/.cache/reference-manager/backups/library-39c07ee2/conflict-copies/20261223T224233213Z-library-DESKTOP-1AB2C3D.json.gz" > "library-DESKTOP-1AB2C3D.json"
+gunzip -c /home/taro/.cache/reference-manager/backups/library-39c07ee2/conflict-copies/20261223T224233213Z-library-DESKTOP-1AB2C3D.json.gz > library-DESKTOP-1AB2C3D.json
 # 3. Tell ref that the merge was undone: otherwise it does not merge the copy again
-ref conflicts ignore --undo "library-DESKTOP-1AB2C3D.json"
+ref conflicts ignore --undo library-DESKTOP-1AB2C3D.json
 # 4. Merge again
 ref conflicts merge
 ```

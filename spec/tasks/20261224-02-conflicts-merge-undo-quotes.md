@@ -29,11 +29,11 @@ Two small faults found while the README was written and #213 was merged:
 
 ## Manual Verification
 
-- [ ] The printed undo steps, pasted as they are, undo a merge of each of the three names above, in bash and zsh
-- [ ] SIGINT before, at and after the first question, 20 times each, in Node and in a binary of Bun 1.3.10
+- [x] The printed undo steps, pasted as they are, undo a merge of each of the three names above, in bash and zsh
+- [x] SIGINT before, at and after the first question, 20 times each, in Node and in a binary of Bun 1.3.10
 
 ## Completion Checklist
 
-- [ ] Tests for both faults fail before the change
-- [ ] Lint, typecheck and unit tests pass; `CHANGELOG.md` and the spec follow
+- [x] Tests for both faults fail before the change
+- [x] Lint, typecheck and unit tests pass; `CHANGELOG.md` and the spec follow
 - [ ] CI passes

@@ -19,8 +19,9 @@ Breaking changes, each described below:
   fields of one reference, tags, attachment entries, additions and removals
   - A field that both computers changed to different values is a conflict: both values are shown. In a terminal, `merge`
     asks about each: the library's value, the copy's (also for all that follow), or leave the whole reference as it is.
-    Then it shows the plan with your answers. Ctrl+C or Esc cancels, and nothing is written. Without a terminal, or with
-    `-o json`, nothing is written, and the exit code is 2. `--prefer library` or `--prefer copy` decides all conflicts
+    Then it shows the plan with your answers. Ctrl+C or Esc cancels, also Ctrl+C before the first question or a SIGINT
+    from elsewhere, and nothing is written. Without a terminal, or with `-o json`, nothing is written, and the exit
+    code is 2. `--prefer library` or `--prefer copy` decides all conflicts
   - The plan lists every value, tag, attachment entry and reference of either version that is dropped, and what is taken
     instead. In a terminal, the merge asks before it writes. Without one, or with `-o json`, it exits with 2 if something is
     dropped, unless `--yes` is given. At the end it names the backup that undoes the merge
@@ -41,7 +42,10 @@ Breaking changes, each described below:
     set-aside`, and its path is given (`setAside` in the JSON). With `--keep` it stays, but is not named or merged again
     until it changes; `ref conflicts` and its JSON (`merged`) show it. A copy that changed during the merge stays, too
   - To undo a merge, `merge` names all steps at its end: restore the backup, put the copies back, tell `ref` with `ref
-    conflicts ignore --undo <file>`, and merge again, with the same questions and result
+    conflicts ignore --undo <file>`, and merge again, with the same questions and result. The paths and names can be
+    pasted into bash, zsh and PowerShell: they have quotes where they need them
+- The commands that `ref conflicts` suggests have, in quotes, also most names with a `$`, backquote, `\`, `!`, `%` or `"`
+  (#136). A name is still given as `<file>` where it cannot be pasted into every shell as it is
 - **`ref check` shows its progress, and keeps its results when stopped** (#210)
   - In a terminal, a line such as `Checking 1234/7783 (about 12 min left)` appears after some seconds, and is removed at
     the end. Without a terminal, or with `--quiet`, nothing changes, nor does the output on stdout

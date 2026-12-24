@@ -104,7 +104,7 @@ describe("interruption", () => {
 
   describe("renewInterruptionHandlers", () => {
     it("registers the handlers again, once each", () => {
-      const added = vi.spyOn(process, "on");
+      const added = vi.spyOn(process, "prependListener");
       const before = countListeners();
       interruption.renewInterruptionHandlers();
       expect(added.mock.calls.map(([signal]) => signal)).toEqual(signals);
@@ -112,6 +112,17 @@ describe("interruption", () => {
 
       process.emit("SIGINT", "SIGINT");
       expect(interruption.interruptionSignal.aborted).toBe(true);
+    });
+
+    it("registers them before the listener of an open screen", () => {
+      const signalExit = () => {};
+      process.on("SIGTERM", signalExit);
+      try {
+        interruption.renewInterruptionHandlers();
+        expect(process.listeners("SIGTERM").at(-1)).toBe(signalExit);
+      } finally {
+        process.off("SIGTERM", signalExit);
+      }
     });
 
     it("leaves the second signal to Node also if the first has arrived", async () => {

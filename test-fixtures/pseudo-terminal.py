@@ -7,6 +7,8 @@ Steps, one after another:
   {"send": "keys"}               press keys
   {"hold": "key", "seconds": 1}  as a key that is held: 30 times a second
   {"signal": "SIGINT"}           what the terminal does for Ctrl+C while the program does not read single keys
+  {"touch": "path"}              create a file
+  {"exists": "path"}             until the file is there
   {"sleep": 1}                   do nothing
 
 Prints a JSON object with the exit code, the output without control sequences, an error if a text did not appear,
@@ -99,6 +101,15 @@ def main():
                     read(0)
         elif "signal" in step:
             os.kill(pid, signal.Signals[step["signal"]])
+        elif "touch" in step:
+            open(step["touch"], "w").close()
+        elif "exists" in step:
+            end = time.monotonic() + TIMEOUT
+            while not os.path.exists(step["exists"]) and time.monotonic() < end and is_open:
+                read(0.02)
+            if not os.path.exists(step["exists"]):
+                error = "Not created: " + step["exists"]
+                break
         elif "sleep" in step:
             read(step["sleep"])
     if error is None:

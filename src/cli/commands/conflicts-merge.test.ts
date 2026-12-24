@@ -106,6 +106,24 @@ const reference = (name: string, fields: Partial<CslItem> = {}, timestamp = T0) 
   custom: { uuid: uuidOf(name), created_at: T0, timestamp },
 });
 
+/** The arguments of a command as a shell reads them; none of the names here has a quote to escape */
+const readArguments = (command: string) =>
+  [...command.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(
+    (match) => match[1] ?? match[2] ?? match[3] ?? ""
+  );
+
+/** The paths and names that the output gives for undoing the merge */
+function readUndoSteps(text: string) {
+  const [backup = ""] = readArguments(/README\): (.*\.json\.gz["']?)\n/.exec(text)?.[1] ?? "");
+  const aside = [...text.matchAll(/^ {2}(\S.*\.gz["']? -> .*)$/gm)].map(([, line = ""]) => {
+    const [stored = "", , target = "", ...rest] = readArguments(line);
+    expect(rest).toEqual([]);
+    return { stored, target };
+  });
+  const [, names = ""] = /ref conflicts ignore --undo (.*)\nAnd merge again/.exec(text) ?? [];
+  return { backup, aside, names: readArguments(names) };
+}
+
 describe("ref conflicts merge", () => {
   let testDir: string;
   let libraryPath: string;
@@ -472,7 +490,7 @@ describe("ref conflicts merge", () => {
       await update("a", { note: "later" });
       writeCopy("library-PC.json", [...library(), reference("e", {}, T1)]);
       await run({ keep: true });
-      expect(out()).toMatch(/To undo the merge, decompress the backup .*: .*\.json\.gz\n/);
+      expect(out()).toMatch(/To undo the merge, decompress the backup .*: .*\.json\.gz"?\n/);
       expect(out()).toMatch(
         /To be able to merge again after that, tell ref that the merge was undone: ref conflicts ignore --undo library-PC\.json\nAnd merge again: ref conflicts merge\n$/
       );
@@ -489,7 +507,7 @@ describe("ref conflicts merge", () => {
       };
       await run({ yes: false });
       expect(process.exitCode).toBe(0);
-      const path = /README\): (.*\.json\.gz)\n/.exec(out())?.[1] ?? "";
+      const path = readUndoSteps(out()).backup;
       expect(replaced).not.toBe(planned);
       expect(gunzipSync(readFileSync(path)).toString()).toBe(replaced);
     });
@@ -701,7 +719,7 @@ describe("ref conflicts merge", () => {
       expect(out().match(/dropped: "Title a"/g)).toHaveLength(2);
       expect(questions).toEqual(["(keys dropped)", "This drops 1 value(s). Merge as shown?"]);
       expect(out()).toMatch(
-        /decompress in the same way:\n {2}.*library-PC\.json\.gz -> .*library-PC\.json\n {2}.*PC2\.json\.gz -> .*library-PC2\.json\nThen tell ref that the merge was undone: ref conflicts ignore --undo library-PC\.json library-PC2\.json\nAnd merge again: ref conflicts merge\n$/
+        /decompress in the same way:\n {2}.*library-PC\.json\.gz"? -> .*library-PC\.json"?\n {2}.*PC2\.json\.gz"? -> .*library-PC2\.json"?\nThen tell ref that the merge was undone: ref conflicts ignore --undo library-PC\.json library-PC2\.json\nAnd merge again: ref conflicts merge\n$/
       );
     });
   });
@@ -991,19 +1009,34 @@ describe("ref conflicts merge", () => {
 
     /** Do what the output says about undoing the merge, and about merging again */
     const undoAsTold = async (text: string, meanwhile = async () => {}) => {
-      const [, backup = ""] = /README\): (.*\.json\.gz)\n/.exec(text) ?? [];
+      const { backup, aside, names } = readUndoSteps(text);
       writeFileSync(libraryPath, gunzipSync(readFileSync(backup)));
       await meanwhile();
-      for (const [, stored = "", target = ""] of text.matchAll(/^ {2}(\S.*\.gz) -> (.*)$/gm)) {
+      for (const { stored, target } of aside) {
         writeFileSync(target, gunzipSync(readFileSync(stored)));
       }
-      const [, names] = /ref conflicts ignore --undo (.*)\nAnd merge again/.exec(text) ?? [];
-      const files = [...(names ?? "").matchAll(/"([^"]+)"|(\S+)/g)].map(
-        (name) => name[1] ?? name[2] ?? ""
-      );
-      expect(files).not.toEqual([]);
-      await handleConflictsIgnoreAction(files, { undo: true }, globalOpts());
+      expect(names).not.toEqual([]);
+      await handleConflictsIgnoreAction(names, { undo: true }, globalOpts());
     };
+
+    it.each([
+      "library (1).json",
+      "library 2.json",
+      "library (Taro's conflicted copy 2026-12-22).json",
+    ])("names the files of %s for a shell, and can be undone with them", async (name) => {
+      const path = join(testDir, name);
+      writeCopy(name, conflictingCopy());
+      const before = readFileSync(libraryPath);
+      await run({ prefer: "copy" });
+      const text = out();
+      expect(text).toContain(` -> "${path}"\n`);
+      expect(text).toContain(`ref conflicts ignore --undo "${name}"\n`);
+      await undoAsTold(text);
+      expect(readFileSync(libraryPath)).toEqual(before);
+      expect(await list()).toMatchObject([{ name, merged: false }]);
+      const { copies } = await runJson({ prefer: "copy" });
+      expect(copies[0]).toMatchObject({ name, path, status: "merged" });
+    });
 
     it("can be merged again as the text about undoing the merge says", async () => {
       writeCopy("library-PC.json", conflictingCopy());
@@ -1138,14 +1171,14 @@ describe("ref conflicts merge", () => {
 
     /** Undo the merge and put the copy back, but do not tell ref */
     const undoWithoutTelling = (text: string) => {
-      const [, backup = ""] = /README\): (.*\.json\.gz)\n/.exec(text) ?? [];
+      const { backup, aside } = readUndoSteps(text);
       writeFileSync(libraryPath, gunzipSync(readFileSync(backup)));
-      for (const [, stored = "", target = ""] of text.matchAll(/^ {2}(\S.*\.gz) -> (.*)$/gm)) {
+      for (const { stored, target } of aside) {
         writeFileSync(target, gunzipSync(readFileSync(stored)));
       }
     };
     const ADVICE =
-      /^Nothing to merge from "?library \(1\)\.json"?: it was merged already\. If you have restored the library from a backup since, run 'ref conflicts ignore --undo "library \(1\)\.json"' first\.\n$/;
+      /^Nothing to merge from "?library \(1\)\.json"?: it was merged already\. If you have restored the library from a backup since, first run: ref conflicts ignore --undo "library \(1\)\.json"\n$/;
 
     it.each([false, true])(
       "in a known state only since its merge, is not said to miss nothing without ignore --undo, --keep: %s",
@@ -1356,7 +1389,7 @@ describe("ref conflicts merge", () => {
           forEachOrder(given, async (steps) => {
             await steps.merge();
             // One after another, as if only one was followed at first
-            const told = [...err().matchAll(/run 'ref conflicts ignore --undo "([^"]+)"' first/g)];
+            const told = [...err().matchAll(/first run: ref conflicts ignore --undo "([^"]+)"\n/g)];
             for (const [, name = ""] of told) {
               await handleConflictsIgnoreAction([name], { undo: true }, globalOpts());
               await steps.merge();

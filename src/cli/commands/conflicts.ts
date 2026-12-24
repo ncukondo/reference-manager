@@ -116,20 +116,47 @@ const ADVICE_WITHOUT_LIBRARY = [
   "damaged file, and then run 'ref conflicts' again. A copy may hold a recent good state.",
 ];
 
+/** Quotes for PowerShell, which other shells take for letters */
+const DOUBLE_QUOTES_OF_POWERSHELL = /[“”„]/;
+const RULES = {
+  posix: {
+    /** Expanded even in double quotes, or ending them */
+    needsSingleQuotes: /["$`\\!]/,
+    /** The shells do not read these alike in single quotes */
+    notInSingleQuotes: /['‘’‚‛]/,
+  },
+  windows: {
+    // Two backslashes, as in \\server\share, are one in Git Bash
+    needsSingleQuotes: /["$`!]|\\\\/,
+    // cmd.exe does not know single quotes
+    notInSingleQuotes: /[&|<>^%]/,
+  },
+};
+
 /**
- * A file name as an argument that cmd.exe, PowerShell and POSIX shells all take as it is: bare if it
- * needs no quotes in any of them, otherwise in double quotes, which all three know. None if a shell
- * expands one of its characters even in double quotes: `$` and backquotes (POSIX shells, PowerShell),
- * `\` and `!` (POSIX shells), `%` and `!` (cmd.exe), or a double quote; or if it has characters that are not
- * seen, which would have to be shown.
+ * A file name or path as an argument that can be pasted into bash, zsh and PowerShell as it is: bare if none
+ * of them needs quotes, otherwise in double quotes, which cmd.exe knows, too, or in single quotes if a shell
+ * would expand something in these.
+ *
+ * @returns undefined if it cannot be pasted into every shell as it is, or has characters that are not seen,
+ *   which would have to be shown
  */
-export function formatFileArgument(name: string): string | undefined {
-  if (/^[\w.+:=-]+$/.test(name)) return name;
-  if (/["$`\\!%]/.test(name) || toVisibleLine(name) !== name) return undefined;
-  return `"${name}"`;
+export function formatFileArgument(
+  name: string,
+  platform: NodeJS.Platform = process.platform
+): string | undefined {
+  if (toVisibleLine(name) !== name || DOUBLE_QUOTES_OF_POWERSHELL.test(name)) return undefined;
+  // zsh replaces =name by the path of a command
+  if (/^[\w.+:/-][\w.+:/=-]*$/.test(name)) return name;
+  const isWindows = platform === "win32";
+  const { needsSingleQuotes, notInSingleQuotes } = RULES[isWindows ? "windows" : "posix"];
+  if (!needsSingleQuotes.test(name)) return `"${name}"`;
+  if (notInSingleQuotes.test(name)) return undefined;
+  // PowerShell takes the typographic ones for apostrophes, too. On POSIX there are none here
+  return `'${name.replace(/['‘’‚‛]/g, "$&$&")}'`;
 }
 
-/** A command with a file name, or with `<file>` and the name after it if it cannot be given safely */
+/** A command with a file name, or with `<file>` and the name after it if the name cannot be given as it is */
 export function suggestCommand(command: string, name: string): string {
   const argument = formatFileArgument(name);
   return argument === undefined

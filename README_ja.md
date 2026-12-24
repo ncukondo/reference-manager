@@ -791,16 +791,16 @@ Merged library-DESKTOP-1AB2C3D.json into the library: 2 changed, 1 added, 0 remo
 
 #### 取り込みをやり直すには
 
-`merge`は最後に、取り消しの手順を実際のパスを入れて表示します。取り消すと、取り込んだ後にライブラリに加えた変更も元に戻ります。`ref`コマンドが動いていないことを確かめ、ライブラリのフォルダに移動して、次の順に実行してください。コピーの名前には空白や括弧がよく入るので、パスと名前は例のように二重引用符で囲みます。例はLinuxのものです。Windowsでの展開の方法は「[バックアップ](#バックアップ)」を参照してください。
+`merge`は最後に、取り消しの手順を実際のパスを入れて表示します。取り消すと、取り込んだ後にライブラリに加えた変更も元に戻ります。`ref`コマンドが動いていないことを確かめ、ライブラリのフォルダに移動して、次の順に実行してください。パスと名前は、`merge`が表示したとおりに貼り付けてください。空白や括弧があるなど、シェルで引用符が必要なものは、引用符で囲んで表示されます。どのシェルでもそのまま貼れるとは限らない一部の名前は`<file>`と表示し、パスは引用符なしで表示するので、お使いのシェルに合わせて引用符で囲んでください。例はLinuxのものです。Windowsでの展開の方法は「[バックアップ](#バックアップ)」を参照し、例のパスを引用符ごと置き換えてください。
 
 ```bash
 cp library.json library.json.broken                    # 現在のファイルを残す
 # 1. ライブラリを取り込む前の状態に戻す
-gunzip -c "/home/taro/.cache/reference-manager/backups/library-39c07ee2/20261223T224233162Z-d922efb701df.json.gz" > "library.json"
+gunzip -c /home/taro/.cache/reference-manager/backups/library-39c07ee2/20261223T224233162Z-d922efb701df.json.gz > library.json
 # 2. コピーをライブラリの横に戻す（--keepを付けて取り込んだときは不要）
-gunzip -c "/home/taro/.cache/reference-manager/backups/library-39c07ee2/conflict-copies/20261223T224233213Z-library-DESKTOP-1AB2C3D.json.gz" > "library-DESKTOP-1AB2C3D.json"
+gunzip -c /home/taro/.cache/reference-manager/backups/library-39c07ee2/conflict-copies/20261223T224233213Z-library-DESKTOP-1AB2C3D.json.gz > library-DESKTOP-1AB2C3D.json
 # 3. 取り消したことをrefに伝える（伝えないと、同じコピーをもう一度取り込めない）
-ref conflicts ignore --undo "library-DESKTOP-1AB2C3D.json"
+ref conflicts ignore --undo library-DESKTOP-1AB2C3D.json
 # 4. もう一度取り込む
 ref conflicts merge
 ```

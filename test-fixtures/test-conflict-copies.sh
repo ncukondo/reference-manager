@@ -208,9 +208,13 @@ expect_contains "the copy is set aside" "$OUT" "Set aside library-PC-B.json: $TE
 expect_no_file "it is no longer in the synced folder" "$COPY"
 
 echo "Undoing the merge as its output says, and merging again"
-BACKUP="$(sed -n "s/^To undo the merge, .* in the README): //p" <<<"$OUT")"
+# Paths are given as arguments for a shell, with quotes if they need them
+BACKUP_ARGUMENT="$(sed -n "s/^To undo the merge, .* in the README): //p" <<<"$OUT")"
+eval "BACKUP=$BACKUP_ARGUMENT"
 STORED="$(sed -n "s/^Set aside library-PC-B.json: //p" <<<"$OUT")"
-expect_contains "it names where the copy has to go" "$OUT" "$STORED -> "
+STORED_ARGUMENT="$(sed -n "s/^  \(.*\) -> .*/\1/p" <<<"$OUT")"
+eval "STORED_IN_STEPS=$STORED_ARGUMENT"
+expect_contains "it names where the copy has to go" "$STORED_IN_STEPS" "$STORED"
 gunzip -c "$BACKUP" > "$LIB"
 gunzip -c "$STORED" > "$COPY"
 expect_exit "the library is as before" 0 cmp "$LIB" "$TEST_DIR/before.json"

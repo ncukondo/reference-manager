@@ -28,7 +28,9 @@ const REPEATED_SIGNAL_MS = 200;
 /** Aborted by the first interruption. Give it to everything that writes to the library. */
 export const interruptionSignal: AbortSignal = controller.signal;
 
-function interrupt(signal: InterruptingSignal): void {
+function interrupt(name: NodeJS.Signals): void {
+  // Registered for these two only
+  const signal = name as InterruptingSignal;
   if (stopper) {
     stopToSave(signal, stopper);
     return;
@@ -36,7 +38,7 @@ function interrupt(signal: InterruptingSignal): void {
   if (signal === "SIGINT" && isKeyboardIgnored) return;
   // The next one ends the process at once, wherever it is. The library stays complete also then.
   // After a question, Ink's `signal-exit` listens too. It ends the process already now if it finds no other
-  // listener, so this one stays until all have been called. SIGTERM may end it: a question would not notice it
+  // listener, so this one stays until all have been called. SIGTERM may end it
   if (signal === "SIGINT") process.nextTick(stopHandlingInterruptions);
   else stopHandlingInterruptions();
   if (isWorkDone) return;
@@ -56,9 +58,13 @@ function stopToSave(signal: InterruptingSignal, current: AbortController): void 
   current.abort(new InterruptedError(signal));
 }
 
+/**
+ * Before all other listeners, also when they are registered again while a screen of Ink is open: `interrupt`
+ * removes itself on SIGTERM, and Ink's `signal-exit` ends the process only if it then finds no other listener.
+ */
 export function handleInterruptions(): void {
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", interrupt);
+  process.prependListener("SIGINT", interrupt);
+  process.prependListener("SIGTERM", interrupt);
 }
 
 /** The change is saved and reported: an interruption changes no exit code now. A second one still ends the process */
@@ -97,9 +103,9 @@ export async function untilNextSignalEnds(): Promise<void> {
 }
 
 /**
- * Handle interruptions again after a question of Ink, unless one has arrived already. When any listener of a
- * signal is removed, Bun (1.3.10) stops listening for the signal although this one is still registered: Ctrl+C
- * would end the process without a word.
+ * Handle interruptions again after a question of Ink, or a write of `write-file-atomic`, unless one has
+ * arrived already. When any listener of a signal is removed, Bun (1.3.10) stops listening for the signal
+ * although this one is still registered: Ctrl+C would end the process without a word.
  */
 export function renewInterruptionHandlers(): void {
   const listeners: unknown[] = process.listeners("SIGINT");

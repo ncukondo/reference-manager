@@ -66,14 +66,21 @@ function SelectPromptApp<T>({
   });
 }
 
-/** Ask to choose one of the options. The question stays on the screen, above what is written next. */
+/**
+ * Ask to choose one of the options. The question stays on the screen, above what is written next.
+ *
+ * @param signal - Ends the question as `interrupted`. Give it wherever SIGINT is handled: Ink takes only the key
+ *   Ctrl-C, not a signal that comes from elsewhere, or that came while the process was busy before the question
+ */
 export async function runSelectPrompt<T>(
   message: string,
-  options: SelectOption<T>[]
+  options: SelectOption<T>[],
+  signal?: AbortSignal
 ): Promise<SelectAnswer<T>> {
+  if (signal?.aborted) return { type: "interrupted" };
   // Ink itself ends the screen on Ctrl-C, without an answer
   let answer: SelectAnswer<T> = { type: "interrupted" };
-  const { waitUntilExit } = render(
+  const { waitUntilExit, unmount } = render(
     createElement(SelectPromptApp<T>, {
       message,
       options,
@@ -82,9 +89,13 @@ export async function runSelectPrompt<T>(
       },
     })
   );
+  // After all listeners of the process signal: unmounting removes one of them, of Ink's `signal-exit`
+  const end = () => process.nextTick(unmount);
+  signal?.addEventListener("abort", end, { once: true });
   try {
     await waitUntilExit();
   } finally {
+    signal?.removeEventListener("abort", end);
     restoreStdinAfterInk();
   }
   return answer;
