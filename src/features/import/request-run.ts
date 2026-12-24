@@ -7,13 +7,14 @@
 import type { RateLimiter } from "./rate-limiter.js";
 
 /** Those that `ref check` asks, as their rate limiters are named */
-export type RequestService = "crossref" | "doiorg" | "pubmed";
+export type RequestService = "crossref" | "doiorg" | "pubmed" | "jalc";
 
 /** For people */
 export const SERVICE_NAMES: Record<RequestService, string> = {
   crossref: "Crossref",
   doiorg: "doi.org",
   pubmed: "PubMed",
+  jalc: "JaLC",
 };
 
 /** Too many requests, and unavailable for now */

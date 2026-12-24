@@ -7,6 +7,7 @@ import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-librar
 import {
   CROSSREF_API_URL,
   DOI_RA_URL,
+  JALC_API_URL,
   type MockResponse,
   doiRaResponse,
   jsonResponse,
@@ -90,6 +91,7 @@ async function check(
       ...(answers.crossref && { [CROSSREF_API_URL]: answers.crossref }),
       ...(answers.pubmed && { "https://eutils.ncbi.nlm.nih.gov/": answers.pubmed }),
       [DOI_RA_URL]: jsonResponse(doiRaResponse(DOI, "JaLC")),
+      [JALC_API_URL]: jsonResponse({ data: { title_list: [{ title: "Title" }] } }),
     })
   );
   const { results } = await checkReferences(library, { all: true, ...options });

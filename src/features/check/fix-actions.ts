@@ -362,6 +362,47 @@ async function applyUpdateAllFields(
   return applyUpdates(library, item, updates, `Updated fields: ${updatedFields.join(", ")}`);
 }
 
+/**
+ * Update the fields from the record of an agency other than Crossref, with the values that the comparison
+ * takes: in the language of the reference, and only of fields that can be compared (#194).
+ */
+async function applyUpdateFromAgency(
+  library: LibraryAccess,
+  item: CslItem,
+  finding: CheckFinding,
+  { agency, doi }: { agency: string; doi: string },
+  notationDiffs: FieldDiff[]
+): Promise<FixActionResult> {
+  const { queryAgency } = await import("./agency-client.js");
+  const answer = await queryAgency(agency, doi);
+  if (!answer.success) {
+    const message = `Failed to fetch metadata for DOI ${doi}: ${answer.error}`;
+    return { applied: false, message };
+  }
+  const { compareWithRecord } = await import("./agency-comparator.js");
+  const { fieldDiffs, notationDiffs: inNotation, values } = compareWithRecord(item, answer.record);
+  const current = new Map(
+    [...fieldDiffs, ...inNotation].map(({ field, remote }) => [field, remote])
+  );
+
+  // Only what the user was shown is written
+  const shown = [...(finding.details?.fieldDiffs ?? []), ...notationDiffs];
+  if (shown.some(({ field, remote }) => current.get(field) !== remote)) {
+    const message = `Not applied: ${item.id} and the record of ${agency} do not differ any more as shown. Check again with \`--days 0\``;
+    return { applied: false, message };
+  }
+  const named = [
+    ...(finding.details?.updatedFields ?? []),
+    ...notationDiffs.map(({ field }) => field),
+  ];
+  const fields = named.filter((field) => current.has(field));
+  if (fields.length === 0) return { applied: false, message: "No fields to update" };
+  const updates = Object.fromEntries(
+    Object.entries(values).filter(([field]) => fields.includes(field))
+  ) as Partial<CslItem>;
+  return applyUpdates(library, item, updates, `Updated fields: ${fields.join(", ")}`);
+}
+
 /** Remove a reference. Its attachments are kept, and the message tells where they are. */
 async function applyRemoval(
   library: LibraryAccess,
@@ -386,7 +427,9 @@ export async function applyFixAction(
   /** The user's contact address, sent with the DOI requests (#162) */
   contact: ContactOptions = {},
   /** Fields that `update_all_fields` takes from the remote record, too, as the user was shown (#209) */
-  notationDiffs: FieldDiff[] = []
+  notationDiffs: FieldDiff[] = [],
+  /** The registration agency of the DOI, if it is not Crossref: the fields are taken from its record (#194) */
+  agency?: string
 ): Promise<FixActionResult> {
   switch (actionType) {
     case "add_retracted_tag":
@@ -414,6 +457,10 @@ export async function applyFixAction(
       return applyAddPublishedAndSupersede(library, item, finding, contact);
 
     case "update_all_fields":
+      if (agency !== undefined && item.DOI) {
+        const registration = { agency, doi: item.DOI };
+        return applyUpdateFromAgency(library, item, finding, registration, notationDiffs);
+      }
       return applyUpdateAllFields(library, item, finding, contact, notationDiffs);
 
     // Individual field selection is not available in the CLI.

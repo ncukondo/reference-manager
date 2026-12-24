@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Manual verification for DOIs registered with JaLC (#118), also of `ref check` (#192).
+# Manual verification for DOIs registered with JaLC (#118), also of `ref check` (#192, #194).
 # Usage: ./test-fixtures/test-jalc-doi.sh
 #
 # Run `npm run build` first: this exercises the built CLI, not the sources.
@@ -60,10 +60,11 @@ cat > "$LIB" <<'JSON'
 ]
 JSON
 out=$(ref check --all 2>&1 || true)
-check "agency named" "$out" "The DOI is registered with another agency, JaLC"
+check "agency named" "$out" "The DOI is registered with another agency, JaLC. The metadata was compared with its record"
+check "wrong title found" "$out" "Local metadata significantly differs from the record of JaLC"
 check "not registered" "$out" "DOI 10.9999/missing is not registered (doi.org: DOI does not exist)"
 check "failure named" "$out" "Crossref API returned 503 Service Unavailable"
-check "summary" "$out" "Summary: 3 checked, 3 unverified"
+check "summary" "$out" "Summary: 3 checked, 1 mismatch, 2 unverified"
 check "failure saved" "$(cat "$LIB")" '"reason": "service_failed"'
 out=$(ref check --all -o json 2>&1 || true)
 check "the failed one is asked again" "$out" '"unverified":1,"skipped":2'

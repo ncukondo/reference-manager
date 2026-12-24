@@ -199,8 +199,8 @@ function formatAdvice(copies: ConflictCopy[]): string[] {
       "",
       "A merged copy is not named again until it changes. Move it out of the folder with:",
       "  ref conflicts set-aside <file>",
-      "If you have restored the library from a backup since, 'ref conflicts ignore --undo <file>'",
-      "makes it possible to merge it again."
+      "If you have restored the library from a backup since, or a sync client has replaced it,",
+      "'ref conflicts ignore --undo <file>' makes it possible to merge it again."
     );
   }
   if (copies.some((copy) => copy.nameMarkLapsed && !copy.ignored)) {
@@ -230,8 +230,12 @@ function formatAdvice(copies: ConflictCopy[]): string[] {
   if (copies.some((copy) => copy.verdict === "known-state" && !copy.mergeRecorded)) {
     lines.push(
       "",
-      "A copy in a known state holds a state that the library has had on this computer, so",
-      "nothing in it is missing. Move such copies out of the folder with: ref conflicts set-aside"
+      "A copy in a known state has the content that the library has, or had before, on this computer.",
+      "Move such copies out of the folder with: ref conflicts set-aside",
+      "If the library now lacks a change that is in one, such as after a sync client has replaced the",
+      "library, see what a merge would bring back, and then merge it by its name:",
+      "  ref conflicts merge --dry-run <file>",
+      "  ref conflicts merge <file>"
     );
   }
   const isOwnFile = (copy: ConflictCopy) =>
@@ -486,7 +490,7 @@ function describeIgnoring(
     // Told too early, it does not cover what the library was until the restoring
     const more =
       undone === "changed"
-        ? " If you have not yet restored the backup from before the merge, do that, and then run this command again."
+        ? " If you are undoing the merge and have not yet restored the backup from before it, do that, and then run this command again."
         : "";
     return `${name} no longer counts as merged, and can be merged again.${more}`;
   }

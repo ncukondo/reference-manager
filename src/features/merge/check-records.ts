@@ -65,8 +65,11 @@ const isSameNotice = (a: CheckNoticeRecord, b: CheckNoticeRecord) =>
 
 const isAboutMetadata = ({ type }: CheckFindingRecord) => String(type).startsWith("metadata_");
 
-const fieldsNamedBy = ({ details }: CheckFindingRecord): string[] =>
-  Array.isArray(details?.updated_fields) ? details.updated_fields.map(String) : [];
+/** `agency_fields`: of a comparison with the record of another agency than Crossref (#194) */
+const fieldsNamedBy = ({ details }: CheckFindingRecord): string[] => {
+  const named = details?.updated_fields ?? details?.agency_fields;
+  return Array.isArray(named) ? named.map(String) : [];
+};
 
 /** Whether another finding about the metadata replaces it: it is of a later comparison, or names all its fields */
 function isReplacedBy(finding: CheckFindingRecord, later: CheckFindingRecord): boolean {

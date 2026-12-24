@@ -169,7 +169,7 @@ function pickByLanguage(
 }
 
 /** JaLC's content types, named as CSL names them; a book by its `book_classification` */
-function jalcType(data: Record<string, unknown>): string | undefined {
+export function jalcType(data: Record<string, unknown>): string | undefined {
   switch (data.content_type) {
     case "JA":
       return "article-journal";
@@ -198,7 +198,7 @@ function jalcAuthors(creators: unknown, language: string | undefined): CslItem["
   return authors.length > 0 ? authors : undefined;
 }
 
-function jalcIssued(date: unknown): CslItem["issued"] {
+export function jalcIssued(date: unknown): CslItem["issued"] {
   if (!isRecord(date)) return undefined;
   const parts: number[] = [];
   for (const part of [date.publication_year, date.publication_month, date.publication_day]) {

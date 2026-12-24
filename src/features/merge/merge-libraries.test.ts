@@ -489,6 +489,22 @@ describe("records of ref check", () => {
         expect(dropsOf(old, later)).toEqual(["metadata_mismatch"]);
       });
 
+      it("are told by the fields that differ from the record of another agency (#194)", () => {
+        const details = { updatedFields: ["title"], agency: "JaLC" };
+        const ofAgency = { findings: [finding("metadata_mismatch", details)] };
+        const earlier = checkedWith({ title: "old", volume: "1" }, T1, ofAgency);
+        expect(earlier.custom?.check?.findings[0]?.details).toHaveProperty("agency_fields");
+        // The volume is not what the finding is about
+        const others = mergeOne(earlier, earlier, checkedWith({ title: "old", volume: "2" }, T2));
+        expect(others.checks[0]?.droppedFindings).toMatchObject([{ type: "metadata_mismatch" }]);
+        const corrected = mergeOne(
+          earlier,
+          earlier,
+          checkedWith({ title: "new", volume: "1" }, T2)
+        );
+        expect(corrected.checks).toMatchObject([{ takenFrom: "copy", droppedFindings: [] }]);
+      });
+
       it("are not told if the result has the fields corrected, or another DOI", () => {
         for (const fields of [{ title: "new" }, { title: "old", DOI: "10.1/other" }]) {
           const { checks } = mergeOne(old, old, checkedWith(fields, T2));

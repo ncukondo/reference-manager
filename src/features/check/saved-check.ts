@@ -14,7 +14,7 @@ import type {
   FieldDiff,
   Unverified,
 } from "./types.js";
-import { checkFailed, isWorthRetrying, serviceFailed } from "./unverified.js";
+import { agencyFailed, checkFailed, isWorthRetrying, serviceFailed } from "./unverified.js";
 
 type SavedCheck = NonNullable<NonNullable<CslItem["custom"]>["check"]>;
 
@@ -26,7 +26,18 @@ export interface CheckedReference {
 
 type Identifiers = { DOI?: unknown; PMID?: unknown };
 
-const SOURCES: CheckSource[] = ["crossref", "pubmed"];
+const SOURCES: CheckSource[] = ["crossref", "pubmed", "agency"];
+
+/**
+ * The details of a finding as saved. The fields that differ from the record of an agency other than
+ * Crossref have another name: `--fix` of 0.41.0 would take them from doi.org in the main language of the
+ * record, and so replace an English title by the Japanese one. Without `updated_fields` it changes nothing.
+ */
+function toSavedDetails(details: NonNullable<CheckFinding["details"]>): Record<string, unknown> {
+  const { updated_fields, ...saved } = mapKeys(details, toSnakeCase);
+  if (updated_fields === undefined) return saved;
+  return { ...saved, [details.agency ? "agency_fields" : "updated_fields"]: updated_fields };
+}
 
 /** Convert a check result to the custom.check field of the reference that has these identifiers. */
 export function toSavedCheck(
@@ -41,10 +52,11 @@ export function toSavedCheck(
     findings: result.findings.map((f) => ({
       type: f.type,
       message: f.message,
-      ...(f.details ? { details: mapKeys(f.details, toSnakeCase) } : {}),
+      ...(f.details ? { details: toSavedDetails(f.details) } : {}),
       ...(f.sources && { sources: f.sources }),
       ...(f.keptFrom !== undefined && { kept_from: f.keptFrom }),
     })),
+    ...(result.notCompared && { not_compared: result.notCompared }),
     ...(result.notices && { notices: result.notices }),
     ...(result.unverified && { unverified: result.unverified }),
   };
@@ -176,15 +188,23 @@ function metadataFailures(
 ): Unverified[] {
   if (metadata || isAboutOtherWork(previous, item) || !Array.isArray(previous.unverified))
     return [];
-  return previous.unverified.filter(isObject).flatMap((entry) => {
-    if (!Array.isArray(entry.parts) || !entry.parts.includes("metadata")) return [];
-    const error = String(entry.error ?? "unknown error");
-    if (entry.reason === "check_failed") return [checkFailed(["metadata"], error)];
-    if (entry.reason !== "service_failed") return [];
-    const source = entry.source === "pubmed" ? "pubmed" : "crossref";
-    const service = entry.service === "doi.org" ? "doi.org" : source;
-    return [serviceFailed(source, ["metadata"], error, service)];
-  });
+  return previous.unverified
+    .filter(isObject)
+    .filter(({ parts }) => Array.isArray(parts) && parts.includes("metadata"))
+    .flatMap(readMetadataFailure);
+}
+
+function readMetadataFailure(entry: Record<string, unknown>): Unverified[] {
+  const error = String(entry.error ?? "unknown error");
+  if (entry.reason === "check_failed") return [checkFailed(["metadata"], error)];
+  if (entry.reason !== "service_failed") return [];
+  if (entry.source === "agency") {
+    const service = entry.service === "jalc" ? "jalc" : "doi.org";
+    return [agencyFailed(String(entry.agency ?? "the agency"), service, error)];
+  }
+  const source = entry.source === "pubmed" ? "pubmed" : "crossref";
+  const service = entry.service === "doi.org" ? "doi.org" : source;
+  return [serviceFailed(source, ["metadata"], error, service)];
 }
 
 function partOf({ type }: Pick<CheckFinding, "type">): CheckPart {
@@ -199,7 +219,9 @@ function hasAnswered(
   { item, metadata }: CheckedReference
 ): boolean {
   if (!result.checkedSources.includes(source)) return false;
-  // With a DOI, the metadata is compared with Crossref's record only
+  // The agency of a DOI that Crossref does not hold is asked for the metadata only
+  if (source === "agency" && part === "updates") return false;
+  // With a DOI, the metadata is compared with the record of Crossref or the agency only
   if (part === "metadata" && (!metadata || (source === "pubmed" && item.DOI))) return false;
   return !(result.unverified ?? []).some(
     (entry) => entry.parts.includes(part) && (!("source" in entry) || entry.source === source)
@@ -226,7 +248,11 @@ function stillStanding(
   }
 
   const { DOI, PMID } = checked.item;
-  const current: Record<CheckSource, string | undefined> = { crossref: DOI, pubmed: PMID };
+  const current: Record<CheckSource, string | undefined> = {
+    crossref: DOI,
+    pubmed: PMID,
+    agency: DOI,
+  };
   // Of a source whose identifier was removed, which is not asked again, the others decide
   const isRemovedKept = !isAllAnswered(part, answered, result);
   const standing = Object.entries(finding.sources).filter(([name, id]) => {
@@ -277,9 +303,11 @@ function readSources(value: unknown): CheckFinding["sources"] {
 
 /** Without the lists that a hand-edited file has in another form, as they are shown entry by entry */
 function readDetails(saved: Record<string, unknown>): NonNullable<CheckFinding["details"]> {
-  const { fieldDiffs, updatedFields, ...details } = mapKeys(saved, toCamelCase);
+  const { fieldDiffs, agencyFields, agency, ...others } = mapKeys(saved, toCamelCase);
+  const { updatedFields = agencyFields, ...details } = others;
   return {
     ...details,
+    ...(typeof agency === "string" && { agency }),
     ...(Array.isArray(updatedFields) && { updatedFields }),
     ...(Array.isArray(fieldDiffs) &&
       fieldDiffs.every(isObject) && { fieldDiffs: fieldDiffs as unknown as FieldDiff[] }),

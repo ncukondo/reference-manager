@@ -7,13 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`ref check` compares the metadata of DOIs of JaLC, DataCite and other agencies** (#194) with the record of the agency. Before, a
+  wrong title, volume or page of such a reference was not found
+  - A difference is `[OUTDATED]` or `[MISMATCH]`, as for Crossref. Without one the reference stays `[UNVERIFIED]`, as
+    only Crossref publishes updates such as retractions; the message says that the metadata is the same
+  - Title, authors and journal are compared only in the language that the reference has, Japanese or not. Fields that the record
+    lacks in that language are named (`Not compared: title, author (the record has them only in Japanese)`,
+    `notCompared` in `-o json`, `not_compared` in `custom.check`). `--fix` never replaces an English title by the Japanese one or the reverse
+  - The type is not compared, nor are the dates of datasets and software
+  - If JaLC or doi.org fails, the next run asks again. If it has no record to give, `--days` applies (`no_record` in `-o json`)
+  - In `-o json`, the `other_agency` entry has only the part `updates` if the metadata was compared, `checkedSources` and
+    the `sources` of a finding can have `agency`, and such a finding has `details.agency`
+  - Differences only in notation are also, in all records: spaces next to kana or kanji, the wave dash and the fullwidth tilde, and
+    `第61巻` and `22号` for `61` and `22`. A Japanese title that differs only a little, such as `コンピュータ` and `コンピューター`,
+    is `[OUTDATED]`, not `[MISMATCH]`
+  - References checked within `--days` (7 by default) are skipped: run `ref check --all --days 0` to compare them now. It sends
+    one more request for each such DOI, to JaLC at most one per second
+
 ### Changed
 
+- `ref conflicts merge --base <file>` refuses a file with just the content of the copy (exit code 1): little or nothing would be
+  taken from the copy (#215)
+- Scripts that pass all names of `ref conflicts` to `ref conflicts merge`: those in a `known state` were skipped so far, and
+  are merged now. With `--prefer copy --yes`, they set fields back to older values, also those just taken from another copy
+  of the command. Pass only names with the verdict `has-changes`, or no names (#215)
 - Library API: `syncAttachments()` changes nothing and returns an error if a name in `renames` is taken in the folder or in
   the list. Before, it left out the rename with a warning, or recorded the name a second time (#200)
 
 ### Fixed
 
+- **`ref conflicts merge <file>` merges a version that the library has had before on this computer** (`known state`), if you
+  name it (#215). If a sync client had replaced the library by a version without your changes, the right one from the version
+  history could not be merged: `ref` said that nothing in it was missing
+  - It is merged without a common ancestor: nothing is removed. References, tags and attachment entries that were removed since
+    come back without a question, and the plan lists them. Each other field that differs is a conflict. If the library has all of it, nothing is merged
+  - With several files, those in a known state are merged after the others
+  - `ref conflicts` no longer says that nothing in such a copy is missing, but how to merge it
 - **`ref attach sync` records no name twice** (#200)
   - A new file that was renamed to the name of a missing file got a second entry of that name. Now a name that is taken in
     the folder or in the list, also in another letter case, gets a number: `supplement-mmc1-2.pdf`. The preview and the

@@ -703,7 +703,7 @@ function registerConflictsCommand(program: Command): void {
     .command("merge")
     .description(
       "Merge copies with changes into the library, from the common ancestor among the backups. " +
-        "Without files: all copies with changes. Shows what is taken and what is dropped, asks about each " +
+        "Without files: all copies with changes; a copy in a known state is merged only if it is named. Shows what is taken and what is dropped, asks about each " +
         "field that both sides changed, and before it writes. Then moves the copies out of the library's folder. " +
         "Nothing is written, and the exit code is 2, if many removals need --allow-removals, or without a " +
         "terminal if such a field needs --prefer, or something is dropped without --yes"

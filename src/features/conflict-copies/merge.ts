@@ -11,8 +11,14 @@ import { getLibraryBackupDirectory, listBackups } from "../../utils/backup";
 import { computeHash } from "../../utils/hash";
 import { isEqual } from "../../utils/object";
 import { toVisibleLine } from "../../utils/printable";
-import { applyMerge, mergeLibraries, openConflicts } from "../merge/merge-libraries";
-import type { FieldConflict, LibraryVersion, MergeOptions, MergeResult } from "../merge/types";
+import { applyMerge, hasDrops, mergeLibraries, openConflicts } from "../merge/merge-libraries";
+import type {
+  FieldConflict,
+  LibraryVersion,
+  MergeOptions,
+  MergeResult,
+  OtherStates,
+} from "../merge/types";
 import { type MergeBase, chooseBase, readChosenBase } from "./base";
 import { type ConflictCopy, readMergeRecords } from "./find";
 import { type MergeRecord, withoutUndoneMerges } from "./merge-records";
@@ -24,6 +30,8 @@ export interface MergePlan {
   copy: ConflictCopy;
   /** Absent: a two-way merge */
   base?: MergeBase;
+  /** What other backups say about the references, by uuid */
+  otherStates?: ReadonlyMap<string, OtherStates>;
   /** The content of the copy */
   version: LibraryVersion;
   result: MergeResult;
@@ -150,7 +158,9 @@ async function findBase(
   history: { merges: MergeRecord[]; libraryHash: string | null }
 ): Promise<MergeBase | undefined> {
   if (base === "none") return undefined;
-  if (base) return readChosenBase(base.path, sides);
+  if (base) return readChosenBase(base.path, sides, copy);
+  // The backup with its own content would be taken, and all that differs for a change of the library
+  if (copy.verdict === "known-state") return undefined;
   const all = listBackups(getLibraryBackupDirectory(libraryPath, backup.directory));
   const backups = withoutUndoneMerges(all, history.merges, copy.hash, history.libraryHash);
   return chooseBase({
@@ -160,6 +170,24 @@ async function findBase(
     // Those left out take their place among the ones that are kept
     maxGenerations: backup.maxGenerations - (all.length - backups.length),
   });
+}
+
+/** Without a base, all that is known of a copy that is a backup itself: each of its references was in the library */
+const statesOfKnown = ({ items }: LibraryVersion) =>
+  new Map<string, OtherStates>(items.map((item) => [item.custom?.uuid ?? "", []]));
+
+const isTimeOnly = ({ fields }: MergeResult["updated"][number]) =>
+  fields.join() === "custom.timestamp";
+
+/** The library has all that is in a known state, apart from times: such a copy need not be merged */
+export function isNothingNew({ copy, result }: MergePlan): boolean {
+  return (
+    copy.verdict === "known-state" &&
+    result.added.length === 0 &&
+    result.updated.every(isTimeOnly) &&
+    result.conflicts.length === 0 &&
+    !hasDrops(result)
+  );
 }
 
 /** A library or a draft as a version to merge. Its references are read when this is called */
@@ -194,11 +222,14 @@ export async function planMerges(
     const version = await readCopy(copy);
     const sides = { library: current, copy: version };
     const base = await findBase(copy, sides, options, history);
+    const otherStates =
+      base?.otherStates ??
+      (!base && copy.verdict === "known-state" ? statesOfKnown(version) : undefined);
     const { review, allowRemovals = false } = options;
     const planWith = (decide: MergeOptions["decide"]): MergePlan => {
       const result = mergeLibraries(
         { ...sides, base: base?.version },
-        { ...(decide && { decide }), ...(base?.otherStates && { otherStates: base.otherStates }) }
+        { ...(decide && { decide }), ...(otherStates && { otherStates }) }
       );
       const refused = allowRemovals
         ? undefined
@@ -208,6 +239,7 @@ export async function planMerges(
         version,
         result,
         ...(base && { base }),
+        ...(otherStates && { otherStates }),
         ...(refused && { refusedRemovals: refused }),
       };
     };
@@ -253,7 +285,7 @@ export async function saveMerge(
     plan.result.conflicts.map((conflict) => [keyOf(conflict), conflict.resolution])
   );
   const left = new Set(plan.result.leftReferences.map(({ uuid }) => uuid));
-  const otherStates = plan.base?.otherStates;
+  const { otherStates } = plan;
   return library.write((draft) => {
     const result = mergeLibraries(
       { base: plan.base?.version, library: toVersion(draft.getAll(), draft), copy: plan.version },

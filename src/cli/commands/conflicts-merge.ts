@@ -18,6 +18,7 @@ import {
   MergeOutdatedError,
   type MergePlan,
   type PlanMergesOptions,
+  isNothingNew,
   planMerges,
   saveMerge,
 } from "../../features/conflict-copies/merge.js";
@@ -127,7 +128,10 @@ function formatSection<T>(
   ];
 }
 
-function formatBase({ base }: MergePlan): string {
+function formatBase({ base, copy }: MergePlan): string {
+  if (!base && copy.verdict === "known-state") {
+    return "  What was removed from the library since then comes back, and you decide about each field that differs (no common ancestor is used, as the library has had this content)";
+  }
   if (!base) {
     return "  No common ancestor: references that only one side has stay, and fields that differ are conflicts";
   }
@@ -274,10 +278,25 @@ function formatDrops(result: MergeResult, decidedBy: DecidedBy): string[] {
 }
 
 /** What only one side has, and stays or is added */
-function formatAdditions(result: MergeResult, decidedBy: DecidedBy): string[] {
+function formatAdditions({ result, copy, base }: MergePlan, decidedBy: DecidedBy): string[] {
+  // The library had them, as it had all of a known state
+  const isBack = ({ field, missingFrom, isConflict }: FilledValue) =>
+    !base &&
+    copy.verdict === "known-state" &&
+    missingFrom === "library" &&
+    !isConflict &&
+    (field === "custom.tags" || field === "custom.attachments");
+  const format = (value: FilledValue) => formatFilledValue(value, decidedBy);
   return [
-    ...formatSection("Values that only one side has, kept", result.filledValues, (value) =>
-      formatFilledValue(value, decidedBy)
+    ...formatSection(
+      "Tags and attachments that come back, as the library does not have them now",
+      result.filledValues.filter(isBack),
+      format
+    ),
+    ...formatSection(
+      "Values that only one side has, kept",
+      result.filledValues.filter((value) => !isBack(value)),
+      format
     ),
     ...formatSection(
       "Added",
@@ -309,7 +328,7 @@ const SEVERAL_COPIES =
 export function formatMergePlan(plan: MergePlan, decidedBy: DecidedBy = "--prefer"): string {
   const { result } = plan;
   const drops = formatDrops(result, decidedBy);
-  const additions = formatAdditions(result, decidedBy);
+  const additions = formatAdditions(plan, decidedBy);
   const lines = [
     ...formatSection("Conflicts", openConflicts(result), formatConflict),
     ...drops,
@@ -406,39 +425,74 @@ function toJson(
 }
 
 /** Why a copy that the user named has nothing to merge, as the end of a sentence; undefined if it has */
-function describeNothingToMerge(copy: ConflictCopy): string | undefined {
+function describeNothingToMerge(
+  copy: ConflictCopy,
+  { library }: ConflictsContext
+): string | undefined {
   // First: after a restored backup, a known state can be one only because of the merge
   if (copy.mergeRecorded) {
-    return `it was merged already. If you have restored the library from a backup since, first run: ${suggestCommand("ref conflicts ignore --undo", copy.name)}`;
+    return `it was merged already. If you have restored the library from a backup since, or a sync client has replaced it, first run: ${suggestCommand("ref conflicts ignore --undo", copy.name)}`;
   }
-  if (copy.verdict === "known-state") {
-    return "the library has had this content on this computer, so nothing in it is missing.";
-  }
+  if (copy.hash === library?.getCurrentHash()) return "it is the same as the library now.";
   return undefined;
 }
 
+const writeNothingToMerge = (copy: ConflictCopy, reason: string) =>
+  process.stderr.write(`Nothing to merge from ${nameOf(copy)}: ${reason}\n`);
+
 /** @returns whether there is nothing to merge */
-function reportNothingToMerge(copy: ConflictCopy): boolean {
-  const reason = describeNothingToMerge(copy);
-  if (reason) process.stderr.write(`Nothing to merge from ${nameOf(copy)}: ${reason}\n`);
+function reportNothingToMerge(copy: ConflictCopy, context: ConflictsContext): boolean {
+  const reason = describeNothingToMerge(copy, context);
+  if (reason) writeNothingToMerge(copy, reason);
   return reason !== undefined;
+}
+
+/**
+ * Report known states that bring nothing. Their plans were made for the library as the copies before them would leave
+ * it, so whether it has all of them is looked at again, in the library as it is when this is called.
+ *
+ * @param isFinal - Nothing is written after this
+ */
+async function reportNothingNew(
+  copies: ConflictCopy[],
+  isFinal: boolean,
+  library: Library,
+  { config }: ConflictsContext
+): Promise<void> {
+  for (const copy of copies) {
+    const plans = await planMerges(library, [copy], {
+      libraryPath: config.library,
+      backup: config.backup,
+    }).catch(() => []); // Gone or changed meanwhile: then it cannot be said that the library has it
+    if (!plans.some(isNothingNew)) {
+      writeNothingToMerge(copy, "nothing is left to merge from it after the copies before it.");
+      continue;
+    }
+    const command = suggestCommand("ref conflicts set-aside", copy.name);
+    const advice = isFinal ? ` To move it out of the folder: ${command}` : "";
+    writeNothingToMerge(copy, `the library has all that is in it.${advice}`);
+  }
 }
 
 /**
  * All merged copies are reported, whatever their verdict: a known state may be one only because of the merge, and the
  * user may want to merge them again without having told that the merge was undone.
  */
-function chooseChangedCopies(copies: ConflictCopy[]): ConflictCopy[] {
-  return copies.filter(
+function chooseChangedCopies(context: ConflictsContext): ConflictCopy[] {
+  return context.copies.filter(
     (copy) =>
-      !(copy.mergeRecorded && reportNothingToMerge(copy)) &&
+      !(copy.mergeRecorded && reportNothingToMerge(copy, context)) &&
       copy.verdict === "has-changes" &&
       !copy.ignored
   );
 }
 
+const isKnown = ({ verdict }: ConflictCopy) => verdict === "known-state";
+
 /**
- * Without arguments, all copies with changes that are neither ignored nor merged.
+ * Without arguments, all copies with changes that are neither ignored nor merged. Known states only if they are
+ * named, and after the others: what they bring back would change which ancestor fits the others, and these
+ * could take it away again.
  * @returns undefined after reporting why a file cannot be merged
  */
 async function chooseCopies(
@@ -447,7 +501,7 @@ async function chooseCopies(
 ): Promise<ConflictCopy[] | undefined> {
   const isLibraryEmpty = (await context.library?.getAll())?.length === 0;
   if (files.length === 0) {
-    return chooseChangedCopies(context.copies);
+    return chooseChangedCopies(context);
   }
   const selected = await selectCopies(files, context);
   if (!selected) return undefined;
@@ -455,8 +509,8 @@ async function chooseCopies(
   const copies: ConflictCopy[] = [];
   // Oldest first, however they were given
   for (const copy of context.copies.filter((found) => selected.includes(found))) {
-    if (reportNothingToMerge(copy)) continue;
-    if (copy.verdict === "has-changes") copies.push(copy);
+    if (reportNothingToMerge(copy, context)) continue;
+    if (isKnown(copy) || copy.verdict === "has-changes") copies.push(copy);
     else if (copy.verdict === "unreadable") errors.push(`${nameOf(copy)} cannot be read.`);
     else if (isLibraryEmpty)
       errors.push(
@@ -467,7 +521,9 @@ async function chooseCopies(
         `${nameOf(copy)} is not a version of the library: too few of its references are in it. References that it does not have could be removed from the library.`
       );
   }
-  if (errors.length === 0) return copies;
+  if (errors.length === 0) {
+    return copies.sort((a, b) => Number(isKnown(a)) - Number(isKnown(b)));
+  }
   for (const error of errors) process.stderr.write(`Error: ${error}\n`);
   setExitCode(ExitCode.ERROR);
   return undefined;
@@ -778,6 +834,8 @@ function describeRestore(backup: string | undefined, merged: Report[]): string[]
     // It may have got another name; 'ref conflicts' lists it
     return copyNow?.type === "stuck" ? ["<file>"] : [];
   });
+  const files = [...new Set(names)].join(" ");
+  const isKnownMerged = merged.some(({ plan }) => plan.copy.verdict === "known-state");
   return [
     `To undo the merge, decompress the backup from before it over the library (see 'Backups' in the README): ${show(backup)}`,
     ...(aside.length > 0
@@ -785,8 +843,9 @@ function describeRestore(backup: string | undefined, merged: Report[]): string[]
       : []),
     ...(names.length > 0
       ? [
-          `${aside.length > 0 ? "Then" : "To be able to merge again after that,"} tell ref that the merge was undone: ref conflicts ignore --undo ${[...new Set(names)].join(" ")}`,
-          "And merge again: ref conflicts merge",
+          `${aside.length > 0 ? "Then" : "To be able to merge again after that,"} tell ref that the merge was undone: ref conflicts ignore --undo ${files}`,
+          // Without its name, a known state would be left out
+          `And merge again: ref conflicts merge${isKnownMerged ? ` ${files}` : ""}`,
         ]
       : []),
   ];
@@ -802,6 +861,8 @@ function createReport(plan: MergePlan, needsYes: boolean): Report {
   return { plan, result, status: statuses.find(([is]) => is)?.[1] ?? "planned" };
 }
 
+const isShown = (plan: MergePlan) => !isNothingNew(plan);
+
 const print = (text: string) => process.stdout.write(`${text}\n`);
 
 /**
@@ -816,6 +877,7 @@ async function planWithAnswers(
 ): Promise<MergePlan[]> {
   let isRefused = false;
   const plans = await plan(async (shown) => {
+    if (isNothingNew(shown)) return undefined;
     print(formatMergePlan(shown));
     // The answers about an earlier copy can bring this about: then the merge stops, whatever is answered
     if (shown.refusedRemovals) isRefused = true;
@@ -823,7 +885,7 @@ async function planWithAnswers(
     return askAboutConflicts(shown);
   });
   if (!isRefused) {
-    const texts = plans.map((answered) => formatMergePlan(answered, "your answer"));
+    const texts = plans.filter(isShown).map((answered) => formatMergePlan(answered, "your answer"));
     print(["", "With your answers:", ...texts].join("\n"));
   }
   return plans;
@@ -834,7 +896,6 @@ async function planWithAnswers(
  * @throws PromptCancelledError if the answer is not yes
  */
 async function confirmMerge(reports: Report[]): Promise<void> {
-  if (reports.length === 0) return;
   const drops = describeDrops(reports);
   const question = drops ? `This drops ${drops}. Merge as shown?` : "Merge as shown?";
   // A key pressed before the question, for another one or before the plan could be read, does not answer it
@@ -888,7 +949,7 @@ async function planAndShow(
   context: ConflictsContext
 ): Promise<MergePlan[]> {
   const plans = await planAll(copies, options, library, context);
-  if (plans.length > 1 && !isJson) print(SEVERAL_COPIES);
+  if (plans.filter(isShown).length > 1 && !isJson) print(SEVERAL_COPIES);
   const isAsking =
     canAsk &&
     !dryRun &&
@@ -900,7 +961,10 @@ async function planAndShow(
     return planWithAnswers(plan);
   }
   if (!isJson) {
-    const text = plans.map((plan) => formatMergePlan(plan)).join("\n");
+    const text = plans
+      .filter(isShown)
+      .map((plan) => formatMergePlan(plan))
+      .join("\n");
     print(text || "No conflict copy with changes to merge.");
   }
   return plans;
@@ -917,11 +981,18 @@ async function mergeCopies(
   const canAsk = !isJson && isTTY();
   const mode: Mode = { dryRun, keep, isJson, canAsk, withoutQuestion: !canAsk && !yes };
 
-  const plans = await planAndShow(copies, options, mode, library, context);
+  const planned = await planAndShow(copies, options, mode, library, context);
+  const plans = planned.filter(isShown);
+  const nothingNew = planned.filter(isNothingNew).map(({ copy }) => copy);
   const reports = plans.map((plan) => createReport(plan, mode.withoutQuestion && !dryRun));
   const isReady = reports.every(({ status }) => status === "planned");
-  if (isReady && canAsk && !yes && !dryRun) await confirmMerge(reports);
+  if (isReady && canAsk && !yes && !dryRun && reports.length > 0) {
+    // The plans do not have them
+    await reportNothingNew(nothingNew, false, library, context);
+    await confirmMerge(reports);
+  }
   await finishMerge(reports, mode, library, context);
+  await reportNothingNew(nothingNew, true, library, context);
 }
 
 export async function handleConflictsMergeAction(

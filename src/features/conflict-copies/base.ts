@@ -20,6 +20,8 @@ import { gunzipSync } from "node:zlib";
 import { parseLibraryFile } from "../../core/csl-json/parser";
 import type { CslItem } from "../../core/csl-json/types";
 import type { BackupEntry } from "../../utils/backup";
+import { computeHash } from "../../utils/hash";
+import { toVisibleLine } from "../../utils/printable";
 import { differingFields } from "../merge/fields";
 import { matchReferences } from "../merge/match";
 import type { LibraryVersion, OtherStates } from "../merge/types";
@@ -41,13 +43,18 @@ const FIRST_BACKUPS = 10;
 
 const isGzip = (content: Buffer) => content[0] === 0x1f && content[1] === 0x8b;
 
+/** The content of a version of the library: a backup, compressed or not */
+async function readContent(path: string): Promise<Buffer> {
+  const content = await readFile(path);
+  return isGzip(content) ? gunzipSync(content) : content;
+}
+
 /**
  * Read a version of the library: a backup, compressed or not.
  * @throws if it cannot be read, or is not a library
  */
 export async function readLibraryVersion(path: string): Promise<LibraryVersion> {
-  const content = await readFile(path);
-  return parseLibraryFile(isGzip(content) ? gunzipSync(content) : content, path);
+  return parseLibraryFile(await readContent(path), path);
 }
 
 const timestampOf = (item: CslItem) => Date.parse(item.custom?.timestamp ?? "");
@@ -409,11 +416,21 @@ const countIn = (
 
 /**
  * The common ancestor that the user chose.
+ * @param copy - Its name, and the hash of its content
  * @throws if the file cannot be read, or is not a library
+ * @throws if it has just the content of the copy: what differs would look like a change of the library, so
+ *   little or nothing would be taken from the copy
  */
 export async function readChosenBase(
   path: string,
-  sides: Pick<ChooseBaseOptions, "library" | "copy">
+  sides: Pick<ChooseBaseOptions, "library" | "copy">,
+  copy: { name: string; hash: string }
 ): Promise<MergeBase> {
-  return { path, ...countIn(await readLibraryVersion(path), sides) };
+  const content = await readContent(path);
+  if (computeHash(content) === copy.hash) {
+    throw new Error(
+      `The file given with --base has the same content as ${toVisibleLine(copy.name)}, so what differs would look like a change of the library, and little or nothing would be taken from the copy. Give another backup, or run the command without --base.`
+    );
+  }
+  return { path, ...countIn(parseLibraryFile(content, path), sides) };
 }

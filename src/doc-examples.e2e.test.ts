@@ -265,8 +265,10 @@ async function setUp(bare: string, full: string): Promise<void> {
     ["attach", "add", "smith2024", "supplement.xlsx", "--role", "supplement", "--label", "data"],
   ]);
   rmSync(join(full, "backups"), { recursive: true, force: true });
-  // The conflict copy that the examples of `conflicts` name, with nothing in it that is missing
-  cpSync(join(full, "library.json"), join(full, "library-DESKTOP-1AB2C3D.json"));
+  // The conflict copies that the examples of `conflicts` name: the same as the library
+  for (const name of ["library-DESKTOP-1AB2C3D.json", "library (1).json"]) {
+    cpSync(join(full, "library.json"), join(full, name));
+  }
 }
 
 /**

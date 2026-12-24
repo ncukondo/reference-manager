@@ -40,7 +40,8 @@ gives the date of the newest version, whichever was cited; a group is a `family`
   checked. If no field could be compared, the metadata stays unverified, too. Decide how a title that was not compared
   is counted for `metadata_mismatch`: a wrong registration should be found, but never from the language alone
 - **Failure** of the agency's service (error, timeout, refusal, a record that cannot be read): `service_failed` for `metadata`,
-  naming the service, asked again on the next run. Never a finding. `updates` stays `other_agency`
+  naming the service, asked again on the next run. Changed after the review of #217: a 404, a 406 and an answer that is not JSON
+  are lasting, so they are `no_record`, and `--days` applies. Never a finding. `updates` stays `other_agency`
 - **`--fix`** takes the values from the same record and of the same language as the comparison, so that it never replaces an
   English title by the Japanese one or the reverse, and never changes a field that was not compared. The preview shows
   what is written
@@ -57,17 +58,17 @@ gives the date of the newest version, whichever was cited; a group is a `family`
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] Specs first: the rules above in `check.md`
-- [ ] Reading a record of JaLC with all its languages, and of other agencies at doi.org; table tests with made-up records of
+- [x] Specs first: the rules above in `check.md`
+- [x] Reading a record of JaLC with all its languages, and of other agencies at doi.org; table tests with made-up records of
   every shape above
-- [ ] Comparison by language; for every rule also a pair that must stay a difference (another volume, another Japanese title)
-- [ ] Status, messages, JSON output, saving, kept findings
-- [ ] `--fix` and its preview
-- [ ] An e2e or script check of the CLI with a replaced network, for one JaLC and one DataCite DOI
-- [ ] README (en/ja) where concerned, and CHANGELOG
+- [x] Comparison by language; for every rule also a pair that must stay a difference (another volume, another Japanese title)
+- [x] Status, messages, JSON output, saving, kept findings
+- [x] `--fix` and its preview
+- [x] An e2e or script check of the CLI with a replaced network, for one JaLC and one DataCite DOI
+- [x] README (en/ja) where concerned, and CHANGELOG
 
 ## Completion Checklist
 
 - [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
+- [x] Specs, README (en/ja) where concerned, and CHANGELOG.md updated
 - [ ] PR created
