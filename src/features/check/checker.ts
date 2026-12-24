@@ -1,6 +1,7 @@
 import type { CslItem } from "../../core/csl-json/types.js";
 import type { RequestRun } from "../import/request-run.js";
 import type { RemoteMetadata } from "./crossref-client.js";
+import { localFieldsOf } from "./local-fields.js";
 import type { MetadataComparisonResult } from "./metadata-comparator.js";
 import type { PubmedResult } from "./pubmed-client.js";
 import { PUBMED_MESSAGES } from "./types.js";
@@ -11,9 +12,12 @@ import type {
   CheckResult,
   CheckSource,
   FieldDiff,
+  NotCompared,
   Unverified,
 } from "./types.js";
 import {
+  type AgencyOutcome,
+  agencyFailed,
   checkFailed,
   checkedParts,
   invalidIdentifier,
@@ -36,6 +40,7 @@ interface SourceResult {
   findings: CheckFinding[];
   notices?: CheckNotice[];
   notationDiffs?: FieldDiff[];
+  notCompared?: NotCompared[];
   /** What the source should have checked, but did not */
   unverified: Unverified[];
   /** Whether it checked anything */
@@ -61,18 +66,24 @@ export async function checkReference(item: CslItem, config?: CheckConfig): Promi
   }
 
   const results: SourceResult[] = [];
-  if (item.DOI) results.push(await checkCrossref(item, item.DOI, config));
+  if (item.DOI) results.push(...(await checkDoi(item, item.DOI, config)));
   if (item.PMID) results.push(await checkPubmed(item, item.PMID, config));
 
-  const findings = mergeFindings(results, { crossref: item.DOI ?? "", pubmed: item.PMID ?? "" });
+  const findings = mergeFindings(results, {
+    crossref: item.DOI ?? "",
+    pubmed: item.PMID ?? "",
+    agency: item.DOI ?? "",
+  });
   const notices = results.flatMap((result) => result.notices ?? []);
   const notationDiffs = results.flatMap((result) => result.notationDiffs ?? []);
+  const notCompared = results.flatMap((result) => result.notCompared ?? []);
   const unverified = results.flatMap((result) => result.unverified);
   return {
     ...reference,
     status: findings.length > 0 ? "warning" : unverified.length > 0 ? "unverified" : "ok",
     findings,
     ...(notationDiffs.length > 0 && { notationDiffs }),
+    ...(notCompared.length > 0 && { notCompared }),
     ...(notices.length > 0 && { notices }),
     ...(unverified.length > 0 && { unverified }),
     checkedAt,
@@ -100,13 +111,10 @@ function mergeFindings(results: SourceResult[], ids: Record<CheckSource, string>
 }
 
 /**
- * Check with Crossref: updates, and the metadata unless disabled.
+ * Check with Crossref: updates, and the metadata unless disabled. The metadata of a DOI of another agency
+ * is compared with the record of that agency, which is a source of its own.
  */
-async function checkCrossref(
-  item: CslItem,
-  doi: string,
-  config?: CheckConfig
-): Promise<SourceResult> {
+async function checkDoi(item: CslItem, doi: string, config?: CheckConfig): Promise<SourceResult[]> {
   const { queryCrossref } = await import("./crossref-client.js");
   const crossrefConfig = config?.email ? { email: config.email } : undefined;
   const response = await queryCrossref(doi, crossrefConfig, config?.run);
@@ -116,7 +124,10 @@ async function checkCrossref(
       response.reason === "not_found"
         ? await explainUnknownDoi(doi, parts, config?.run)
         : serviceFailed("crossref", parts, response.error);
-    return { source: "crossref", findings: [], unverified: [unverified], answered: false };
+    if (unverified.reason === "other_agency" && config?.metadata !== false) {
+      return compareWithAgency(item, doi, unverified.agency, config?.run);
+    }
+    return [{ source: "crossref", findings: [], unverified: [unverified], answered: false }];
   }
 
   const { interpretUpdates } = await import("./crossref-updates.js");
@@ -137,7 +148,49 @@ async function checkCrossref(
       result.unverified.push(serviceFailed("crossref", ["metadata"], error));
     }
   }
-  return result;
+  return [result];
+}
+
+/** Compare the metadata with the record of the agency. The updates stay unverified: only Crossref has them */
+async function compareWithAgency(
+  item: CslItem,
+  doi: string,
+  agency: string,
+  run?: RequestRun
+): Promise<SourceResult[]> {
+  const result: SourceResult = { source: "agency", findings: [], unverified: [], answered: false };
+  const withUpdates = (parts: CheckPart[], outcome?: AgencyOutcome): SourceResult[] => [
+    {
+      source: "crossref",
+      findings: [],
+      unverified: [otherAgency(parts, agency, outcome)],
+      answered: false,
+    },
+    result,
+  ];
+
+  const { queryAgency } = await import("./agency-client.js");
+  const answer = await queryAgency(agency, doi, run);
+  if (!answer.success) {
+    result.unverified.push(agencyFailed(agency, answer.service, answer.error));
+    return withUpdates(["updates"]);
+  }
+  try {
+    const { compareWithRecord } = await import("./agency-comparator.js");
+    const comparison = compareWithRecord(item, answer.record);
+    result.notCompared = comparison.notCompared;
+    if (!comparison.isCompared) return withUpdates(["metadata", "updates"], "nothing_to_compare");
+
+    result.answered = true;
+    result.notationDiffs = comparison.notationDiffs;
+    const finding = toMetadataFinding(comparison, agency);
+    if (finding) result.findings.push(finding);
+    const sameness = comparison.notCompared.length > 0 ? "partly_same" : "same";
+    return withUpdates(["updates"], finding ? "different" : sameness);
+  } catch (error) {
+    result.unverified.push(checkFailed(["metadata"], error));
+    return withUpdates(["updates"]);
+  }
 }
 
 /** Why Crossref does not hold a DOI: doi.org knows its registration agency. */
@@ -171,7 +224,7 @@ async function addMetadataComparison(
 ): Promise<void> {
   try {
     const { compareMetadata } = await import("./metadata-comparator.js");
-    const comparison = compareMetadata(extractLocalMetadata(item), metadata);
+    const comparison = compareMetadata(localFieldsOf(item), metadata);
     const finding = toMetadataFinding(comparison);
     if (finding) result.findings.push(finding);
     result.notationDiffs = comparison.notationDiffs;
@@ -180,15 +233,23 @@ async function addMetadataComparison(
   }
 }
 
-/** The finding of a comparison; null if there is no real difference */
-function toMetadataFinding(comparison: MetadataComparisonResult): CheckFinding | null {
+/**
+ * The finding of a comparison; null if there is no real difference
+ * @param agency - The agency whose record it was compared with, if it is not that of Crossref or PubMed
+ */
+function toMetadataFinding(
+  comparison: MetadataComparisonResult,
+  agency?: string
+): CheckFinding | null {
   if (comparison.classification === "no_change") return null;
 
   const type = comparison.classification;
   const message =
     type === "metadata_mismatch"
-      ? "Local metadata significantly differs from the remote record"
-      : "Remote metadata has been updated since import";
+      ? `Local metadata significantly differs from the ${agency ? `record of ${agency}` : "remote record"}`
+      : agency
+        ? `Local metadata differs from the record of ${agency}`
+        : "Remote metadata has been updated since import";
 
   return {
     type,
@@ -196,6 +257,7 @@ function toMetadataFinding(comparison: MetadataComparisonResult): CheckFinding |
     details: {
       updatedFields: comparison.changedFields,
       fieldDiffs: comparison.fieldDiffs,
+      ...(agency !== undefined && { agency }),
     },
   };
 }
@@ -218,25 +280,6 @@ function cslItemToRemoteMetadata(item: CslItem): RemoteMetadata {
     metadata.issued = item.issued as { "date-parts"?: number[][] };
   }
   return metadata;
-}
-
-/**
- * Extract local metadata fields from a CslItem for comparison.
- */
-function extractLocalMetadata(
-  item: CslItem
-): import("./metadata-comparator.js").LocalMetadataFields {
-  const local: import("./metadata-comparator.js").LocalMetadataFields = {};
-  if (item.title !== undefined) local.title = item.title;
-  if (item.author !== undefined)
-    local.author = item.author as Array<{ family?: string; given?: string }>;
-  if (item["container-title"] !== undefined) local["container-title"] = item["container-title"];
-  if (item.type !== undefined) local.type = item.type;
-  if (item.page !== undefined) local.page = item.page;
-  if (item.volume !== undefined) local.volume = item.volume;
-  if (item.issue !== undefined) local.issue = item.issue;
-  if (item.issued !== undefined) local.issued = item.issued as { "date-parts"?: number[][] };
-  return local;
 }
 
 /**

@@ -13,7 +13,8 @@ export type CheckStatus =
   | "metadata_mismatch"
   | "metadata_outdated";
 
-export type CheckSource = "crossref" | "pubmed";
+/** `agency`: the registration agency of a DOI that Crossref does not hold, for the metadata only (#194) */
+export type CheckSource = "crossref" | "pubmed" | "agency";
 
 /** A field whose value differs from the remote record; null if it is missing */
 export interface FieldDiff {
@@ -33,6 +34,8 @@ export interface CheckFinding {
     /** `new_version` or `new_edition`; absent if `newDoi` is the published version of a preprint */
     updateType?: string;
     updatedFields?: string[];
+    /** The registration agency whose record the metadata was compared with; absent if it is Crossref or PubMed */
+    agency?: string;
     /** Only real differences: see `CheckResult.notationDiffs` for the others */
     fieldDiffs?: FieldDiff[];
   };
@@ -43,6 +46,16 @@ export interface CheckFinding {
   sources?: Partial<Record<CheckSource, string>>;
   /** When it was found, if it is kept from an earlier check because its source did not answer now */
   keptFrom?: string;
+}
+
+/**
+ * A field that was not compared, as the record of the agency does not have it in the language of the
+ * reference (#194): only in Japanese, or not in Japanese. `no_full_title`: a journal of which the record
+ * has only abbreviations and the like.
+ */
+export interface NotCompared {
+  field: string;
+  reason: "only_in_japanese" | "not_in_japanese" | "no_full_title";
 }
 
 /** An update that is worth knowing, but no problem of the reference, such as a correction (#199) */
@@ -77,7 +90,9 @@ export type Unverified = { parts: CheckPart[]; message: string } & (
   | {
       reason: "service_failed";
       source: CheckSource;
-      service: "crossref" | "doi.org" | "pubmed";
+      service: "crossref" | "doi.org" | "pubmed" | "jalc";
+      /** Set if `source` is `agency` */
+      agency?: string;
       error: string;
     }
   /** The check itself failed */
@@ -98,6 +113,8 @@ export interface CheckResult {
    * output has only their number, and they are not saved. Absent if there are none
    */
   notationDiffs?: FieldDiff[];
+  /** Absent if there are none, and if the metadata was compared with Crossref or PubMed */
+  notCompared?: NotCompared[];
   /** They do not change the status. Absent if there are none */
   notices?: CheckNotice[];
   /** Absent if all was checked */

@@ -258,6 +258,7 @@ export async function fetchPmids(
 const CROSSREF_API_BASE = "https://api.crossref.org/works/";
 
 /** doi.org's lookup of the registration agency (RA) that holds a DOI */
+const DOI_ORG_BASE = "https://doi.org/";
 const DOI_RA_BASE = "https://doi.org/doiRA/";
 
 /** JaLC (Japan Link Center) REST API, one DOI's record */
@@ -363,17 +364,24 @@ async function fetchDoiViaCrossrefApi(
   }
 }
 
+/** The record of a DOI as a service gives it, not validated */
+export type RawRecordResult =
+  | { success: true; record: Record<string, unknown> }
+  | { success: false; error: string; reason: FailureReason };
+
 /**
- * Fetch DOI metadata via the JaLC REST API (fallback for DOIs registered with JaLC, which Crossref
- * does not hold). JaLC asks for no contact address: none is sent.
+ * Ask the JaLC REST API for the record of a DOI, which has its entries in all languages. JaLC asks for no
+ * contact address: none is sent.
+ * @param run - The run of `ref check` that the request belongs to
  */
-async function fetchDoiViaJalcApi(doi: string): Promise<FetchResult> {
+export async function fetchJalcRecord(doi: string, run?: RequestRun): Promise<RawRecordResult> {
   try {
-    await getRateLimiter("jalc", {}).acquire();
-    const response = await fetch(`${JALC_API_BASE}${doiPath(doi)}`, {
-      headers: { "User-Agent": buildUserAgent() },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    const response = await sendRequest(
+      "jalc",
+      `${JALC_API_BASE}${doiPath(doi)}`,
+      { headers: { "User-Agent": buildUserAgent() } },
+      { run }
+    );
 
     if (!response.ok) {
       return {
@@ -391,15 +399,68 @@ async function fetchDoiViaJalcApi(doi: string): Promise<FetchResult> {
         reason: "not_found",
       };
     }
-
-    return validateDoiRecord(jalcToCsl(body.data, doi), doi, "the JaLC REST API", {
-      subtitleSeparator: JALC_SUBTITLE_SEPARATOR,
-    });
+    return { success: true, record: body.data };
   } catch (error) {
     return {
       success: false,
       error: requestError("JaLC REST API", `DOI ${doi}`, error),
       reason: "fetch_error",
+    };
+  }
+}
+
+/**
+ * Fetch DOI metadata via the JaLC REST API (fallback for DOIs registered with JaLC, which Crossref
+ * does not hold).
+ */
+async function fetchDoiViaJalcApi(doi: string): Promise<FetchResult> {
+  const answer = await fetchJalcRecord(doi);
+  if (!answer.success) return answer;
+  return validateDoiRecord(jalcToCsl(answer.record, doi), doi, "the JaLC REST API", {
+    subtitleSeparator: JALC_SUBTITLE_SEPARATOR,
+  });
+}
+
+/**
+ * Ask doi.org by content negotiation for the CSL-JSON of a DOI of another agency than Crossref, for `ref
+ * check`: with the time limit and the run, which citation-js does not know. No contact address is sent.
+ */
+export async function fetchCslRecord(doi: string, run?: RequestRun): Promise<RawRecordResult> {
+  try {
+    const response = await sendRequest(
+      "doiorg",
+      `${DOI_ORG_BASE}${doiPath(doi)}`,
+      {
+        headers: {
+          Accept: "application/vnd.citationstyles.csl+json",
+          "User-Agent": buildUserAgent(),
+        },
+      },
+      { run }
+    );
+    if (!response.ok) {
+      return {
+        success: false,
+        error: `doi.org responded with status ${response.status} for the record of DOI ${doi}`,
+        reason: response.status === 404 ? "not_found" : "fetch_error",
+      };
+    }
+    const record = (await response.json()) as unknown;
+    if (isRecord(record)) return { success: true, record };
+    return {
+      success: false,
+      error: `doi.org returned no readable record for DOI ${doi}`,
+      reason: "parse_error",
+    };
+  } catch (error) {
+    // Such as the page of the publisher in place of a record
+    const isUnreadable = error instanceof SyntaxError;
+    return {
+      success: false,
+      error: isUnreadable
+        ? `doi.org returned no readable record for DOI ${doi}`
+        : requestError("doi.org", `DOI ${doi}`, error),
+      reason: isUnreadable ? "parse_error" : "fetch_error",
     };
   }
 }

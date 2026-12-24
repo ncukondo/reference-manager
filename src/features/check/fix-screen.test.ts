@@ -4,12 +4,13 @@ import { FakeTerminal } from "../../../test-fixtures/fake-terminal.js";
 import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import { itemOfResult } from "../../cli/commands/check.js";
 import type { CslItem } from "../../core/csl-json/types.js";
-import { fetchDoi } from "../import/fetcher.js";
+import { fetchDoi, fetchJalcRecord } from "../import/fetcher.js";
 import { ENTER_GUARD } from "../interactive/select-prompt.js";
 import { runFixInteraction } from "./fix-interaction.js";
 import type { CheckFinding, CheckResult } from "./types.js";
+import { otherAgency } from "./unverified.js";
 
-vi.mock("../import/fetcher.js", () => ({ fetchDoi: vi.fn() }));
+vi.mock("../import/fetcher.js", () => ({ fetchDoi: vi.fn(), fetchJalcRecord: vi.fn() }));
 
 vi.hoisted(() => {
   process.env.CI = "false";
@@ -237,6 +238,27 @@ describe("check --fix in a terminal", () => {
 
       expect(await running).toMatchObject({ applied: 1 });
       expect(library.items[0]).toMatchObject({ page: "1-2", "container-title": "Med. Teach." });
+    });
+
+    it("takes the record of the agency for a DOI that Crossref does not hold (#194)", async () => {
+      const title = "A study of imaginary educations";
+      library = new InMemoryLibrary([{ ...stored, title } as CslItem]);
+      const title_list = [{ title: "架空の研究" }, { title: "A study of imaginary education" }];
+      const record = { title_list, volume: "12" };
+      vi.mocked(fetchJalcRecord).mockResolvedValue({ success: true, record });
+      vi.mocked(fetchDoi).mockClear();
+      const fieldDiffs = [
+        { field: "title", local: title, remote: "A study of imaginary education" },
+      ];
+      // The finding is one of an earlier version: only this check knows the agency
+      const finding = { ...outdated, details: { updatedFields: ["title"], fieldDiffs } };
+      const unverified = [otherAgency(["updates"], "JaLC")];
+      const running = run([{ ...createResult("a", [finding]), unverified }]);
+      await terminal.choose('→ "A study of imaginary education"', UPDATE);
+
+      expect(await running).toMatchObject({ applied: 1 });
+      expect(library.items[0]?.title).toBe("A study of imaginary education");
+      expect(fetchDoi).not.toHaveBeenCalled();
     });
 
     it("shows of a long value the part that differs, and characters that are not visible", async () => {

@@ -85,6 +85,7 @@ async function processFinding(
   name: string,
   finding: CheckFinding,
   notationDiffs: FieldDiff[],
+  agency: string | undefined,
   locations: AttachmentLocations | undefined,
   contact: ContactOptions
 ): Promise<CslItem | "removed" | "gone" | "interrupted"> {
@@ -115,7 +116,8 @@ async function processFinding(
       selectedAction,
       locations,
       contact,
-      notationDiffs
+      notationDiffs,
+      agency
     );
   } catch (error) {
     // The value of this fix cannot be saved (#157); the other findings can still be fixed
@@ -155,11 +157,15 @@ async function processResult(
   library: LibraryAccess,
   checkedItem: CslItem,
   name: string,
-  { findings, notationDiffs = [] }: CheckResult,
+  { findings, notationDiffs = [], unverified = [] }: CheckResult,
   locations: AttachmentLocations | undefined,
   contact: ContactOptions
 ): Promise<boolean> {
   let item = checkedItem;
+  // Of a finding kept from an earlier check only this check may know that the DOI is of another agency
+  const [agency] = unverified.flatMap((entry) =>
+    entry.reason === "other_agency" ? [entry.agency] : []
+  );
   for (const [index, finding] of findings.entries()) {
     const next = await processFinding(
       result,
@@ -168,6 +174,7 @@ async function processResult(
       name,
       finding,
       notationDiffs,
+      finding.details?.agency ?? agency,
       locations,
       contact
     );

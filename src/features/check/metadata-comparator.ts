@@ -5,6 +5,7 @@
 import type { RemoteMetadata } from "./crossref-client.js";
 import { isAuthorSimilar, isTitleSimilar } from "./metadata-similarity.js";
 import {
+  type AuthorName,
   isSameAuthors,
   isSameContainerTitle,
   isSameIssued,
@@ -113,7 +114,11 @@ const isSamePair = ({ local, remote, isNotation }: FieldPair): boolean =>
 /** Whether the remote record has a value that is not that of the reference */
 const isRealDifference = (pair: FieldPair): boolean => pair.remote !== null && !isSamePair(pair);
 
-function pairFields(local: LocalMetadataFields, remote: RemoteMetadata): FieldPair[] {
+function pairFields(
+  local: LocalMetadataFields,
+  remote: RemoteMetadata,
+  localAuthors: AuthorName[]
+): FieldPair[] {
   const journal = pairOf(
     "container-title",
     local["container-title"],
@@ -139,7 +144,7 @@ function pairFields(local: LocalMetadataFields, remote: RemoteMetadata): FieldPa
       field: "author",
       local: formatAuthors(local.author),
       remote: formatAuthors(remote.author),
-      isNotation: () => isSameAuthors(local.author ?? [], remote.author ?? []),
+      isNotation: () => isSameAuthors(localAuthors, remote.author ?? []),
     },
     journal,
     {
@@ -164,14 +169,18 @@ function pairFields(local: LocalMetadataFields, remote: RemoteMetadata): FieldPa
  * Compare local metadata fields against remote (Crossref) metadata.
  * Classifies differences as metadata_mismatch, metadata_outdated, or no_change. Differences only in
  * notation are apart, and change nothing of this (#209).
+ *
+ * @param localAuthors - The authors of the reference as they are compared, if they are read in another
+ *   way than they are stored
  */
 export function compareMetadata(
   local: LocalMetadataFields,
-  remote: RemoteMetadata
+  remote: RemoteMetadata,
+  localAuthors: AuthorName[] = local.author ?? []
 ): MetadataComparisonResult {
   const fieldDiffs: FieldDiff[] = [];
   const notationDiffs: FieldDiff[] = [];
-  for (const pair of pairFields(local, remote)) {
+  for (const pair of pairFields(local, remote, localAuthors)) {
     const { isNotation: _isNotation, ...diff } = pair;
     // What the remote record lacks, it cannot correct
     if (diff.remote === null || diff.local === diff.remote) continue;
@@ -183,6 +192,6 @@ export function compareMetadata(
 
   const isSimilar =
     (!changedFields.includes("title") || isTitleSimilar(local.title, remote.title)) &&
-    (!changedFields.includes("author") || isAuthorSimilar(local.author, remote.author));
+    (!changedFields.includes("author") || isAuthorSimilar(localAuthors, remote.author));
   return { classification: isSimilar ? "metadata_outdated" : "metadata_mismatch", ...result };
 }

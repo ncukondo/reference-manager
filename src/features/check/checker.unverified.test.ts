@@ -5,7 +5,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CROSSREF_API_URL,
+  DOI_ORG_URL,
   DOI_RA_URL,
+  JALC_API_URL,
   JALC_DOI,
   type MockResponse,
   doiRaNotFound,
@@ -88,6 +90,13 @@ const citation: Record<string, Answer> = {
   down,
 };
 
+/** The records of the agencies, with which the metadata agrees (#194) */
+const records = {
+  [JALC_API_URL]: jsonResponse({ data: { title_list: [{ title: "Title" }] } }),
+  [DOI_ORG_URL]: jsonResponse({ title: "Title" }),
+};
+const onlyUpdates = { parts: ["updates"], reason: "other_agency" };
+
 const fetchMock = vi.fn();
 
 function answer(routes: Record<string, Answer | undefined>): void {
@@ -122,8 +131,8 @@ describe("a reference with a DOI only", () => {
     // Crossref, doi.org's agency, status, unverified
     ["clean", undefined, "ok", []],
     ["retracted", undefined, "warning", []],
-    ["notHeld", "jalc", "unverified", [{ reason: "other_agency", agency: "JaLC" }]],
-    ["notHeld", "datacite", "unverified", [{ reason: "other_agency", agency: "DataCite" }]],
+    ["notHeld", "jalc", "unverified", [{ ...onlyUpdates, agency: "JaLC" }]],
+    ["notHeld", "datacite", "unverified", [{ ...onlyUpdates, agency: "DataCite" }]],
     ["notHeld", "notRegistered", "unverified", [{ reason: "not_found" }]],
     ["notHeld", "crossref", "unverified", [{ reason: "service_failed", service: "crossref" }]],
     ["notHeld", "unknown", "unverified", [{ reason: "service_failed", service: "doi.org" }]],
@@ -149,7 +158,11 @@ describe("a reference with a DOI only", () => {
   ];
 
   it.each(cases)("Crossref %s, agency %s: %s", async (fromCrossref, ra, status, unverified) => {
-    answer({ [CROSSREF_API_URL]: crossref[fromCrossref], [DOI_RA_URL]: ra && agency[ra] } as never);
+    answer({
+      [CROSSREF_API_URL]: crossref[fromCrossref],
+      [DOI_RA_URL]: ra && agency[ra],
+      ...records,
+    } as never);
 
     const result = await checkReference(item({ DOI: JALC_DOI }));
 
@@ -159,8 +172,13 @@ describe("a reference with a DOI only", () => {
     );
     expect(result.unverified ?? []).toHaveLength(unverified.length);
     // Only a source that answered was checked
-    expect(result.checkedSources).toEqual(unverified.length === 0 ? ["crossref"] : []);
+    const isOfAgency = ra === "jalc" || ra === "datacite";
+    expect(result.checkedSources).toEqual(
+      isOfAgency ? ["agency"] : unverified.length === 0 ? ["crossref"] : []
+    );
     expect(requestsTo(DOI_RA_URL)).toBe(ra ? 1 : 0);
+    // One more for the record of the agency
+    expect(fetchMock).toHaveBeenCalledTimes(1 + (ra ? 1 : 0) + (isOfAgency ? 1 : 0));
   });
 
   it("names the agency, or the service and why it failed", async () => {
@@ -170,9 +188,9 @@ describe("a reference with a DOI only", () => {
       return unverified?.map(({ message }) => message);
     };
 
-    const jalc = { [CROSSREF_API_URL]: crossref.notHeld, [DOI_RA_URL]: agency.jalc };
+    const jalc = { [CROSSREF_API_URL]: crossref.notHeld, [DOI_RA_URL]: agency.jalc, ...records };
     expect(await messageFor(jalc)).toEqual([
-      "Not covered by Crossref: metadata and updates such as retractions. The DOI is registered with another agency, JaLC",
+      "Not covered by Crossref: updates such as retractions. The DOI is registered with another agency, JaLC. The metadata is the same as in its record",
     ]);
     expect(await messageFor(jalc, { metadata: false })).toEqual([
       "Not covered by Crossref: updates such as retractions. The DOI is registered with another agency, JaLC",
@@ -302,6 +320,7 @@ describe("a reference with a DOI and a PMID", () => {
       [CROSSREF_API_URL]: crossref[c],
       [DOI_RA_URL]: agency.jalc,
       [ESUMMARY_URL]: pubmed[p],
+      ...records,
     });
 
     const result = await checkReference(item({ DOI: JALC_DOI, PMID }));

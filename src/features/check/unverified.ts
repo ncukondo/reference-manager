@@ -3,7 +3,11 @@
  */
 import type { CheckPart, CheckResult, CheckSource, Unverified } from "./types.js";
 
-const SOURCE_NAMES: Record<CheckSource, string> = { crossref: "Crossref", pubmed: "PubMed" };
+const SOURCE_NAMES: Record<Exclude<CheckSource, "agency">, string> = {
+  crossref: "Crossref",
+  pubmed: "PubMed",
+};
+type NamedSource = keyof typeof SOURCE_NAMES;
 
 function describeParts(parts: CheckPart[]): string {
   const names: Record<CheckPart, string> = {
@@ -13,7 +17,7 @@ function describeParts(parts: CheckPart[]): string {
   return parts.map((part) => names[part]).join(" and ");
 }
 
-function notChecked(source: CheckSource, parts: CheckPart[], why: string): string {
+function notChecked(source: NamedSource, parts: CheckPart[], why: string): string {
   return `Not checked with ${SOURCE_NAMES[source]}: ${describeParts(parts)}. ${why}`;
 }
 
@@ -22,8 +26,24 @@ export function checkedParts(metadata: boolean): CheckPart[] {
   return metadata ? ["metadata", "updates"] : ["updates"];
 }
 
-export function otherAgency(parts: CheckPart[], agency: string): Unverified {
-  const why = `The DOI is registered with another agency, ${agency}`;
+/** What came of the comparison of the metadata with the record of the agency */
+export type AgencyOutcome = "same" | "partly_same" | "different" | "nothing_to_compare";
+
+const OUTCOMES: Record<AgencyOutcome, string> = {
+  same: "The metadata is the same as in its record",
+  partly_same: "The metadata that could be compared is the same as in its record",
+  different: "The metadata was compared with its record",
+  nothing_to_compare: "Its record has no metadata that could be compared",
+};
+
+/** @param outcome - Absent if the metadata was not compared, or that failed */
+export function otherAgency(
+  parts: CheckPart[],
+  agency: string,
+  outcome?: AgencyOutcome
+): Unverified {
+  const comparison = outcome ? `. ${OUTCOMES[outcome]}` : "";
+  const why = `The DOI is registered with another agency, ${agency}${comparison}`;
   return {
     source: "crossref",
     parts,
@@ -33,12 +53,12 @@ export function otherAgency(parts: CheckPart[], agency: string): Unverified {
   };
 }
 
-export function notFound(source: CheckSource, parts: CheckPart[], why: string): Unverified {
+export function notFound(source: NamedSource, parts: CheckPart[], why: string): Unverified {
   return { source, parts, reason: "not_found", message: notChecked(source, parts, why) };
 }
 
 export function invalidIdentifier(
-  source: CheckSource,
+  source: NamedSource,
   parts: CheckPart[],
   why: string
 ): Unverified {
@@ -46,13 +66,31 @@ export function invalidIdentifier(
 }
 
 export function serviceFailed(
-  source: CheckSource,
+  source: NamedSource,
   parts: CheckPart[],
   error: string,
   service: "crossref" | "doi.org" | "pubmed" = source
 ): Unverified {
   const message = notChecked(source, parts, error);
   return { source, parts, reason: "service_failed", service, error, message };
+}
+
+/** The service that has the records of an agency failed, so that the metadata was not compared */
+export function agencyFailed(
+  agency: string,
+  service: "doi.org" | "jalc",
+  error: string
+): Unverified {
+  const message = `Not compared with the record of ${agency}: metadata. ${error}`;
+  return {
+    source: "agency",
+    parts: ["metadata"],
+    reason: "service_failed",
+    service,
+    agency,
+    error,
+    message,
+  };
 }
 
 /** The check threw */

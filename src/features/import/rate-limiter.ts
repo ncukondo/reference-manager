@@ -60,10 +60,11 @@ const RATE_LIMITS = {
     publicPool: 5, // 5 req/sec without a contact address
     politePool: 10, // 10 req/sec with one (mailto)
   },
-  // doi.org's registration agency lookup (/doiRA), asked only when a DOI lookup failed. doi.org
+  // doi.org's registration agency lookup (/doiRA), asked only when a DOI lookup failed, and the records
+  // of other agencies than Crossref and JaLC, asked by ref check. doi.org
   // publishes no limit: the same as Crossref's public pool.
   doiorg: 5,
-  // JaLC REST API, the fallback for DOIs registered with JaLC. It publishes no limit: 1 req/sec.
+  // JaLC REST API, asked by ref check, and by ref add as the fallback, for DOIs registered with JaLC. It publishes no limit: 1 req/sec.
   jalc: 1,
   isbn: 10, // 10 req/sec (conservative for Google Books API daily limit)
   arxiv: 1, // 1 req/sec (arXiv API is strict about rate limiting)

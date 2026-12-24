@@ -92,5 +92,7 @@ export function routeFetch(
 }
 
 export const DOI_RA_URL = "https://doi.org/doiRA/";
+/** Content negotiation. It is also the beginning of `DOI_RA_URL`, which must come before it in `routeFetch` */
+export const DOI_ORG_URL = "https://doi.org/10.";
 export const CROSSREF_API_URL = "https://api.crossref.org/works/";
 export const JALC_API_URL = "https://api.japanlinkcenter.org/dois/";

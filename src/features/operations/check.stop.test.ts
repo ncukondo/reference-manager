@@ -47,6 +47,8 @@ describe("a long run of checks (#210)", () => {
     await import("../check/crossref-updates.js");
     await import("../check/pubmed-client.js");
     await import("../check/metadata-comparator.js");
+    await import("../check/agency-client.js");
+    await import("../check/agency-comparator.js");
     await import("../import/fetcher.js");
     vi.useFakeTimers({ now: NOW });
     vi.stubGlobal("fetch", fetchMock);
@@ -98,7 +100,7 @@ describe("a long run of checks (#210)", () => {
     ]);
   });
 
-  it("retries the other requests of a check: doi.org and PubMed's record", async () => {
+  it("retries the other requests of a check: doi.org, JaLC and PubMed's record", async () => {
     const [doi] = references(1);
     const pmid = { id: "pmid", type: "article-journal", title: "T", PMID: "123" } as CslItem;
     library = new InMemoryLibrary([doi as CslItem, pmid]);
@@ -114,13 +116,16 @@ describe("a long run of checks (#210)", () => {
       if (host === "eutils.ncbi.nlm.nih.gov") {
         return Response.json({ result: { "123": { uid: "123", pubtype: [] } } });
       }
+      if (host === "api.japanlinkcenter.org") {
+        return Response.json({ data: { title_list: [{ title: doi?.title }] } });
+      }
       return Response.json({ PMID: "123", id: "pmid:123", type: "article-journal", title: "T" });
     });
 
     const running = start();
     await vi.advanceTimersByTimeAsync(60_000);
 
-    expect(refused.size).toBe(4);
+    expect(refused.size).toBe(5);
     const [first, second] = (await running).results;
     expect(first?.unverified).toMatchObject([{ reason: "other_agency", agency: "JaLC" }]);
     expect(second).toMatchObject({ status: "ok", checkedSources: ["pubmed"] });
