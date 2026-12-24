@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -491,15 +492,64 @@ describe("formatFileArgument", () => {
     expect(formatFileArgument(name)).toBe(argument);
   });
 
-  // Expanded inside double quotes: $ and ` (POSIX, PowerShell), \ and ! (POSIX), % and ! (cmd.exe)
-  it.each([
+  it("takes a path as a name", () => {
+    expect(formatFileArgument("/home/taro/library.json", "linux")).toBe("/home/taro/library.json");
+    expect(formatFileArgument("/home/taro/My Library/a.json", "linux")).toBe(
+      '"/home/taro/My Library/a.json"'
+    );
+    expect(formatFileArgument("C:\\Users\\taro\\a.json", "win32")).toBe(
+      '"C:\\Users\\taro\\a.json"'
+    );
+  });
+
+  // zsh replaces =name by the path of a command
+  it("quotes a name that begins with =", () => {
+    expect(formatFileArgument("=ls.json")).toBe('"=ls.json"');
+  });
+
+  const EXPANDED = [
     "library $HOME.json",
     "library `x`.json",
-    "library 100%.json",
-    "library!.json",
+    "library $(echo x).json",
+    "library (Taro's $5).json",
+    "it's!!.json",
     'a"b.json',
     "a\\b.json",
-  ])("gives none for %s", (name) => {
-    expect(formatFileArgument(name)).toBeUndefined();
+    "a\\\\b $x.json",
+  ];
+  const OTHERS = [
+    "library-PC.json",
+    "library (1).json",
+    "library 2.json",
+    "library (Taro's conflicted copy 2026-12-22).json",
+    "library 100%.json",
+    "library ~*?[a]{b,c};&|<>#.json",
+    "=ls.json",
+    "library-山田 “x” ’.json",
+  ];
+
+  it.each(EXPANDED)("gives %s in the literal quotes of POSIX shells", (name) => {
+    expect(formatFileArgument(name, "linux")).toBe(`'${name.replaceAll("'", "'\\''")}'`);
+  });
+
+  it.each([
+    ["library $HOME.json", "'library $HOME.json'"],
+    ["library (Taro's $5).json", "'library (Taro''s $5).json'"],
+    // PowerShell takes typographic quotes for quotes, too
+    ["library “x” ’.json", "'library “x” ’’.json'"],
+    ["\\\\server\\share\\a.json", "'\\\\server\\share\\a.json'"],
+    ["library 100%.json", '"library 100%.json"'],
+  ])("gives %s in quotes that PowerShell takes, on Windows", (name, argument) => {
+    expect(formatFileArgument(name, "win32")).toBe(argument);
+  });
+
+  const shells = ["bash", "zsh"].filter(
+    (shell) => process.platform !== "win32" && spawnSync(shell, ["-c", "true"]).status === 0
+  );
+  it.runIf(shells.length > 0).each([...EXPANDED, ...OTHERS])("is read as %s by a shell", (name) => {
+    for (const shell of shells) {
+      const command = `printf %s ${formatFileArgument(name)}`;
+      expect(spawnSync(shell, ["-c", command], { encoding: "utf-8" }).stdout, shell).toBe(name);
+    }
   });
 });

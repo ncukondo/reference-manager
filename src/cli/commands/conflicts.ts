@@ -116,20 +116,35 @@ const ADVICE_WITHOUT_LIBRARY = [
   "damaged file, and then run 'ref conflicts' again. A copy may hold a recent good state.",
 ];
 
+/** Expanded even in double quotes, or ending them. PowerShell takes typographic quotes for quotes, too */
+const NEEDS_LITERAL_QUOTES = {
+  posix: /["$`\\!]/,
+  // Two backslashes, as in \\server\share, are one in Git Bash
+  windows: /["“”„$`!]|\\\\/,
+};
+
 /**
- * A file name as an argument that cmd.exe, PowerShell and POSIX shells all take as it is: bare if it
- * needs no quotes in any of them, otherwise in double quotes, which all three know. None if a shell
- * expands one of its characters even in double quotes: `$` and backquotes (POSIX shells, PowerShell),
- * `\` and `!` (POSIX shells), `%` and `!` (cmd.exe), or a double quote; or if it has characters that are not
- * seen, which would have to be shown.
+ * A file name or path as an argument that can be pasted into bash, zsh and PowerShell as it is: bare if none
+ * of them needs quotes, otherwise in double quotes, which cmd.exe knows, too. If a shell would expand
+ * something in these, in the literal quotes of the platform's shell, which are written differently only
+ * if there is an apostrophe in them, too.
+ *
+ * @returns undefined if it has characters that are not seen, which would have to be shown
  */
-export function formatFileArgument(name: string): string | undefined {
-  if (/^[\w.+:=-]+$/.test(name)) return name;
-  if (/["$`\\!%]/.test(name) || toVisibleLine(name) !== name) return undefined;
-  return `"${name}"`;
+export function formatFileArgument(
+  name: string,
+  platform: NodeJS.Platform = process.platform
+): string | undefined {
+  if (toVisibleLine(name) !== name) return undefined;
+  // zsh replaces =name by the path of a command
+  if (/^[\w.+:/-][\w.+:/=-]*$/.test(name)) return name;
+  const isWindows = platform === "win32";
+  if (!NEEDS_LITERAL_QUOTES[isWindows ? "windows" : "posix"].test(name)) return `"${name}"`;
+  const escaped = isWindows ? name.replace(/['‘’‚‛]/g, "$&$&") : name.replaceAll("'", "'\\''");
+  return `'${escaped}'`;
 }
 
-/** A command with a file name, or with `<file>` and the name after it if it cannot be given safely */
+/** A command with a file name, or with `<file>` and the name after it if the name cannot be given as it is */
 export function suggestCommand(command: string, name: string): string {
   const argument = formatFileArgument(name);
   return argument === undefined

@@ -768,10 +768,9 @@ function findBackup(
 
 function describeRestore(backup: string | undefined, merged: Report[]): string[] {
   if (!backup) return ["There is no backup of the library from before the merge."];
+  const show = (path: string) => formatFileArgument(path) ?? toVisibleLine(path);
   const aside = merged.flatMap(({ plan, copyNow }) =>
-    copyNow?.type === "aside"
-      ? [`  ${toVisibleLine(copyNow.path)} -> ${toVisibleLine(plan.copy.path)}`]
-      : []
+    copyNow?.type === "aside" ? [`  ${show(copyNow.path)} -> ${show(plan.copy.path)}`] : []
   );
   const names = merged.flatMap(({ plan: { copy }, copyNow }) => {
     if (copyNow?.type === "kept" || copyNow?.type === "aside")
@@ -780,7 +779,7 @@ function describeRestore(backup: string | undefined, merged: Report[]): string[]
     return copyNow?.type === "stuck" ? ["<file>"] : [];
   });
   return [
-    `To undo the merge, decompress the backup from before it over the library (see 'Backups' in the README): ${toVisibleLine(backup)}`,
+    `To undo the merge, decompress the backup from before it over the library (see 'Backups' in the README): ${show(backup)}`,
     ...(aside.length > 0
       ? ["To be able to merge again after that, decompress in the same way:", ...aside]
       : []),
