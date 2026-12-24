@@ -2,7 +2,7 @@
  * Tests for attachment sync operation
  */
 
-import { access, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -580,7 +580,7 @@ describe("syncAttachments", () => {
       );
     });
 
-    it("should skip rename when target file already exists (conflict)", async () => {
+    it("should change nothing when the new name is taken in the folder", async () => {
       await writeFile(join(attachDir, "mmc1.pdf"), "Supplement content");
       await writeFile(join(attachDir, "supplement-mmc1.pdf"), "Existing file");
 
@@ -598,20 +598,19 @@ describe("syncAttachments", () => {
 
       const result = await syncAttachments(library, options);
 
-      expect(result.success).toBe(true);
-      expect(result.applied).toBe(true);
-
-      // Both files still exist on disk (rename was skipped)
-      await expect(access(join(attachDir, "mmc1.pdf"))).resolves.toBeUndefined();
-      await expect(access(join(attachDir, "supplement-mmc1.pdf"))).resolves.toBeUndefined();
-
-      // Metadata should use the original filename (rename was skipped)
-      expect(saved()?.custom?.attachments?.files).toContainEqual(
-        expect.objectContaining({
-          filename: "mmc1.pdf",
-          role: "supplement",
-        })
+      expect(result).toMatchObject({ success: false, applied: false });
+      expect(result.error).toBe(
+        "Cannot rename mmc1.pdf → supplement-mmc1.pdf: the name is taken now. Nothing was changed: run the command again"
       );
+      expect((await readdir(attachDir)).sort()).toEqual([
+        "fulltext.pdf",
+        "mmc1.pdf",
+        "supplement-mmc1.pdf",
+      ]);
+      expect(await readFile(join(attachDir, "supplement-mmc1.pdf"), "utf-8")).toBe("Existing file");
+      expect(saved()?.custom?.attachments?.files).toEqual([
+        { filename: "fulltext.pdf", role: "fulltext" },
+      ]);
     });
 
     it("should keep original filename in metadata when no renames provided", async () => {
@@ -916,21 +915,6 @@ describe("syncAttachments", () => {
         { filename: "readme.txt", role: "other", label: "readme" },
         { filename: "supplement-data.csv", role: "supplement", label: "data" },
       ]);
-    });
-
-    it("should return the old name when a rename was skipped", async () => {
-      await writeFile(join(attachDir, "mmc1.pdf"), "Content");
-      await writeFile(join(attachDir, "supplement-mmc1.pdf"), "Theirs");
-
-      const result = await syncAttachments(library, {
-        identifier: "Smith-2024",
-        yes: true,
-        attachmentsDirectory: attachmentsBaseDir,
-        roleOverrides: { "mmc1.pdf": { role: "supplement" } },
-        renames: { "mmc1.pdf": "supplement-mmc1.pdf" },
-      });
-
-      expect(result.addedFiles).toContainEqual({ filename: "mmc1.pdf", role: "supplement" });
     });
 
     it("should return the removed files with --fix, and none without", async () => {
