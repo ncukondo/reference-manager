@@ -367,9 +367,150 @@ describe("the way out for entries that differ", () => {
     expect(output).toContain("not as fulltext: fulltext.pdf is the fulltext PDF");
   });
 
+  describe("with a new file that the same run renames", () => {
+    const TWICE = [
+      { filename: "t.pdf", role: "supplement", label: "one" },
+      { filename: "t.pdf", role: "supplement", label: "two" },
+    ];
+    const adds = () => [
+      "ref attach detach a t.pdf",
+      `ref attach add a ${target("t.pdf")} --role supplement --label one --move`,
+      `ref attach add a ${target("t.pdf")} --role supplement --label "two 2" --move`,
+    ];
+    beforeEach(() => {
+      put("t.pdf", "two.pdf");
+      record(FULLTEXT, ...TWICE);
+      mockAskChoice.mockResolvedValue("supplement");
+      mockAskConfirmation.mockResolvedValue(true);
+    });
+
+    it.each([{}, { yes: true }])("avoids its new name (%o)", async (options) => {
+      expect(commands(await sync(options))).toEqual(adds());
+    });
+
+    it("avoids it in a terminal, where the commands follow the change", async () => {
+      mockIsTTY.mockReturnValue(true);
+      const output = await sync();
+      expect(names()).toContain("supplement-two.pdf");
+      expect(commands(output)).toEqual(adds());
+      expect(output.indexOf("ref attach detach")).toBeGreaterThan(output.indexOf("Added 1 file"));
+    });
+
+    it("avoids it after `attach open`", async () => {
+      await syncNewFilesWithRolePrompt("a", base, undefined, { library } as never);
+      expect(commands(stderr)).toEqual(adds());
+    });
+
+    it("shows the commands also if the answer is no", async () => {
+      mockAskConfirmation.mockResolvedValue(false);
+      mockIsTTY.mockReturnValue(true);
+      const free = adds().map((line) => line.replace('"two 2"', "two"));
+      expect(commands(await sync())).toEqual(free);
+      stderr = "";
+      await syncNewFilesWithRolePrompt("a", base, undefined, { library } as never);
+      expect(commands(stderr)).toEqual(free);
+    });
+  });
+
+  it("offers a .markdown file as fulltext, as `attach add` accepts it", async () => {
+    put("p.markdown");
+    const entry = { filename: "p.markdown", role: "fulltext" };
+    record(FULLTEXT, entry, { ...entry, role: "notes" });
+    const add = `ref attach add a ${target("p.markdown")} --role`;
+    expect(commands(await sync())).toEqual([
+      "ref attach detach a p.markdown",
+      `${add} fulltext --move`,
+      `${add} notes --move`,
+    ]);
+
+    put("fulltext.md");
+    record(entry, { ...entry, role: "notes" }, { filename: "fulltext.md", role: "fulltext" });
+    expect(await sync()).toContain("not as fulltext: fulltext.md is the fulltext MD");
+  });
+
   it("works for a name that starts with a hyphen", async () => {
     put("-a b.pdf");
     record(FULLTEXT, { filename: "-a b.pdf", role: "other" }, { filename: "-a b.pdf", role: "x" });
     expect(commands(await sync())[0]).toBe('ref attach detach a -- "-a b.pdf"');
+  });
+});
+
+describe("files that another command recorded between the two looks", () => {
+  /** The process keeps the list that it loaded, until it writes */
+  function changeAfterFirstLook(meanwhile: () => void) {
+    const loaded = structuredClone(library.items[0]);
+    let looks = 0;
+    library.find = async () => {
+      if (++looks === 2) meanwhile();
+      return loaded;
+    };
+  }
+  const recordNow = (...list: AttachmentFile[]) =>
+    library.changeExternally((draft) =>
+      draft.update("a", {
+        custom: { uuid: uuidOf("a"), attachments: { directory: DIRECTORY, files: list } },
+      } as never)
+    );
+  const rename = (from: string, to: string) =>
+    fs.renameSync(join(base, DIRECTORY, from), join(base, DIRECTORY, to));
+  const DATA = { filename: "supplement-data.csv", role: "supplement" };
+
+  beforeEach(() => {
+    put("mmc1.pdf", "data.csv");
+    mockAskChoice.mockResolvedValue("supplement");
+    mockAskConfirmation.mockResolvedValue(true);
+  });
+
+  it.each([false, true])("are not left out if a sync renamed them (terminal: %s)", async (tty) => {
+    mockIsTTY.mockReturnValue(tty);
+    changeAfterFirstLook(() => {
+      rename("mmc1.pdf", MMC1.filename);
+      rename("data.csv", DATA.filename);
+      recordNow(FULLTEXT, MMC1, DATA);
+    });
+    const output = await sync(tty ? {} : { yes: true });
+    expect(output).not.toContain("Left out");
+    expect(mockSetExitCode).toHaveBeenLastCalledWith(0);
+    expect(files()).toEqual([FULLTEXT, MMC1, DATA]);
+  });
+
+  it("are not left out if `attach add` added them, and the others are recorded", async () => {
+    changeAfterFirstLook(() => {
+      put("notes.md");
+      recordNow(FULLTEXT, { filename: "notes.md", role: "notes" });
+    });
+    expect(await sync({ yes: true })).not.toContain("Left out");
+    expect(mockSetExitCode).toHaveBeenLastCalledWith(0);
+    expect(names()).toEqual(["fulltext.pdf", "notes.md", DATA.filename, MMC1.filename]);
+  });
+
+  it("do not hide a file that is really gone, nor one that nobody recorded", async () => {
+    changeAfterFirstLook(() => {
+      rename("mmc1.pdf", MMC1.filename);
+      fs.rmSync(join(base, DIRECTORY, "data.csv"));
+      put("late.md");
+      recordNow(FULLTEXT, MMC1);
+    });
+    const output = await sync({ yes: true });
+    expect(output).toContain("Left out 2 files");
+    expect(output).toContain("  data.csv (it is not in the folder any more)\n  late.md (");
+    expect(mockSetExitCode).toHaveBeenLastCalledWith(1);
+  });
+
+  it("are left out if only a file was renamed, but not recorded", async () => {
+    changeAfterFirstLook(() => rename("mmc1.pdf", MMC1.filename));
+    expect(await sync({ yes: true })).toContain("Left out 2 files");
+    expect(mockSetExitCode).toHaveBeenLastCalledWith(1);
+  });
+
+  it("are not left out with --fix if their entries were removed", async () => {
+    record(FULLTEXT, { filename: "notes.md", role: "notes" });
+    put("notes.md");
+    changeAfterFirstLook(() => {
+      fs.rmSync(join(base, DIRECTORY, "notes.md"));
+      recordNow(FULLTEXT);
+    });
+    expect(await sync({ yes: true, fix: true })).not.toContain("Left out");
+    expect(mockSetExitCode).toHaveBeenLastCalledWith(0);
   });
 });

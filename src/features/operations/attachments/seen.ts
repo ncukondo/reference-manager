@@ -4,7 +4,6 @@
  * the two times. What the caller did not see is left as it is and reported (#200).
  */
 
-import type { AttachmentFile } from "../../attachments/types.js";
 import type { ChangedName } from "./changed-names.js";
 import type { FolderContent } from "./folder-content.js";
 
@@ -13,6 +12,16 @@ export interface SeenDifferences {
   newFiles: { filename: string }[];
   missingFiles: string[];
   changedNames?: ChangedName[];
+  /** The files that the list recorded then */
+  existingFiles?: { filename: string }[];
+}
+
+/** What sync knows about the list and the files, apart from what it found in the folder */
+export interface KnownFiles {
+  /** The files that the list records */
+  recordedFiles: { filename: string }[];
+  /** The new names that this run would have given (key: current filename) */
+  renames: Record<string, string>;
 }
 
 /** A file or entry that sync was to change, but left as it is */
@@ -41,6 +50,7 @@ interface Comparison<T extends { filename: string }> {
   found: FoundDifferences<T>;
   seen: SeenDifferences;
   recorded: Set<string>;
+  renames: Record<string, string>;
   content: FolderContent;
 }
 
@@ -59,7 +69,8 @@ function findLeftOutCorrections<T extends { filename: string }>({
   content,
 }: Comparison<T>): LeftOutFile[] {
   const seenChanged = seen.changedNames ?? [];
-  const isNew = (c: ChangedName) => !seenChanged.some(isSameName(c));
+  const isNew = (c: ChangedName) =>
+    !seenChanged.some(isSameName(c)) && !recorded.has(c.filename) && recorded.has(c.recordedAs);
   // Without the old name in the list, another command has corrected it
   const isLost = (c: ChangedName) =>
     recorded.has(c.recordedAs) && !found.changedNames.some(isSameName(c));
@@ -79,20 +90,32 @@ function findLeftOutAdditions<T extends { filename: string }>({
   found,
   seen,
   recorded,
+  renames,
   content,
 }: Comparison<T>): LeftOutFile[] {
   const seenNames = seen.newFiles.map((f) => f.filename);
   const foundNames = found.newFiles.map((f) => f.filename);
   const known = new Set([...foundNames, ...found.changedNames.map((c) => c.filename), ...recorded]);
+  // Another sync gives the same new name. It has recorded it meanwhile, and the file is there
+  const isRenamed = (name: string) => {
+    const newName = renames[name];
+    return (
+      newName !== undefined &&
+      !content.names.includes(name) &&
+      content.names.includes(newName) &&
+      recorded.has(newName) &&
+      !seen.existingFiles?.some((f) => f.filename === newName)
+    );
+  };
   const describe = (name: string) =>
     unreadableReason(content, name) ??
     (content.names.includes(name) ? "it is no file any more" : "it is not in the folder any more");
   return [
     ...seenNames
-      .filter((name) => !known.has(name))
+      .filter((name) => !known.has(name) && !isRenamed(name))
       .map((filename) => ({ filename, reason: describe(filename) })),
     ...foundNames
-      .filter((name) => !seenNames.includes(name))
+      .filter((name) => !seenNames.includes(name) && !recorded.has(name))
       .map((filename) => ({ filename, reason: "it was not there before, or could not be read" })),
   ];
 }
@@ -110,7 +133,7 @@ function findLeftOutRemovals<T extends { filename: string }>({
       .filter(isThere)
       .map((filename) => ({ filename, reason: `${describe(filename)}, so its entry is kept` })),
     ...found.missingFiles
-      .filter((name) => !seen.missingFiles.includes(name))
+      .filter((name) => !seen.missingFiles.includes(name) && recorded.has(name))
       .map((filename) => ({
         filename,
         reason: "its file was not missing before, so its entry is kept",
@@ -127,11 +150,11 @@ export function limitToSeen<T extends { filename: string }>(
   found: FoundDifferences<T>,
   seen: SeenDifferences,
   asked: AskedChanges,
-  recordedFiles: AttachmentFile[],
+  { recordedFiles, renames }: KnownFiles,
   content: FolderContent
 ): FoundDifferences<T> & { leftOut: LeftOutFile[] } {
   const recorded = new Set(recordedFiles.map((f) => f.filename));
-  const comparison = { found, seen, recorded, content };
+  const comparison = { found, seen, recorded, renames, content };
   const all = [
     ...(asked.correct ? findLeftOutCorrections(comparison) : []),
     ...(asked.add ? findLeftOutAdditions(comparison) : []),

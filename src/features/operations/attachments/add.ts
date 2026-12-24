@@ -21,6 +21,7 @@ import {
   checkFulltext,
   findFulltextOfFormat,
   getExtension,
+  recordedExtension,
 } from "../../attachments/types.js";
 import {
   type AttachmentsChange,
@@ -184,9 +185,9 @@ function recordedName(
   existingFiles: AttachmentFile[],
   force: boolean
 ): string {
-  const ext = (extension ?? extname(filePath).slice(1)).toLowerCase();
+  const ext = recordedExtension(role, extension ?? extname(filePath).slice(1));
   const isFulltext = role === "fulltext";
-  const filename = generateFilename(role, isFulltext && ext === "markdown" ? "md" : ext, label);
+  const filename = generateFilename(role, ext, label);
   if (!force || !isFulltext || findExistingFile(existingFiles, filename)) return filename;
   return findFulltextOfFormat(existingFiles, filename)?.filename ?? filename;
 }

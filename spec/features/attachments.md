@@ -545,6 +545,10 @@ Sync of earlier versions could add a second entry with the name of a missing fil
   - The commands work as they are shown (`--` before a name that starts with `-`) and replace no other file: if
     another file has the name that role and label give, the label gets a number. `--force` is there only if the
     file keeps its own name
+  - The names that the same run gives to new files count as taken. In a terminal, also after `attach open`, the
+    entries and commands are therefore shown after the changes, not before the questions
+  - If a name cannot be quoted so that bash, zsh and PowerShell all read it alike (for example with both `'` and
+    `$`), the commands have a placeholder such as `<filename>` in its place, which the user fills in
   - A second fulltext of a format is not offered, and other fields that the commands do not keep are named
   - While the file cannot be read, the commands would lose role and label, so sync says to make it readable first
 - The entries of a missing file are all removed by `--fix`, whether they differ or not. The file is listed once
@@ -570,7 +574,11 @@ the first look showed is changed: a file is renamed only if it is recorded with 
 Anything else is left as it is, for example a file of a cloud drive that could be read only one of the two
 times, or a file that was missing only once. The report names it with the reason (`Left out 1 file, which
 changed while sync ran. Run the command again:`), and the exit code is 1; the other changes are made. What
-another command has recorded, corrected or removed meanwhile is not counted.
+another command has recorded, corrected or removed meanwhile is not counted: before it reports a file, sync
+compares with the list as it is in the library file then. A new file that is gone counts as recorded if the
+name that this run would have given it was recorded meanwhile and is in the folder.
+
+If the sync itself fails, the exit code is 1 in a terminal, too, in `attach sync` and after `attach open`.
 
 See: `src/features/operations/attachments/seen.ts`
 

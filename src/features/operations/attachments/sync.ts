@@ -808,16 +808,35 @@ async function readFolderOf({
   }
 }
 
+/** The files that the library file records now: this process keeps the list that it loaded */
+async function readCurrentFiles(
+  library: LibraryAccess,
+  item: CslItem
+): Promise<AttachmentFile[] | undefined> {
+  return library.write((draft) => {
+    const found = draft.findAgain(item);
+    return found.item && (found.item.custom?.attachments?.files ?? []);
+  });
+}
+
 /** The differences that sync may change, and those that it leaves out as the caller did not see them */
-function findChanges(
-  metadataFiles: AttachmentFile[],
+async function findChanges(
+  library: LibraryAccess,
+  item: CslItem,
   content: FolderContent,
-  { yes = false, fix = false, correctNames = yes, seen }: SyncAttachmentOptions
+  { yes = false, fix = false, correctNames = yes, seen, renames = {} }: SyncAttachmentOptions
 ) {
+  const metadataFiles = item.custom?.attachments?.files ?? [];
   const differences = findDifferences(metadataFiles, content);
   if (!seen) return differences;
   const asked = { add: yes, remove: fix, correct: correctNames };
-  return { ...differences, ...limitToSeen(differences, seen, asked, metadataFiles, content) };
+  const limit = (recordedFiles: AttachmentFile[]) =>
+    limitToSeen(differences, seen, asked, { recordedFiles, renames }, content);
+  const limited = limit(metadataFiles);
+  if (limited.leftOut.length === 0) return { ...differences, ...limited };
+  // Another command may have done it meanwhile
+  const currentFiles = await readCurrentFiles(library, item);
+  return { ...differences, ...limited, ...(currentFiles && limit(currentFiles)) };
 }
 
 /**
@@ -863,7 +882,7 @@ export async function syncAttachments(
   const metadataFiles = attachments.files || [];
   const content = await readFolderOf(folder);
   if ("error" in content) return errorResult(content.error);
-  const differences = findChanges(metadataFiles, content, options);
+  const differences = await findChanges(library, item, content, options);
   const { newFiles, missingFiles, changedNames, duplicateNames } = differences;
 
   // Determine if we should apply changes

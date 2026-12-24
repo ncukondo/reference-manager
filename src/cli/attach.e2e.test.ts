@@ -1693,6 +1693,25 @@ describe("Attach Command E2E", () => {
         expect(await contentOf(other.filename)).toBe("of supplement-other.pdf");
       });
 
+      it("should work after the same run renamed a file to the wanted name", async () => {
+        const entry = { filename: "t.pdf", role, label: "one" };
+        const fulltext = { filename: "fulltext.pdf", role: "fulltext" };
+        await put(fulltext.filename);
+        await put("t.pdf");
+        await put("two.pdf");
+        await record(fulltext, entry, { ...entry, label: "two" });
+        const [detach, , add] = await shownCommands();
+        expect((await run(...(detach as string[]))).exitCode).toBe(0);
+        expect((await run(...(add as string[]))).exitCode).toBe(0);
+        expect(await recorded()).toEqual([
+          fulltext,
+          { filename: "supplement-two.pdf", role },
+          { filename: "supplement-two-2.pdf", role, label: "two 2" },
+        ]);
+        expect(await contentOf("supplement-two.pdf")).toBe("of two.pdf");
+        expect(await contentOf("supplement-two-2.pdf")).toBe("of t.pdf");
+      });
+
       it("should work for a name that starts with a hyphen", async () => {
         const entry = { filename: "-a b.pdf", role: "other" };
         await put("notes.md");

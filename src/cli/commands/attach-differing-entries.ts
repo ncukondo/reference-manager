@@ -6,14 +6,18 @@
 import { generateFilename } from "../../features/attachments/filename.js";
 import {
   type AttachmentFile,
-  checkFulltext,
   getExtension,
+  isFulltextFormat,
+  recordedExtension,
 } from "../../features/attachments/types.js";
 import { nameKey } from "../../features/operations/attachments/changed-names.js";
 import type { DifferingEntries } from "../../features/operations/attachments/repeated-entries.js";
 import type { SyncAttachmentResult } from "../../features/operations/attachments/sync.js";
 import { TakenNames } from "../../features/operations/attachments/taken-names.js";
 import { formatFileArgument } from "./conflicts.js";
+
+/** What the commands must respect of the other files */
+type RecordedFile = Pick<AttachmentFile, "filename" | "role">;
 
 /** Role, label and whatever else the entry has, as the entries differ in one of them */
 function describeEntry({ filename: _, role, label, ...others }: AttachmentFile): string {
@@ -29,7 +33,7 @@ function describeEntry({ filename: _, role, label, ...others }: AttachmentFile):
  * replace one with `--force`: the label of the entry, else with a number
  */
 function findFreeLabel({ filename, role, label }: AttachmentFile, taken: TakenNames) {
-  const extension = getExtension(filename);
+  const extension = recordedExtension(role, getExtension(filename));
   let free = label;
   let name = generateFilename(role, extension, free);
   for (let n = 2; taken.find(name, filename) !== undefined; n++) {
@@ -54,13 +58,17 @@ function addCommand(entry: AttachmentFile, argument: string, path: string, taken
   ].join(" ");
 }
 
-/** Why the file cannot be recorded as fulltext again, if it cannot */
-function describeFulltextProblem(filename: string, others: AttachmentFile[]): string | undefined {
-  const problem = checkFulltext(others, filename);
-  if (!problem) return undefined;
-  return problem.kind === "taken"
-    ? `${problem.fulltext.filename} is the fulltext ${getExtension(filename).toUpperCase()}`
-    : "a fulltext is a PDF or Markdown file";
+/**
+ * Why `attach add` would not record the file as fulltext again, if it would not
+ * @param others - The other files of the list
+ */
+function describeFulltextProblem(filename: string, others: RecordedFile[]): string | undefined {
+  const extension = `.${recordedExtension("fulltext", getExtension(filename))}`;
+  if (!isFulltextFormat(`fulltext${extension}`)) return "a fulltext is a PDF or Markdown file";
+  const other = others.find(
+    (f) => f.role === "fulltext" && f.filename.toLowerCase().endsWith(extension)
+  );
+  return other && `${other.filename} is the fulltext ${extension.slice(1).toUpperCase()}`;
 }
 
 /** What the user should know about the commands */
@@ -79,10 +87,19 @@ function formatNotes(entries: AttachmentFile[], fulltextProblem: string | undefi
 function formatCommands(
   { filename, entries }: DifferingEntries,
   result: SyncAttachmentResult,
-  argument: string
+  argument: string,
+  newNames: string[]
 ): string[] {
-  const others = (result.existingFiles ?? []).filter((f) => f.filename !== filename);
-  const taken = new TakenNames([...(result.folderNames ?? []), ...others.map((f) => f.filename)]);
+  // As the list is after this run
+  const others: RecordedFile[] = [
+    ...(result.existingFiles ?? []),
+    ...(result.addedFiles ?? []),
+  ].filter((f) => f.filename !== filename && !result.removedFiles?.includes(f.filename));
+  const taken = new TakenNames([
+    ...(result.folderNames ?? []),
+    ...others.map((f) => f.filename),
+    ...newNames,
+  ]);
   const path =
     formatFileArgument(`${result.directoryPath ?? ""}/${filename}`) ?? "<path of the file>";
   const fulltextProblem = describeFulltextProblem(filename, others);
@@ -107,11 +124,14 @@ function formatCommands(
 /**
  * Show the entries of a name that differ, and how to solve it
  * @param argument - The identifier as an argument of a command
+ * @param newNames - The names that a run would give to new files, if it has not yet: the commands must
+ *   work before and after it
  */
 export function formatDifferingEntries(
   differing: DifferingEntries,
   result: SyncAttachmentResult,
-  argument: string
+  argument: string,
+  newNames: string[] = []
 ): string[] {
   const { filename, entries } = differing;
   const lines = [
@@ -126,5 +146,5 @@ export function formatDifferingEntries(
     return [...lines, "  Make the file readable first, then run sync again to see how to keep one"];
   }
   if (result.leftOut?.some(isOf)) return lines;
-  return [...lines, ...formatCommands(differing, result, argument)];
+  return [...lines, ...formatCommands(differing, result, argument, newNames)];
 }

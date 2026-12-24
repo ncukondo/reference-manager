@@ -67,6 +67,15 @@ export function isFulltextFormat(filename: string): boolean {
   return (FULLTEXT_EXTENSIONS as readonly string[]).includes(getExtension(filename));
 }
 
+/**
+ * The extension that `attach add` gives a file (without dot): in lower case, and `md` for a fulltext
+ * named `.markdown`, as `fulltext attach` names it.
+ */
+export function recordedExtension(role: string, extension: string): string {
+  const ext = extension.toLowerCase();
+  return role === "fulltext" && ext === "markdown" ? "md" : ext;
+}
+
 /** Why a file cannot be recorded as fulltext */
 export type FulltextProblem<T> =
   /** It is not a PDF or Markdown file */

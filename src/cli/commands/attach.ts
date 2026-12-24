@@ -542,16 +542,8 @@ function formatDuplicateNamesSection(result: SyncAttachmentResult, lines: string
   lines.push(...shown.map((name) => `  ${name}`), "");
 }
 
-/**
- * What sync leaves as it is, for the user to look at: entries of the folder that cannot be read, and
- * names recorded more than once with entries that differ
- * @param argument - The identifier as an argument of the commands that solve it
- */
-function formatNoticesSection(
-  result: SyncAttachmentResult,
-  argument: string,
-  lines: string[]
-): void {
+/** Entries of the folder that cannot be read, which sync leaves as they are */
+function formatUnreadableSection(result: SyncAttachmentResult, lines: string[]): void {
   const unreadable = result.unreadable ?? [];
   if (unreadable.length > 0) {
     const count = unreadable.length;
@@ -563,12 +555,24 @@ function formatNoticesSection(
     }
     lines.push("");
   }
+}
 
+/**
+ * Names recorded more than once with entries that differ, which sync leaves as they are
+ * @param argument - The identifier as an argument of the commands that solve it
+ * @param newNames - The names that a run would give to new files, if it has not yet
+ */
+function formatDifferingSection(
+  result: SyncAttachmentResult,
+  argument: string,
+  lines: string[],
+  newNames: string[] = []
+): void {
   const differing = (result.differingEntries ?? []).filter(
     ({ filename }) => !result.removedFiles?.includes(filename)
   );
   for (const entries of differing) {
-    lines.push(...formatDifferingEntries(entries, result, argument), "");
+    lines.push(...formatDifferingEntries(entries, result, argument, newNames), "");
   }
 }
 
@@ -750,10 +754,11 @@ function formatSuggestedFileEntry(
 function formatNothingToChange(
   result: SyncAttachmentResult,
   argument: string,
-  hasNotices = true
+  hasUnreadable = true
 ): string {
   const lines: string[] = [];
-  if (hasNotices) formatNoticesSection(result, argument, lines);
+  if (hasUnreadable) formatUnreadableSection(result, lines);
+  formatDifferingSection(result, argument, lines);
   formatLeftOutSection(result, lines);
   return lines.length > 0 ? [...lines, "No changes made."].join("\n") : "Already in sync.";
 }
@@ -795,7 +800,8 @@ export function formatSyncPreviewWithSuggestions(
   formatChangedNamesSection(result, lines);
   formatDuplicateNamesSection(result, lines);
   formatMissingFilesSection(result, lines);
-  formatNoticesSection(result, argument, lines);
+  formatUnreadableSection(result, lines);
+  formatDifferingSection(result, argument, lines, Object.values(renames));
 
   if (hasNewFiles || hasChangedNames || hasDuplicateNames) {
     lines.push(`To apply: ref attach sync ${argument} --yes`);
@@ -830,8 +836,8 @@ function formatSyncHints(result: SyncAttachmentResult, isAdded: boolean, lines: 
  * Format attach sync output
  * @param asked - What the sync was asked to change. Without it, a sync that applied changes is taken
  *   as asked for both, and one that did not as a dry run
- * @param hasHints - Whether to say which flags make the other changes, and what sync leaves as it is:
- *   not after the questions of a terminal, where it was said before
+ * @param hasHints - Whether to say which flags make the other changes, and what cannot be read: not
+ *   after the questions of a terminal, where it was said before
  * @param argument - The identifier as an argument of the commands that it suggests
  */
 export function formatAttachSyncOutput(
@@ -853,7 +859,8 @@ export function formatAttachSyncOutput(
   formatChangedNamesSection(result, lines);
   formatDuplicateNamesSection(result, lines);
   formatMissingFilesSection(result, lines);
-  if (hasHints) formatNoticesSection(result, argument, lines);
+  if (hasHints) formatUnreadableSection(result, lines);
+  formatDifferingSection(result, argument, lines);
   formatLeftOutSection(result, lines);
 
   // The sections above end with a blank line
@@ -1079,9 +1086,14 @@ function buildPreviewFiles(
 }
 
 /** What the sync after `attach open` did */
-function formatUpdateReport(result: SyncAttachmentResult, identifier: string): string {
+function formatUpdateReport(
+  result: SyncAttachmentResult,
+  identifier: string,
+  argument: string
+): string {
   if (!result.success) return `Sync error: ${result.error}\n`;
   const lines = result.applied ? ["", `Updated metadata for ${identifier}.`] : [];
+  formatDifferingSection(result, argument, lines);
   formatLeftOutSection(result, lines);
   return lines.length > 0 ? `${lines.join("\n").trimEnd()}\n` : "";
 }
@@ -1115,9 +1127,11 @@ export async function syncNewFilesWithRolePrompt(
     return getAttachExitCode(dryRunResult);
   }
 
-  showNotices(dryRunResult, asArgument(identifier, idType === "uuid"));
+  showUnreadable(dryRunResult);
+  const argument = asArgument(identifier, idType === "uuid");
   const { hasNewFiles, hasChangedNames, hasDuplicateNames } = changesOf(dryRunResult);
   if (!hasNewFiles && !hasChangedNames && !hasDuplicateNames) {
+    showDiffering(dryRunResult, argument);
     process.stderr.write("No new files detected.\n");
     return ExitCode.SUCCESS;
   }
@@ -1147,6 +1161,7 @@ export async function syncNewFilesWithRolePrompt(
   // Confirm
   const shouldAdd = hasNewFiles && (await askConfirmation("\nAdd new files to metadata?"));
   if (!shouldAdd && !shouldCorrect && !shouldMerge) {
+    showDiffering(dryRunResult, argument);
     process.stderr.write("No changes made.\n");
     return ExitCode.SUCCESS;
   }
@@ -1169,7 +1184,7 @@ export async function syncNewFilesWithRolePrompt(
     context
   );
 
-  process.stderr.write(formatUpdateReport(applyResult, identifier));
+  process.stderr.write(formatUpdateReport(applyResult, identifier, argument));
   return getAttachExitCode(applyResult);
 }
 
@@ -1547,10 +1562,20 @@ async function askToMergeEntries(dryRunResult: SyncAttachmentResult): Promise<bo
   return askConfirmation("Keep only one entry of each?");
 }
 
-/** Say what sync leaves as it is, before the questions (TTY). */
-function showNotices(dryRunResult: SyncAttachmentResult, argument: string): void {
+/** Say what cannot be read, before the questions (TTY). */
+function showUnreadable(dryRunResult: SyncAttachmentResult): void {
   const lines: string[] = [];
-  formatNoticesSection(dryRunResult, argument, lines);
+  formatUnreadableSection(dryRunResult, lines);
+  if (lines.length > 0) process.stderr.write(`${lines.join("\n")}\n`);
+}
+
+/**
+ * Show the entries that differ if the questions end without a change (TTY). They are not shown before
+ * the questions: the commands to solve them depend on the new names of files.
+ */
+function showDiffering(dryRunResult: SyncAttachmentResult, argument: string): void {
+  const lines: string[] = [];
+  formatDifferingSection(dryRunResult, argument, lines);
   if (lines.length > 0) process.stderr.write(`${lines.join("\n")}\n`);
 }
 
@@ -1600,7 +1625,7 @@ async function runInteractiveSyncMode(
     process.stderr.write(`${formatAttachSyncOutput(dryRunResult, undefined, true, argument)}\n`);
     return getAttachExitCode(dryRunResult);
   }
-  showNotices(dryRunResult, argument);
+  showUnreadable(dryRunResult);
 
   // First whether to remove the missing files: a missing fulltext that is removed leaves its role free
   const shouldApplyFix = hasMissingFiles && (await askToRemoveMissing(dryRunResult));
@@ -1642,6 +1667,7 @@ async function runInteractiveSyncMode(
   const shouldApplyNew = hasNewFiles && (await askConfirmation("Add new files to metadata?"));
 
   if (![shouldApplyNew, shouldApplyFix, shouldCorrect, shouldMerge].includes(true)) {
+    showDiffering(dryRunResult, argument);
     process.stderr.write("No changes made.\n");
     return ExitCode.SUCCESS;
   }
@@ -1662,7 +1688,7 @@ async function runInteractiveSyncMode(
   };
   const result = await executeAttachSync(applyOptions, context);
   const asked = { yes: shouldApplyNew, fix: shouldApplyFix };
-  process.stderr.write(`${formatAttachSyncOutput(result, asked, false)}\n`);
+  process.stderr.write(`${formatAttachSyncOutput(result, asked, false, argument)}\n`);
   return getAttachExitCode(result);
 }
 
