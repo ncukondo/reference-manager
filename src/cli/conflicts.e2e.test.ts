@@ -279,6 +279,40 @@ describe("ref conflicts merge", () => {
     ]);
   }, 120_000);
 
+  it("brings back changes from a version that this computer has had, if it is named", async () => {
+    const { a, b } = createPcs([reference("a", UUID_A), reference("b", UUID_B)]);
+    // A change here, and another write, so that the version with the change becomes a backup
+    await run(a, "update", "a", "--set", "title=From A");
+    const version = fs.readFileSync(a.library);
+    await run(a, "update", "b", "--set", "volume=1");
+    // The sync client puts a version without the change in the place of the library
+    await run(b, "update", "b", "--set", "custom.tags+=theirs");
+    fs.copyFileSync(b.library, a.library);
+    // From the version history
+    const name = "library (1).json";
+    fs.writeFileSync(path.join(path.dirname(a.library), name), version);
+
+    const listed = await run(a, "conflicts");
+    expect(listed.stdout).toMatch(/library \(1\)\.json +known state/);
+    expect(listed.stdout).not.toContain("nothing in it is missing");
+    expect(listed.stdout).toContain("ref conflicts merge --dry-run <file>");
+    expect(warnings((await run(a, "list")).stderr)).toBe("");
+    expect((await run(a, "conflicts", "merge", "--yes")).stdout).toContain("No conflict copy");
+    expect(read(a.library)[0].title).toBe("Title a");
+
+    const planned = await ref(a, "conflicts", "merge", name);
+    expect(planned.code).toBe(2);
+    expect(planned.stdout).toContain(
+      "No common ancestor is used: the library has had this content"
+    );
+    expect(planned.stdout).toContain('library: "Title a"');
+    expect(planned.stdout).toContain('copy:    "From A"');
+
+    await run(a, "conflicts", "merge", name, "--prefer", "copy", "--yes");
+    expect(read(a.library)).toMatchObject([{ title: "From A" }, { custom: { tags: ["theirs"] } }]);
+    expect(fs.existsSync(path.join(path.dirname(a.library), name))).toBe(false);
+  }, 120_000);
+
   it("stops before it removes most of the library, and with contradictory options", async () => {
     const all = Array.from({ length: 20 }, (_, i) =>
       reference(`r${i}`, `0a1b2c3d-1111-4222-8333-0000000000${10 + i}`)

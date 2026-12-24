@@ -230,8 +230,12 @@ function formatAdvice(copies: ConflictCopy[]): string[] {
   if (copies.some((copy) => copy.verdict === "known-state" && !copy.mergeRecorded)) {
     lines.push(
       "",
-      "A copy in a known state holds a state that the library has had on this computer, so",
-      "nothing in it is missing. Move such copies out of the folder with: ref conflicts set-aside"
+      "A copy in a known state has the content that the library has, or had before, on this computer.",
+      "Move such copies out of the folder with: ref conflicts set-aside",
+      "If the library now lacks a change that is in one, such as after a sync client has replaced the",
+      "library, see what a merge would bring back, and then merge it by its name:",
+      "  ref conflicts merge --dry-run <file>",
+      "  ref conflicts merge <file>"
     );
   }
   const isOwnFile = (copy: ConflictCopy) =>

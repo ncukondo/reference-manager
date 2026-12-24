@@ -37,7 +37,8 @@ import { isClientMarkedName, isConflictCopyName, originalNameOf } from "./names"
 import { type LibraryKeys, compareWithLibrary, getLibraryKeys } from "./similarity";
 
 /**
- * - `known-state`: the library has had this content on this computer, so nothing in it can be missing
+ * - `known-state`: the library has, or has had, this content on this computer. What it holds can still be missing: a
+ *   sync client can have put another version in the place of the library since
  * - `unreadable`: not JSON, such as a damaged copy or one that the client has not finished writing
  * - `not-a-library`: JSON but not an array, or too few of its references are in the library (another
  *   library kept beside it), unless a sync client has marked its name
@@ -261,7 +262,7 @@ class Judge {
     return isBeforeMerge(this.merges, hash, this.options.library?.getCurrentHash());
   }
 
-  /** Whether the library has had this content on this computer: then nothing in it can be missing */
+  /** Whether the library has, or has had, this content on this computer */
   isKnownState(hash: string): boolean {
     if (hash === this.options.library?.getCurrentHash()) return true;
     return this.getBackupHashes(hash).has(hash.slice(0, BACKUP_HASH_LENGTH));

@@ -114,6 +114,9 @@ describe("ref conflicts", () => {
       expect(text).toMatch(/library 2\.json +known state +2026-12-21 10:31/);
       expect(text).toMatch(/library-2024\.json +not a library +2026-12-22 10:31/);
       expect(text).toContain("ref conflicts merge --dry-run <file>");
+      expect(text).toContain("the content that the library has, or had before, on this computer");
+      expect(text).toContain("If the library now lacks a change that is in one");
+      expect(text).not.toContain("nothing in it is missing");
       expect(text).toContain("ref conflicts set-aside --force <file>");
       expect(text).toContain("Do not merge or set aside a file that you named yourself");
       expect(text).toContain("ref conflicts ignore --by-name <file>");
