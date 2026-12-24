@@ -302,9 +302,7 @@ describe("ref conflicts merge", () => {
 
     const planned = await ref(a, "conflicts", "merge", name);
     expect(planned.code).toBe(2);
-    expect(planned.stdout).toContain(
-      "No common ancestor is used: the library has had this content"
-    );
+    expect(planned.stdout).toContain("What was removed from the library since then comes back");
     expect(planned.stdout).toContain('library: "Title a"');
     expect(planned.stdout).toContain('copy:    "From A"');
 

@@ -418,8 +418,8 @@ const countIn = (
  * The common ancestor that the user chose.
  * @param copy - Its name, and the hash of its content
  * @throws if the file cannot be read, or is not a library
- * @throws if it has just the content of the copy: all that differs would be a change of the library, so
- *   nothing would be taken from the copy
+ * @throws if it has just the content of the copy: what differs would look like a change of the library, so
+ *   little or nothing would be taken from the copy
  */
 export async function readChosenBase(
   path: string,
@@ -429,7 +429,7 @@ export async function readChosenBase(
   const content = await readContent(path);
   if (computeHash(content) === copy.hash) {
     throw new Error(
-      `The file given with --base has the same content as ${toVisibleLine(copy.name)}, so all that differs would look like a change of the library, and nothing would be taken from the copy. Give another backup, or run the command without --base.`
+      `The file given with --base has the same content as ${toVisibleLine(copy.name)}, so what differs would look like a change of the library, and little or nothing would be taken from the copy. Give another backup, or run the command without --base.`
     );
   }
   return { path, ...countIn(parseLibraryFile(content, path), sides) };
