@@ -500,6 +500,7 @@ ref check --all --fix
 Sources queried:
 - **Crossref** (when DOI is present): Retractions (also partial), withdrawals, removals, expressions of concern, corrections, the published version of a preprint, new versions and editions, metadata comparison
 - **PubMed** (when PMID is present): Retraction status (not expressions of concern: these are found by DOI only)
+- **JaLC** and **doi.org** (when the DOI is registered with JaLC, DataCite or another agency than Crossref): metadata comparison only
 
 **Corrections**, errata and the like are shown as notices (`ℹ Correction published on ...`) under the
 reference and counted as `with notices`. They do not make it a warning: an article with a correction is still `[OK]`.
@@ -511,6 +512,11 @@ reference and counted as `with notices`. They do not make it a warning: an artic
 Differences only in notation are not reported, such as an abbreviated journal title (`Med. Teach.`), initials with or
 without dots, upper and lower case, `<i>` tags, or a date without the day. The line after the summary has their number
 (`Not reported: 12 differences only in notation, in 5 references`).
+
+A record of JaLC can have the title, authors and journal in Japanese, English or both. They are compared only in the
+language that your reference has, and `--fix` never replaces an English title by the Japanese one or the reverse. What
+the record lacks in that language is named: `Not compared: title, author (the record has them only in Japanese)`. Dates
+of datasets and software are not compared, as a DOI can stand for all versions.
 
 Use `--fix` to interactively update changed fields from the remote source. This takes the notation of the remote record,
 too: the question shows every field that would change.
@@ -524,7 +530,8 @@ describes it. If the published DOI is already in your library, the existing reco
 **`[UNVERIFIED]`** means that a reference was not, or not fully, checked, so it may be
 retracted without `ref check` noticing; the line below it says why:
 - The DOI is registered with an agency other than Crossref, such as JaLC (J-STAGE) or DataCite: `ref check`
-  covers neither its metadata nor its updates. Check such a reference on the publisher's page
+  compares its metadata, but only Crossref publishes updates such as retractions. Such a reference is never `[OK]`;
+  check for a retraction on the publisher's page
 - The DOI is not registered, PubMed does not have the PMID, or the PMID is malformed: the identifier may be mistyped.
   After you correct it, the next run asks again
 - A service failed or did not answer: run `ref check` again later. The next run asks again,
@@ -536,8 +543,8 @@ of <date>`.
 
 Results are saved to `custom.check` by default for skip-if-recent logic.
 
-Checking thousands of references takes a while; a line in the terminal shows how far it is. If Crossref or
-PubMed refuses requests for a moment, `ref check` waits and asks again. You can stop with Ctrl+C: the results so far
+Checking thousands of references takes a while; a line in the terminal shows how far it is. If Crossref,
+PubMed or JaLC refuses requests for a moment, `ref check` waits and asks again. You can stop with Ctrl+C: the results so far
 are saved and shown, and the next `ref check --all` goes on with the others. A second Ctrl+C ends it at once,
 and the results may be lost.
 
