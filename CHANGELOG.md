@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-24
+
 Breaking changes, each described below:
 
 - Library API: `Merge.threeWayMerge()` is replaced by `Merge.mergeLibraries()`, which has other arguments, results and
@@ -1645,7 +1647,8 @@ The git tags (`v0.2.0` to `v0.36.1`) mark each release.
 - HTTP server with REST API
 - Cross-platform support (Linux, macOS, Windows)
 
-[Unreleased]: https://github.com/ncukondo/reference-manager/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/ncukondo/reference-manager/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/ncukondo/reference-manager/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/ncukondo/reference-manager/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/ncukondo/reference-manager/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/ncukondo/reference-manager/compare/v0.37.1...v0.38.0
