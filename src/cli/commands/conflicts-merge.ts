@@ -405,14 +405,14 @@ function toJson(
   };
 }
 
-/** Why a copy that the user named has nothing to merge; undefined if it has */
+/** Why a copy that the user named has nothing to merge, as the end of a sentence; undefined if it has */
 function describeNothingToMerge(copy: ConflictCopy): string | undefined {
   // First: after a restored backup, a known state can be one only because of the merge
   if (copy.mergeRecorded) {
-    return `it was merged already. If you have restored the library from a backup since, run '${suggestCommand("ref conflicts ignore --undo", copy.name)}' first`;
+    return `it was merged already. If you have restored the library from a backup since, first run: ${suggestCommand("ref conflicts ignore --undo", copy.name)}`;
   }
   if (copy.verdict === "known-state") {
-    return "the library has had this content on this computer, so nothing in it is missing";
+    return "the library has had this content on this computer, so nothing in it is missing.";
   }
   return undefined;
 }
@@ -420,7 +420,7 @@ function describeNothingToMerge(copy: ConflictCopy): string | undefined {
 /** @returns whether there is nothing to merge */
 function reportNothingToMerge(copy: ConflictCopy): boolean {
   const reason = describeNothingToMerge(copy);
-  if (reason) process.stderr.write(`Nothing to merge from ${nameOf(copy)}: ${reason}.\n`);
+  if (reason) process.stderr.write(`Nothing to merge from ${nameOf(copy)}: ${reason}\n`);
   return reason !== undefined;
 }
 

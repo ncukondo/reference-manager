@@ -511,11 +511,10 @@ describe("formatFileArgument", () => {
     "library $HOME.json",
     "library `x`.json",
     "library $(echo x).json",
-    "library (Taro's $5).json",
-    "it's!!.json",
+    "library!!.json",
     'a"b.json',
     "a\\b.json",
-    "a\\\\b $x.json",
+    "a\\\\b $x & y.json",
   ];
   const OTHERS = [
     "library-PC.json",
@@ -525,22 +524,39 @@ describe("formatFileArgument", () => {
     "library 100%.json",
     "library ~*?[a]{b,c};&|<>#.json",
     "=ls.json",
-    "library-山田 “x” ’.json",
+    "library-山田 ’.json",
   ];
 
-  it.each(EXPANDED)("gives %s in the literal quotes of POSIX shells", (name) => {
-    expect(formatFileArgument(name, "linux")).toBe(`'${name.replaceAll("'", "'\\''")}'`);
+  it.each(EXPANDED)("gives %s in single quotes on POSIX", (name) => {
+    expect(formatFileArgument(name, "linux")).toBe(`'${name}'`);
   });
 
   it.each([
     ["library $HOME.json", "'library $HOME.json'"],
     ["library (Taro's $5).json", "'library (Taro''s $5).json'"],
-    // PowerShell takes typographic quotes for quotes, too
-    ["library “x” ’.json", "'library “x” ’’.json'"],
+    ["library ’$5.json", "'library ’’$5.json'"],
     ["\\\\server\\share\\a.json", "'\\\\server\\share\\a.json'"],
-    ["library 100%.json", '"library 100%.json"'],
+    ["library 100% & more.json", '"library 100% & more.json"'],
   ])("gives %s in quotes that PowerShell takes, on Windows", (name, argument) => {
     expect(formatFileArgument(name, "win32")).toBe(argument);
+  });
+
+  it.each<[NodeJS.Platform, string]>([
+    ...["'", "‘", "’", "‚", "‛"].map((quote): [NodeJS.Platform, string] => [
+      "linux",
+      `library ${quote}$5.json`,
+    ]),
+    ...["&", "|", "<", ">", "^", "%"].map((character): [NodeJS.Platform, string] => [
+      "win32",
+      `library $5 ${character}.json`,
+    ]),
+    ...["“", "”", "„"].flatMap((quote): [NodeJS.Platform, string][] => [
+      ["linux", `library ${quote}.json`],
+      ["win32", `library ${quote}.json`],
+      ["win32", `library ${quote}$5.json`],
+    ]),
+  ])("gives none on %s for %s", (platform, name) => {
+    expect(formatFileArgument(name, platform)).toBeUndefined();
   });
 
   const shells = ["bash", "zsh"].filter(

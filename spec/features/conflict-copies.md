@@ -257,7 +257,8 @@ Which value should the library have?
   bring about that `--allow-removals` is needed for a later copy, the command stops there with 2
 - Ctrl+C or Esc at any question, or Ctrl+C before or between them: `Cancelled.`, exit 2, nothing written for any copy.
   A SIGINT that comes while a plan is made is reported only when the event loop goes on, which can be after the question
-  has appeared; and one from elsewhere (`kill`) is no key for Ink. So an open question listens to the interruption signal, too
+  has appeared; and one from elsewhere (`kill`) is no key for Ink. So an open question listens to the interruption
+  signal, too
 - Enter does not answer for the first 0.6 s of a question, nor while it is held, also if its
   repeats arrive together (`ENTER_GUARD`). Before the confirmation,
   what was typed ahead is dropped in the same way, also if nothing was asked before it, so that it is only answered by
@@ -287,8 +288,8 @@ then `set-aside` takes it without `--force`.
    backups: the same content twice among them can come from many other things
 4. `ref conflicts merge`
 
-The paths and names are given as arguments for a shell ("`ref conflicts ignore`"); a path with characters that are not seen
-is shown with their numbers. The JSON has them as they are.
+The paths and names are given as arguments for a shell ("`ref conflicts ignore`"). A path that cannot be given so is
+shown without quotes, and characters that are not seen by their numbers. The JSON has the paths as they are.
 
 For this, the cache has a **record of each merge** (`merges`): the copy's hash; the **origin** of its run, which is the
 library's hash before the first write, and the time of the latest backup then (`since`); and the library's hash after the
@@ -641,13 +642,17 @@ file a name of one's own, or `set-aside`. A name mark stops holding, and the fil
 by name`), once the file is like the library while it was not when ignored: a client may have reused a name such as
 `library-<computer>.json` for a copy. Ignoring it by name again renews the mark for its present state. `--undo` takes
 both marks back, also given with `--by-name`, and tells that a merge of the copy was undone ("After the merge"). A
-command suggested in a message gives a name so that it can be pasted into bash, zsh and PowerShell: bare if none of them
-needs quotes for it, otherwise in double quotes (`"library (Taro's conflicted copy).json"`), which cmd.exe takes, too. With a
-character that is expanded even in these (`$`, a backquote, `!`, `"`, on POSIX `\`, on Windows `\\` and typographic
-double quotes), it is in single quotes, with an apostrophe as `'\''` on POSIX and doubled, for PowerShell, on Windows. A name
-with characters that are not seen is given as `<file>`, with the name after it.
+command suggested in a message gives a name so that it can be pasted into a shell:
 
-The marks are kept on this computer only. A name that is no copy beside the library is an error (exit 1); with `--undo`, it says that a copy that was set aside has to be put back first. stdout: `Ignoring
+- Bare if no shell needs quotes for it, otherwise in double quotes (`"library (Taro's conflicted copy).json"`)
+- In single quotes if bash, zsh or PowerShell would expand something in double quotes: `$`, a backquote, `!`, `"`, on
+  POSIX `\`, on Windows `\\`. Apostrophes are doubled in these on Windows, for PowerShell
+- As `<file>`, with the name after it, where it cannot be pasted into every shell as it is: a name with characters that
+  are not seen or with `“`, `”` or `„`; and of those in single quotes, one with an apostrophe or `‘`, `’`, `‚`, `‛` on
+  POSIX, and one with `&`, `|`, `<`, `>`, `^` or `%` on Windows
+
+The marks are kept on this computer only. A name that is no copy beside the library is an error (exit 1); with
+`--undo`, it says that a copy that was set aside has to be put back first. stdout: `Ignoring
 <name> until it changes.` / `Ignoring <name> by name, whatever its content.` / `No longer ignoring <name>.` / `<name>
 no longer counts as merged, and can be merged again.`
 

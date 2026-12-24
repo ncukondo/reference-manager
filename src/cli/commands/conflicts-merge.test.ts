@@ -1178,7 +1178,7 @@ describe("ref conflicts merge", () => {
       }
     };
     const ADVICE =
-      /^Nothing to merge from "?library \(1\)\.json"?: it was merged already\. If you have restored the library from a backup since, run 'ref conflicts ignore --undo "library \(1\)\.json"' first\.\n$/;
+      /^Nothing to merge from "?library \(1\)\.json"?: it was merged already\. If you have restored the library from a backup since, first run: ref conflicts ignore --undo "library \(1\)\.json"\n$/;
 
     it.each([false, true])(
       "in a known state only since its merge, is not said to miss nothing without ignore --undo, --keep: %s",
@@ -1389,7 +1389,7 @@ describe("ref conflicts merge", () => {
           forEachOrder(given, async (steps) => {
             await steps.merge();
             // One after another, as if only one was followed at first
-            const told = [...err().matchAll(/run 'ref conflicts ignore --undo "([^"]+)"' first/g)];
+            const told = [...err().matchAll(/first run: ref conflicts ignore --undo "([^"]+)"\n/g)];
             for (const [, name = ""] of told) {
               await handleConflictsIgnoreAction([name], { undo: true }, globalOpts());
               await steps.merge();
