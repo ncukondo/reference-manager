@@ -240,7 +240,7 @@ async function runAll(directory: string, commands: string[][]): Promise<void> {
 
 /**
  * The fixtures: `bare` has the references and the files that the examples name, `full` also
- * attachments: smith2024 a PDF, a Markdown file and supplement-data.xlsx, jones2023 a PDF.
+ * attachments: smith2024 a PDF, a Markdown file and supplement-data.xlsx, jones2023 a PDF; and a conflict copy.
  */
 async function setUp(bare: string, full: string): Promise<void> {
   for (const [name, content] of Object.entries(FILES)) {
@@ -265,6 +265,8 @@ async function setUp(bare: string, full: string): Promise<void> {
     ["attach", "add", "smith2024", "supplement.xlsx", "--role", "supplement", "--label", "data"],
   ]);
   rmSync(join(full, "backups"), { recursive: true, force: true });
+  // The conflict copy that the examples of `conflicts` name, with nothing in it that is missing
+  cpSync(join(full, "library.json"), join(full, "library-DESKTOP-1AB2C3D.json"));
 }
 
 /**
