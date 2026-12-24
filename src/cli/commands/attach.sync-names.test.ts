@@ -1,0 +1,257 @@
+/**
+ * What `ref attach sync` says about names that are taken or recorded more than once, and about what it
+ * cannot read (#200). With the real operation.
+ */
+
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
+import type { AttachmentFile } from "../../features/attachments/types.js";
+import { handleAttachSyncAction, syncNewFilesWithRolePrompt } from "./attach.js";
+
+const mockLoadConfig = vi.fn();
+const mockIsTTY = vi.fn(() => false);
+const mockAskConfirmation = vi.fn();
+const mockAskChoice = vi.fn();
+const mockSetExitCode = vi.fn();
+const mockCreateExecutionContext = vi.fn();
+
+vi.mock("../helpers.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../helpers.js")>();
+  return {
+    ...actual,
+    loadConfigWithOverrides: (...args: unknown[]) => mockLoadConfig(...args),
+    isTTY: () => mockIsTTY(),
+    askConfirmation: (...args: unknown[]) => mockAskConfirmation(...args),
+    askChoice: (...args: unknown[]) => mockAskChoice(...args),
+    setExitCode: (...args: unknown[]) => mockSetExitCode(...args),
+  };
+});
+
+vi.mock("../execution-context.js", () => ({
+  createExecutionContext: (...args: unknown[]) => mockCreateExecutionContext(...args),
+}));
+
+const DIRECTORY = "a-dir";
+const FULLTEXT = { filename: "fulltext.pdf", role: "fulltext" };
+const MMC1 = { filename: "supplement-mmc1.pdf", role: "supplement" };
+const LABELLED = { ...MMC1, label: "Table 1" };
+
+let base: string;
+let library: InMemoryLibrary;
+let stderr: string;
+
+const files = () => library.items[0]?.custom?.attachments?.files;
+const names = () => files()?.map((f) => f.filename);
+const inFolder = () => fs.readdirSync(join(base, DIRECTORY)).sort();
+const put = (...list: string[]) => {
+  for (const name of list) fs.writeFileSync(join(base, DIRECTORY, name), name);
+};
+const asked = () => mockAskConfirmation.mock.calls.map(([question]) => String(question).trim());
+
+function record(...list: AttachmentFile[]) {
+  const custom = { uuid: uuidOf("a"), attachments: { directory: DIRECTORY, files: list } };
+  library = new InMemoryLibrary([{ id: "a", type: "book", custom }]);
+  mockCreateExecutionContext.mockResolvedValue({ library });
+}
+
+async function sync(options = {}) {
+  stderr = "";
+  await handleAttachSyncAction("a", options, {});
+  return stderr;
+}
+
+beforeEach(() => {
+  base = fs.mkdtempSync(join(tmpdir(), "attach-sync-names-cli-"));
+  fs.mkdirSync(join(base, DIRECTORY));
+  put("fulltext.pdf");
+  record(FULLTEXT);
+  mockLoadConfig.mockResolvedValue({ attachments: { directory: base } });
+  stderr = "";
+  vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    stderr += String(chunk);
+    return true;
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  mockSetExitCode.mockReset();
+  mockIsTTY.mockReset().mockReturnValue(false);
+  mockAskConfirmation.mockReset();
+  mockAskChoice.mockReset();
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+describe("a new name that is taken", () => {
+  beforeEach(() => put("mmc1.pdf"));
+
+  it("gets a number if the list has the name of a missing file, in preview and result", async () => {
+    record(FULLTEXT, LABELLED);
+    expect(await sync()).toContain("rename: supplement-mmc1-2.pdf");
+    const output = await sync({ yes: true });
+    expect(output).toContain("supplement-mmc1-2.pdf (renamed from mmc1.pdf) → role: supplement\n");
+    expect(output).toContain(
+      "Missing 1 file (in metadata but not on disk):\n  supplement-mmc1.pdf"
+    );
+    expect(files()).toEqual([
+      FULLTEXT,
+      LABELLED,
+      { filename: "supplement-mmc1-2.pdf", role: "supplement" },
+    ]);
+    expect(inFolder()).toEqual(["fulltext.pdf", "supplement-mmc1-2.pdf"]);
+  });
+
+  it("is free if --fix removes the entry of the missing file", async () => {
+    record(FULLTEXT, LABELLED);
+    await sync({ yes: true, fix: true });
+    expect(files()).toEqual([FULLTEXT, MMC1]);
+  });
+
+  it("gets a number if a folder or a file in another case has the name", async () => {
+    put("Supplement-MMC1.pdf");
+    fs.mkdirSync(join(base, DIRECTORY, "supplement-mmc1-2.pdf"));
+    await sync({ yes: true });
+    expect(names()).toEqual(["fulltext.pdf", "Supplement-MMC1.pdf", "supplement-mmc1-3.pdf"]);
+  });
+
+  it("gets a number for the second of two new files, and keeps the label", async () => {
+    // Labels that give the same name
+    put("fulltext-v 2.pdf", "fulltext-v_2.pdf");
+    fs.rmSync(join(base, DIRECTORY, "mmc1.pdf"));
+    await sync({ yes: true });
+    expect(files()).toEqual([
+      FULLTEXT,
+      { filename: "supplement-v-2.pdf", role: "supplement", label: "v 2" },
+      { filename: "supplement-v-2-2.pdf", role: "supplement", label: "v_2" },
+    ]);
+  });
+
+  it("is shown with its number in the questions of a terminal", async () => {
+    record(FULLTEXT, LABELLED);
+    mockIsTTY.mockReturnValue(true);
+    mockAskChoice.mockResolvedValue("supplement");
+    mockAskConfirmation.mockImplementation(async (q) => !String(q).startsWith("Remove"));
+    await sync();
+    expect(asked()).toEqual([
+      "Remove missing files from metadata?",
+      "Rename mmc1.pdf → supplement-mmc1-2.pdf?",
+      "Add new files to metadata?",
+    ]);
+    expect(names()).toContain("supplement-mmc1-2.pdf");
+  });
+
+  it("is the free one after the missing file was removed in a terminal", async () => {
+    record(FULLTEXT, LABELLED);
+    mockIsTTY.mockReturnValue(true);
+    mockAskChoice.mockResolvedValue("supplement");
+    mockAskConfirmation.mockResolvedValue(true);
+    await sync();
+    expect(asked()[1]).toBe("Rename mmc1.pdf → supplement-mmc1.pdf?");
+    expect(files()).toEqual([FULLTEXT, MMC1]);
+  });
+});
+
+describe("a name recorded more than once", () => {
+  beforeEach(() => put(MMC1.filename));
+
+  it("is shown, and has one entry after --yes or --fix", async () => {
+    record(FULLTEXT, MMC1, MMC1);
+    expect(await sync()).toBe(
+      "Sync preview for a:\nRecorded more than once, with equal entries: 1 file\n  supplement-mmc1.pdf\n\nTo apply: ref attach sync a --yes\n"
+    );
+    expect(await sync({ yes: true })).toBe(
+      "Kept one of the equal entries of 1 file in metadata:\n  supplement-mmc1.pdf\n\nChanges applied.\n"
+    );
+    expect(files()).toEqual([FULLTEXT, MMC1]);
+    expect(await sync()).toBe("Already in sync.\n");
+
+    record(FULLTEXT, MMC1, MMC1);
+    expect(await sync({ fix: true })).toContain("Kept one of the equal entries of 1 file");
+    expect(files()).toEqual([FULLTEXT, MMC1]);
+  });
+
+  it.each([true, false])("is asked about in a terminal (answer: %s)", async (answer) => {
+    record(FULLTEXT, MMC1, MMC1);
+    mockIsTTY.mockReturnValue(true);
+    mockAskConfirmation.mockResolvedValue(answer);
+    expect(await sync()).toContain(answer ? "Changes applied." : "No changes made.");
+    expect(asked()).toEqual(["Keep only one entry of each?"]);
+    expect(files()).toHaveLength(answer ? 2 : 3);
+  });
+
+  it.each([true, false])("is asked about after `attach open` (answer: %s)", async (answer) => {
+    record(FULLTEXT, MMC1, MMC1);
+    mockAskConfirmation.mockResolvedValue(answer);
+    await syncNewFilesWithRolePrompt("a", base, undefined, { library } as never);
+    expect(asked()).toEqual(["Keep only one entry of each?"]);
+    expect(files()).toHaveLength(answer ? 2 : 3);
+  });
+
+  it("is reported with a way out if the entries differ, and not changed", async () => {
+    record(FULLTEXT, MMC1, LABELLED);
+    const notice = [
+      "Recorded 2 times with different entries, left as they are: supplement-mmc1.pdf",
+      "  role: supplement",
+      '  role: supplement, label: "Table 1"',
+    ].join("\n");
+    for (const options of [{}, { yes: true }, { fix: true }, { yes: true, fix: true }]) {
+      const output = await sync(options);
+      expect(output).toContain(notice);
+      expect(output).toContain("ref attach detach a supplement-mmc1.pdf\n");
+      expect(output).toContain("No changes made.");
+    }
+    expect(files()).toEqual([FULLTEXT, MMC1, LABELLED]);
+    expect(await sync({ uuid: true })).toContain(
+      "Error: Reference 'a' not found" // The identifier is no uuid here
+    );
+  });
+
+  it("says that --fix removes differing entries of a missing file", async () => {
+    fs.rmSync(join(base, DIRECTORY, MMC1.filename));
+    record(FULLTEXT, MMC1, LABELLED);
+    expect(await sync()).toContain("The file is missing: --fix removes these entries");
+    expect(await sync({ fix: true })).toBe(
+      "Removed 1 missing file from metadata:\n  supplement-mmc1.pdf\n\nChanges applied.\n"
+    );
+    expect(files()).toEqual([FULLTEXT]);
+  });
+});
+
+describe("what cannot be read", () => {
+  const putBrokenLink = (name: string) =>
+    fs.symlinkSync(join(base, "gone"), join(base, DIRECTORY, name), "junction");
+
+  it("is named, and its entry is kept", async () => {
+    putBrokenLink(MMC1.filename);
+    putBrokenLink("other.pdf");
+    record(FULLTEXT, MMC1);
+    const notice =
+      "Cannot read 2 entries of the folder:\n  other.pdf (a broken link)\n  supplement-mmc1.pdf (a broken link, its entry in metadata is kept)\n";
+    expect(await sync()).toBe(`${notice}\nNo changes made.\n`);
+    expect(await sync({ yes: true, fix: true })).toBe(`${notice}\nNo changes made.\n`);
+    expect(files()).toEqual([FULLTEXT, MMC1]);
+    expect(mockSetExitCode).toHaveBeenLastCalledWith(0);
+  });
+
+  it("is named once in a terminal, beside the changes", async () => {
+    putBrokenLink("other.pdf");
+    put("notes.md");
+    mockIsTTY.mockReturnValue(true);
+    mockAskConfirmation.mockResolvedValue(true);
+    expect((await sync()).match(/Cannot read/g)).toHaveLength(1);
+    expect(names()).toEqual(["fulltext.pdf", "notes.md"]);
+  });
+
+  it("is an error with exit code 1 if it is the folder", async () => {
+    fs.rmSync(join(base, DIRECTORY), { recursive: true });
+    putBrokenLink("");
+    expect(await sync({ fix: true })).toBe(
+      `Error: Cannot read the attachments directory ${DIRECTORY}: a broken link\n`
+    );
+    expect(mockSetExitCode).toHaveBeenCalledWith(1);
+    expect(files()).toEqual([FULLTEXT]);
+  });
+});

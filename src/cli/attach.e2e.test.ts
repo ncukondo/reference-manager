@@ -1605,6 +1605,78 @@ describe("Attach Command E2E", () => {
       });
     });
   });
+
+  describe("attach sync, names and unreadable entries (#200)", () => {
+    const id = "Smith-2024";
+    const mmc1 = { filename: "supplement-mmc1.pdf", role: "supplement" };
+    let folder: string;
+    const run = (...args: string[]) =>
+      runWithAttachments([...args, "--library", libraryPath, "--no-update-check"]);
+    const recorded = async () =>
+      JSON.parse(await fs.readFile(libraryPath, "utf-8"))[0].custom.attachments.files;
+
+    async function record(...files: { filename: string; role: string; label?: string }[]) {
+      const items = JSON.parse(await fs.readFile(libraryPath, "utf-8"));
+      items[0].custom.attachments = { directory: "Smith-2024-123e4567", files };
+      await fs.writeFile(libraryPath, JSON.stringify(items), "utf-8");
+    }
+
+    beforeEach(async () => {
+      folder = path.join(attachmentsDir, "Smith-2024-123e4567");
+      await fs.mkdir(folder);
+    });
+
+    it("should give a new file a free name, and keep the entry of an unreadable one", async () => {
+      const notes = { filename: "notes.md", role: "notes" };
+      const fulltext = { filename: "fulltext.pdf", role: "fulltext" };
+      await record(fulltext, mmc1, notes, notes);
+      for (const name of ["fulltext.pdf", "mmc1.pdf"]) {
+        await fs.writeFile(path.join(folder, name), name, "utf-8");
+      }
+      // A junction needs no privilege on Windows
+      await fs.symlink(path.join(testDir, "gone"), path.join(folder, "notes.md"), "junction");
+
+      const preview = await run("attach", "sync", id);
+      expect(preview.stderr).toContain("rename: supplement-mmc1-2.pdf");
+      expect(preview.stderr).toContain("notes.md (a broken link, its entry in metadata is kept)");
+
+      const applied = await run("attach", "sync", id, "--yes");
+      expect(applied.exitCode).toBe(0);
+      const added = { filename: "supplement-mmc1-2.pdf", role: "supplement" };
+      expect(await recorded()).toEqual([fulltext, mmc1, notes, added]);
+      expect(await fs.readFile(path.join(folder, added.filename), "utf-8")).toBe("mmc1.pdf");
+
+      expect((await run("attach", "sync", id, "--fix")).exitCode).toBe(0);
+      expect(await recorded()).toEqual([fulltext, notes, added]);
+    });
+
+    // The message of sync, the README and the CHANGELOG describe this way out
+    it.each([
+      { label: "Table 1", more: [], filename: "supplement-table-1.pdf" },
+      { label: "mmc1", more: ["--force"], filename: "supplement-mmc1.pdf" },
+    ])("should allow to keep one of entries that differ (label: $label)", async (entry) => {
+      const { label, more, filename } = entry;
+      const notes = { filename: "notes.md", role: "notes" };
+      await fs.writeFile(path.join(folder, "notes.md"), "notes", "utf-8");
+      await record(notes, mmc1, { ...mmc1, label });
+      const file = path.join(folder, mmc1.filename);
+      await fs.writeFile(file, "content", "utf-8");
+      const shown = await run("attach", "sync", id, "--yes");
+      expect(shown.stderr).toContain(`ref attach detach ${id} supplement-mmc1.pdf`);
+      expect(await recorded()).toHaveLength(3);
+
+      expect((await run("attach", "detach", id, mmc1.filename)).exitCode).toBe(0);
+      const add = ["attach", "add", id, file, "--role", "supplement", "--label", label, "--move"];
+      if (more.length > 0) {
+        const refused = await run(...add);
+        expect(refused.stderr).toContain("is in the folder but not recorded");
+      }
+      expect((await run(...add, ...more)).exitCode).toBe(0);
+      expect(await recorded()).toEqual([notes, { filename, role: "supplement", label }]);
+      expect(await fs.readdir(folder)).toEqual(["notes.md", filename]);
+      expect(await fs.readFile(path.join(folder, filename), "utf-8")).toBe("content");
+    });
+  });
 });
 
 const CLI_PATH = path.resolve("bin/cli.js");
