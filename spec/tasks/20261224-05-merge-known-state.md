@@ -34,13 +34,13 @@ beside the library cannot merge it.
 
 ## Steps (TDD: failing test first, see `spec/guidelines/testing.md`)
 
-- [ ] The five steps of the issue as a failing test
-- [ ] Specs and ADR-019, then the merge of a named known state
-- [ ] Texts, README (en/ja), CHANGELOG
-- [ ] The steps of the issue once with the CLI, in temporary folders
+- [x] The five steps of the issue as a failing test
+- [x] Specs and ADR-019, then the merge of a named known state
+- [x] Texts, README (en/ja), CHANGELOG
+- [x] The steps of the issue once with the CLI, in temporary folders
 
 ## Completion Checklist
 
-- [ ] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
-- [ ] Specs, README (en/ja) and CHANGELOG.md updated
-- [ ] PR created
+- [x] Unit tests, lint, typecheck and build pass; the e2e files concerned pass locally, all e2e in CI
+- [x] Specs, README (en/ja) and CHANGELOG.md updated
+- [x] PR created
