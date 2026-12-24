@@ -4,7 +4,7 @@ import type { CslItem } from "../../core/csl-json/types.js";
 import { compareWithRecord } from "./agency-comparator.js";
 import { type AgencyRecord, readJalcRecord } from "./agency-record.js";
 import { compareMetadata } from "./metadata-comparator.js";
-import { isTitleSimilar } from "./metadata-similarity.js";
+import { type Likeness, compareTitles } from "./metadata-similarity.js";
 import { isSameContainerTitle, isSameNumber, isSameText } from "./notation.js";
 
 describe("only another notation", () => {
@@ -121,12 +121,15 @@ describe("a Japanese title", () => {
 });
 
 it.each([
-  ["Nursing education", "Nutrition education", false],
-  ["Education", "Educations", false],
-  ["A study of samples", "A study of examples", true],
-])("English titles are compared by words as before: %s, %s", (a, b, expected) => {
-  expect(isTitleSimilar(a, b)).toBe(expected);
-});
+  ["Nursing education", "Nutrition education", "different"],
+  ["Education", "Educations", "different"],
+  ["A study of samples", "A study of examples", "similar"],
+] as [string, string, Likeness][])(
+  "English titles are compared by words as before: %s, %s",
+  (a, b, expected) => {
+    expect(compareTitles(a, b)).toBe(expected);
+  }
+);
 
 describe("one author", () => {
   const title = "架空の教育に関する研究";
@@ -196,4 +199,40 @@ it("does not take a journal in old characters for a sign of another work", () =>
     volume: "12",
   };
   expect(classify(fields, data).classification).toBe("metadata_outdated");
+});
+
+describe("a journal with a similar name, if neither title nor authors can be compared", () => {
+  const fields = { title: "Imaginary", author: [{ family: "Mihon", given: "Taro" }] };
+  const data = (journal_title_name: string) => ({
+    title_list: [{ title: "架空" }],
+    creator_list: [{ names: [{ last_name: "見本", first_name: "太郎" }] }],
+    journal_title_name_list: [{ journal_title_name, type: "full" }],
+    ...REST,
+  });
+  const NAMES = [
+    ["架空内科学会雑誌", "架空外科学会雑誌"],
+    ["看護教育", "医学教育"],
+  ] as const;
+
+  it.each(NAMES)("%s and %s: a mismatch if the other fields differ, too", (local, remote) => {
+    const other = { ...fields, "container-title": local, ...OTHER };
+    expect(classify(other, data(remote)).classification).toBe("metadata_mismatch");
+    // Two of the others are enough
+    const { issued: _issued, ...withoutDate } = other;
+    expect(classify(withoutDate, data(remote)).classification).toBe("metadata_mismatch");
+  });
+
+  it.each([...NAMES, ["架空學會雑誌", "架空学会雑誌"]])(
+    "%s and %s: outdated if another field is the same, or only one differs",
+    (local, remote) => {
+      const same = { ...fields, "container-title": local, ...LOCAL };
+      for (const change of [{}, { volume: "88" }, { volume: "88", page: "901" }]) {
+        expect(classify({ ...same, ...change }, data(remote)).classification).toBe(
+          "metadata_outdated"
+        );
+      }
+      const onlyVolume = { ...fields, "container-title": local, volume: "88" };
+      expect(classify(onlyVolume, data(remote)).classification).toBe("metadata_outdated");
+    }
+  );
 });

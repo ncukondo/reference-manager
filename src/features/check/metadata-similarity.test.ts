@@ -1,93 +1,93 @@
 import { describe, expect, it } from "vitest";
-import { isAuthorSimilar, isTitleSimilar } from "./metadata-similarity.js";
+import { compareTitles, isAuthorSimilar } from "./metadata-similarity.js";
 
-describe("isTitleSimilar", () => {
+describe("compareTitles", () => {
   it("should return similar for identical titles", () => {
-    const result = isTitleSimilar(
+    const result = compareTitles(
       "Effect of Drug X on Blood Pressure",
       "Effect of Drug X on Blood Pressure"
     );
-    expect(result).toBe(true);
+    expect(result).toBe("similar");
   });
 
   it("should return similar when subtitle is added", () => {
-    const result = isTitleSimilar(
+    const result = compareTitles(
       "Effect of Drug X on Blood Pressure",
       "Effect of Drug X on Blood Pressure: A Randomized Trial"
     );
-    expect(result).toBe(true);
+    expect(result).toBe("similar");
   });
 
   it("should return similar when title is significantly extended", () => {
-    const result = isTitleSimilar(
+    const result = compareTitles(
       "Deep Learning Methods",
       "Deep Learning Methods for Natural Language Processing and Computer Vision"
     );
-    expect(result).toBe(true);
+    expect(result).toBe("similar");
   });
 
   it("should return mismatched for completely different titles", () => {
-    const result = isTitleSimilar(
+    const result = compareTitles(
       "Quantum Mechanics in Modern Physics",
       "Economic Growth in Developing Countries"
     );
-    expect(result).toBe(false);
+    expect(result).toBe("different");
   });
 
   it("should return mismatched for same-field different papers", () => {
-    const result = isTitleSimilar(
+    const result = compareTitles(
       "Deep Learning for Image Classification",
       "Reinforcement Learning for Image Segmentation"
     );
-    expect(result).toBe(false);
+    expect(result).toBe("different");
   });
 
   it("should return similar for typo corrections", () => {
-    const result = isTitleSimilar(
+    const result = compareTitles(
       "Effect of Drg X on Blod Pressure in Hypertensive Patients",
       "Effect of Drug X on Blood Pressure in Hypertensive Patients"
     );
-    expect(result).toBe(true);
+    expect(result).toBe("similar");
   });
 
   it("should return mismatched for short title with coincidental overlap", () => {
     // Short titles where overlap is coincidental
-    const result = isTitleSimilar("Machine Learning", "Machine Translation");
-    expect(result).toBe(false);
+    const result = compareTitles("Machine Learning", "Machine Translation");
+    expect(result).toBe("different");
   });
 
   it("should handle empty local title gracefully", () => {
-    const result = isTitleSimilar("", "Some Remote Title");
-    expect(result).toBe(true);
+    const result = compareTitles("", "Some Remote Title");
+    expect(result).toBe("similar");
   });
 
   it("should handle empty remote title gracefully", () => {
-    const result = isTitleSimilar("Some Local Title", "");
-    expect(result).toBe(true);
+    const result = compareTitles("Some Local Title", "");
+    expect(result).toBe("similar");
   });
 
   it("should handle both titles empty", () => {
-    const result = isTitleSimilar("", "");
-    expect(result).toBe(true);
+    const result = compareTitles("", "");
+    expect(result).toBe("similar");
   });
 
   it("should handle undefined titles gracefully", () => {
-    expect(isTitleSimilar(undefined, "Remote Title")).toBe(true);
-    expect(isTitleSimilar("Local Title", undefined)).toBe(true);
-    expect(isTitleSimilar(undefined, undefined)).toBe(true);
+    expect(compareTitles(undefined, "Remote Title")).toBe("similar");
+    expect(compareTitles("Local Title", undefined)).toBe("similar");
+    expect(compareTitles(undefined, undefined)).toBe("similar");
   });
 
   it("should ignore case and diacritics differences", () => {
-    const result = isTitleSimilar(
+    const result = compareTitles(
       "Étude des Propriétés Magnétiques",
       "Etude des Proprietes Magnetiques"
     );
-    expect(result).toBe(true);
+    expect(result).toBe("similar");
   });
 
   it("should ignore punctuation differences", () => {
-    const result = isTitleSimilar("Effect of Drug X: A Study", "Effect of Drug X - A Study");
-    expect(result).toBe(true);
+    const result = compareTitles("Effect of Drug X: A Study", "Effect of Drug X - A Study");
+    expect(result).toBe("similar");
   });
 });
 

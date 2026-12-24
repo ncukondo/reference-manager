@@ -324,8 +324,10 @@ record can have the title, the authors and the journal in several languages, or 
 **Mismatch**: a title or authors that could be compared decide as below. If both have one author, the name can be in another
 spelling: a Japanese one with one other character (`髙橋`, `高橋`), or another romanization (`Omihon` and `Ohmihon`, `si` and
 `shi`). That alone is no mismatch if the title is the same, or no other field that both have differs. If neither could, the reference is a `metadata_mismatch`
-only if at least two of journal, year (by more than one), volume and pages differ, and none of them is the same. So a wrong
-registration is found, but never from the language alone.
+only if at least two of journal, year (by more than one), volume and pages differ, and none of them is the same. A journal
+that differs, but has a similar Japanese name (from 0.5, see below), counts for neither: it can be the same in old characters
+(`醫學`, `医学`) or another one (`内科`, `外科`), which only the other fields tell. So a wrong registration is found, but never
+from the language alone.
 
 `--fix` asks for the record again and takes the values in the same way, so an English title is never replaced by the
 Japanese one or the reverse. If they are not those that were shown, nothing is written.

@@ -99,9 +99,6 @@ export function compareTitles(local: string | undefined, remote: string | undefi
   return compareCharacters(local, remote);
 }
 
-export const isTitleSimilar = (local: string | undefined, remote: string | undefined): boolean =>
-  compareTitles(local, remote) === "similar";
-
 const normalizeName = (name: string): string => normalize(toPlainText(name));
 
 /** A family name with the first initial */

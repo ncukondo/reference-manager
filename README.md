@@ -531,7 +531,7 @@ describes it. If the published DOI is already in your library, the existing reco
 retracted without `ref check` noticing; the line below it says why:
 - The DOI is registered with an agency other than Crossref, such as JaLC (J-STAGE) or DataCite: `ref check`
   compares its metadata, but only Crossref publishes updates such as retractions. Such a reference is never `[OK]`;
-  check for a retraction on the publisher's page
+  check for a retraction on the publisher's page.
   If the agency has no record to give, the line says that the metadata was not compared either
 - The DOI is not registered, PubMed does not have the PMID, or the PMID is malformed: the identifier may be mistyped.
   After you correct it, the next run asks again

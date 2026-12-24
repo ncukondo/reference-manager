@@ -224,7 +224,8 @@ const yearOf = (issued: { "date-parts"?: number[][] } | undefined) =>
 /**
  * Whether a reference is that of another work although neither title nor authors could be compared:
  * at least two of journal, year, volume and pages differ, and none of them is the same. The issue does not
- * count, as its small numbers are often the same by chance, nor years next to each other.
+ * count, as its small numbers are often the same by chance, nor years next to each other. A journal with a
+ * similar Japanese name counts for neither, as it can be the same in old characters or another journal.
  */
 function isOtherWork(
   local: LocalMetadataFields,
@@ -237,11 +238,13 @@ function isOtherWork(
     volume: [local.volume, remote.volume],
     page: [local.page, remote.page],
   };
-  const both = Object.entries(pairs).filter(([, [a, b]]) => a && b);
-  const differing = both.filter(([field, [a, b]]) => {
-    if (field === "container-title" && isJournalInOtherSpelling(String(a), String(b))) return false;
-    return fieldDiffs.some((diff) => diff.field === field);
+  const differs = (field: string) => fieldDiffs.some((diff) => diff.field === field);
+  const both = Object.entries(pairs).filter(([field, [a, b]]) => {
+    if (!a || !b) return false;
+    const isJournal = field === "container-title";
+    return !(isJournal && differs(field) && isJournalInOtherSpelling(String(a), String(b)));
   });
+  const differing = both.filter(([field]) => differs(field));
   const isFar = Math.abs(yearOf(local.issued) - yearOf(remote.issued)) > 1;
   const counted = differing.filter(([field]) => field !== "issued" || isFar);
   return both.length === differing.length && counted.length >= 2;
