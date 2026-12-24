@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `ref conflicts merge --base <file>` refuses a file with just the content of the copy (exit code 1): little or nothing would be
+  taken from the copy (#215)
+- Scripts that pass all names of `ref conflicts` to `ref conflicts merge`: those in a `known state` were skipped so far, and
+  are merged now. With `--prefer copy --yes`, they set fields back to older values, also those just taken from another copy
+  of the command. Pass only names with the verdict `has-changes`, or no names (#215)
+
+### Fixed
+
+- **`ref conflicts merge <file>` merges a version that the library has had before on this computer** (`known state`), if you
+  name it (#215). If a sync client had replaced the library by a version without your changes, the right one from the version
+  history could not be merged: `ref` said that nothing in it was missing
+  - It is merged without a common ancestor: nothing is removed. References, tags and attachment entries that were removed since
+    come back without a question, and the plan lists them. Each other field that differs is a conflict. If the library has all of it, nothing is merged
+  - With several files, those in a known state are merged after the others
+  - `ref conflicts` no longer says that nothing in such a copy is missing, but how to merge it
+
 ## [0.41.0] - 2026-12-24
 
 Breaking changes, each described below:

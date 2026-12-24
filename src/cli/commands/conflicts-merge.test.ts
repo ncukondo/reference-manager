@@ -158,6 +158,14 @@ describe("ref conflicts merge", () => {
     await opened.write((draft) => draft.update(id, fields));
   };
 
+  const add = async (...items: unknown[]) => {
+    const backup = { directory: backupDir, maxGenerations: 50, maxAgeDays: 365 };
+    const opened = await Library.load(libraryPath, { backup });
+    await opened.write((draft) => {
+      for (const item of items) draft.add(item as CslItem);
+    });
+  };
+
   beforeEach(async () => {
     answer = undefined;
     whileAsked = undefined;
@@ -1178,7 +1186,7 @@ describe("ref conflicts merge", () => {
       }
     };
     const ADVICE =
-      /^Nothing to merge from "?library \(1\)\.json"?: it was merged already\. If you have restored the library from a backup since, first run: ref conflicts ignore --undo "library \(1\)\.json"\n$/;
+      /^Nothing to merge from "?library \(1\)\.json"?: it was merged already\. If you have restored the library from a backup since, or a sync client has replaced it, first run: ref conflicts ignore --undo "library \(1\)\.json"\n$/;
 
     it.each([false, true])(
       "in a known state only since its merge, is not said to miss nothing without ignore --undo, --keep: %s",
@@ -1203,7 +1211,7 @@ describe("ref conflicts merge", () => {
         stdout.mockClear();
         await handleConflictsListAction({}, globalOpts());
         expect(out()).toContain("known state, merged");
-        expect(out()).not.toContain("nothing in it is missing");
+        expect(out()).not.toContain("in a known state has the content");
 
         // Nothing is lost: it is kept, compressed
         await handleConflictsSetAsideAction([], {}, globalOpts());
@@ -1257,7 +1265,7 @@ describe("ref conflicts merge", () => {
       writeCopy("library-PC.json", cleanCopy());
       await run({ keep: true });
       await handleConflictsIgnoreAction(["library-PC.json"], { undo: true }, globalOpts());
-      expect(out()).toContain("If you have not yet restored the backup from before the merge");
+      expect(out()).toContain("If you are undoing the merge and have not yet restored the backup");
       const before = readFileSync(libraryPath, "utf-8");
       await run({ keep: true });
       expect(readFileSync(libraryPath, "utf-8")).toBe(before);
@@ -1651,11 +1659,312 @@ describe("ref conflicts merge", () => {
     expect(library()).toEqual([]);
   });
 
-  it("has nothing to merge from a copy in a known state", async () => {
-    writeFileSync(join(testDir, "library-PC.json"), readFileSync(libraryPath));
-    await run({}, ["library-PC.json"]);
-    expect(err()).toContain("Nothing to merge from library-PC.json: the library has had this");
-    expect(process.exitCode).toBe(0);
+  describe("a copy in a known state", () => {
+    const NAME = "library (1).json";
+    const WHY =
+      "  What was removed from the library since then comes back, and you decide about each field that differs (no common ancestor is used, as the library has had this content)\n";
+    const copyLibrary = (name = NAME) =>
+      writeFileSync(join(testDir, name), readFileSync(libraryPath));
+    const setTime = (name: string, time: string) =>
+      utimesSync(join(testDir, name), new Date(time), new Date(time));
+    const list = async () => {
+      stdout.mockClear();
+      await handleConflictsListAction({ output: "json" }, globalOpts());
+      return JSON.parse(out()).copies;
+    };
+    const backupOf = (path: string) => {
+      const hash = computeHash(readFileSync(path));
+      const directory = getLibraryBackupDirectory(libraryPath, backupDir);
+      const backup = listBackups(directory).find((entry) => hash.startsWith(entry.hash));
+      if (!backup) throw new Error("No backup has this content");
+      return backup.path;
+    };
+    /** The version that a sync client puts in the place of the library: without what was changed here */
+    const replaceLibrary = (items: unknown[] = [reference("a"), reference("b"), reference("c")]) =>
+      writeFileSync(libraryPath, JSON.stringify(items));
+
+    /**
+     * Changes a and adds x and a tag here, writes on, and gets another version by sync, which has none of
+     * it. Then the version with the changes is put beside the library, from the version history
+     */
+    const loseChanges = async (replacement?: unknown[]) => {
+      await update("b", { custom: { tags: ["mine"] } as never });
+      await add(reference("x"));
+      copyLibrary();
+      await update("c", { note: "Written on" });
+      replaceLibrary(replacement);
+    };
+
+    it("is merged two-way if it is named, so that changes gone from the library come back", async () => {
+      await loseChanges();
+      expect(await list()).toMatchObject([{ name: NAME, verdict: "known-state" }]);
+
+      const { copies } = await runJson({ dryRun: true, prefer: "copy" }, [NAME]);
+      expect(copies).toMatchObject([
+        {
+          base: null,
+          status: "planned",
+          removed: [],
+          omitted: [],
+          added: [{ id: "x", wasInBackup: true }],
+          conflicts: [{ id: "a", field: "title", library: "Title a", copy: "From A" }],
+        },
+      ]);
+
+      choices = [COPYS];
+      answer = true;
+      await run({ yes: false }, [NAME]);
+      expect([err(), process.exitCode]).toEqual(["", 0]);
+      expect(conflictQuestions).toHaveLength(1);
+      expect(out()).toContain(WHY);
+      expect(out()).toContain(
+        "  Tags and attachments that come back, as the library does not have them now: 1\n    b custom.tags: mine (copy)\n"
+      );
+      expect(out()).not.toContain("Values that only one side has, kept");
+      expect(out()).toContain("Added again");
+      expect(titles()).toEqual(["From A", "Title b", "Title c", "Title x"]);
+      expect(library()[1]?.custom?.tags).toEqual(["mine"]);
+      // Set aside as any other
+      expect(existsSync(join(testDir, NAME))).toBe(false);
+    });
+
+    it("is left out if it is not named", async () => {
+      await loseChanges();
+      const before = readFileSync(libraryPath);
+      await run();
+      expect([out(), err()]).toEqual(["No conflict copy with changes to merge.\n", ""]);
+      expect(readFileSync(libraryPath)).toEqual(before);
+    });
+
+    it("has nothing to merge if it is the same as the library", async () => {
+      copyLibrary();
+      for (const options of [{}, { base: false }]) {
+        await run(options, [NAME]);
+        expect(err()).toBe(`Nothing to merge from ${NAME}: it is the same as the library now.\n`);
+        expect(process.exitCode).toBe(0);
+      }
+      expect(existsSync(join(testDir, NAME))).toBe(true);
+    });
+    it.each([undefined, true])(
+      "has nothing to merge if the library has all of it, terminal: %s",
+      async (terminal) => {
+        answer = terminal;
+        copyLibrary();
+        await add(reference("d"));
+        const before = readFileSync(libraryPath);
+
+        await run({ yes: false }, [NAME]);
+        expect(err()).toBe(
+          `Nothing to merge from ${NAME}: the library has all that is in it. To move it out of the folder: ref conflicts set-aside "${NAME}"\n`
+        );
+        expect([process.exitCode, questions]).toEqual([0, []]);
+        expect(await runJson({}, [NAME])).toMatchObject({ copies: [] });
+        expect(readFileSync(libraryPath)).toEqual(before);
+        expect(existsSync(join(testDir, NAME))).toBe(true);
+      }
+    );
+
+    describe("of which another copy of the run brings all", () => {
+      const SECOND = "library (2).json";
+      const NOTHING_LEFT = `Nothing to merge from ${SECOND}: nothing is left to merge from it after the copies before it.\n`;
+      const HAS_ALL = `Nothing to merge from ${SECOND}: the library has all that is in it. To move it out of the folder: ref conflicts set-aside "${SECOND}"\n`;
+      const files = [NAME, SECOND];
+      beforeEach(async () => {
+        await loseChanges([reference("a", { title: "From A" }), reference("b"), reference("c")]);
+        writeFileSync(join(testDir, SECOND), readFileSync(join(testDir, NAME)));
+        setTime(NAME, "2026-03-01T00:00:00Z");
+        setTime(SECOND, "2026-03-02T00:00:00Z");
+      });
+
+      it("does not say that the library has it before that is written", async () => {
+        await run({ dryRun: true }, files);
+        expect([process.exitCode, err()]).toEqual([0, NOTHING_LEFT]);
+
+        // Refused, as a third one has a conflict
+        writeCopy("library-PC.json", [
+          reference("a", { title: "Theirs" }, T1),
+          reference("b"),
+          reference("c"),
+        ]);
+        await run({ base: false }, [...files, "library-PC.json"]);
+        expect(process.exitCode).toBe(2);
+        expect(err()).toContain(NOTHING_LEFT);
+        expect(err()).not.toContain("the library has all");
+        rmSync(join(testDir, "library-PC.json"));
+
+        answer = false;
+        await run({ yes: false }, files);
+        expect([process.exitCode, err()]).toEqual([2, `${NOTHING_LEFT}Cancelled.\n`]);
+      });
+
+      it("says so once it is written, also after the question", async () => {
+        const before = readFileSync(libraryPath);
+        const content = readFileSync(join(testDir, NAME));
+        await run({}, files);
+        expect([process.exitCode, err()]).toEqual([0, HAS_ALL]);
+        expect(titles()).toContain("Title x");
+
+        writeFileSync(libraryPath, before);
+        writeFileSync(join(testDir, NAME), content);
+        setTime(NAME, "2026-03-01T00:00:00Z");
+        await handleConflictsIgnoreAction(files, { undo: true }, globalOpts());
+        answer = true;
+        await run({ yes: false }, files);
+        expect([process.exitCode, err()]).toEqual([0, NOTHING_LEFT + HAS_ALL]);
+      });
+    });
+
+    it("can be merged again if the library is replaced again, without restoring a backup", async () => {
+      await loseChanges();
+      const content = readFileSync(join(testDir, NAME));
+      await run({ prefer: "copy" }, [NAME]);
+      await update("c", { note: "Later" });
+      replaceLibrary([reference("a"), reference("b", { note: "Again" }), reference("c")]);
+      writeFileSync(join(testDir, NAME), content);
+      stdout.mockClear();
+      await handleConflictsListAction({}, globalOpts());
+      expect(out()).toContain(
+        "If you have restored the library from a backup since, or a sync client has replaced it,"
+      );
+      await run({}, [NAME]);
+      expect(err()).toContain("or a sync client has replaced it, first run: ref conflicts ignore");
+      stdout.mockClear();
+      await handleConflictsIgnoreAction([NAME], { undo: true }, globalOpts());
+      expect(out()).toContain("If you are undoing the merge and have not yet restored the backup");
+      await run({ prefer: "copy" }, [NAME]);
+      expect(process.exitCode).toBe(0);
+      expect(titles()).toEqual(["From A", "Title b", "Title c", "Title x"]);
+    });
+
+    it("has nothing to merge if only uuids and times were given since", async () => {
+      // Not written by ref: its first write gives uuids and times
+      const { custom: _custom, ...plain } = reference("plain");
+      replaceLibrary([plain]);
+      copyLibrary();
+      await add(reference("d"));
+      expect(await list()).toMatchObject([{ verdict: "known-state" }]);
+      await run({}, [NAME]);
+      expect(err()).toContain("the library has all that is in it");
+      expect(existsSync(join(testDir, NAME))).toBe(true);
+    });
+
+    it("keeps to --base, but not to one with its own content", async () => {
+      await loseChanges();
+      const own = backupOf(join(testDir, NAME));
+      const before = readFileSync(libraryPath);
+      for (const base of [own, join(testDir, NAME)]) {
+        await run({ base, prefer: "copy" }, [NAME]);
+        expect(process.exitCode).toBe(1);
+        expect(err()).toContain(`The file given with --base has the same content as ${NAME}`);
+        expect(err()).toContain("little or nothing would be taken from the copy");
+        expect(readFileSync(libraryPath)).toEqual(before);
+      }
+      // The oldest one, which the library is like again: all that differs was changed in the copy
+      const backups = listBackups(getLibraryBackupDirectory(libraryPath, backupDir));
+      const { path = "" } = backups.at(-1) ?? {};
+      const { copies } = await runJson({ base: path, dryRun: true }, [NAME]);
+      expect(copies).toMatchObject([{ base: { path }, conflicts: [], added: [{ id: "x" }] }]);
+    });
+
+    it("comes after the copies with changes, whatever its time, and gives back what they remove", async () => {
+      rmSync(backupDir, { recursive: true });
+      const all = [reference("a"), reference("b"), reference("c"), reference("x")];
+      replaceLibrary(all);
+      await update("a", { title: "From A" });
+      copyLibrary();
+      setTime(NAME, "2026-03-01T00:00:00Z");
+      await update("a", { note: "Written on" });
+      // The other computer has removed x and changed c
+      writeCopy("library-PC.json", [...all.slice(0, 2), reference("c", { note: "Theirs" }, T1)]);
+
+      const files = [NAME, "library-PC.json"];
+      const { copies } = await runJson({ prefer: "library" }, files);
+      expect(process.exitCode).toBe(0);
+      expect(copies).toMatchObject([
+        { name: "library-PC.json", base: { differences: 2 }, removed: [{ id: "x" }] },
+        { name: NAME, base: null, added: [{ id: "x", wasInBackup: true }] },
+      ]);
+      expect(library()).toMatchObject([
+        { title: "From A", note: "Written on" },
+        { id: "b" },
+        { note: "Theirs" },
+        { id: "x" },
+      ]);
+    });
+
+    it("is merged in its own way beside a copy with changes", async () => {
+      await loseChanges();
+      writeCopy("library-PC.json", [
+        reference("a"),
+        reference("b"),
+        reference("c", { note: "Theirs" }, T1),
+      ]);
+      setTime(NAME, "2026-03-01T00:00:00Z");
+      const files = [NAME, "library-PC.json"];
+      const { copies } = await runJson({ dryRun: true, prefer: "library" }, files);
+      expect(copies).toMatchObject([
+        { name: "library-PC.json", base: { path: expect.any(String) } },
+        { name: NAME, base: null, added: [{ id: "x" }] },
+      ]);
+      await run({ prefer: "library" }, files);
+      expect(process.exitCode).toBe(0);
+      expect(titles()).toEqual(["Title a", "Title b", "Title c", "Title x"]);
+      expect(library()[2]?.note).toBe("Theirs");
+      expect(out()).toMatch(
+        /And merge again: ref conflicts merge library-PC\.json "library \(1\)\.json"\n/
+      );
+    });
+
+    it("needs no --allow-removals itself, but is not written if another copy does", async () => {
+      rmSync(backupDir, { recursive: true });
+      const many = Array.from({ length: 12 }, (_, i) => reference(`r${i}`));
+      replaceLibrary(many);
+      await update("r0", { note: "Here" });
+      copyLibrary();
+      await update("r0", { note: "Later" });
+      replaceLibrary(many.slice(0, 3));
+      await run({ prefer: "library", dryRun: true }, [NAME]);
+      expect([process.exitCode, err()]).toEqual([0, ""]);
+
+      replaceLibrary(many);
+      await update("r0", { note: "Later" });
+      const before = readFileSync(libraryPath);
+      writeCopy("library-PC.json", many.slice(0, 3));
+      await run({ prefer: "library" }, [NAME, "library-PC.json"]);
+      expect(process.exitCode).toBe(2);
+      expect(err()).toContain("--allow-removals");
+      expect(readFileSync(libraryPath)).toEqual(before);
+    });
+
+    it.each([false, true])(
+      "counts as merged after that, and can be merged again after the undoing, --keep: %s",
+      async (keep) => {
+        await loseChanges();
+        const content = readFileSync(join(testDir, NAME));
+        const before = readFileSync(libraryPath);
+        await run({ prefer: "copy", keep }, [NAME]);
+        const text = out();
+        const merged = library();
+        expect(titles()).toContain("Title x");
+
+        // Also if a sync client brings it back
+        writeFileSync(join(testDir, NAME), content);
+        expect(await list()).toMatchObject([{ verdict: "known-state", merged: true }]);
+        await run({ prefer: "copy" }, [NAME]);
+        expect(err()).toContain("it was merged already");
+
+        writeFileSync(libraryPath, before);
+        await run({ prefer: "copy" }, [NAME]);
+        expect(err()).toContain("first run: ref conflicts ignore --undo");
+        const { names } = readUndoSteps(text);
+        await handleConflictsIgnoreAction(names, { undo: true }, globalOpts());
+        // Without its name, it would be left out
+        expect(text).toContain(`And merge again: ref conflicts merge "${NAME}"\n`);
+        await run({ prefer: "copy" }, [NAME]);
+        expect(process.exitCode).toBe(0);
+        expect(library()).toEqual(merged);
+      }
+    );
   });
 
   it("refuses unknown values, and a library that cannot be loaded", async () => {

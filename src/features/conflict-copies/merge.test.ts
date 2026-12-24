@@ -151,7 +151,8 @@ describe("merging a conflict copy", () => {
       const found = await conflictOf(copy, "library-PCX.json");
       const pc = library === libraryPath ? "A" : "B";
       const opened = await Library.load(library, { backup: settings(pc) });
-      const [made] = await planMerges(opened, [found], {
+      // It was compared with the library of A, which can be the copy here
+      const [made] = await planMerges(opened, [{ ...found, verdict: "has-changes" }], {
         libraryPath: library,
         backup: settings(pc),
         ...(prefer && { decide: () => prefer }),
@@ -252,8 +253,10 @@ describe("merging a conflict copy", () => {
       await update("A", "a", { title: "From A" });
       await update("B", "b", { title: "From B" });
       // B syncs first, so A's version is renamed, and merged into B's
-      const own = await copyOf(libraryPath, "library-PCA.json");
+      const versionOfA = join(directory, "a.json");
+      renameSync(libraryPath, versionOfA);
       writeFileSync(libraryPath, readFileSync(pcB));
+      const own = await copyOf(versionOfA, "library-PCA.json");
       await mergeOn("A", [own]);
       expect(Object.keys(titles()).sort()).toEqual(["a", "b", "c", "new"]);
 

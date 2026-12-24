@@ -334,12 +334,13 @@ describe("chooseBase", () => {
   it("reads a file that the user chose, compressed or not", async () => {
     const sides = { library: read([a]), copy: read([changed("a", 10)]) };
     const [backup] = backUp([[10, [a]]]);
+    const copy = { name: "library-PC.json", hash: "of another content" };
     const plain = join(directory, "plain.json");
     writeFileSync(plain, JSON.stringify([a]));
     for (const path of [backup?.path ?? "", plain]) {
-      expect(await readChosenBase(path, sides)).toMatchObject({ path, differences: 1 });
+      expect(await readChosenBase(path, sides, copy)).toMatchObject({ path, differences: 1 });
     }
     writeFileSync(plain, "{}");
-    await expect(readChosenBase(plain, sides)).rejects.toThrow(/plain\.json/);
+    await expect(readChosenBase(plain, sides, copy)).rejects.toThrow(/plain\.json/);
   });
 });
