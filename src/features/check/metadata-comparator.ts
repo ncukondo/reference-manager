@@ -3,7 +3,7 @@
  */
 
 import type { RemoteMetadata } from "./crossref-client.js";
-import { isAuthorSimilar, isTitleSimilar } from "./metadata-similarity.js";
+import { compareTitles, isAuthorSimilar, isNearName } from "./metadata-similarity.js";
 import {
   type AuthorName,
   isSameAuthors,
@@ -165,22 +165,64 @@ function pairFields(
   ];
 }
 
+/** Whether another field that both have really differs, apart from a journal in another spelling */
+function isContradicted(fieldDiffs: FieldDiff[]): boolean {
+  return fieldDiffs.some(
+    ({ field, local, remote }) =>
+      !["title", "author", "type"].includes(field) &&
+      local !== null &&
+      !(field === "container-title" && isJournalInOtherSpelling(local, remote ?? ""))
+  );
+}
+
+/** Whether two Japanese journal titles that differ can be the same, as with old forms of characters */
+export function isJournalInOtherSpelling(a: string, b: string): boolean {
+  const areJapanese = [a, b].every((title) => /\p{Script=Han}|\p{Script=Katakana}/u.test(title));
+  return areJapanese && compareTitles(a, b) !== "different";
+}
+
+/** Whether both have one author, whose name can be the same in another spelling */
+function isOneNearName(a: AuthorName[], b: AuthorName[]): boolean {
+  const [authorA, authorB] = [a[0], b[0]];
+  return a.length === 1 && b.length === 1 && isNearName(authorA ?? {}, authorB ?? {});
+}
+
+/** Whether a reference with real differences is still of the same work, by its title and authors */
+function isSameWork(
+  local: LocalMetadataFields,
+  remote: RemoteMetadata,
+  fieldDiffs: FieldDiff[],
+  { localAuthors = local.author ?? [], acceptsNearNames = false }: ComparisonOptions
+): boolean {
+  const differs = (field: string) => fieldDiffs.some((diff) => diff.field === field);
+  const title = differs("title") ? compareTitles(local.title, remote.title) : "similar";
+  if (title === "different" || (title === "near" && isContradicted(fieldDiffs))) return false;
+  if (!differs("author") || isAuthorSimilar(localAuthors, remote.author)) return true;
+  if (!acceptsNearNames || !isOneNearName(localAuthors, remote.author ?? [])) return false;
+  const isTitleSame = Boolean(local.title && remote.title) && !differs("title");
+  return isTitleSame || !isContradicted(fieldDiffs);
+}
+
+export interface ComparisonOptions {
+  /** The authors of the reference as they are compared, if they are read in another way than stored */
+  localAuthors?: AuthorName[];
+  /** Whether a single author in another spelling is no sign of another work: for records of other agencies */
+  acceptsNearNames?: boolean;
+}
+
 /**
  * Compare local metadata fields against remote (Crossref) metadata.
  * Classifies differences as metadata_mismatch, metadata_outdated, or no_change. Differences only in
  * notation are apart, and change nothing of this (#209).
- *
- * @param localAuthors - The authors of the reference as they are compared, if they are read in another
- *   way than they are stored
  */
 export function compareMetadata(
   local: LocalMetadataFields,
   remote: RemoteMetadata,
-  localAuthors: AuthorName[] = local.author ?? []
+  options: ComparisonOptions = {}
 ): MetadataComparisonResult {
   const fieldDiffs: FieldDiff[] = [];
   const notationDiffs: FieldDiff[] = [];
-  for (const pair of pairFields(local, remote, localAuthors)) {
+  for (const pair of pairFields(local, remote, options.localAuthors ?? local.author ?? [])) {
     const { isNotation: _isNotation, ...diff } = pair;
     // What the remote record lacks, it cannot correct
     if (diff.remote === null || diff.local === diff.remote) continue;
@@ -190,8 +232,6 @@ export function compareMetadata(
   const result = { changedFields, fieldDiffs, notationDiffs };
   if (fieldDiffs.length === 0) return { classification: "no_change", ...result };
 
-  const isSimilar =
-    (!changedFields.includes("title") || isTitleSimilar(local.title, remote.title)) &&
-    (!changedFields.includes("author") || isAuthorSimilar(localAuthors, remote.author));
-  return { classification: isSimilar ? "metadata_outdated" : "metadata_mismatch", ...result };
+  const isSame = isSameWork(local, remote, fieldDiffs, options);
+  return { classification: isSame ? "metadata_outdated" : "metadata_mismatch", ...result };
 }

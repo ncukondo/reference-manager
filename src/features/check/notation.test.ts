@@ -68,7 +68,6 @@ describe("text", () => {
       ["Effect of a < b and c > d", "Effect of a  d"],
       ["Diet and health", "Diet & health"],
       ["Angle of 5\u2032", "Angle of 5\u2033"],
-      ["\u533b\u5b66\u6559\u80b2", "\u533b\u5b66 \u6559\u80b2"],
       ["?", "!"],
       ["C", "C++"],
       ["10\u00b2 cells", "102 cells"],

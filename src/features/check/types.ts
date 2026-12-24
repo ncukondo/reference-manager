@@ -95,6 +95,14 @@ export type Unverified = { parts: CheckPart[]; message: string } & (
       agency?: string;
       error: string;
     }
+  /** The agency has no record to give: it says so, or answers with something else, such as a page */
+  | {
+      reason: "no_record";
+      source: "agency";
+      service: "doi.org" | "jalc";
+      agency: string;
+      error: string;
+    }
   /** The check itself failed */
   | { reason: "check_failed"; error: string }
 );

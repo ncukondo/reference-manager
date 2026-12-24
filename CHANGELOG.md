@@ -17,9 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     lacks in that language are named (`Not compared: title, author (the record has them only in Japanese)`,
     `notCompared` in `-o json`, `not_compared` in `custom.check`). `--fix` never replaces an English title by the Japanese one or the reverse
   - The type is not compared, nor are the dates of datasets and software
-  - If JaLC or doi.org does not give the record, the next run asks again
+  - If JaLC or doi.org fails, the next run asks again. If it has no record to give, `--days` applies (`no_record` in `-o json`)
   - In `-o json`, the `other_agency` entry has only the part `updates` if the metadata was compared, `checkedSources` and
     the `sources` of a finding can have `agency`, and such a finding has `details.agency`
+  - Differences only in notation are also, in all records: spaces next to kana or kanji, the wave dash and the fullwidth tilde, and
+    `第61巻` and `22号` for `61` and `22`. A Japanese title that differs only a little, such as `コンピュータ` and `コンピューター`,
+    is `[OUTDATED]`, not `[MISMATCH]`
   - References checked within `--days` (7 by default) are skipped: run `ref check --all --days 0` to compare them now. It sends
     one more request for each such DOI, to JaLC at most one per second
 

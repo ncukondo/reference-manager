@@ -12,8 +12,9 @@ import {
   type LocalMetadataFields,
   type MetadataComparisonResult,
   compareMetadata,
+  isJournalInOtherSpelling,
 } from "./metadata-comparator.js";
-import { isTitleSimilar } from "./metadata-similarity.js";
+import { type Likeness, compareTitles } from "./metadata-similarity.js";
 import {
   type AuthorName,
   isSameAuthors,
@@ -96,7 +97,9 @@ function chooseTitle(
   if (same) return { value: same.value };
   // The value of the reference, as that of the record would remove the subtitle
   if (candidates.some((title) => isSameBeforeSubtitle(local, title))) return { value: local };
-  return { value: (candidates.find(({ value }) => isTitleSimilar(local, value)) ?? first).value };
+  const like = (likeness: Likeness) =>
+    candidates.find(({ value }) => compareTitles(local, value) === likeness);
+  return { value: (like("similar") ?? like("near") ?? first).value };
 }
 
 function chooseJournal(
@@ -235,7 +238,10 @@ function isOtherWork(
     page: [local.page, remote.page],
   };
   const both = Object.entries(pairs).filter(([, [a, b]]) => a && b);
-  const differing = both.filter(([field]) => fieldDiffs.some((diff) => diff.field === field));
+  const differing = both.filter(([field, [a, b]]) => {
+    if (field === "container-title" && isJournalInOtherSpelling(String(a), String(b))) return false;
+    return fieldDiffs.some((diff) => diff.field === field);
+  });
   const isFar = Math.abs(yearOf(local.issued) - yearOf(remote.issued)) > 1;
   const counted = differing.filter(([field]) => field !== "issued" || isFar);
   return both.length === differing.length && counted.length >= 2;
@@ -275,7 +281,7 @@ export function compareWithRecord(item: CslItem, record: AgencyRecord): AgencyCo
   });
   const { containerTitle, ...values } = remote;
 
-  const comparison = compareMetadata(local, remote, localAuthors);
+  const comparison = compareMetadata(local, remote, { localAuthors, acceptsNearNames: true });
   const isIdentityCompared =
     (filled(local.title) && remote.title !== undefined) ||
     (localAuthors.length > 0 && remote.author !== undefined);

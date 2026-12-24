@@ -31,6 +31,9 @@ const EXPONENT_CHARACTERS = /(\d)([\u207a\u207b]?[\u00b2\u00b3\u00b9\u2070\u2074
 const WHOLE_WORD_SCRIPT =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
+/** Kana and kanji, with the marks that belong to them, such as that of a long vowel */
+const JAPANESE_CHARACTER = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u;
+
 /** A text without entities and tags, to compare its words */
 export function toPlainText(text: string): string {
   return decodeKeywordEntities(text).replace(TAG_IN_WORD, "").replace(TAG, " ");
@@ -85,12 +88,23 @@ function splitSpaces(text: string): {
 
 const isPunctuation = (character = "") => /[^\p{L}\p{N}\p{M}]/u.test(character);
 
+/** Whether a space next to this character does not separate words */
+const isBesideSpace = (character = "") =>
+  isPunctuation(character) || JAPANESE_CHARACTER.test(character);
+
 /**
  * Whether two texts differ at most in case, the kinds of dashes, quotation marks and spaces, Unicode
  * form, entities, tags and punctuation at the end. A space counts only between two letters or digits
- * without a tag between them.
+ * without a tag between them, and not next to kana or kanji.
  */
 export function isSameText(a: string, b: string): boolean {
+  if (isSameFolded(a, b)) return true;
+  // The wave dash is a dash, but also written as a fullwidth tilde, as character tables differ
+  const [ofA, ofB] = [a, b].map((text) => text.replaceAll("\u301c", "\uff5e"));
+  return (ofA !== a || ofB !== b) && isSameFolded(ofA ?? "", ofB ?? "");
+}
+
+function isSameFolded(a: string, b: string): boolean {
   const [ofA, ofB] = [splitSpaces(a), splitSpaces(b)];
   const { characters } = ofA;
   if (characters.join("") !== ofB.characters.join("")) return false;
@@ -99,8 +113,8 @@ export function isSameText(a: string, b: string): boolean {
       (ofA.spaces.has(at) && ofB.spaces.has(at)) ||
       ofA.tags.has(at) ||
       ofB.tags.has(at) ||
-      isPunctuation(characters[at - 1]) ||
-      isPunctuation(characters[at])
+      isBesideSpace(characters[at - 1]) ||
+      isBesideSpace(characters[at])
   );
 }
 
@@ -457,12 +471,20 @@ const NUMBER_LABELS = {
   issue: /^(?:issue|iss|number|no)\b\.?\s*(?=\d)/,
 };
 
+/** `\u7b2c61\u5dfb`, `22\u53f7`: the number is the first group */
+const JAPANESE_NUMBERS = {
+  volume: /^(?:\u7b2c\s*)?(\d[\d\s-]*)\u5dfb$/,
+  issue: /^(?:\u7b2c\s*)?(\d[\d\s-]*)\u53f7$/,
+};
+
 /** Whether volumes or issues differ at most in case, dashes, a label such as `Volume`, or leading zeros */
 export function isSameNumber(field: keyof typeof NUMBER_LABELS, a: string, b: string): boolean {
   const [ofA, ofB] = [a, b].map((value) =>
     fold(value)
       .trim()
       .replace(NUMBER_LABELS[field], "")
+      .replace(JAPANESE_NUMBERS[field], "$1")
+      .trim()
       .replace(/(^|-)0+(?=\d)/g, "$1")
   );
   return isSameText(ofA ?? "", ofB ?? "");

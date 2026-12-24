@@ -40,7 +40,8 @@ gives the date of the newest version, whichever was cited; a group is a `family`
   checked. If no field could be compared, the metadata stays unverified, too. Decide how a title that was not compared
   is counted for `metadata_mismatch`: a wrong registration should be found, but never from the language alone
 - **Failure** of the agency's service (error, timeout, refusal, a record that cannot be read): `service_failed` for `metadata`,
-  naming the service, asked again on the next run. Never a finding. `updates` stays `other_agency`
+  naming the service, asked again on the next run. Changed after the review of #217: a 404, a 406 and an answer that is not JSON
+  are lasting, so they are `no_record`, and `--days` applies. Never a finding. `updates` stays `other_agency`
 - **`--fix`** takes the values from the same record and of the same language as the comparison, so that it never replaces an
   English title by the Japanese one or the reverse, and never changes a field that was not compared. The preview shows
   what is written

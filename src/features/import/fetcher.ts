@@ -367,7 +367,20 @@ async function fetchDoiViaCrossrefApi(
 /** The record of a DOI as a service gives it, not validated */
 export type RawRecordResult =
   | { success: true; record: Record<string, unknown> }
-  | { success: false; error: string; reason: FailureReason };
+  | {
+      success: false;
+      error: string;
+      reason: FailureReason;
+      /** Set if the service has no such record, and another try would not help */
+      isLasting?: boolean;
+    };
+
+/** Not found, and not in the format that was asked for */
+const NO_RECORD_STATUSES = new Set([404, 406]);
+
+/** An answer that is not JSON, such as a page in place of a record */
+const notJson = (service: string, doi: string) =>
+  `${service} returned no readable record for DOI ${doi} (the answer is not JSON)`;
 
 /**
  * Ask the JaLC REST API for the record of a DOI, which has its entries in all languages. JaLC asks for no
@@ -388,6 +401,7 @@ export async function fetchJalcRecord(doi: string, run?: RequestRun): Promise<Ra
         success: false,
         error: `JaLC API responded with status ${response.status} for DOI ${doi}`,
         reason: response.status === 404 ? "not_found" : "fetch_error",
+        isLasting: NO_RECORD_STATUSES.has(response.status),
       };
     }
 
@@ -401,10 +415,14 @@ export async function fetchJalcRecord(doi: string, run?: RequestRun): Promise<Ra
     }
     return { success: true, record: body.data };
   } catch (error) {
+    const isLasting = error instanceof SyntaxError;
     return {
       success: false,
-      error: requestError("JaLC REST API", `DOI ${doi}`, error),
+      error: isLasting
+        ? notJson("JaLC API", doi)
+        : requestError("JaLC REST API", `DOI ${doi}`, error),
       reason: "fetch_error",
+      isLasting,
     };
   }
 }
@@ -415,7 +433,7 @@ export async function fetchJalcRecord(doi: string, run?: RequestRun): Promise<Ra
  */
 async function fetchDoiViaJalcApi(doi: string): Promise<FetchResult> {
   const answer = await fetchJalcRecord(doi);
-  if (!answer.success) return answer;
+  if (!answer.success) return { success: false, error: answer.error, reason: answer.reason };
   return validateDoiRecord(jalcToCsl(answer.record, doi), doi, "the JaLC REST API", {
     subtitleSeparator: JALC_SUBTITLE_SEPARATOR,
   });
@@ -443,6 +461,7 @@ export async function fetchCslRecord(doi: string, run?: RequestRun): Promise<Raw
         success: false,
         error: `doi.org responded with status ${response.status} for the record of DOI ${doi}`,
         reason: response.status === 404 ? "not_found" : "fetch_error",
+        isLasting: NO_RECORD_STATUSES.has(response.status),
       };
     }
     const record = (await response.json()) as unknown;
@@ -454,13 +473,12 @@ export async function fetchCslRecord(doi: string, run?: RequestRun): Promise<Raw
     };
   } catch (error) {
     // Such as the page of the publisher in place of a record
-    const isUnreadable = error instanceof SyntaxError;
+    const isLasting = error instanceof SyntaxError;
     return {
       success: false,
-      error: isUnreadable
-        ? `doi.org returned no readable record for DOI ${doi}`
-        : requestError("doi.org", `DOI ${doi}`, error),
-      reason: isUnreadable ? "parse_error" : "fetch_error",
+      error: isLasting ? notJson("doi.org", doi) : requestError("doi.org", `DOI ${doi}`, error),
+      reason: isLasting ? "parse_error" : "fetch_error",
+      isLasting,
     };
   }
 }

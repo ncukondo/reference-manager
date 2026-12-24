@@ -75,7 +75,8 @@ A reference is `ok` only if every source that should know it has answered (#192)
 |-----------|----------|-------|
 | Crossref 404; doi.org's doiRA names another agency (JaLC, DataCite, ...) | `other_agency`, with `agency`, for the `updates` | after `--days` |
 | The record of that agency has nothing that could be compared | the same entry, also for the `metadata` | after `--days` |
-| JaLC or doi.org does not give the record of that agency: any error status, a timeout, an answer that cannot be read | `service_failed` for the `metadata`, with `source: "agency"`, `agency` and `service` (`"jalc"` or `"doi.org"`), beside `other_agency` | on the next run |
+| JaLC or doi.org has no record of it to give: 404, 406, or an answer that is not JSON, such as a page | `no_record` for the `metadata`, with `source: "agency"`, `agency`, `service` and `error`, beside `other_agency` | after `--days` |
+| JaLC or doi.org fails: 429, 5xx or another error status, a timeout, a network error, JSON without a usable record | `service_failed` for the `metadata`, with `source: "agency"`, `agency` and `service` (`"jalc"` or `"doi.org"`), beside `other_agency` | on the next run |
 | Crossref 404; doiRA says that the DOI is not registered | `not_found` | after `--days` |
 | PubMed has no such PMID, or no record to compare the metadata with | `not_found` | after `--days` |
 | The PMID is malformed (not digits only): PubMed is not asked | `invalid_identifier` | after `--days` |
@@ -239,12 +240,12 @@ written, and real updates were lost among them (#209). So such a difference is *
 
 | Field | Only notation | Real differences, for example |
 |-------|---------------|-------------------------------|
-| `title`, `container-title`, names | Case; kinds of hyphens and dashes, quotation marks and spaces; Unicode form (NFKC), invisible characters; HTML entities; tags such as `<i>`, `<sub>`, `<jats:italic>`, `<mml:mi>` and the spaces around them; spaces next to punctuation; punctuation at the end | Accents (`Müller`, `Muller`); a missing hyphen; a space between two letters; `and` and `&` in a title; `Part I` and `Part II`; a superscript number after a digit (`10²`, `10<sup>2</sup>`) and the same digits without it (`102`) |
+| `title`, `container-title`, names | Case; kinds of hyphens and dashes, quotation marks and spaces; Unicode form (NFKC), invisible characters; HTML entities; tags such as `<i>`, `<sub>`, `<jats:italic>`, `<mml:mi>` and the spaces around them; spaces next to punctuation, or next to kana or kanji; the wave dash U+301C and the fullwidth tilde U+FF5E; punctuation at the end | Accents (`Müller`, `Muller`); a missing hyphen; a space between two letters; `and` and `&` in a title; `Part I` and `Part II`; a superscript number after a digit (`10²`, `10<sup>2</sup>`) and the same digits without it (`102`); a long vowel mark (`コンピュータ`, `コンピューター`), old forms of characters (`學`, `学`), a middle dot |
 | `container-title` | One abbreviates the other: each word of the short one begins a word of the long one, in order, and only words such as "of", "the" and "and" are left out. `&` is "and". Only one has a subtitle or the place of publication, as the NLM adds them (see below), or `™` or `®` at the end | `Journal A` and `Journal A: Section B`; other text in both parentheses; `J Clin Med` and `J Clin Medicine Res`; `Natl` and `National`; the exceptions below |
 | `author` | An initial and the name (`Megan J`, `M. J.`, `MJ`); dots after initials; hyphen or space in a given name; the initials after the family name in one field (`Good T.L.` as `family` or `literal`, and `Good`, `Thomas Lee`) | Another number or order of authors; a missing given name or middle initial; `Meg` and `Megan` |
 | `issued` | One is the other with less detail (`2016-7`, `2016-7-1`); the dates of the electronic and the printed version (see below) | Another year, month or day |
 | `page` | Case; a last page that is written short (`123-9`, `S12-19`); spaces around the dash; one page as a range (`1`, `1-1`); the remote record has only the first page (`581-587` locally, `581` remotely) | `e123` and `123`; `123` locally and `123-129` remotely |
-| `volume`, `issue` | Case; the label (`Volume 13`, `No. 3`); leading zeros | `13` and `31`; `1` and `1-2` |
+| `volume`, `issue` | Case; the label (`Volume 13`, `No. 3`, `第61巻`, `22号`); leading zeros | `13` and `31`; `1` and `1-2` |
 | `type` | None | |
 
 **Two dates of one version**: the dates of the electronic and the printed version are often a year apart. Dates are taken for
@@ -320,14 +321,19 @@ record can have the title, the authors and the journal in several languages, or 
   all books, and DataCite's `article` can be a thesis
 - Volume, issue, pages and date are compared in any language, with the notation rules above
 
-**Mismatch**: a title or authors that could be compared decide as below. If neither could, the reference is a `metadata_mismatch`
+**Mismatch**: a title or authors that could be compared decide as below. If both have one author, the name can be in another
+spelling: a Japanese one with one other character (`髙橋`, `高橋`), or another romanization (`Omihon` and `Ohmihon`, `si` and
+`shi`). That alone is no mismatch if the title is the same, or no other field that both have differs. If neither could, the reference is a `metadata_mismatch`
 only if at least two of journal, year (by more than one), volume and pages differ, and none of them is the same. So a wrong
 registration is found, but never from the language alone.
 
 `--fix` asks for the record again and takes the values in the same way, so an English title is never replaced by the
 Japanese one or the reverse. If they are not those that were shown, nothing is written.
 
-Known limits: Chinese is taken for Japanese. A Japanese title that differs in one character is a mismatch, as it has no words to count.
+Known limits:
+- Chinese is taken for Japanese
+- The record of arXiv has the year of the first version, so a reference with the year of a later one has a difference
+- `Data from: ` at the beginning of the title of a dataset is a difference if only one has it
 
 See: `src/features/check/agency-record.ts`, `src/features/check/agency-comparator.ts`
 
@@ -343,6 +349,14 @@ The checker distinguishes two types of metadata drift:
 - Jaccard similarity = |A∩B| / |A∪B|
 - Containment coefficient = |A∩B| / min(|A|, |B|)
 - Title is "similar" if: Jaccard ≥ 0.5 OR Containment ≥ 0.8
+
+**Japanese titles** have no spaces between words, so two of them are also compared by their characters: by the share that they have in
+common in the same order, 2 × common / (length of both), without the long vowel mark, punctuation, hiragana and words of any title
+such as `研究`. A word in other letters counts as one character.
+- From 0.65, or if one is a part of the other (at least 3 characters), they are similar
+- From 0.5 they are similar only if no other field that both have differs (journal, volume, issue, pages, date). In a short title
+  an old form of two characters is as much as another subject (`看護教育` and `栄養教育`), which only the other fields tell
+- There is no table of old forms
 
 **Author similarity** (overlap of family names, and of whole names of organizations):
 - Overlap = |local_families ∩ remote_families| / |local_families|

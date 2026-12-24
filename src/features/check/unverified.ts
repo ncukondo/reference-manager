@@ -75,17 +75,21 @@ export function serviceFailed(
   return { source, parts, reason: "service_failed", service, error, message };
 }
 
-/** The service that has the records of an agency failed, so that the metadata was not compared */
+/**
+ * The metadata was not compared, as the service that has the records of an agency failed, or has no record
+ * to give (`isLasting`), so that another try would not help
+ */
 export function agencyFailed(
   agency: string,
   service: "doi.org" | "jalc",
-  error: string
+  error: string,
+  isLasting = false
 ): Unverified {
   const message = `Not compared with the record of ${agency}: metadata. ${error}`;
   return {
     source: "agency",
     parts: ["metadata"],
-    reason: "service_failed",
+    reason: isLasting ? "no_record" : "service_failed",
     service,
     agency,
     error,

@@ -172,7 +172,7 @@ async function compareWithAgency(
   const { queryAgency } = await import("./agency-client.js");
   const answer = await queryAgency(agency, doi, run);
   if (!answer.success) {
-    result.unverified.push(agencyFailed(agency, answer.service, answer.error));
+    result.unverified.push(agencyFailed(agency, answer.service, answer.error, answer.isLasting));
     return withUpdates(["updates"]);
   }
   try {

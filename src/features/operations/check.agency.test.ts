@@ -209,12 +209,13 @@ describe("a failure of the agency's service", () => {
 
   it.each([
     ["JaLC", "jalc", { jalc: down }, "JaLC API responded with status 500"],
-    ["JaLC", "jalc", { jalc: notHeld }, "JaLC API responded with status 404"],
     ["JaLC", "jalc", { jalc: timedOut }, "JaLC REST API did not answer within 10 seconds"],
     ["JaLC", "jalc", { jalc: jsonResponse({ data: null }) }, "No data returned from JaLC API"],
     ["JaLC", "jalc", { jalc: jalc({}) }, "without readable metadata"],
+    ["JaLC", "jalc", { jalc: jsonResponse({}, 429) }, "JaLC API responded with status 429"],
+    ["JaLC", "jalc", { jalc: new Error("offline") }, "JaLC REST API request failed"],
+    ["DataCite", "doi.org", { doiOrg: jsonResponse({}, 429) }, "doi.org responded with status 429"],
     ["DataCite", "doi.org", { doiOrg: down }, "doi.org responded with status 500"],
-    ["mEDRA", "doi.org", { doiOrg: html }, "doi.org returned no readable record"],
     ["DataCite", "doi.org", { doiOrg: jsonResponse([]) }, "doi.org returned no readable record"],
     ["DataCite", "doi.org", { doiOrg: jsonResponse({ DOI }) }, "without readable metadata"],
   ] as [string, string, Answers, string][])(
@@ -239,6 +240,37 @@ describe("a failure of the agency's service", () => {
         { source: "agency", reason: "service_failed", service, agency: ra },
       ]);
       expect((await check({ ra, ...answers }, { skipDays: 7 })).status).toBe("unverified");
+    }
+  );
+
+  it.each([
+    ["JaLC", "jalc", { jalc: notHeld }, "JaLC API responded with status 404"],
+    ["JaLC", "jalc", { jalc: jsonResponse({}, 406) }, "JaLC API responded with status 406"],
+    ["JaLC", "jalc", { jalc: html }, "JaLC API returned no readable record"],
+    ["mEDRA", "doi.org", { doiOrg: notHeld }, "doi.org responded with status 404"],
+    ["mEDRA", "doi.org", { doiOrg: jsonResponse({}, 406) }, "doi.org responded with status 406"],
+    ["mEDRA", "doi.org", { doiOrg: html }, "doi.org returned no readable record"],
+  ] as [string, string, Answers, string][])(
+    "%s has no record to give: --days applies (%#)",
+    async (ra, service, answers, error) => {
+      const entry = {
+        source: "agency",
+        parts: ["metadata"],
+        reason: "no_record",
+        service,
+        agency: ra,
+      };
+      const result = await check({ ra, ...answers });
+      expect(result).toMatchObject({ status: "unverified", findings: [], checkedSources: [] });
+      expect(result.unverified).toMatchObject([
+        { source: "crossref", parts: ["updates"], reason: "other_agency" },
+        entry,
+      ]);
+      expect(result.unverified?.[1]?.message).toContain(error);
+      expect(result.unverified?.[1]?.message).not.toContain("Unexpected token");
+      expect(saved().unverified).toMatchObject([{}, entry]);
+      expect((await check({}, { skipDays: 7 })).status).toBe("skipped");
+      expect((await check({ ra, ...answers })).status).toBe("unverified");
     }
   );
 });
@@ -274,6 +306,7 @@ describe("a finding of an earlier check", () => {
   it("stays if nothing could be compared", async () => {
     await outdated();
     await check({ jalc: jalc({ title_list: [{ title: JA }] }) });
+    await check({ jalc: notHeld });
     expect(types()).toEqual(["metadata_outdated"]);
   });
 

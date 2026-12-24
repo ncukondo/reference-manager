@@ -7,7 +7,7 @@ import { type AgencyRecord, readCslRecord, readJalcRecord } from "./agency-recor
 
 export type AgencyResult =
   | { success: true; record: AgencyRecord }
-  | { success: false; service: "jalc" | "doi.org"; error: string };
+  | { success: false; service: "jalc" | "doi.org"; error: string; isLasting?: boolean };
 
 /**
  * @param agency - As doi.org names it
@@ -25,7 +25,10 @@ export async function queryAgency(
   const answer = await (isJalc
     ? fetcher.fetchJalcRecord(doi, run)
     : fetcher.fetchCslRecord(doi, run));
-  if (!answer.success) return { success: false, service, error: answer.error };
+  if (!answer.success) {
+    const { error, isLasting = false } = answer;
+    return { success: false, service, error, isLasting };
+  }
   const record = isJalc ? readJalcRecord(answer.record) : readCslRecord(answer.record, doi);
   if (record) return { success: true, record };
   const name = isJalc ? "JaLC API" : "doi.org";
