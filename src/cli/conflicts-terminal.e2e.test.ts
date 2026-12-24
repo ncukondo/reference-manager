@@ -83,8 +83,17 @@ function run(steps: Step[]): Ended {
       ...["--config", path.join(root, "config.toml"), "--library", libraryPath()],
       ...["--backup-dir", path.join(directory, "backups")],
     ],
-    // Ink draws nothing until the end if it takes the terminal for that of a CI
-    { env: { ...isolateFrom(directory), CI: "false", TERM: "xterm-256color" }, encoding: "utf-8" }
+    {
+      env: {
+        ...isolateFrom(directory),
+        // Ink draws nothing until the end if it takes the terminal for that of a CI
+        CI: "false",
+        TERM: "xterm-256color",
+        // It asks GitHub. See update-check-signals.e2e.test.ts for signals after it
+        REFERENCE_MANAGER_NO_UPDATE_CHECK: "1",
+      },
+      encoding: "utf-8",
+    }
   );
   return JSON.parse(output);
 }
