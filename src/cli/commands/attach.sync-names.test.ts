@@ -4,12 +4,14 @@
  */
 
 import * as fs from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemoryLibrary, uuidOf } from "../../../test-fixtures/in-memory-library.js";
 import type { AttachmentFile } from "../../features/attachments/types.js";
 import { handleAttachSyncAction, syncNewFilesWithRolePrompt } from "./attach.js";
+import { formatFileArgument } from "./conflicts.js";
 
 const mockLoadConfig = vi.fn();
 const mockIsTTY = vi.fn(() => false);
@@ -33,6 +35,11 @@ vi.mock("../helpers.js", async (importOriginal) => {
 vi.mock("../execution-context.js", () => ({
   createExecutionContext: (...args: unknown[]) => mockCreateExecutionContext(...args),
 }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...original, stat: vi.fn(original.stat) };
+});
 
 const DIRECTORY = "a-dir";
 const FULLTEXT = { filename: "fulltext.pdf", role: "fulltext" };
@@ -76,8 +83,22 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+/** The n-th time that `stat` looks at the file, the drive reports an error */
+async function failOnce(name: string, n: number) {
+  const { stat } = await vi.importActual<typeof fsPromises>("node:fs/promises");
+  let calls = 0;
+  vi.mocked(fsPromises.stat).mockImplementation((async (path: string, options?: never) => {
+    if (path.endsWith(name) && ++calls === n) {
+      throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+    }
+    return stat(path, options);
+  }) as never);
+}
+
+afterEach(async () => {
+  const { stat } = await vi.importActual<typeof fsPromises>("node:fs/promises");
   vi.restoreAllMocks();
+  vi.mocked(fsPromises.stat).mockImplementation(stat);
   mockSetExitCode.mockReset();
   mockIsTTY.mockReset().mockReturnValue(false);
   mockAskConfirmation.mockReset();
@@ -253,5 +274,102 @@ describe("what cannot be read", () => {
     );
     expect(mockSetExitCode).toHaveBeenCalledWith(1);
     expect(files()).toEqual([FULLTEXT]);
+  });
+});
+
+describe("a file that cannot be read in only one of the two looks at the folder", () => {
+  const LEFT_OUT =
+    "Left out 1 file, which changed while sync ran. Run the command again:\n  mmc1.pdf";
+  beforeEach(() => {
+    put("mmc1.pdf", "supplement-z.csv");
+    record(FULLTEXT, MMC1);
+    mockAskChoice.mockResolvedValue("supplement");
+    mockAskConfirmation.mockImplementation(async (q) => !String(q).startsWith("Remove"));
+  });
+
+  it.each([
+    [1, false],
+    [2, false],
+    [2, true],
+  ])(
+    "is left as it is, which output and exit code tell (look %i, terminal: %s)",
+    async (n, tty) => {
+      mockIsTTY.mockReturnValue(tty);
+      await failOnce("mmc1.pdf", n);
+      const output = await sync(tty ? {} : { yes: true });
+      expect(output).toContain(LEFT_OUT);
+      expect(mockSetExitCode).toHaveBeenLastCalledWith(1);
+      expect(names()).toEqual(["fulltext.pdf", MMC1.filename, "supplement-z.csv"]);
+      expect(inFolder()).toEqual(["fulltext.pdf", "mmc1.pdf", "supplement-z.csv"]);
+
+      // The next run offers the right name
+      mockAskConfirmation.mockClear();
+      expect(await sync(tty ? {} : { yes: true })).toContain("supplement-mmc1-2.pdf");
+      expect(mockSetExitCode).toHaveBeenLastCalledWith(0);
+    }
+  );
+
+  it("is named after the questions of `attach open`", async () => {
+    await failOnce("mmc1.pdf", 2);
+    const exitCode = await syncNewFilesWithRolePrompt("a", base, undefined, { library } as never);
+    expect(stderr).toContain("Updated metadata for a.");
+    expect(stderr).toContain(LEFT_OUT);
+    expect(exitCode).toBe(1);
+  });
+
+  it("does not claim an update if it was the only file", async () => {
+    fs.rmSync(join(base, DIRECTORY, "supplement-z.csv"));
+    await failOnce("mmc1.pdf", 2);
+    await syncNewFilesWithRolePrompt("a", base, undefined, { library } as never);
+    expect(stderr).not.toContain("Updated metadata");
+    expect(stderr).toContain(LEFT_OUT);
+  });
+});
+
+describe("the way out for entries that differ", () => {
+  const commands = (output: string) =>
+    output
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("ref attach"));
+  const target = (name: string) =>
+    formatFileArgument(`${base}/${DIRECTORY}/${name}`.replaceAll("\\", "/"));
+
+  it("is not given while the file cannot be read", async () => {
+    fs.symlinkSync(join(base, "gone"), join(base, DIRECTORY, MMC1.filename), "junction");
+    record(FULLTEXT, MMC1, LABELLED);
+    const output = await sync();
+    expect(output).toContain("Make the file readable first");
+    expect(commands(output)).toEqual([]);
+  });
+
+  it("offers each entry under a free name, and --force only for the file itself", async () => {
+    const other = { filename: "supplement-table-1.pdf", role: "supplement" };
+    put(MMC1.filename, other.filename, "notes.pdf");
+    record(FULLTEXT, other, { ...MMC1, label: "mmc1" }, LABELLED, { ...MMC1, role: "notes" });
+    const file = target(MMC1.filename);
+    expect(commands(await sync())).toEqual([
+      "ref attach detach a supplement-mmc1.pdf",
+      `ref attach add a ${file} --role supplement --label mmc1 --move --force`,
+      `ref attach add a ${file} --role supplement --label "Table 1 2" --move`,
+      `ref attach add a ${file} --role notes --label 2 --move`,
+    ]);
+  });
+
+  it("offers no second fulltext, which --force would replace", async () => {
+    put("x.pdf");
+    record(FULLTEXT, { filename: "x.pdf", role: "fulltext" }, { filename: "x.pdf", role: "notes" });
+    const output = await sync();
+    expect(commands(output)).toEqual([
+      "ref attach detach a x.pdf",
+      `ref attach add a ${target("x.pdf")} --role notes --move`,
+    ]);
+    expect(output).toContain("not as fulltext: fulltext.pdf is the fulltext PDF");
+  });
+
+  it("works for a name that starts with a hyphen", async () => {
+    put("-a b.pdf");
+    record(FULLTEXT, { filename: "-a b.pdf", role: "other" }, { filename: "-a b.pdf", role: "x" });
+    expect(commands(await sync())[0]).toBe('ref attach detach a -- "-a b.pdf"');
   });
 });

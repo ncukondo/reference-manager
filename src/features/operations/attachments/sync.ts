@@ -15,6 +15,8 @@ import { copyFile, link, rename, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { CslItem } from "../../../core/csl-json/types.js";
 import type { FileSteps, IdentifierType, LibraryAccess } from "../../../core/library-interface.js";
+import { normalizePathForOutput } from "../../../utils/path.js";
+import { describeProblem } from "../../attachments/cleanup.js";
 import {
   FilesNotAnsweringError,
   TimeLimit,
@@ -49,6 +51,7 @@ import {
   withOneEntryOf,
 } from "./repeated-entries.js";
 import { type AttachmentsOutcome, describeAttachmentsProblem, updateAttachments } from "./save.js";
+import { type LeftOutFile, type SeenDifferences, limitToSeen } from "./seen.js";
 import { TakenNames } from "./taken-names.js";
 
 /**
@@ -79,6 +82,12 @@ export interface SyncAttachmentOptions {
    * folder or in the list, nothing is changed
    */
   renames?: Record<string, string>;
+  /**
+   * What the caller saw before, such as the result of its dry run, from which it chose roles and names
+   * or asked the user. Only these new files, missing files and changed names are changed; the others
+   * are given as `leftOut`
+   */
+  seen?: SeenDifferences;
 }
 
 /**
@@ -132,6 +141,13 @@ export interface SyncAttachmentResult {
   differingEntries?: DifferingEntries[];
   /** All names in the folder, also of folders: a new name must differ from them */
   folderNames?: string[];
+  /** The folder, with forward slashes */
+  directoryPath?: string;
+  /**
+   * With `seen`: what was to be changed, but is not as the caller saw it. It is left as it is, and
+   * missing in the lists above. The next run finds it again
+   */
+  leftOut?: LeftOutFile[];
   /** Whether changes were applied */
   applied: boolean;
   /** The files that the list recorded when sync read it */
@@ -388,18 +404,37 @@ async function duplicate(from: string, copy: string): Promise<void> {
 }
 
 /**
+ * The identity of a file (`fileIdentity`), for the checks of sync.
+ * @throws NothingChangedError if the file cannot be checked
+ */
+async function identityOf(path: string, name: string): Promise<string | undefined> {
+  try {
+    return await fileIdentity(path);
+  } catch (error) {
+    throw new NothingChangedError(`Cannot check ${name}: ${describeProblem(error)}`, {
+      cause: error,
+    });
+  }
+}
+
+/**
  * Without the lock: make each new name available under a temporary name (ADR-018, section 4).
- * The new names were free when sync looked (`findTakenName`).
+ * The new names were free when sync looked (`findTakenName`). Only new files are renamed: every file
+ * that gets a new name is recorded with it.
+ *
+ * @param prepared - Gets the renames, also those before one that fails
+ * @throws NothingChangedError
  */
 async function prepareRenames(
-  dirPath: string,
-  renames: Record<string, string>
-): Promise<PreparedRename[]> {
-  const prepared: PreparedRename[] = [];
-  for (const [oldName, newName] of Object.entries(renames)) {
+  { folder: { dirPath }, newFiles, renames }: SyncChanges,
+  prepared: PreparedRename[]
+): Promise<void> {
+  for (const { filename: oldName } of newFiles) {
+    const newName = renames[oldName];
+    if (!newName) continue;
     const from = join(dirPath, oldName);
     const to = join(dirPath, newName);
-    const identity = await fileIdentity(from);
+    const identity = await identityOf(from, oldName);
     if (!identity) continue;
     // Only the case differs, on a drive that ignores it
     if (await isSameFile(from, to)) {
@@ -415,7 +450,6 @@ async function prepareRenames(
       process.stderr.write(`Warning: Cannot rename ${oldName} → ${newName}: ${reasonOf(error)}\n`);
     }
   }
-  return prepared;
 }
 
 /** Whether it is a file, or may be one: it cannot be read */
@@ -462,7 +496,10 @@ async function checkNames(
     if (!renamed.has(name) && !names.includes(name)) throw new ChangedMeanwhileError(name);
   }
   for (const name of removed) {
-    if (names.includes(name)) throw new ChangedMeanwhileError(name);
+    // A folder of that name is not the file
+    if (names.includes(name) && (await mayBeFile(join(dirPath, name)))) {
+      throw new ChangedMeanwhileError(name);
+    }
   }
   const keys = new Set(touched.map(nameKey));
   const files: string[] = [];
@@ -500,7 +537,7 @@ async function checkUnchanged(
   plan: SyncPlan
 ): Promise<void> {
   for (const r of prepared) {
-    if (plan.recorded.includes(r.oldName) || (await fileIdentity(r.from)) !== r.identity) {
+    if (plan.recorded.includes(r.oldName) || (await identityOf(r.from, r.oldName)) !== r.identity) {
       throw new ChangedMeanwhileError(r.oldName);
     }
   }
@@ -658,17 +695,18 @@ async function applySync(
   | { error: string }
   | Pick<SyncAttachmentResult, "addedFiles" | "removedFiles" | "correctedNames" | "mergedNames">
 > {
-  const { identifier, folder, attachments, shouldApplyNew, renames } = changes;
+  const { identifier, folder, attachments, shouldApplyNew } = changes;
   const { dirPath } = folder;
   const takenName = shouldApplyNew ? findTakenName(changes) : undefined;
   if (takenName) return { error: takenName };
-  const prepared = shouldApplyNew ? await prepareRenames(dirPath, renames) : [];
-  const appliedRenames = Object.fromEntries(prepared.map((r) => [r.oldName, r.newName]));
+  const prepared: PreparedRename[] = [];
   const limit = new TimeLimit(dirPath);
 
   // Change the list as it is now: another command may have changed it since it was read
   let saved: AttachmentsOutcome<SyncPlan>;
   try {
+    if (shouldApplyNew) await prepareRenames(changes, prepared);
+    const appliedRenames = Object.fromEntries(prepared.map((r) => [r.oldName, r.newName]));
     saved = await updateAttachments(
       library,
       item,
@@ -727,11 +765,22 @@ function findDifferences(
   const { equal, differing } = findRepeatedEntries(metadataFiles);
   // An unreadable entry may be the file of a name that differs only in case, too
   const present = [...files, ...unreadable.map((u) => u.filename)];
+  // Also if several entries fit: none of them can be said to have no file
+  const unassigned = new Set(
+    unreadable
+      .map((u) => u.filename)
+      .filter((name) => !recorded.includes(name))
+      .map(nameKey)
+  );
   const sameFiles = findChangedNames(recorded, present);
   const known = new Set([...recorded, ...sameFiles.map((c) => c.filename)]);
   const missingFiles = findMissingFiles(
     recorded,
-    new Set([...present, ...sameFiles.map((c) => c.recordedAs)])
+    new Set([
+      ...present,
+      ...sameFiles.map((c) => c.recordedAs),
+      ...recorded.filter((name) => unassigned.has(nameKey(name))),
+    ])
   );
   return {
     newFiles: findNewFiles(files, known),
@@ -759,13 +808,16 @@ async function readFolderOf({
   }
 }
 
-/** The caller may have seen a file as new whose name changed only in case: it is not renamed. */
-function withoutChanged(
-  renames: Record<string, string> | undefined,
-  changedNames: ChangedName[]
-): Record<string, string> {
-  const changed = new Set(changedNames.map((c) => c.filename));
-  return Object.fromEntries(Object.entries(renames ?? {}).filter(([name]) => !changed.has(name)));
+/** The differences that sync may change, and those that it leaves out as the caller did not see them */
+function findChanges(
+  metadataFiles: AttachmentFile[],
+  content: FolderContent,
+  { yes = false, fix = false, correctNames = yes, seen }: SyncAttachmentOptions
+) {
+  const differences = findDifferences(metadataFiles, content);
+  if (!seen) return differences;
+  const asked = { add: yes, remove: fix, correct: correctNames };
+  return { ...differences, ...limitToSeen(differences, seen, asked, metadataFiles, content) };
 }
 
 /**
@@ -784,7 +836,7 @@ export async function syncAttachments(
     idType = "id",
     attachmentsDirectory,
     roleOverrides,
-    renames,
+    renames = {},
   } = options;
 
   // Find reference
@@ -811,7 +863,7 @@ export async function syncAttachments(
   const metadataFiles = attachments.files || [];
   const content = await readFolderOf(folder);
   if ("error" in content) return errorResult(content.error);
-  const differences = findDifferences(metadataFiles, content);
+  const differences = findChanges(metadataFiles, content, options);
   const { newFiles, missingFiles, changedNames, duplicateNames } = differences;
 
   // Determine if we should apply changes
@@ -834,7 +886,7 @@ export async function syncAttachments(
         shouldApplyNew,
         shouldApplyFix,
         roleOverrides,
-        renames: withoutChanged(renames, changedNames),
+        renames,
       })
     : {};
   if ("error" in done) return errorResult(done.error);
@@ -842,6 +894,7 @@ export async function syncAttachments(
   return {
     success: true,
     ...differences,
+    directoryPath: normalizePathForOutput(folder.dirPath),
     applied: shouldApply,
     existingFiles: metadataFiles,
     ...done,

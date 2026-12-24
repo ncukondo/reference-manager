@@ -15,7 +15,12 @@ import { type SyncAttachmentOptions, syncAttachments } from "./sync.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...original, stat: vi.fn(original.stat), readdir: vi.fn(original.readdir) };
+  return {
+    ...original,
+    stat: vi.fn(original.stat),
+    lstat: vi.fn(original.lstat),
+    readdir: vi.fn(original.readdir),
+  };
 });
 
 const DIRECTORY = "a-dir";
@@ -82,6 +87,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.mocked(fsPromises.stat).mockImplementation(actual.stat);
+  vi.mocked(fsPromises.lstat).mockImplementation(actual.lstat);
   vi.mocked(fsPromises.readdir).mockImplementation(actual.readdir);
   fs.rmSync(base, { recursive: true, force: true });
 });
@@ -311,5 +317,106 @@ describe("attach sync and a folder that cannot be read", () => {
     fs.unlinkSync(folder);
     fs.writeFileSync(folder, "");
     expect((await sync()).error).toContain(`${DIRECTORY}: it is not a folder`);
+  });
+});
+
+describe("attach sync and what the caller saw before (`seen`)", () => {
+  const OPTIONS = { ...RENAMING, fix: true };
+  beforeEach(() => put("mmc1.pdf"));
+
+  it.each([true, false])(
+    "should neither rename nor record a new file that cannot be read now (seen: %s)",
+    async (isSeenGiven) => {
+      put("supplement-z.csv");
+      const seen = await sync();
+      failing("mmc1.pdf", "EIO");
+      const result = await sync({ ...OPTIONS, ...(isSeenGiven && { seen }) });
+      expect(result).toMatchObject({ success: true, unreadable: [{ filename: "mmc1.pdf" }] });
+      expect(inFolder()).toEqual(["fulltext.pdf", "mmc1.pdf", "supplement-z.csv"]);
+      expect(files()?.map((f) => f.filename)).toEqual(["fulltext.pdf", "supplement-z.csv"]);
+      if (!isSeenGiven) return;
+      expect(result.leftOut).toEqual([
+        { filename: "mmc1.pdf", reason: "it cannot be read now: the drive reported an error" },
+      ]);
+    }
+  );
+
+  it("should not record a new file that was not seen, nor remove such an entry", async () => {
+    record(FULLTEXT, MMC1);
+    put(MMC1.filename);
+    const seen = await sync();
+    put("late.pdf");
+    fs.unlinkSync(join(folder, MMC1.filename));
+    const result = await sync({ yes: true, fix: true, seen });
+    expect(result.leftOut?.map((f) => f.filename)).toEqual(["late.pdf", MMC1.filename]);
+    expect(files()?.map((f) => f.filename)).toEqual(["fulltext.pdf", MMC1.filename, "mmc1.pdf"]);
+  });
+
+  it("should say that a missing file is there again, and that a new one is gone", async () => {
+    record(FULLTEXT, MMC1);
+    const seen = await sync();
+    put(MMC1.filename);
+    fs.unlinkSync(join(folder, "mmc1.pdf"));
+    const result = await sync({ yes: true, fix: true, seen });
+    expect(result).toMatchObject({
+      applied: false,
+      leftOut: [
+        { filename: "mmc1.pdf", reason: "it is not in the folder any more" },
+        { filename: MMC1.filename, reason: "its file is there now, so its entry is kept" },
+      ],
+    });
+  });
+
+  it("should leave out a changed name that was not seen", async () => {
+    const seen = await sync();
+    fs.renameSync(join(folder, "fulltext.pdf"), join(folder, "Fulltext.pdf"));
+    const result = await sync({ yes: true, seen });
+    expect(result.leftOut?.map((f) => f.filename)).toEqual(["Fulltext.pdf"]);
+    expect(files()?.[0]).toEqual(FULLTEXT);
+  });
+
+  it("should not complain about files that another command recorded or corrected", async () => {
+    const seen = await sync();
+    record(FULLTEXT, { filename: "mmc1.pdf", role: "supplement" });
+    expect(await sync({ ...OPTIONS, seen })).toMatchObject({ applied: false, leftOut: [] });
+  });
+});
+
+describe("attach sync and a file that cannot be checked while renames are prepared", () => {
+  beforeEach(() => put("mmc1.pdf"));
+
+  it.each([1, 2])("should change nothing and leave no copies (lstat %i of the file)", async (n) => {
+    put("a.csv");
+    let calls = 0;
+    vi.mocked(fsPromises.lstat).mockImplementation((async (path: string, options?: never) => {
+      if (String(path).endsWith("mmc1.pdf") && ++calls === n) {
+        throw Object.assign(new Error("EIO: i/o error, lstat"), { code: "EIO" });
+      }
+      return actual.lstat(path, options);
+    }) as never);
+    const renames = { "a.csv": "supplement-a.csv", ...RENAMING.renames };
+    expect(await sync({ yes: true, renames })).toMatchObject({
+      success: false,
+      error: "Cannot check mmc1.pdf: the drive reported an error. Nothing was changed",
+    });
+    expect(inFolder()).toEqual(["a.csv", "fulltext.pdf", "mmc1.pdf"]);
+    expect(files()).toEqual([FULLTEXT]);
+  });
+});
+
+describe("attach sync --fix and special missing files", () => {
+  it("should remove the entry of a missing file if a folder has its name", async () => {
+    record(FULLTEXT, MMC1);
+    fs.mkdirSync(join(folder, MMC1.filename));
+    expect(await sync({ fix: true })).toMatchObject({ removedFiles: [MMC1.filename] });
+    expect(files()).toEqual([FULLTEXT]);
+  });
+
+  it("should keep differing entries if an unreadable entry may be their file", async () => {
+    const list = [FULLTEXT, MMC1, { ...MMC1, label: "x" }];
+    record(...list);
+    putBrokenLink("Supplement-MMC1.pdf");
+    expect(await sync({ fix: true })).toMatchObject({ missingFiles: [], applied: false });
+    expect(files()).toEqual(list);
   });
 });

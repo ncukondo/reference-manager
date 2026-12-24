@@ -1611,7 +1611,7 @@ describe("Attach Command E2E", () => {
     const mmc1 = { filename: "supplement-mmc1.pdf", role: "supplement" };
     let folder: string;
     const run = (...args: string[]) =>
-      runWithAttachments([...args, "--library", libraryPath, "--no-update-check"]);
+      runWithAttachments(["--library", libraryPath, "--no-update-check", ...args]);
     const recorded = async () =>
       JSON.parse(await fs.readFile(libraryPath, "utf-8"))[0].custom.attachments.files;
 
@@ -1650,31 +1650,61 @@ describe("Attach Command E2E", () => {
       expect(await recorded()).toEqual([fulltext, notes, added]);
     });
 
-    // The message of sync, the README and the CHANGELOG describe this way out
-    it.each([
-      { label: "Table 1", more: [], filename: "supplement-table-1.pdf" },
-      { label: "mmc1", more: ["--force"], filename: "supplement-mmc1.pdf" },
-    ])("should allow to keep one of entries that differ (label: $label)", async (entry) => {
-      const { label, more, filename } = entry;
+    // As they are shown; the README and the CHANGELOG describe them, too
+    describe("the commands that keep one of entries that differ", () => {
       const notes = { filename: "notes.md", role: "notes" };
-      await fs.writeFile(path.join(folder, "notes.md"), "notes", "utf-8");
-      await record(notes, mmc1, { ...mmc1, label });
-      const file = path.join(folder, mmc1.filename);
-      await fs.writeFile(file, "content", "utf-8");
-      const shown = await run("attach", "sync", id, "--yes");
-      expect(shown.stderr).toContain(`ref attach detach ${id} supplement-mmc1.pdf`);
-      expect(await recorded()).toHaveLength(3);
+      const role = "supplement";
+      const inFolder = async () => (await fs.readdir(folder)).sort();
+      const contentOf = (name: string) => fs.readFile(path.join(folder, name), "utf-8");
+      const put = (name: string) => fs.writeFile(path.join(folder, name), `of ${name}`, "utf-8");
 
-      expect((await run("attach", "detach", id, mmc1.filename)).exitCode).toBe(0);
-      const add = ["attach", "add", id, file, "--role", "supplement", "--label", label, "--move"];
-      if (more.length > 0) {
-        const refused = await run(...add);
-        expect(refused.stderr).toContain("is in the folder but not recorded");
+      async function shownCommands() {
+        const { stderr } = await run("attach", "sync", id, "--yes");
+        return stderr
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line.startsWith("ref attach"))
+          .map((line) =>
+            [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)]
+              .map((match) => match[1] ?? match[2] ?? (match[3] as string))
+              .slice(1)
+          );
       }
-      expect((await run(...add, ...more)).exitCode).toBe(0);
-      expect(await recorded()).toEqual([notes, { filename, role: "supplement", label }]);
-      expect(await fs.readdir(folder)).toEqual(["notes.md", filename]);
-      expect(await fs.readFile(path.join(folder, filename), "utf-8")).toBe("content");
+
+      it.each([
+        { label: "Table 1", filename: "supplement-table-1.pdf", newLabel: "Table 1" },
+        { label: "mmc1", filename: "supplement-mmc1.pdf", newLabel: "mmc1" },
+        // Another file has the name
+        { label: "Other", filename: "supplement-other-2.pdf", newLabel: "Other 2" },
+      ])("should work for the label $label", async ({ label, filename, newLabel }) => {
+        const other = { filename: "supplement-other.pdf", role };
+        await put("notes.md");
+        await put(mmc1.filename);
+        await put(other.filename);
+        await record(notes, other, mmc1, { ...mmc1, label });
+
+        const [detach, , add] = await shownCommands();
+        expect((await run(...(detach as string[]))).exitCode).toBe(0);
+        expect((await run(...(add as string[]))).exitCode).toBe(0);
+
+        expect(await recorded()).toEqual([notes, other, { filename, role, label: newLabel }]);
+        expect(await inFolder()).toEqual(["notes.md", other.filename, filename].sort());
+        expect(await contentOf(filename)).toBe("of supplement-mmc1.pdf");
+        expect(await contentOf(other.filename)).toBe("of supplement-other.pdf");
+      });
+
+      it("should work for a name that starts with a hyphen", async () => {
+        const entry = { filename: "-a b.pdf", role: "other" };
+        await put("notes.md");
+        await put(entry.filename);
+        await record(notes, entry, { ...entry, label: "b" });
+        const [detach, add] = await shownCommands();
+        expect((await run(...(detach as string[]))).exitCode).toBe(0);
+        expect(await recorded()).toEqual([notes]);
+        expect((await run(...(add as string[]))).exitCode).toBe(0);
+        expect(await recorded()).toEqual([notes, { filename: "other.pdf", role: "other" }]);
+        expect(await contentOf("other.pdf")).toBe("of -a b.pdf");
+      });
     });
   });
 });

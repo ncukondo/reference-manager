@@ -58,7 +58,7 @@ import {
   setExitCode,
   setExitCodeAfterSave,
 } from "../helpers.js";
-import { formatFileArgument } from "./conflicts.js";
+import { formatDifferingEntries } from "./attach-differing-entries.js";
 
 // ============================================================================
 // Options interfaces
@@ -147,6 +147,8 @@ export interface AttachSyncOptions {
   noRename?: boolean;
   /** Rename files on disk (key: current filename, value: new filename) */
   renames?: Record<string, string>;
+  /** The result of the dry run from which roles and names were chosen: nothing else is changed */
+  seen?: SyncAttachmentResult;
 }
 
 // Re-export result types
@@ -278,6 +280,7 @@ export async function executeAttachSync(
     ...(options.idType !== undefined && { idType: options.idType }),
     ...(options.roleOverrides !== undefined && { roleOverrides: options.roleOverrides }),
     ...(options.renames !== undefined && { renames: options.renames }),
+    ...(options.seen !== undefined && { seen: options.seen }),
   };
 
   return syncAttachments(context.library, operationOptions);
@@ -539,15 +542,6 @@ function formatDuplicateNamesSection(result: SyncAttachmentResult, lines: string
   lines.push(...shown.map((name) => `  ${name}`), "");
 }
 
-/** Role, label and whatever else the entry has, as the entries differ in one of them */
-function describeEntry({ filename: _, role, label, ...others }: AttachmentFile): string {
-  return [
-    `role: ${role}`,
-    ...(label === undefined ? [] : [`label: "${label}"`]),
-    ...Object.entries(others).map(([key, value]) => `${key}: ${JSON.stringify(value)}`),
-  ].join(", ");
-}
-
 /**
  * What sync leaves as it is, for the user to look at: entries of the folder that cannot be read, and
  * names recorded more than once with entries that differ
@@ -573,24 +567,21 @@ function formatNoticesSection(
   const differing = (result.differingEntries ?? []).filter(
     ({ filename }) => !result.removedFiles?.includes(filename)
   );
-  for (const { filename, entries } of differing) {
-    lines.push(
-      `Recorded ${entries.length} times with different entries, left as they are: ${filename}`
-    );
-    lines.push(...entries.map((entry) => `  ${describeEntry(entry)}`));
-    if (result.missingFiles.includes(filename)) {
-      lines.push("  The file is missing: --fix removes these entries", "");
-      continue;
-    }
-    const file = formatFileArgument(filename) ?? "<filename>";
-    lines.push(
-      "  To keep one, remove them (the file stays) and record the file again with its role and label:",
-      `    ref attach detach ${argument} ${file}`,
-      `    ref attach add ${argument} <path of the file> --role <role> --label <label> --move`,
-      "    (with --force if it says that the file is in the folder but not recorded)",
-      ""
-    );
+  for (const entries of differing) {
+    lines.push(...formatDifferingEntries(entries, result, argument), "");
   }
+}
+
+/** What sync was to change, but found otherwise than before (`leftOut`) */
+function formatLeftOutSection(result: SyncAttachmentResult, lines: string[]): void {
+  const leftOut = result.leftOut ?? [];
+  const count = leftOut.length;
+  if (count === 0) return;
+  lines.push(
+    `Left out ${count} ${pluralize(count, "file")}, which changed while sync ran. Run the command again:`,
+    ...leftOut.map(({ filename, reason }) => `  ${filename} (${reason})`),
+    ""
+  );
 }
 
 /** The kinds of changes that a sync found */
@@ -756,9 +747,14 @@ function formatSuggestedFileEntry(
 }
 
 /** The output if there is nothing that sync could change: what it cannot change, if anything */
-function formatNothingToChange(result: SyncAttachmentResult, argument: string): string {
+function formatNothingToChange(
+  result: SyncAttachmentResult,
+  argument: string,
+  hasNotices = true
+): string {
   const lines: string[] = [];
-  formatNoticesSection(result, argument, lines);
+  if (hasNotices) formatNoticesSection(result, argument, lines);
+  formatLeftOutSection(result, lines);
   return lines.length > 0 ? [...lines, "No changes made."].join("\n") : "Already in sync.";
 }
 
@@ -848,7 +844,7 @@ export function formatAttachSyncOutput(
     return `Error: ${result.error}`;
   }
 
-  if (!changesOf(result).hasAny) return formatNothingToChange(result, argument);
+  if (!changesOf(result).hasAny) return formatNothingToChange(result, argument, hasHints);
 
   const { yes, fix } = asked ?? { yes: result.applied, fix: result.applied };
   const isAdded = result.applied && yes;
@@ -858,6 +854,7 @@ export function formatAttachSyncOutput(
   formatDuplicateNamesSection(result, lines);
   formatMissingFilesSection(result, lines);
   if (hasHints) formatNoticesSection(result, argument, lines);
+  formatLeftOutSection(result, lines);
 
   // The sections above end with a blank line
   if (result.applied) {
@@ -889,7 +886,8 @@ function formatSyncPreview(result: SyncAttachmentResult): string {
 }
 
 /**
- * Get exit code for attach command result
+ * Get exit code for attach command result. A sync that left out something that it was to change has
+ * not done what was asked for
  */
 export function getAttachExitCode(
   result:
@@ -900,7 +898,8 @@ export function getAttachExitCode(
     | DetachAttachmentResult
     | SyncAttachmentResult
 ): number {
-  return result.success ? 0 : 1;
+  const isIncomplete = "leftOut" in result && (result.leftOut ?? []).length > 0;
+  return result.success && !isIncomplete ? 0 : 1;
 }
 
 // ============================================================================
@@ -1079,18 +1078,28 @@ function buildPreviewFiles(
   });
 }
 
+/** What the sync after `attach open` did */
+function formatUpdateReport(result: SyncAttachmentResult, identifier: string): string {
+  if (!result.success) return `Sync error: ${result.error}\n`;
+  const lines = result.applied ? ["", `Updated metadata for ${identifier}.`] : [];
+  formatLeftOutSection(result, lines);
+  return lines.length > 0 ? `${lines.join("\n").trimEnd()}\n` : "";
+}
+
 /**
  * Sync new files with interactive role assignment prompt.
  * Shared logic for both `attach open` and `attach sync` interactive flows.
  *
  * Flow: dry-run → ask about changed names → prompt for unknown roles → show preview → confirm → apply
+ *
+ * @returns The exit code: an error if sync failed, or left out something that was to be changed
  */
 export async function syncNewFilesWithRolePrompt(
   identifier: string,
   attachmentsDirectory: string,
   idType: "uuid" | undefined,
   context: ExecutionContext
-): Promise<void> {
+): Promise<number> {
   // Dry-run to discover new files
   const dryRunResult = await executeAttachSync(
     {
@@ -1103,14 +1112,14 @@ export async function syncNewFilesWithRolePrompt(
 
   if (!dryRunResult.success) {
     process.stderr.write(`Sync error: ${dryRunResult.error}\n`);
-    return;
+    return getAttachExitCode(dryRunResult);
   }
 
   showNotices(dryRunResult, asArgument(identifier, idType === "uuid"));
   const { hasNewFiles, hasChangedNames, hasDuplicateNames } = changesOf(dryRunResult);
   if (!hasNewFiles && !hasChangedNames && !hasDuplicateNames) {
     process.stderr.write("No new files detected.\n");
-    return;
+    return ExitCode.SUCCESS;
   }
 
   const shouldCorrect = hasChangedNames && (await askToCorrectNames(dryRunResult));
@@ -1139,7 +1148,7 @@ export async function syncNewFilesWithRolePrompt(
   const shouldAdd = hasNewFiles && (await askConfirmation("\nAdd new files to metadata?"));
   if (!shouldAdd && !shouldCorrect && !shouldMerge) {
     process.stderr.write("No changes made.\n");
-    return;
+    return ExitCode.SUCCESS;
   }
 
   // Apply with overrides and renames
@@ -1152,6 +1161,7 @@ export async function syncNewFilesWithRolePrompt(
       yes: shouldAdd,
       correctNames: shouldCorrect,
       mergeEntries: shouldMerge,
+      seen: dryRunResult,
       ...(idType && { idType }),
       ...(shouldAdd && hasOverrides && { roleOverrides }),
       ...(shouldAdd && hasRenames && { renames: acceptedRenames }),
@@ -1159,11 +1169,8 @@ export async function syncNewFilesWithRolePrompt(
     context
   );
 
-  if (applyResult.success) {
-    process.stderr.write(`\nUpdated metadata for ${identifier}.\n`);
-  } else {
-    process.stderr.write(`Sync error: ${applyResult.error}\n`);
-  }
+  process.stderr.write(formatUpdateReport(applyResult, identifier));
+  return getAttachExitCode(applyResult);
 }
 
 /**
@@ -1175,10 +1182,10 @@ export async function runInteractiveMode(
   attachmentsDirectory: string,
   idType: "uuid" | undefined,
   context: ExecutionContext
-): Promise<void> {
+): Promise<number> {
   displayNamingConvention(identifier, dirPath);
   await waitForEnter();
-  await syncNewFilesWithRolePrompt(identifier, attachmentsDirectory, idType, context);
+  return syncNewFilesWithRolePrompt(identifier, attachmentsDirectory, idType, context);
 }
 
 /**
@@ -1238,16 +1245,17 @@ export async function handleAttachOpenAction(
     }
 
     if (shouldUseInteractive) {
-      await runInteractiveMode(
+      const exitCode = await runInteractiveMode(
         identifier,
         result.path ?? "",
         config.attachments.directory,
         options.uuid ? "uuid" : undefined,
         context
       );
-    } else {
-      process.stderr.write(`${formatAttachOpenOutput(result)}\n`);
+      setExitCode(exitCode);
+      return;
     }
+    process.stderr.write(`${formatAttachOpenOutput(result)}\n`);
 
     setExitCode(ExitCode.SUCCESS);
   } catch (error) {
@@ -1574,7 +1582,7 @@ async function runInteractiveSyncMode(
   attachmentsDirectory: string,
   idType: "uuid" | undefined,
   context: ExecutionContext
-): Promise<void> {
+): Promise<number> {
   // Run dry-run first
   const dryRunOptions: AttachSyncOptions = {
     identifier,
@@ -1590,7 +1598,7 @@ async function runInteractiveSyncMode(
 
   if (!dryRunResult.success || !hasAny) {
     process.stderr.write(`${formatAttachSyncOutput(dryRunResult, undefined, true, argument)}\n`);
-    return;
+    return getAttachExitCode(dryRunResult);
   }
   showNotices(dryRunResult, argument);
 
@@ -1635,7 +1643,7 @@ async function runInteractiveSyncMode(
 
   if (![shouldApplyNew, shouldApplyFix, shouldCorrect, shouldMerge].includes(true)) {
     process.stderr.write("No changes made.\n");
-    return;
+    return ExitCode.SUCCESS;
   }
 
   // Apply changes
@@ -1647,6 +1655,7 @@ async function runInteractiveSyncMode(
     ...(shouldApplyFix && { fix: true }),
     correctNames: shouldCorrect,
     mergeEntries: shouldMerge,
+    seen: dryRunResult,
     ...(idType && { idType }),
     ...(shouldApplyNew && Object.keys(roleOverrides).length > 0 && { roleOverrides }),
     ...(shouldApplyNew && hasRenames && { renames: acceptedRenames }),
@@ -1654,6 +1663,7 @@ async function runInteractiveSyncMode(
   const result = await executeAttachSync(applyOptions, context);
   const asked = { yes: shouldApplyNew, fix: shouldApplyFix };
   process.stderr.write(`${formatAttachSyncOutput(result, asked, false)}\n`);
+  return getAttachExitCode(result);
 }
 
 /**
@@ -1693,6 +1703,7 @@ async function handleSyncApplyWithSuggestions(
     identifier,
     attachmentsDirectory,
     yes: true,
+    seen: dryRunResult,
     ...(fix && { fix: true }),
     ...(idType && { idType }),
     ...(Object.keys(suggestions).length > 0 && { roleOverrides: suggestions }),
@@ -1760,8 +1771,7 @@ export async function handleAttachSyncAction(
 
     // TTY interactive mode (no flags)
     if (isTTY() && !options.yes && !options.fix) {
-      await runInteractiveSyncMode(identifier, attachmentsDirectory, idType, context);
-      setExitCode(ExitCode.SUCCESS);
+      setExitCode(await runInteractiveSyncMode(identifier, attachmentsDirectory, idType, context));
       return;
     }
 
