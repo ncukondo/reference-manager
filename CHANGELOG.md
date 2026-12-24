@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-24
+
+**After upgrading, run `ref check --all --days 0` once** if you have references with DOIs of JaLC (J-STAGE), DataCite or other
+agencies: their metadata was not compared before (Added: #194).
+
+Breaking changes, each described below:
+
+- `ref check` has findings for DOIs of agencies other than Crossref. In `-o json`, their `other_agency` entry can have only the
+  part `updates`, `checkedSources` and `sources` can have `agency`, and there is the reason `no_record` (Added: #194)
+- `ref conflicts merge` merges the files in a `known state` that a script names, and refuses `--base <file>` with just the
+  content of the copy (Changed: #215)
+- `ref attach sync` and `ref attach open` exit with 1 instead of 0 in a terminal if the sync fails. `ref attach sync` exits with
+  1 also if it left out a file that changed meanwhile, and gives a new file another name if its name is taken (Fixed: #200)
+- Library API: `syncAttachments()` returns an error if a name in `renames` is taken (Changed: #200)
+
 ### Added
 
 - **`ref check` compares the metadata of DOIs of JaLC, DataCite and other agencies** (#194) with the record of the agency. Before, a
@@ -1703,7 +1718,8 @@ The git tags (`v0.2.0` to `v0.36.1`) mark each release.
 - HTTP server with REST API
 - Cross-platform support (Linux, macOS, Windows)
 
-[Unreleased]: https://github.com/ncukondo/reference-manager/compare/v0.41.0...HEAD
+[Unreleased]: https://github.com/ncukondo/reference-manager/compare/v0.42.0...HEAD
+[0.42.0]: https://github.com/ncukondo/reference-manager/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/ncukondo/reference-manager/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/ncukondo/reference-manager/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/ncukondo/reference-manager/compare/v0.38.0...v0.39.0
